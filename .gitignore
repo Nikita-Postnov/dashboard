@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+*.bak
+*.bak[0-9]
+*.bak.*
+metrics.json
