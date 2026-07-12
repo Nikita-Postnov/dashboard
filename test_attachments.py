@@ -1,0 +1,191 @@
+"""Интеграционные тесты вложений заметок: upload/list/download/delete."""
+import json, os, tempfile, sys, asyncio, shutil
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import dashboard as D
+
+
+class FakeUpload:
+    """Минимальный аналог FastAPI UploadFile для тестов."""
+    def __init__(self, filename, content, content_type="application/octet-stream"):
+        self.filename = filename
+        self._content = content
+        self.content_type = content_type
+    async def read(self):
+        return self._content
+
+
+class Env:
+    def __init__(self, notes):
+        fd, self.notes_path = tempfile.mkstemp(suffix=".json"); os.close(fd)
+        json.dump(notes, open(self.notes_path, "w", encoding="utf-8"), ensure_ascii=False)
+        self._notes_saved = D._NOTES_PATH; D._NOTES_PATH = self.notes_path
+
+        self.att_dir = tempfile.mkdtemp()
+        self._att_saved = D._ATTACH_DIR; D._ATTACH_DIR = self.att_dir
+
+    def read_notes(self):
+        return json.load(open(self.notes_path, encoding="utf-8"))
+
+    def teardown(self):
+        D._NOTES_PATH = self._notes_saved
+        D._ATTACH_DIR = self._att_saved
+        try: os.unlink(self.notes_path)
+        except OSError: pass
+        shutil.rmtree(self.att_dir, ignore_errors=True)
+
+
+def _up(note_id, fname, content, ct="text/plain"):
+    return asyncio.run(D.api_note_attach(note_id, FakeUpload(fname, content, ct)))
+
+
+def _del(note_id, att_id):
+    return asyncio.run(D.api_note_attach_delete(note_id, att_id))
+
+
+def test_upload_adds_metadata():
+    e = Env([{"id": 1, "text": "заметка"}])
+    try:
+        r = _up(1, "doc.txt", b"hello world")
+        assert r["ok"] is True
+        att = r["attachment"]
+        assert att["name"] == "doc.txt"
+        assert att["size"] == 11
+        # метаданные записаны в заметку
+        note = e.read_notes()[0]
+        assert len(note["attachments"]) == 1
+        assert note["attachments"][0]["id"] == att["id"]
+        # файл на диске
+        path = os.path.join(e.att_dir, "1", att["id"] + "_doc.txt")
+        assert os.path.exists(path)
+        assert open(path, "rb").read() == b"hello world"
+    finally:
+        e.teardown()
+
+
+def test_upload_multiple():
+    e = Env([{"id": 5, "text": "многофайловая"}])
+    try:
+        _up(5, "a.txt", b"aaa")
+        _up(5, "b.txt", b"bbbb")
+        note = e.read_notes()[0]
+        assert len(note["attachments"]) == 2
+        names = {a["name"] for a in note["attachments"]}
+        assert names == {"a.txt", "b.txt"}
+    finally:
+        e.teardown()
+
+
+def test_upload_note_not_found():
+    e = Env([{"id": 1, "text": "x"}])
+    try:
+        r = _up(999, "f.txt", b"data")
+        assert r["ok"] is False
+        assert "not found" in r["error"]
+    finally:
+        e.teardown()
+
+
+def test_upload_empty_rejected():
+    e = Env([{"id": 1, "text": "x"}])
+    try:
+        r = _up(1, "empty.txt", b"")
+        assert r["ok"] is False
+    finally:
+        e.teardown()
+
+
+def test_upload_too_large():
+    e = Env([{"id": 1, "text": "x"}])
+    try:
+        big = b"x" * (D._ATTACH_MAX_BYTES + 1)
+        r = _up(1, "big.bin", big)
+        assert r["ok"] is False
+        assert "large" in r["error"]
+    finally:
+        e.teardown()
+
+
+def test_delete_removes_file_and_meta():
+    e = Env([{"id": 2, "text": "удаляемая"}])
+    try:
+        att = _up(2, "gone.txt", b"bye")["attachment"]
+        path = os.path.join(e.att_dir, "2", att["id"] + "_gone.txt")
+        assert os.path.exists(path)
+        r = _del(2, att["id"])
+        assert r["ok"] is True
+        assert not os.path.exists(path)
+        note = e.read_notes()[0]
+        assert note.get("attachments", []) == []
+    finally:
+        e.teardown()
+
+
+def test_delete_missing_attachment():
+    e = Env([{"id": 1, "text": "x"}])
+    try:
+        r = _del(1, "nonexistent")
+        assert r["ok"] is False
+    finally:
+        e.teardown()
+
+
+def test_filename_sanitized():
+    e = Env([{"id": 1, "text": "x"}])
+    try:
+        # путь в имени должен быть вырезан
+        r = _up(1, "../../etc/passwd", b"data")
+        assert r["ok"] is True
+        att = r["attachment"]
+        assert "/" not in att["name"] and ".." not in att["name"]
+    finally:
+        e.teardown()
+
+
+def _del_note(note_id):
+    return asyncio.run(D.api_notes_delete(note_id))
+
+
+def _del_note_alt(note_id):
+    return asyncio.run(D.api_note_delete(note_id))
+
+
+def test_note_delete_removes_attachments():
+    """Удаление заметки (DELETE /api/notes/{id}) чистит файлы с диска."""
+    e = Env([{"id": 7, "text": "с файлами"}])
+    try:
+        _up(7, "one.txt", b"111")
+        _up(7, "two.txt", b"222")
+        d = os.path.join(e.att_dir, "7")
+        assert os.path.isdir(d)
+        assert len(os.listdir(d)) == 2
+
+        r = _del_note(7)
+        assert r["ok"] is True
+        assert not os.path.exists(d), "папка вложений осталась сиротой"
+    finally:
+        e.teardown()
+
+
+def test_note_delete_alt_removes_attachments():
+    """Второй эндпоинт (DELETE /api/note/{id}) тоже чистит диск."""
+    e = Env([{"id": 8, "text": "с файлами"}])
+    try:
+        _up(8, "x.bin", b"data")
+        d = os.path.join(e.att_dir, "8")
+        assert os.path.isdir(d)
+
+        r = _del_note_alt(8)
+        assert r["ok"] is True
+        assert not os.path.exists(d), "папка вложений осталась сиротой"
+    finally:
+        e.teardown()
+
+
+def test_note_delete_without_attachments_ok():
+    """Удаление заметки без вложений не падает."""
+    e = Env([{"id": 9, "text": "без файлов"}])
+    try:
+        r = _del_note(9)
+        assert r["ok"] is True
+    finally:
+        e.teardown()
