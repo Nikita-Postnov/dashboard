@@ -189,3 +189,32 @@ def test_note_delete_without_attachments_ok():
         assert r["ok"] is True
     finally:
         e.teardown()
+
+
+def test_duplicate_rejected():
+    """Повторная загрузка того же файла (имя+размер) отклоняется."""
+    e = Env([{"id": 3, "text": "заметка"}])
+    try:
+        r1 = _up(3, "same.txt", b"content")
+        assert r1["ok"] is True
+        r2 = _up(3, "same.txt", b"content")
+        assert r2["ok"] is False
+        assert r2.get("duplicate") is True
+        # вложение по-прежнему одно
+        note = e.read_notes()[0]
+        assert len(note["attachments"]) == 1
+    finally:
+        e.teardown()
+
+
+def test_same_name_different_size_allowed():
+    """Файл с тем же именем, но другим размером — не дубль, грузится."""
+    e = Env([{"id": 4, "text": "заметка"}])
+    try:
+        _up(4, "doc.txt", b"aaa")
+        r2 = _up(4, "doc.txt", b"different content longer")
+        assert r2["ok"] is True
+        note = e.read_notes()[0]
+        assert len(note["attachments"]) == 2
+    finally:
+        e.teardown()
