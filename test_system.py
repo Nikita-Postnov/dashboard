@@ -62,3 +62,21 @@ def test_restart_rejects_unknown_service():
     """Рестарт разрешён только для ботов."""
     r = asyncio.run(D.restart_service("nginx"))
     assert r.get("error") == "unknown service"
+
+
+def test_restart_path_requires_auth():
+    """/restart/ должен быть под auth-барьером (не только /api/).
+
+    Регресс: раньше middleware проверял только /api/*, и рестарт ботов
+    был доступен без initData любому, кто знал URL.
+    """
+    import inspect
+    src = inspect.getsource(D._admin_gate)
+    assert "/restart/" in src, "путь /restart/ не защищён middleware"
+
+
+def test_restart_uses_no_block():
+    """Рестарт неблокирующий — иначе тяжёлый бот не успевает за таймаут."""
+    import inspect
+    src = inspect.getsource(D.restart_service)
+    assert "--no-block" in src, "systemctl restart без --no-block словит TimeoutExpired"
