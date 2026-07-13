@@ -218,3 +218,54 @@ def test_same_name_different_size_allowed():
         assert len(note["attachments"]) == 2
     finally:
         e.teardown()
+
+
+def _voice(note_id, fname, content, ct="audio/webm"):
+    return asyncio.run(D.api_note_voice(note_id, FakeUpload(fname, content, ct)))
+
+
+def test_voice_saved_as_attachment(monkeypatch):
+    """Голосовое сохраняется как вложение с флагом voice."""
+    e = Env([{"id": 20, "text": "заметка"}])
+    monkeypatch.setattr(D, "_whisper_transcribe", lambda raw, name: "распознанный текст")
+    try:
+        r = _voice(20, "voice_1.webm", b"fake-audio-bytes")
+        assert r["ok"] is True
+        assert r["text"] == "распознанный текст"
+        att = r["attachment"]
+        assert att.get("voice") is True
+        # файл на диске (имя пересобирается ffmpeg-пайплайном, берём из ответа)
+        path = os.path.join(e.att_dir, "20", att["id"] + "_" + att["name"])
+        assert os.path.exists(path)
+    finally:
+        e.teardown()
+
+
+def test_voice_deleted_with_note(monkeypatch):
+    """Удаление заметки стирает и голосовое вложение с диска."""
+    e = Env([{"id": 21, "text": "с голосом"}])
+    monkeypatch.setattr(D, "_whisper_transcribe", lambda raw, name: "текст")
+    try:
+        _voice(21, "voice_x.webm", b"audio")
+        d = os.path.join(e.att_dir, "21")
+        assert os.path.isdir(d)
+
+        r = asyncio.run(D.api_notes_delete(21))
+        assert r["ok"] is True
+        assert not os.path.exists(d), "голосовое осталось на диске"
+    finally:
+        e.teardown()
+
+
+def test_voice_transcription_failure_still_saves_audio(monkeypatch):
+    """Если Whisper не смог — аудио всё равно сохраняется, текст пустой."""
+    e = Env([{"id": 22, "text": "заметка"}])
+    monkeypatch.setattr(D, "_whisper_transcribe", lambda raw, name: "")
+    try:
+        r = _voice(22, "voice_fail.webm", b"audio")
+        assert r["ok"] is True
+        assert r["text"] == ""
+        note = e.read_notes()[0]
+        assert len(note["attachments"]) == 1
+    finally:
+        e.teardown()
