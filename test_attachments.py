@@ -149,25 +149,47 @@ def _del_note_alt(note_id):
     return asyncio.run(D.api_note_delete(note_id))
 
 
-def test_note_delete_removes_attachments():
-    """Удаление заметки (DELETE /api/notes/{id}) чистит файлы с диска."""
+def test_note_delete_keeps_attachments_for_undo():
+    """Файлы удалённой заметки живут, пока её можно вернуть через undo (5 мин).
+
+    Раньше папка стиралась сразу — но тогда undo восстанавливал бы заметку
+    без вложений. Уборка сирот стала ленивой (см. следующий тест).
+    """
     e = Env([{"id": 7, "text": "с файлами"}])
     try:
         _up(7, "one.txt", b"111")
         _up(7, "two.txt", b"222")
         d = os.path.join(e.att_dir, "7")
-        assert os.path.isdir(d)
         assert len(os.listdir(d)) == 2
 
         r = _del_note(7)
         assert r["ok"] is True
-        assert not os.path.exists(d), "папка вложений осталась сиротой"
+        assert os.path.isdir(d), "файлы убиты до истечения undo"
     finally:
         e.teardown()
 
 
-def test_note_delete_alt_removes_attachments():
-    """Второй эндпоинт (DELETE /api/note/{id}) тоже чистит диск."""
+def test_orphan_attachments_cleaned_on_next_delete():
+    """Сироты (заметка удалена и уже не в undo-буфере) вычищаются."""
+    e = Env([{"id": 7, "text": "первая"}, {"id": 8, "text": "вторая"}])
+    try:
+        _up(7, "a.txt", b"aaa")
+        _up(8, "b.txt", b"bbb")
+        d7 = os.path.join(e.att_dir, "7")
+        d8 = os.path.join(e.att_dir, "8")
+
+        _del_note(7)                       # 7 → в undo, папка живёт
+        assert os.path.isdir(d7)
+
+        _del_note(8)                       # undo теперь про 8 → 7 стала сиротой
+        assert not os.path.exists(d7), "сирота не убрана"
+        assert os.path.isdir(d8), "папка в undo-буфере убита"
+    finally:
+        e.teardown()
+
+
+def test_note_delete_alt_keeps_attachments_for_undo():
+    """Второй эндпоинт (DELETE /api/note/{id}) тоже придерживает файлы для undo."""
     e = Env([{"id": 8, "text": "с файлами"}])
     try:
         _up(8, "x.bin", b"data")
@@ -176,7 +198,7 @@ def test_note_delete_alt_removes_attachments():
 
         r = _del_note_alt(8)
         assert r["ok"] is True
-        assert not os.path.exists(d), "папка вложений осталась сиротой"
+        assert os.path.isdir(d), "файлы убиты до истечения undo"
     finally:
         e.teardown()
 
@@ -241,18 +263,20 @@ def test_voice_saved_as_attachment(monkeypatch):
         e.teardown()
 
 
-def test_voice_deleted_with_note(monkeypatch):
-    """Удаление заметки стирает и голосовое вложение с диска."""
-    e = Env([{"id": 21, "text": "с голосом"}])
+def test_voice_survives_for_undo_then_cleaned(monkeypatch):
+    """Голосовое живёт для undo, но вычищается как сирота при след. удалении."""
+    e = Env([{"id": 21, "text": "с голосом"}, {"id": 22, "text": "другая"}])
     monkeypatch.setattr(D, "_whisper_transcribe", lambda raw, name: "текст")
     try:
         _voice(21, "voice_x.webm", b"audio")
         d = os.path.join(e.att_dir, "21")
         assert os.path.isdir(d)
 
-        r = asyncio.run(D.api_notes_delete(21))
-        assert r["ok"] is True
-        assert not os.path.exists(d), "голосовое осталось на диске"
+        assert asyncio.run(D.api_notes_delete(21))["ok"] is True
+        assert os.path.isdir(d), "голосовое убито до истечения undo"
+
+        asyncio.run(D.api_notes_delete(22))  # undo перекрыт → 21 стала сиротой
+        assert not os.path.exists(d), "голосовое-сирота не убрано"
     finally:
         e.teardown()
 
