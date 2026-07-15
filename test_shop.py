@@ -132,3 +132,56 @@ def test_shared_format_with_bot():
             assert k in item, f"нет поля {k} — бот не прочитает"
     finally:
         e.teardown()
+
+
+def test_bulk_shop_bought():
+    """Массовая отметка покупок купленными."""
+    e = Env([
+        {"id": 1, "text": "хлеб", "done": False},
+        {"id": 2, "text": "молоко", "done": False},
+        {"id": 3, "text": "яйца", "done": False},
+    ])
+    try:
+        r = asyncio.run(D.api_bulk_shop_bought({"ids": [1, 3]}))
+        assert r["ok"] and r["count"] == 2
+        done = {i["id"] for i in e.read() if i.get("done")}
+        assert done == {1, 3}
+    finally:
+        e.teardown()
+
+
+def test_bulk_shop_delete_and_undo():
+    """Массовое удаление покупок + групповой undo."""
+    e = Env([
+        {"id": 1, "text": "хлеб", "done": False},
+        {"id": 2, "text": "молоко", "done": False},
+        {"id": 3, "text": "яйца", "done": False},
+    ])
+    try:
+        r = asyncio.run(D.api_bulk_delete({"type": "shop", "ids": [1, 2]}))
+        assert r["ok"] and r["count"] == 2
+        assert [i["id"] for i in e.read()] == [3]
+
+        u = asyncio.run(D.api_undo())
+        assert u["ok"] and u["restored"] == "shop" and u["count"] == 2
+        assert sorted(i["id"] for i in e.read()) == [1, 2, 3]
+    finally:
+        e.teardown()
+
+
+def test_bulk_shop_bought_empty():
+    e = Env()
+    try:
+        assert asyncio.run(D.api_bulk_shop_bought({"ids": []}))["ok"] is False
+    finally:
+        e.teardown()
+
+
+def test_bulk_shop_bought_already_done():
+    """Уже купленные не считаются повторно."""
+    e = Env([{"id": 1, "text": "хлеб", "done": True}])
+    try:
+        r = asyncio.run(D.api_bulk_shop_bought({"ids": [1]}))
+        assert r["ok"] is False  # нечего отмечать
+    finally:
+        e.teardown()
