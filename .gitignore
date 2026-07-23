@@ -5,3 +5,4 @@ __pycache__/
 *.bak.*
 metrics.json
 telegram-web-app.js
+*.bak*
