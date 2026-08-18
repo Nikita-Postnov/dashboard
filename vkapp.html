@@ -29,6 +29,7 @@ a{color:var(--acc)}
   <button class="tab active" data-t="today">☀️ Сегодня</button>
   <button class="tab" data-t="rems">🔔 Напоминания</button>
   <button class="tab" data-t="todos">✅ Задачи</button>
+  <button class="tab" data-t="checks">📋 Списки</button>
 </div>
 <div id="view" class="view"><div class="empty">Загрузка…</div></div>
 <script>
@@ -105,6 +106,7 @@ async function load() {
   try {
     if (cur === 'today') return await loadToday();
     if (cur === 'rems') return await loadRems();
+    if (cur === 'checks') return await loadChecks();
     return await loadTodos();
   } catch (e) {
     view('<div class="empty">Ошибка загрузки</div>');
@@ -212,6 +214,59 @@ async function loadTodos() {
     '<button onclick="addTodo()">+</button></div>';
   if (!items.length) h += '<div class="empty">Задач нет</div>';
   else items.forEach(function (t) { h += todoRow(t); });
+  view(h);
+}
+
+window.toggleCheck = async function (name, idx) {
+  try {
+    await api('/api/checks/toggle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name, idx: idx })
+    });
+  } catch (e) {}
+  load();
+};
+window.addCheck = async function (name) {
+  var el = document.getElementById('ci');
+  var v = (el && el.value || '').trim();
+  if (!v) return;
+  el.value = '';
+  try {
+    await api('/api/checks/add', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name, text: v })
+    });
+  } catch (e) {}
+  load();
+};
+function checkRow(name, it, idx) {
+  var mark = it.d ? '✅' : '☐';
+  var sub = '';
+  if (Array.isArray(it.s) && it.s.length) {
+    sub = ' <span class="w">(' + it.s.filter(function (x) { return x.d; }).length +
+      '/' + it.s.length + ')</span>';
+  }
+  var arg = "'" + name.replace(/'/g, "\\'").replace(/"/g, '&quot;') + "'," + idx;
+  return '<div class="row"><div class="t' + (it.d ? ' done' : '') + '">' +
+    short(it.t) + sub + '</div>' +
+    '<button class="btn" onclick="toggleCheck(' + arg + ')">' + mark + '</button></div>';
+}
+async function loadChecks() {
+  var lists = await (await api('/api/checks')).json();
+  if (!Array.isArray(lists)) lists = [];
+  var first = lists.length ? lists[0].name : 'Список';
+  var farg = "'" + first.replace(/'/g, "\\'").replace(/"/g, '&quot;') + "'";
+  var h = '<div class="add"><input id="ci" placeholder="Новый пункт…" ' +
+    'onkeydown="if(event.key===&quot;Enter&quot;)addCheck(' + farg + ')">' +
+    '<button onclick="addCheck(' + farg + ')">+</button></div>';
+  if (!lists.length) return view(h + '<div class="empty">Списков нет</div>');
+  lists.forEach(function (cl) {
+    h += '<div class="hd">📋 ' + esc(cl.name) + ' — ' +
+      cl.done + '/' + cl.total + '</div>';
+    (cl.items || []).forEach(function (it, i) { h += checkRow(cl.name, it, i); });
+  });
   view(h);
 }
 
