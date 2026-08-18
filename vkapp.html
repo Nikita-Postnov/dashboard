@@ -49,6 +49,50 @@ a{color:var(--acc)}
     }
   } catch (e) {}
 })();
+
+// Универсальная отправка VK Bridge события (тем же путём, что VKWebAppInit).
+function _vkSend(method, params) {
+  params = params || {};
+  try {
+    if (window.AndroidBridge && typeof window.AndroidBridge[method] === 'function') {
+      window.AndroidBridge[method](JSON.stringify(params));
+      return true;
+    }
+    if (window.webkit && window.webkit.messageHandlers &&
+        window.webkit.messageHandlers[method]) {
+      window.webkit.messageHandlers[method].postMessage(params);
+      return true;
+    }
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ handler: method, params: params, type: 'vk-connect' }, '*');
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
+window.addToHome = function () {
+  // Сначала спрашиваем, доступно ли добавление; сам вызов — по ответу Info.
+  _vkSend('VKWebAppAddToHomeScreenInfo', {});
+};
+// Ответы VK Bridge (успех/ошибка добавления ярлыка).
+window.addEventListener('message', function (e) {
+  var d = e && e.data;
+  if (!d || typeof d !== 'object') return;
+  var t = d.type || '';
+  if (t === 'VKWebAppAddToHomeScreenInfoResult') {
+    // is_added_to_home_screen — уже добавлен; recommended — можно предложить.
+    var payload = d.data || d;
+    if (payload && payload.is_added_to_home_screen) {
+      try { alert('\u042f\u0440\u043b\u044b\u043a \u0443\u0436\u0435 \u043d\u0430 \u044d\u043a\u0440\u0430\u043d\u0435'); } catch (x) {}
+    } else {
+      _vkSend('VKWebAppAddToHomeScreen', {});
+    }
+  } else if (t === 'VKWebAppAddToHomeScreenResult') {
+    try { alert('\u042f\u0440\u043b\u044b\u043a \u0434\u043e\u0431\u0430\u0432\u043b\u0435\u043d \u043d\u0430 \u0440\u0430\u0431\u043e\u0447\u0438\u0439 \u0441\u0442\u043e\u043b'); } catch (x) {}
+  } else if (t === 'VKWebAppAddToHomeScreenFailed') {
+    try { alert('\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0434\u043e\u0431\u0430\u0432\u0438\u0442\u044c \u044f\u0440\u043b\u044b\u043a'); } catch (x) {}
+  }
+});
 var AUTH = location.search.replace(/^\?/, '');
 var cur = 'today';
 
@@ -141,7 +185,8 @@ async function loadToday() {
     return isNaN(t) ? true : (t >= Date.now() - 60000);
   });
   var todos = d.todos || [], bd = d.birthdays || [];
-  var h = '<div class="sum">\ud83d\udd14 ' + rems.length + ' \u00b7 \u2705 ' + todos.length +
+  var h = '<button onclick="addToHome()" style="width:100%;border:none;border-radius:10px;padding:10px;margin:0 0 10px;background:var(--card);color:var(--acc);font-size:14px;cursor:pointer">➕ \u042f\u0440\u043b\u044b\u043a \u043d\u0430 \u0440\u0430\u0431\u043e\u0447\u0438\u0439 \u0441\u0442\u043e\u043b</button>';
+  h += '<div class="sum">\ud83d\udd14 ' + rems.length + ' \u00b7 \u2705 ' + todos.length +
     (bd.length ? ' \u00b7 \ud83c\udf82 ' + bd.length : '') + '</div>';
   if (!rems.length && !todos.length && !bd.length) {
     return view(h + '<div class="empty">\ud83c\udf89 На сегодня ничего</div>');
