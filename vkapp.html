@@ -96,11 +96,28 @@ function remRow(r, when) {
 }
 function todoRow(t) {
   var pr = t.priority === 'high' ? '\ud83d\udd34 ' : (t.priority === 'low' ? '\ud83d\udfe2 ' : '');
+  var ll = (typeof _listLabel === 'function') ? _listLabel(t.list || 'default') : (t.list || '');
   return '<div class="row"><div class="t' + (t.done ? ' done' : '') + '">' + pr + short(t.text) + '</div>' +
-    (t.list ? '<div class="w">' + esc(t.list) + '</div>' : '') +
+    (t.list ? '<div class="w">' + esc(ll) + '</div>' : '') +
+    '<button class="btn" onclick="editTodo(' + t.id + ')">📝</button>' +
     (t.done ? '' : '<button class="btn" onclick="doneTodo(' + t.id + ')">\u2705</button>') +
     '</div>';
 }
+window.editTodo = async function (id) {
+  var items = window._todoItems || [];
+  var cur = null;
+  for (var i = 0; i < items.length; i++) { if (items[i].id === id) { cur = items[i]; break; } }
+  var nt = (prompt('\u0422\u0435\u043a\u0441\u0442 \u0437\u0430\u0434\u0430\u0447\u0438:', cur ? cur.text : '') || '').trim();
+  if (!nt) return;
+  try {
+    await api('/api/todos/' + id, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: nt, list: (cur && cur.list) || _todoList })
+    });
+  } catch (e) {}
+  load();
+};
 
 async function load() {
   view('<div class="empty">Загрузка…</div>');
@@ -202,20 +219,109 @@ window.addTodo = async function () {
     await api('/api/todos', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: v })
+      body: JSON.stringify({ text: v, list: _todoList })
     });
   } catch (e) {}
   load();
 };
 
+var _todoList = 'default';
+
+function _listLabel(name) {
+  return name === 'default' ? 'Обычный' : name;
+}
+window.pickTodoList = function (name) {
+  _todoList = name;
+  load();
+};
+window.addTodoList = async function () {
+  var name = (prompt('Название нового списка:') || '').trim();
+  if (!name) return;
+  try {
+    await api('/api/todos/lists?name=' + encodeURIComponent(name), {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ new_name: name })
+    });
+  } catch (e) {}
+  _todoList = name;
+  load();
+};
+window.renameTodoList = async function (name) {
+  var nn = (prompt('Новое имя списка:', _listLabel(name)) || '').trim();
+  if (!nn || nn === name) return;
+  try {
+    await api('/api/todos/lists?name=' + encodeURIComponent(name), {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ new_name: nn })
+    });
+  } catch (e) {}
+  if (_todoList === name) _todoList = nn;
+  load();
+};
+window.deleteTodoList = async function (name) {
+  if (name === 'default') { alert('Список по умолчанию нельзя удалить'); return; }
+  var move = confirm('Перенести задачи в Обычный? (Отмена = удалить вместе с задачами)');
+  try {
+    await api('/api/todos/lists?name=' + encodeURIComponent(name) + '&move_to_default=' + (move ? 'true' : 'false'), {
+      method: 'DELETE'
+    });
+  } catch (e) {}
+  if (_todoList === name) _todoList = 'default';
+  load();
+};
+
 async function loadTodos() {
-  var d = await (await api('/api/todos')).json();
-  var items = Array.isArray(d) ? d : (d.todos || []);
-  var h = '<div class="add"><input id="ti" placeholder="Новая задача…" ' +
-    'onkeydown="if(event.key===\'Enter\')addTodo()">' +
+  var items = await (await api('/api/todos')).json();
+  if (!Array.isArray(items)) items = (items && items.todos) || [];
+  window._todoItems = items;
+  var listsResp = await (await api('/api/todos/lists')).json();
+  var lists = Array.isArray(listsResp) ? listsResp : ['default'];
+
+  // Счётчики по спискам
+  var counts = {};
+  lists.forEach(function (n) { counts[n] = 0; });
+  items.forEach(function (t) {
+    var ln = t.list || 'default';
+    counts[ln] = (counts[ln] || 0) + 1;
+  });
+  if (lists.indexOf(_todoList) === -1) _todoList = 'default';
+
+  // Чипы списков
+  var h = '<div class="hd">📋 Списки задач</div>';
+  h += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin:0 2px 10px">';
+  lists.forEach(function (n) {
+    var active = n === _todoList;
+    var bg = active ? 'var(--acc)' : 'var(--card)';
+    var col = active ? '#fff' : 'var(--hint)';
+    h += '<button onclick="pickTodoList(' + JSON.stringify(n).replace(/"/g, '&quot;') + ')" ' +
+      'style="border:none;border-radius:10px;padding:7px 11px;font-size:13px;cursor:pointer;' +
+      'background:' + bg + ';color:' + col + '">' +
+      esc(_listLabel(n)) + ' · ' + (counts[n] || 0) + '</button>';
+  });
+  h += '<button onclick="addTodoList()" style="border:none;border-radius:10px;padding:7px 11px;' +
+    'font-size:15px;cursor:pointer;background:var(--card);color:var(--hint)">+</button>';
+  h += '</div>';
+
+  // Управление текущим списком (переименовать / удалить), кроме default
+  if (_todoList !== 'default') {
+    var la = JSON.stringify(_todoList).replace(/"/g, '&quot;');
+    h += '<div style="display:flex;gap:8px;margin:0 2px 10px">' +
+      '<button class="btn" onclick="renameTodoList(' + la + ')">✏ Переименовать</button>' +
+      '<button class="btn" onclick="deleteTodoList(' + la + ')">🗑 Удалить список</button>' +
+      '</div>';
+  }
+
+  // Инпут добавления задачи (в текущий список)
+  h += '<div class="add"><input id="ti" placeholder="Новая задача…" ' +
+    'onkeydown="if(event.key===&quot;Enter&quot;)addTodo()">' +
     '<button onclick="addTodo()">+</button></div>';
-  if (!items.length) h += '<div class="empty">Задач нет</div>';
-  else items.forEach(function (t) { h += todoRow(t); });
+
+  // Задачи текущего списка
+  var cur = items.filter(function (t) { return (t.list || 'default') === _todoList; });
+  if (!cur.length) h += '<div class="empty">Задач нет</div>';
+  else cur.forEach(function (t) { h += todoRow(t); });
   view(h);
 }
 
@@ -244,7 +350,7 @@ window.addCheck = async function (name) {
   load();
 };
 function checkRow(name, it, idx) {
-  var mark = it.d ? '✅' : '☐';
+  var mark = it.d ? '✅' : '⬜';
   var sub = '';
   if (Array.isArray(it.s) && it.s.length) {
     sub = ' <span class="w">(' + it.s.filter(function (x) { return x.d; }).length +
@@ -300,7 +406,7 @@ window.addOrder = async function (name) {
   load();
 };
 function orderRow(name, it, idx) {
-  var mark = it.d ? '✅' : '☐';
+  var mark = it.d ? '✅' : '⬜';
   var arg = "'" + name.replace(/'/g, "\\'").replace(/"/g, '&quot;') + "'," + idx;
   return '<div class="row"><div class="t' + (it.d ? ' done' : '') + '">' +
     short(it.t) + '</div>' +
