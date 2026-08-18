@@ -7,8 +7,8 @@
 :root{--bg:#0f1114;--card:#1b1e24;--txt:#e8eaed;--hint:#8b9099;--acc:#5b8cff;--sep:#2a2e36}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 -apple-system,system-ui,Roboto,sans-serif}
-.tabs{display:flex;gap:6px;padding:10px;position:sticky;top:0;background:var(--bg);z-index:5}
-.tab{flex:1;padding:9px 4px;border:none;border-radius:10px;background:var(--card);color:var(--hint);font-size:13px;cursor:pointer}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;padding:10px;padding-top:calc(56px + env(safe-area-inset-top,0px));position:sticky;top:0;background:var(--bg);z-index:5}
+.tab{flex:1 1 28%;padding:9px 4px;border:none;border-radius:10px;background:var(--card);color:var(--hint);font-size:13px;cursor:pointer;white-space:nowrap;text-align:center}
 .tab.active{background:var(--acc);color:#fff}
 .view{padding:0 10px 24px}
 .hd{font-size:13px;color:var(--hint);margin:14px 2px 6px}
@@ -30,6 +30,7 @@ a{color:var(--acc)}
   <button class="tab" data-t="rems">🔔 Напоминания</button>
   <button class="tab" data-t="todos">✅ Задачи</button>
   <button class="tab" data-t="checks">📋 Списки</button>
+  <button class="tab" data-t="orders">🍽 Заказы</button>
 </div>
 <div id="view" class="view"><div class="empty">Загрузка…</div></div>
 <script>
@@ -107,6 +108,7 @@ async function load() {
     if (cur === 'today') return await loadToday();
     if (cur === 'rems') return await loadRems();
     if (cur === 'checks') return await loadChecks();
+    if (cur === 'orders') return await loadOrders();
     return await loadTodos();
   } catch (e) {
     view('<div class="empty">Ошибка загрузки</div>');
@@ -251,11 +253,14 @@ function checkRow(name, it, idx) {
   var arg = "'" + name.replace(/'/g, "\\'").replace(/"/g, '&quot;') + "'," + idx;
   return '<div class="row"><div class="t' + (it.d ? ' done' : '') + '">' +
     short(it.t) + sub + '</div>' +
-    '<button class="btn" onclick="toggleCheck(' + arg + ')">' + mark + '</button></div>';
+    '<button class="btn" onclick="toggleCheck(' + arg + ')">' + mark + '</button>' +
+    '<button class="btn" onclick="deleteCheck(' + arg + ')">🗑</button></div>';
 }
 async function loadChecks() {
   var lists = await (await api('/api/checks')).json();
   if (!Array.isArray(lists)) lists = [];
+  // Тренировочные листы (tpl:true) живут в своей вкладке — здесь только обычные.
+  lists = lists.filter(function (c) { return !c.tpl; });
   var first = lists.length ? lists[0].name : 'Список';
   var farg = "'" + first.replace(/'/g, "\\'").replace(/"/g, '&quot;') + "'";
   var h = '<div class="add"><input id="ci" placeholder="Новый пункт…" ' +
@@ -269,6 +274,76 @@ async function loadChecks() {
   });
   view(h);
 }
+
+window.toggleOrder = async function (name, idx) {
+  try {
+    await api('/api/orders/toggle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name, idx: idx })
+    });
+  } catch (e) {}
+  load();
+};
+window.addOrder = async function (name) {
+  var el = document.getElementById('oi');
+  var v = (el && el.value || '').trim();
+  if (!v) return;
+  el.value = '';
+  try {
+    await api('/api/orders/add', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name, text: v })
+    });
+  } catch (e) {}
+  load();
+};
+function orderRow(name, it, idx) {
+  var mark = it.d ? '✅' : '☐';
+  var arg = "'" + name.replace(/'/g, "\\'").replace(/"/g, '&quot;') + "'," + idx;
+  return '<div class="row"><div class="t' + (it.d ? ' done' : '') + '">' +
+    short(it.t) + '</div>' +
+    '<button class="btn" onclick="toggleOrder(' + arg + ')">' + mark + '</button>' +
+    '<button class="btn" onclick="deleteOrder(' + arg + ')">🗑</button></div>';
+}
+async function loadOrders() {
+  var lists = await (await api('/api/orders')).json();
+  if (!Array.isArray(lists)) lists = [];
+  var first = lists.length ? lists[0].name : 'Заказ';
+  var farg = "'" + first.replace(/'/g, "\\'").replace(/"/g, '&quot;') + "'";
+  var h = '<div class="add"><input id="oi" placeholder="Новая позиция…" ' +
+    'onkeydown="if(event.key===&quot;Enter&quot;)addOrder(' + farg + ')">' +
+    '<button onclick="addOrder(' + farg + ')">+</button></div>';
+  if (!lists.length) return view(h + '<div class="empty">Заказов нет</div>');
+  lists.forEach(function (cl) {
+    h += '<div class="hd">🍽 ' + esc(cl.name) + ' — ' +
+      cl.done + '/' + cl.total + '</div>';
+    (cl.items || []).forEach(function (it, i) { h += orderRow(cl.name, it, i); });
+  });
+  view(h);
+}
+
+window.deleteOrder = async function (name, idx) {
+  try {
+    await api('/api/orders/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name, idx: idx })
+    });
+  } catch (e) {}
+  load();
+};
+window.deleteCheck = async function (name, idx) {
+  try {
+    await api('/api/checks/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name, idx: idx })
+    });
+  } catch (e) {}
+  load();
+};
 
 load();
 </script>
