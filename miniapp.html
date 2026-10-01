@@ -552,7 +552,9 @@ body {
 /* ── SUBS v1 ── */
 .subs-sum { display:flex; align-items:center; gap:10px; background:var(--secondary);
   border-radius:12px; padding:14px; margin-bottom:10px; }
-.subs-sum .big { font-size:22px; font-weight:700; line-height:1.15; }
+.subs-sum .lbl { font-size:12px; color:var(--hint); margin-bottom:2px; }
+.subs-sum .big { font-size:20px; font-weight:700; line-height:1.15; }
+.subs-sum .what { font-size:14px; margin-top:2px; overflow-wrap:anywhere; }
 .subs-sum .sub { font-size:12px; color:var(--hint); margin-top:2px; }
 .subs-sum button { margin-left:auto; background:var(--btn); color:var(--btn-text); border:none;
   border-radius:10px; padding:9px 14px; font-size:14px; font-weight:600; cursor:pointer; white-space:nowrap; }
@@ -3847,9 +3849,15 @@ function _subsRender(box, d) {
   var items = d.items || [];
   var cnt = document.getElementById('subs-count');
   if (cnt) cnt.textContent = d.active ? d.active : '';
+  var head = d.next
+    ? '<div class="lbl">Ближайшее списание</div>' +
+      '<div class="big">' + escHtml(d.next.amount_label) + '</div>' +
+      '<div class="what">' + escHtml(d.next.name) + ' · ' + escHtml(d.next.next_label) + '</div>' +
+      '<div class="sub">за ' + (d.upcoming_days || 30) + ' дней: ' + escHtml(d.upcoming_label || '0 ₽') +
+        ' · активных: ' + (d.active || 0) + '</div>'
+    : '<div class="lbl">Подписки</div><div class="sub">активных нет</div>';
   var html =
-    '<div class="subs-sum"><div><div class="big">' + escHtml(d.totals_label || '0 ₽') + '</div>' +
-    '<div class="sub">в месяц · активных: ' + (d.active || 0) + '</div></div>' +
+    '<div class="subs-sum"><div style="min-width:0">' + head + '</div>' +
     '<button onclick="subsOpenForm()">＋ Добавить</button></div>' +
     '<div class="subs-quick">' +
       '<input id="subs-quick-in" placeholder="Яндекс Плюс 399 каждый месяц 15-го" ' +
@@ -3880,7 +3888,6 @@ function _subsCard(s) {
     '</div>' +
     '<div class="subs-meta"><span' + (soon ? ' class="soon"' : '') + '>📅 ' + escHtml(s.next_label) + '</span>' +
       '<span>' + escHtml(s.period_label) + '</span>' +
-      (s.period !== 'month' ? '<span>≈ ' + _subsMoney(s.monthly, s.currency) + '/мес</span>' : '') +
     '</div>' +
     '<div class="subs-acts">' +
       (s.status === 'active' ? '<button class="pri" onclick="subsAct(' + s.id + ',\'paid\')">✅ Оплачено</button>' : '') +
@@ -3890,13 +3897,6 @@ function _subsCard(s) {
       '<button onclick="subsDel(' + s.id + ')">🗑</button>' +
     '</div>' +
   '</div>';
-}
-
-function _subsMoney(v, cur) {
-  var sign = {RUB: '₽', USD: '$', EUR: '€'}[cur] || cur;
-  var n = Math.round(v * 100) / 100;
-  var s = (n % 1 ? n.toFixed(2) : String(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
-  return s + ' ' + sign;
 }
 
 window.subsToggle = function (id) {

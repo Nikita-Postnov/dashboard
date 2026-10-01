@@ -60,8 +60,11 @@ def test_create_and_list_with_totals():
     assert _create(name="iCloud", amount=1200, period="year", anchor_day=12, anchor_month=3)["ok"]
     d = run(D.api_subs_list(_req(A)))
     assert d["ok"] and d["active"] == 2
-    assert d["totals"] == {"RUB": 499.0}
-    assert d["totals_label"] == "499 ₽"
+    assert "totals" not in d and "totals_label" not in d     # никакого «в месяц»
+    assert d["next"]["name"] in ("Яндекс Плюс", "iCloud")
+    assert d["next"]["amount_label"] in ("399 ₽", "1 200 ₽")
+    assert d["upcoming_days"] == 30 and d["upcoming_label"]
+    assert "monthly" not in d["items"][0]
     it = d["items"][0]
     assert {"next_label", "amount_label", "period_label", "days_left"} <= set(it)
     assert "uid" not in it
@@ -96,7 +99,8 @@ def test_actions_cycle():
     sid = _create()["id"]
     assert run(D.api_subs_action(sid, {"action": "pause"}, _req(A)))["ok"]
     assert run(D.api_subs_list(_req(A)))["items"][0]["status"] == "paused"
-    assert run(D.api_subs_list(_req(A)))["totals"] == {}
+    d = run(D.api_subs_list(_req(A)))
+    assert d["next"] is None and d["upcoming"] == {} and d["upcoming_label"] == "0 ₽"
     assert run(D.api_subs_action(sid, {"action": "resume"}, _req(A)))["ok"]
     before = run(D.api_subs_list(_req(A)))["items"][0]["next_charge"]
     r = run(D.api_subs_action(sid, {"action": "paid"}, _req(A)))

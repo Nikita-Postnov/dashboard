@@ -2833,11 +2833,21 @@ def _subs_payload(S, uid: int) -> dict:
     today = S.today_for(uid)
     rows = S.db_list(uid)
     items = [S.to_public(s, today) for s in rows]
-    totals = S.monthly_totals(rows)
+    up = S.upcoming(rows, today)
+    nxt = None
+    if up["next"]:
+        from datetime import date as _sd
+        n = up["next"]
+        nxt = {"id": n["id"], "name": n["name"],
+               "amount_label": S.fmt_money(n["amount"], n["currency"]),
+               "next_label": S.fmt_date(_sd.fromisoformat(n["next_charge"]), today)}
     return {"ok": True, "items": items,
             "active": sum(1 for s in rows if s["status"] == "active"),
-            "totals": {k: round(v, 2) for k, v in totals.items()},
-            "totals_label": " + ".join(S.fmt_money(v, k) for k, v in sorted(totals.items()))}
+            "next": nxt,
+            "upcoming_days": S.UPCOMING_DAYS,
+            "upcoming": {k: round(v, 2) for k, v in up["total"].items()},
+            "upcoming_label": S.fmt_totals(up["total"]),
+            "upcoming_count": up["count"]}
 
 
 @app.get("/api/subs")
