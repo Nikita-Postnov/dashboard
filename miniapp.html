@@ -973,6 +973,9 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
       </div>
       <div class="subs-hint" id="subs-f-hint">Пусто — через месяц от сегодня.</div>
     </div>
+    <label for="subs-f-next">Оплачено до (следующее списание)</label>
+    <input id="subs-f-next" type="date">
+    <div class="subs-hint" id="subs-f-next-hint">Если уже заплачено наперёд — укажи дату, до неё не побеспокою.</div>
     <label for="subs-f-rb">Напомнить за, дней</label>
     <input id="subs-f-rb" inputmode="numeric" value="2">
     <div class="modal-buttons">
@@ -3969,7 +3972,7 @@ window.subsSyncForm = function () {
 // SUBS v1.1: черновик новой подписки — введённое не теряется при закрытии/перезагрузке
 var _SUBS_DRAFT = 'subs_draft_v1';
 var _subsDraftIds = ['subs-f-name', 'subs-f-amount', 'subs-f-cur', 'subs-f-period',
-                     'subs-f-day', 'subs-f-month', 'subs-f-n', 'subs-f-rb'];
+                     'subs-f-day', 'subs-f-month', 'subs-f-n', 'subs-f-next', 'subs-f-rb'];
 function _subsDraftSave() {
   if (document.getElementById('subs-f-id').value) return;   // правку не сохраняем
   var d = {};
@@ -4011,6 +4014,11 @@ window.subsOpenForm = function (pre, title) {
   document.getElementById('subs-f-month').value = String(pre.anchor_month || (new Date().getMonth() + 1));
   document.getElementById('subs-f-n').value = nDays;
   document.getElementById('subs-f-rb').value = pre.remind_before != null ? pre.remind_before : 2;
+  document.getElementById('subs-f-next').value = pre.next_charge || '';
+  var _nh = document.getElementById('subs-f-next-hint');
+  if (_nh) _nh.textContent = pre.id
+    ? 'Продлил наперёд — поставь новую дату.'
+    : 'Если уже заплачено наперёд — укажи дату, до неё не побеспокою.';
   // при правке расписание и валюту не меняем — проще удалить и завести заново
   var editing = !!pre.id;
   document.getElementById('subs-f-sched').style.display = editing ? 'none' : '';
@@ -4048,7 +4056,8 @@ window.subsSave = async function () {
   var body = {
     name: document.getElementById('subs-f-name').value.trim(),
     amount: document.getElementById('subs-f-amount').value.trim(),
-    remind_before: document.getElementById('subs-f-rb').value.trim()
+    remind_before: document.getElementById('subs-f-rb').value.trim(),
+    next_charge: document.getElementById('subs-f-next').value
   };
   if (!body.name) { toast('Укажи название'); return; }
   if (!body.amount) { toast('Укажи сумму'); return; }

@@ -123,3 +123,44 @@ def test_parse_preview():
     assert r["ok"] and r["item"]["period"] == "year" and r["item"]["anchor_month"] == 3
     assert r["next_label"].startswith("12 мар")
     assert run(D.api_subs_parse({"text": "просто текст"}, _req(A)))["ok"] is False
+
+
+# ── «оплачено до» ─────────────────────────────────────────────────────
+
+def _today():
+    return D._subs().today_for(A)
+
+
+def test_create_with_paid_until():
+    t = _today()
+    nc = t.replace(year=t.year + 2).isoformat()
+    sid = _create(name="iCloud", amount=1490, period="year", anchor_day=None, next_charge=nc)["id"]
+    it = run(D.api_subs_list(_req(A)))["items"][0]
+    assert it["id"] == sid and it["next_charge"] == nc
+    assert str(t.year + 2) in it["next_label"]          # год виден, раз не текущий
+
+
+def test_paid_until_bad_dates_rejected():
+    t = _today()
+    from datetime import timedelta
+    assert _create(next_charge=(t - timedelta(days=1)).isoformat())["ok"] is False
+    assert _create(next_charge=t.replace(year=t.year + 16).isoformat())["ok"] is False
+    assert _create(next_charge="31-12-2028")["ok"] is False
+
+
+def test_edit_paid_until():
+    t = _today()
+    sid = _create()["id"]
+    nc = t.replace(year=t.year + 1).isoformat()
+    assert run(D.api_subs_edit(sid, {"next_charge": nc}, _req(A)))["ok"]
+    assert run(D.api_subs_list(_req(A)))["items"][0]["next_charge"] == nc
+    from datetime import timedelta
+    r = run(D.api_subs_edit(sid, {"next_charge": (t - timedelta(days=3)).isoformat()}, _req(A)))
+    assert r["ok"] is False
+
+
+def test_parse_paid_until_text():
+    t = _today()
+    r = run(D.api_subs_parse({"text": f"icloud 1490 в год оплачено до 12.03.{t.year + 2}"}, _req(A)))
+    assert r["ok"] and r["item"]["next_charge"] == f"{t.year + 2}-03-12"
+    assert r["next_label"] == f"12 мар {t.year + 2}"

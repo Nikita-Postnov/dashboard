@@ -2807,9 +2807,26 @@ def _subs_clean(body: dict) -> tuple[dict | None, str]:
         return None, "День, месяц или напоминание вне диапазона"
     if not 0 <= remind_before <= 30:
         return None, "Напоминание: от 0 до 30 дней"
+    next_charge = None
+    nc = str(body.get("next_charge") or "").strip()
+    if nc:
+        from datetime import date as _sd
+        try:
+            next_charge = _sd.fromisoformat(nc[:10]).isoformat()
+        except Exception:
+            return None, "Дата «оплачено до» не распознана"
     return {"name": name, "amount": amount, "currency": currency, "period": period,
             "anchor_day": anchor_day, "anchor_month": anchor_month,
-            "remind_before": remind_before}, ""
+            "remind_before": remind_before, "next_charge": next_charge}, ""
+
+
+def _subs_date_ok(iso, today):
+    """«Оплачено до»: не в прошлом и не дальше 15 лет."""
+    from datetime import date as _sd
+    if not iso:
+        return True
+    d = _sd.fromisoformat(iso)
+    return today <= d <= today.replace(year=today.year + 15)
 
 
 def _subs_payload(S, uid: int) -> dict:
@@ -2835,11 +2852,11 @@ async def api_subs_parse(body: dict, request: Request = None):
     """Свободный текст → поля формы (без сохранения)."""
     uid = _subs_uid(request)
     S = _subs()
-    d = S.parse_sub_text(str(body.get("text") or "")[:300])
+    today = await asyncio.to_thread(S.today_for, uid)
+    d = S.parse_sub_text(str(body.get("text") or "")[:300], today)
     if not d:
         return {"ok": False, "error": "Не понял сумму или название"}
-    today = await asyncio.to_thread(S.today_for, uid)
-    nxt = S.first_charge(today, d["period"], d.get("anchor_day"), d.get("anchor_month"))
+    nxt = S.planned_first(d, today)
     return {"ok": True, "item": d, "next_label": S.fmt_date(nxt, today)}
 
 
@@ -2851,6 +2868,8 @@ async def api_subs_create(body: dict, request: Request = None):
     if not d:
         return {"ok": False, "error": err}
     today = await asyncio.to_thread(S.today_for, uid)
+    if not _subs_date_ok(d["next_charge"], today):
+        return {"ok": False, "error": "«Оплачено до»: дата от сегодня до +15 лет"}
     try:
         sid = await asyncio.to_thread(S.db_add, uid, d, today)
     except ValueError:
@@ -2860,19 +2879,25 @@ async def api_subs_create(body: dict, request: Request = None):
 
 @app.patch("/api/subs/{sub_id}")
 async def api_subs_edit(sub_id: int, body: dict, request: Request = None):
-    """Правка: название, сумма, за сколько дней напоминать."""
+    """Правка: название, сумма, за сколько дней напоминать, «оплачено до»."""
     uid = _subs_uid(request)
     S = _subs()
     cur = await asyncio.to_thread(S.db_get, uid, sub_id)
     if not cur:
         return {"ok": False, "error": "not found"}
     merged = {**cur, **{k: v for k, v in body.items()
-                        if k in ("name", "amount", "remind_before")}}
+                        if k in ("name", "amount", "remind_before", "next_charge")}}
     d, err = _subs_clean(merged)
     if not d:
         return {"ok": False, "error": err}
-    await asyncio.to_thread(S.db_update, uid, sub_id, name=d["name"], amount=d["amount"],
-                            remind_before=d["remind_before"], remind_state="")
+    fields = dict(name=d["name"], amount=d["amount"], remind_before=d["remind_before"],
+                  remind_state="")
+    if d["next_charge"] and d["next_charge"] != cur["next_charge"]:
+        today = await asyncio.to_thread(S.today_for, uid)
+        if not _subs_date_ok(d["next_charge"], today):
+            return {"ok": False, "error": "«Оплачено до»: дата от сегодня до +15 лет"}
+        fields["next_charge"] = d["next_charge"]
+    await asyncio.to_thread(S.db_update, uid, sub_id, **fields)
     return {"ok": True}
 
 
