@@ -943,7 +943,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 <div id="map-list" style="display:none;padding-bottom:88px;"><div id="map-panel"></div><div id="map-canvas" style="height:52vh;border-radius:12px;overflow:hidden;margin-top:8px"></div><div id="nav-panel" style="display:none;margin-top:8px;padding:12px;border-radius:12px;background:var(--secondary);border:1px solid var(--overlay-strong)"><div id="nav-main" style="font-size:17px;font-weight:600;line-height:1.25"></div><div id="nav-sub" style="font-size:14px;color:var(--link);margin-top:2px"></div><div style="display:flex;align-items:center;gap:8px;margin-top:8px"><div id="nav-rest" style="flex:1;font-size:13px;color:var(--hint)"></div><button onclick="mapNavStop()" style="padding:7px 14px;border-radius:8px;border:none;background:#c0392b;color:#fff;cursor:pointer">⏹ Стоп</button></div><div style="font-size:11px;opacity:.55;margin-top:6px">Без пробок. Работает, пока экран открыт.</div></div><div id="map-info" style="font-size:13px;color:var(--hint);margin-top:8px"></div></div>
 <div id="shop-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <div id="subs-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
-<div id="subs-overlay" class="modal-overlay" onclick="if(event.target===this)subsCloseForm()">
+<div id="subs-overlay" class="modal-overlay">
   <div class="modal">
     <h3 id="subs-form-title">Новая подписка</h3>
     <input type="hidden" id="subs-f-id">
@@ -3966,8 +3966,37 @@ window.subsSyncForm = function () {
     p === 'week' ? 'Первое списание — через неделю.' : 'Первое списание — через N дней.';
 };
 
+// SUBS v1.1: черновик новой подписки — введённое не теряется при закрытии/перезагрузке
+var _SUBS_DRAFT = 'subs_draft_v1';
+var _subsDraftIds = ['subs-f-name', 'subs-f-amount', 'subs-f-cur', 'subs-f-period',
+                     'subs-f-day', 'subs-f-month', 'subs-f-n', 'subs-f-rb'];
+function _subsDraftSave() {
+  if (document.getElementById('subs-f-id').value) return;   // правку не сохраняем
+  var d = {};
+  _subsDraftIds.forEach(function (id) { d[id] = document.getElementById(id).value; });
+  d.title = document.getElementById('subs-form-title').textContent;
+  try { localStorage.setItem(_SUBS_DRAFT, JSON.stringify(d)); } catch (e) {}
+}
+function _subsDraftLoad() {
+  try {
+    var d = JSON.parse(localStorage.getItem(_SUBS_DRAFT) || 'null');
+    return d && (d['subs-f-name'] || d['subs-f-amount']) ? d : null;
+  } catch (e) { return null; }
+}
+function _subsDraftClear() {
+  try { localStorage.removeItem(_SUBS_DRAFT); } catch (e) {}
+}
+document.addEventListener('DOMContentLoaded', function () {
+  var ov = document.getElementById('subs-overlay');
+  if (ov) {
+    ov.addEventListener('input', _subsDraftSave);
+    ov.addEventListener('change', _subsDraftSave);
+  }
+});
+
 window.subsOpenForm = function (pre, title) {
   _subsFillMonths();
+  var draft = !pre ? _subsDraftLoad() : null;
   pre = pre || {};
   var period = String(pre.period || 'month');
   var nDays = '';
@@ -3986,13 +4015,23 @@ window.subsOpenForm = function (pre, title) {
   var editing = !!pre.id;
   document.getElementById('subs-f-sched').style.display = editing ? 'none' : '';
   document.getElementById('subs-f-cur').disabled = editing;
+  if (draft) {
+    _subsDraftIds.forEach(function (id) {
+      if (draft[id] != null) document.getElementById(id).value = draft[id];
+    });
+    document.getElementById('subs-form-title').textContent = draft.title || 'Новая подписка';
+    toast('Восстановил черновик');
+  }
   subsSyncForm();
+  if (!pre.id) _subsDraftSave();          // данные из быстрого ввода — сразу в черновик
   document.getElementById('subs-overlay').classList.add('show');
   try { _focusField(pre.name ? 'subs-f-amount' : 'subs-f-name'); } catch (e) {}
 };
 
-window.subsCloseForm = function () {
+window.subsCloseForm = function (keepDraft) {
+  if (!keepDraft) _subsDraftClear();
   document.getElementById('subs-overlay').classList.remove('show');
+  try { _kbReset(); } catch (e) {}
 };
 
 window.subsEdit = async function (id) {
@@ -4030,6 +4069,7 @@ window.subsSave = async function () {
     if (!d.ok) { toast(d.error || 'Ошибка'); return; }
     subsCloseForm();
     toast(id ? 'Сохранено' : 'Добавлено');
+    if (!id) _subsDraftClear();
     if (!id && d.id) _subsOpen = d.id;
     loadSubs();
   } catch (e) { toast('Ошибка'); }
