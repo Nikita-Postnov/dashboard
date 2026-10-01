@@ -2648,6 +2648,10 @@ async def api_counts(request: Request = None):
         res["shop"] = sum(1 for i in _shop_load() if not i.get("done") and _shop_owned(i, _uid))
     except Exception:
         pass
+    try:
+        res["subs"] = sum(1 for _s in _subs().db_list(_uid) if _s["status"] == "active")
+    except Exception:
+        pass
     return res
 
 
@@ -2724,6 +2728,189 @@ async def api_shop_clear_done(request: Request = None):
     _write_json(_SHOP_PATH, left)
     _undo_record("shop_clear", {"items": done}, "куплено: " + str(len(done)))
     return {"ok": True, "count": len(done)}
+
+
+# ── SUBS v1: подписки и регулярные платежи (вкладка MiniApp «💳 Подписки») ──────
+# Логика общая с ботом: /root/telegram_bot/subs_core.py (только stdlib, PTB не тянет).
+# Грузим по пути файла, не через sys.path, чтобы не зацепить код бота.
+# uid — строго из гейта (request.state.uid), без фолбэка на владельца.
+_SUBS_CORE_PATH = "/root/telegram_bot/subs_core.py"
+_subs_mod = None
+_SUBS_PERIODS = ("month", "year", "week")
+
+
+def _subs():
+    global _subs_mod
+    if _subs_mod is None:
+        import importlib.util as _ilu
+        try:
+            _spec = _ilu.spec_from_file_location("subs_core_dash", _SUBS_CORE_PATH)
+            _m = _ilu.module_from_spec(_spec)
+            _spec.loader.exec_module(_m)
+            _m.DB_PATH = Path(DB_PATH)
+            _m.init_db()
+        except Exception as _e:
+            raise HTTPException(status_code=503,
+                                detail="subs_core недоступен: " + type(_e).__name__)
+        _subs_mod = _m
+    return _subs_mod
+
+
+def _subs_uid(request) -> int:
+    uid = getattr(getattr(request, "state", None), "uid", None)
+    if uid is None:
+        raise HTTPException(status_code=403, detail="Нет пользователя")
+    return int(uid)
+
+
+def _subs_clean(body: dict) -> tuple[dict | None, str]:
+    """Валидация полей из MiniApp. Возвращает (данные, ошибка)."""
+    S = _subs()
+    name = str(body.get("name") or "").strip()
+    if not name or len(name) > 80:
+        return None, "Название: от 1 до 80 символов"
+    try:
+        amount = round(float(str(body.get("amount")).replace(",", ".")), 2)
+    except Exception:
+        return None, "Сумма не число"
+    if not 0 < amount < 10_000_000:
+        return None, "Сумма вне диапазона"
+    currency = str(body.get("currency") or "RUB").upper()
+    if currency not in S.CUR_SIGN:
+        return None, "Валюта: RUB, USD или EUR"
+    period = str(body.get("period") or "month")
+    if period.startswith("days:"):
+        try:
+            n = int(period[5:])
+        except Exception:
+            return None, "Период не распознан"
+        if not 1 <= n <= 365:
+            return None, "Интервал: от 1 до 365 дней"
+        period = "days:%d" % n
+    elif period not in _SUBS_PERIODS:
+        return None, "Период не распознан"
+
+    def _int_or_none(v, lo, hi):
+        if v in (None, "", 0, "0"):
+            return None
+        v = int(v)
+        if not lo <= v <= hi:
+            raise ValueError
+        return v
+
+    try:
+        anchor_day = _int_or_none(body.get("anchor_day"), 1, 31)
+        anchor_month = _int_or_none(body.get("anchor_month"), 1, 12) if period == "year" else None
+        rb = body.get("remind_before", S.DEFAULT_REMIND_BEFORE)
+        remind_before = int(S.DEFAULT_REMIND_BEFORE if rb in (None, "") else rb)
+    except Exception:
+        return None, "День, месяц или напоминание вне диапазона"
+    if not 0 <= remind_before <= 30:
+        return None, "Напоминание: от 0 до 30 дней"
+    return {"name": name, "amount": amount, "currency": currency, "period": period,
+            "anchor_day": anchor_day, "anchor_month": anchor_month,
+            "remind_before": remind_before}, ""
+
+
+def _subs_payload(S, uid: int) -> dict:
+    today = S.today_for(uid)
+    rows = S.db_list(uid)
+    items = [S.to_public(s, today) for s in rows]
+    totals = S.monthly_totals(rows)
+    return {"ok": True, "items": items,
+            "active": sum(1 for s in rows if s["status"] == "active"),
+            "totals": {k: round(v, 2) for k, v in totals.items()},
+            "totals_label": " + ".join(S.fmt_money(v, k) for k, v in sorted(totals.items()))}
+
+
+@app.get("/api/subs")
+async def api_subs_list(request: Request = None):
+    uid = _subs_uid(request)
+    S = _subs()
+    return await asyncio.to_thread(_subs_payload, S, uid)
+
+
+@app.post("/api/subs/parse")
+async def api_subs_parse(body: dict, request: Request = None):
+    """Свободный текст → поля формы (без сохранения)."""
+    uid = _subs_uid(request)
+    S = _subs()
+    d = S.parse_sub_text(str(body.get("text") or "")[:300])
+    if not d:
+        return {"ok": False, "error": "Не понял сумму или название"}
+    today = await asyncio.to_thread(S.today_for, uid)
+    nxt = S.first_charge(today, d["period"], d.get("anchor_day"), d.get("anchor_month"))
+    return {"ok": True, "item": d, "next_label": S.fmt_date(nxt, today)}
+
+
+@app.post("/api/subs")
+async def api_subs_create(body: dict, request: Request = None):
+    uid = _subs_uid(request)
+    S = _subs()
+    d, err = _subs_clean(body)
+    if not d:
+        return {"ok": False, "error": err}
+    today = await asyncio.to_thread(S.today_for, uid)
+    try:
+        sid = await asyncio.to_thread(S.db_add, uid, d, today)
+    except ValueError:
+        return {"ok": False, "error": "Лимит %d подписок" % S.MAX_SUBS_PER_USER}
+    return {"ok": True, "id": sid}
+
+
+@app.patch("/api/subs/{sub_id}")
+async def api_subs_edit(sub_id: int, body: dict, request: Request = None):
+    """Правка: название, сумма, за сколько дней напоминать."""
+    uid = _subs_uid(request)
+    S = _subs()
+    cur = await asyncio.to_thread(S.db_get, uid, sub_id)
+    if not cur:
+        return {"ok": False, "error": "not found"}
+    merged = {**cur, **{k: v for k, v in body.items()
+                        if k in ("name", "amount", "remind_before")}}
+    d, err = _subs_clean(merged)
+    if not d:
+        return {"ok": False, "error": err}
+    await asyncio.to_thread(S.db_update, uid, sub_id, name=d["name"], amount=d["amount"],
+                            remind_before=d["remind_before"], remind_state="")
+    return {"ok": True}
+
+
+@app.post("/api/subs/{sub_id}/action")
+async def api_subs_action(sub_id: int, body: dict, request: Request = None):
+    """paid | pause | resume | cancel."""
+    uid = _subs_uid(request)
+    S = _subs()
+    act = str(body.get("action") or "")
+    s = await asyncio.to_thread(S.db_get, uid, sub_id)
+    if not s:
+        return {"ok": False, "error": "not found"}
+    today = await asyncio.to_thread(S.today_for, uid)
+    if act == "paid":
+        nxt = await asyncio.to_thread(S.mark_paid, uid, sub_id, today)
+        return {"ok": True, "next_label": S.fmt_date(nxt, today)}
+    if act == "pause":
+        await asyncio.to_thread(S.db_update, uid, sub_id, status="paused")
+    elif act == "resume":
+        from datetime import date as _sd
+        nxt = S.roll_forward(_sd.fromisoformat(s["next_charge"]), today, s["period"],
+                             s["anchor_day"], s["anchor_month"])
+        await asyncio.to_thread(S.db_update, uid, sub_id, status="active",
+                                next_charge=nxt.isoformat(), remind_state="")
+    elif act == "cancel":
+        await asyncio.to_thread(S.db_update, uid, sub_id, status="cancelled")
+    else:
+        return {"ok": False, "error": "unknown action"}
+    return {"ok": True}
+
+
+@app.delete("/api/subs/{sub_id}")
+async def api_subs_delete(sub_id: int, request: Request = None):
+    uid = _subs_uid(request)
+    S = _subs()
+    ok = await asyncio.to_thread(S.db_delete, uid, sub_id)
+    return {"ok": True} if ok else {"ok": False, "error": "not found"}
+
 
 
 @app.post("/api/pos/tlv")
