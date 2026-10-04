@@ -104,7 +104,7 @@ def test_flow(cl, srv):
 @net
 def test_page_mode_and_isolation(cl, srv):
     st, d = cl(O, "POST", "/api/watch", {"url": srv + "/about"})
-    assert d["ok"] and d["item"]["mode"] == "page" and "Цену не нашёл" in d["note"]
+    assert d["ok"] and d["item"]["mode"] == "page" and "Цены нет" in d["note"]
     wid = d["id"]
     assert cl(O, "POST", "/api/watch", {"url": srv + "/about", "cond": "ниже 5"})[1]["ok"] is False
     assert cl(X, "GET", "/api/watch")[1]["items"] == []
