@@ -94,3 +94,34 @@ def test_aiops_clear(cl):
     st, d = cl(O, "POST", "/api/aiops/clear", {})
     assert d["ok"] and not f.exists() and (cl.dir / "reports.cleared.jsonl").exists()
     assert cl(O, "POST", "/api/aiops/clear", {})[1]["ok"]  # повторно — без ошибки
+
+
+def test_own_definition_add_and_edit(cl):
+    # своё определение — ИИ не зовём
+    st, d = cl(O, "POST", "/api/words", {"word": "Пиксель-хантинг", "definition": "  подгонка   макета до пикселя ",
+                                          "example": "Опять пиксель-хантинг", "synonyms": "дотошность; перфекционизм, ,"})
+    assert d["ok"] and d["item"]["own"] is True and cl.calls == []
+    assert d["item"]["definition"] == "подгонка макета до пикселя"
+    assert d["item"]["synonyms"] == ["дотошность", "перфекционизм"]
+    # дубль своим определением → понятная ошибка + запись для правки
+    st, d = cl(O, "POST", "/api/words", {"word": "эфемерный", "definition": "моё"})
+    assert not d["ok"] and d["exists"] and d["item"]["word"] == "Эфемерный"
+    # переписать определение от ИИ своими словами
+    st, d = cl(O, "POST", "/api/words/edit", {"word": "эфемерный", "definition": "Мимолётный, на пять минут", "synonyms": ["временный"]})
+    assert d["ok"] and d["item"]["own"] and d["item"]["definition"] == "Мимолётный, на пять минут" and d["item"]["word"] == "Эфемерный"
+    raw = json.loads(cl.path.read_text(encoding="utf-8"))
+    e = next(w for w in raw if w["word"] == "Эфемерный")
+    assert e["own"] and e["synonyms"] == ["временный"] and e["added"] == "2026-01-01"   # дата добавления не меняется
+    # «🔄 ИИ» заменяет своё и снимает метку
+    st, d = cl(O, "POST", "/api/words/refresh", {"word": "Эфемерный"})
+    assert d["ok"] and "own" not in d["item"] and d["item"]["definition"] == "опр Эфемерный"
+
+
+def test_own_definition_validation_and_owner_only(cl):
+    assert not cl(O, "POST", "/api/words/edit", {"word": "нет-такого", "definition": "x"})[1]["ok"]
+    assert not cl(O, "POST", "/api/words/edit", {"word": "Эфемерный", "definition": "   "})[1]["ok"]
+    assert not cl(O, "POST", "/api/words/edit", {"word": "Эфемерный", "definition": "x" * 1001})[1]["ok"]
+    st, _ = cl(X, "POST", "/api/words/edit", {"word": "Эфемерный", "definition": "чужое"})
+    assert st == 403
+    st, _ = cl(X, "POST", "/api/words", {"word": "Чужое", "definition": "чужое"})
+    assert st == 403
