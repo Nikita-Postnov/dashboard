@@ -5216,6 +5216,7 @@ async def sync_push_notes(request: Request):
                 "pinned": inc.get("pinned", False),
                 "ts": inc.get("ts", int(__import__("time").time())),
                 "source": "desktop",
+                "user_id": _ADMIN_USER_ID,   # синхронизация — только владелец
             })
             added += 1
 
@@ -6622,8 +6623,7 @@ def _create_target(to_type: str, text: str, when: str | None, list_name: str | N
             "id": nid, "text": text, "tags": [], "pinned": False,
             "created_at": datetime.now(MSK).strftime("%Y-%m-%d %H:%M"),
         }
-        if _cur_uid() != _ADMIN_USER_ID:
-            _nn["user_id"] = _cur_uid()
+        _nn["user_id"] = _cur_uid()   # всегда: бот показывает только заметки с user_id
         notes.append(_nn)
         _write_json(_NOTES_PATH, notes)
         return True, nid
