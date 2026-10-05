@@ -57,7 +57,7 @@ def test_note_ids_are_monotonic():
 
     sn, ss, sa = D._NOTES_PATH, D._NOTE_SEQ_PATH, D._ATTACH_DIR
     D._NOTES_PATH, D._NOTE_SEQ_PATH, D._ATTACH_DIR = notes_p, seq_p, att
-    D._undo_last.update({"kind": None, "data": None, "ts": 0.0, "desc": ""})
+    D._undo_by_uid.clear()
 
     try:
         a = asyncio.run(D.api_notes_create({"text": "первая"}))["id"]
@@ -74,7 +74,7 @@ def test_note_ids_are_monotonic():
         assert d == 4, f"id переиспользован после полной очистки: {d}"
     finally:
         D._NOTES_PATH, D._NOTE_SEQ_PATH, D._ATTACH_DIR = sn, ss, sa
-        D._undo_last.update({"kind": None, "data": None, "ts": 0.0, "desc": ""})
+        D._undo_by_uid.clear()
         for f in (notes_p, seq_p):
             try:
                 os.unlink(f)
@@ -93,7 +93,7 @@ def test_delete_actually_removes_note():
 
     sn, ss, sa = D._NOTES_PATH, D._NOTE_SEQ_PATH, D._ATTACH_DIR
     D._NOTES_PATH, D._NOTE_SEQ_PATH, D._ATTACH_DIR = notes_p, seq_p, att
-    D._undo_last.update({"kind": None, "data": None, "ts": 0.0, "desc": ""})
+    D._undo_by_uid.clear()
 
     try:
         r = asyncio.run(D.api_note_delete(5))
@@ -102,7 +102,7 @@ def test_delete_actually_removes_note():
         assert [n["id"] for n in left] == [6], "заметка не удалилась из файла"
     finally:
         D._NOTES_PATH, D._NOTE_SEQ_PATH, D._ATTACH_DIR = sn, ss, sa
-        D._undo_last.update({"kind": None, "data": None, "ts": 0.0, "desc": ""})
+        D._undo_by_uid.clear()
         for f in (notes_p, seq_p):
             try:
                 os.unlink(f)
