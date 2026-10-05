@@ -39,7 +39,7 @@ class Env:
         self._s = (D._NOTES_PATH, D._TODOS_PATH, D.DB_PATH, D._ATTACH_DIR)
         D._NOTES_PATH, D._TODOS_PATH, D.DB_PATH, D._ATTACH_DIR = (
             self.notes, self.todos, self.db, self.att)
-        D._undo_last.update({"kind": None, "data": None, "ts": 0.0, "desc": ""})
+        D._undo_by_uid.clear()
 
     def read_notes(self):
         return json.load(open(self.notes, encoding="utf-8"))
@@ -55,7 +55,7 @@ class Env:
 
     def teardown(self):
         D._NOTES_PATH, D._TODOS_PATH, D.DB_PATH, D._ATTACH_DIR = self._s
-        D._undo_last.update({"kind": None, "data": None, "ts": 0.0, "desc": ""})
+        D._undo_by_uid.clear()
         for f in (self.notes, self.todos, self.db):
             try:
                 os.unlink(f)
