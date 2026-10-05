@@ -1,0 +1,79 @@
+"""⏳ Обратный отсчёт (/api/countdowns, у каждого свой) и 🔢 коды 2FA в «Паролях» (всё на устройстве)."""
+import json
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import dashboard as D
+from fastapi.testclient import TestClient
+
+O, X = D._ADMIN_USER_ID, 333
+HTML = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+
+
+@pytest.fixture
+def cl(monkeypatch, tmp_path):
+    monkeypatch.setattr(D, "_CD_PATH", str(tmp_path / "countdowns.json"))
+    monkeypatch.setattr(D, "_verify_init_data", lambda s: int(s[4:]) if s.startswith("uid:") else None)
+    monkeypatch.setattr(D, "_gate_uid_ok", lambda u: u in (O, X))
+    c = TestClient(D.app)
+
+    def call(uid, method, path, body=None):
+        r = c.request(method, path, json=body, headers={"X-Telegram-Init-Data": f"uid:{uid}"})
+        return r.status_code, r.json()
+    call.path = tmp_path / "countdowns.json"
+    return call
+
+
+def test_crud_and_isolation(cl):
+    st, d = cl(O, "POST", "/api/countdowns", {"title": "  Отпуск  в  Сочи ", "date": "2026-11-01", "time": "07:30", "emoji": "🏖"})
+    assert st == 200 and d["ok"] and d["items"][0] == {"title": "Отпуск в Сочи", "date": "2026-11-01", "time": "07:30",
+                                                       "yearly": False, "emoji": "🏖", "id": 1}
+    cl(O, "POST", "/api/countdowns", {"title": "Годовщина", "date": "2020-06-12", "yearly": True})
+    cl(X, "POST", "/api/countdowns", {"title": "Мамин юбилей", "date": "2026-12-20"})
+    assert [x["title"] for x in cl(O, "GET", "/api/countdowns")[1]["items"]] == ["Отпуск в Сочи", "Годовщина"]
+    assert [x["title"] for x in cl(X, "GET", "/api/countdowns")[1]["items"]] == ["Мамин юбилей"]      # у гостя своё
+    # гость не трогает чужое по номеру
+    assert not cl(X, "DELETE", "/api/countdowns/2")[1]["ok"]
+    assert not cl(X, "POST", "/api/countdowns", {"id": 2, "title": "взлом", "date": "2026-01-01"})[1]["ok"]
+    # правка и удаление своего
+    d = cl(O, "POST", "/api/countdowns", {"id": 1, "title": "Отпуск", "date": "2026-11-02"})[1]
+    assert d["ok"] and d["items"][0]["title"] == "Отпуск" and d["items"][0]["time"] == "" and d["items"][0]["id"] == 1
+    d = cl(O, "DELETE", "/api/countdowns/1")[1]
+    assert d["ok"] and [x["id"] for x in d["items"]] == [2]
+    raw = json.loads(cl.path.read_text(encoding="utf-8"))
+    assert set(raw) == {str(O), str(X)}
+
+
+@pytest.mark.parametrize("body,err", [
+    ({"title": "", "date": "2026-01-01"}, "Нужно название"),
+    ({"title": "x", "date": "01.01.2026"}, "Нужна дата"),
+    ({"title": "x", "date": "2026-02-30"}, "Нужна дата"),
+    ({"title": "x", "date": "2026-01-01", "time": "25:00"}, "Время в формате ЧЧ:ММ"),
+])
+def test_validation(cl, body, err):
+    assert cl(O, "POST", "/api/countdowns", body)[1] == {"ok": False, "error": err}
+
+
+def test_limit(cl, monkeypatch):
+    monkeypatch.setattr(D, "_CD_MAX", 2)
+    for i in range(2):
+        assert cl(O, "POST", "/api/countdowns", {"title": f"e{i}", "date": "2026-01-01"})[1]["ok"]
+    assert "Не больше 2" in cl(O, "POST", "/api/countdowns", {"title": "e3", "date": "2026-01-01"})[1]["error"]
+
+
+def test_countdown_ui_wired():
+    assert "COUNTDOWN v1" in HTML and 'id="cd-box"' in HTML
+    assert "'fx-box', 'cd-box']" in HTML                         # раскрытие запоминается, как у остальных блоков
+    assert "⏳ Обратный отсчёт" in HTML[HTML.index("window._TAB_HELP = ["):]
+
+
+def test_totp_in_vault_client_side_only():
+    assert "TOTP2FA v1" in HTML and "crypto.subtle.sign('HMAC'" in HTML
+    assert "'2FA: ' + _totp.store(totpP)" in HTML                # ключ — полем внутри шифрованной записи
+    assert "title=\"Коды 2FA\"" in HTML and "window.vaultCodes" in HTML and "window.vaultImportMigration" in HTML
+    assert "2FA: ••••••" in HTML                                 # на экране ключ не показываем
+    # сервер про 2FA ничего не знает — ни одного нового эндпоинта
+    assert "totp" not in open(D.__file__, encoding="utf-8").read().lower()
