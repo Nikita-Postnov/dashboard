@@ -97,3 +97,9 @@ def test_prompt_allows_obscene():
     assert "«хуйня»" in p and "нецензурное" in p and "без звёздочек" in p and "не отказывайся" in p
     assert "«хуйня» → хвоя" in p and "не доверяй ему слепо" in p
     assert "ошибок не нашёл" in D._spell_prompt("кот", []) and "недоступна" in D._spell_prompt("кот", None)
+
+
+def test_no_hint_line_and_short_placeholder():
+    html = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    assert "Проверяю любые слова" not in html and "sp-hint" not in html      # подпись убрана по просьбе
+    assert 'placeholder="Слово или фраза"' in html
