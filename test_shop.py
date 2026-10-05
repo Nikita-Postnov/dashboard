@@ -10,14 +10,14 @@ class Env:
         json.dump(items or [], open(self.path, "w", encoding="utf-8"), ensure_ascii=False)
         self._s = D._SHOP_PATH
         D._SHOP_PATH = self.path
-        D._undo_last.update({"kind": None, "data": None, "ts": 0.0, "desc": ""})
+        D._undo_by_uid.clear()
 
     def read(self):
         return json.load(open(self.path, encoding="utf-8"))
 
     def teardown(self):
         D._SHOP_PATH = self._s
-        D._undo_last.update({"kind": None, "data": None, "ts": 0.0, "desc": ""})
+        D._undo_by_uid.clear()
         try:
             os.unlink(self.path)
         except OSError:

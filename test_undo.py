@@ -22,7 +22,7 @@ class Env:
         self.att = tempfile.mkdtemp()
         self._sn, self._st, self._sa = D._NOTES_PATH, D._TODOS_PATH, D._ATTACH_DIR
         D._NOTES_PATH, D._TODOS_PATH, D._ATTACH_DIR = self.notes, self.todos, self.att
-        D._undo_last.update({"kind": None, "data": None, "ts": 0.0, "desc": ""})
+        D._undo_by_uid.clear()
 
     def read_notes(self):
         return json.load(open(self.notes, encoding="utf-8"))
@@ -32,7 +32,7 @@ class Env:
 
     def teardown(self):
         D._NOTES_PATH, D._TODOS_PATH, D._ATTACH_DIR = self._sn, self._st, self._sa
-        D._undo_last.update({"kind": None, "data": None, "ts": 0.0, "desc": ""})
+        D._undo_by_uid.clear()
         for f in (self.notes, self.todos):
             try:
                 os.unlink(f)
@@ -123,7 +123,7 @@ def test_undo_expires_after_ttl():
     e = Env([{"id": 1, "text": "x"}])
     try:
         asyncio.run(D.api_note_delete(1))
-        D._undo_last["ts"] -= (D._UNDO_TTL + 10)
+        D._undo_slot(D._ADMIN_USER_ID)["ts"] -= (D._UNDO_TTL + 10)
         assert asyncio.run(D.api_undo_peek())["available"] is False
         assert asyncio.run(D.api_undo())["ok"] is False
     finally:
