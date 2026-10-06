@@ -77,3 +77,14 @@ def test_totp_in_vault_client_side_only():
     assert "2FA: ••••••" in HTML                                 # на экране ключ не показываем
     # сервер про 2FA ничего не знает — ни одного нового эндпоинта
     assert "totp" not in open(D.__file__, encoding="utf-8").read().lower()
+
+
+def test_ga_sync_review_flow():
+    """GA-экспорт из галереи: сверка с записями, ключ дописывается в существующие."""
+    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    for s in ("window.vaultGaImport", "window.vaultGaApply", "_gaScore", "_gaNorm", "multiple",
+              "⤓ Из Google Authenticator", "уже есть в", "Новая запись"):
+        assert s in h, s
+    i = h.index("window.vaultGaApply")
+    body = h[i:i + 3000]
+    assert "issuer: ''" in body and "_vfSplit(x).k !== '2FA'" in body   # старый ключ заменяется, поля целы

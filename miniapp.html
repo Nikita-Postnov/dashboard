@@ -757,6 +757,13 @@ body {
 .sp-hist { display:flex; flex-wrap:wrap; gap:6px; }
 .sp-hist span { font-size:13px; background:var(--secondary); border-radius:8px; padding:5px 9px; cursor:pointer; }
 /* TOTP2FA v1 */
+.ga-btn { width:100% !important; padding:10px !important; border-radius:9px; background:var(--secondary) !important; margin-bottom:10px; font-size:14px; }
+.ga-row { background:var(--secondary); border-radius:10px; padding:9px 11px; margin-bottom:7px; }
+.ga-row .n { font-size:14px; font-weight:600; margin-bottom:6px; word-break:break-word; }
+.ga-row.skip { opacity:.6; } .ga-row.skip .n { margin-bottom:2px; }
+.ga-row .s { font-size:12px; color:var(--hint); }
+.ga-sel { width:100%; margin:0 !important; font-size:14px; padding:8px !important; border-radius:8px; }
+.ga-warn { font-size:13px; background:rgba(230,126,34,.15); border-radius:9px; padding:8px 10px; margin-bottom:10px; }
 .totp-live { display:flex; align-items:center; gap:12px; background:var(--secondary); border-radius:10px; padding:9px 12px; margin-top:6px; cursor:pointer; }
 .totp-code { font-size:24px; font-weight:700; letter-spacing:2px; font-variant-numeric:tabular-nums; color:var(--link); flex:1; }
 .totp-ring { flex:0 0 30px; width:30px; height:30px; border-radius:50%; display:flex; align-items:center; justify-content:center;
@@ -13559,7 +13566,7 @@ window._TAB_HELP = [
   ['help', '📖 Команды', 'Все команды бота по разделам, поиск, тап — скопировать. Сверху — эта справка.'],
   ['qa', '🧪 Тестирование', 'Конспекты QA от ИИ (📖 подробнее, 💼 вопросы с собесов). Инструменты: Pairwise, BVA, классы эквивалентности, злые значения, таблица решений.'],
   ['system', '🖥️ Система', 'Сервисы, ресурсы, метрики за 24 ч. AI-Ops: автопочинка, аудит, последняя проверка, журнал (🧹 очистить). Пользователи, кэш, эта справка.', 1],
-  ['vault', '🔐 Пароли', 'Сейф. Мастер-пароль не уходит с устройства. На телефоне — вход по отпечатку/лицу: включить внутри, под кнопками. 🔢 — коды 2FA: ключ в записи ✏️ → «Ключ 2FA» (📷 QR или вручную), 👁 показывает живой код; переезд из Google Authenticator — его QR экспорта.', 1],
+  ['vault', '🔐 Пароли', 'Сейф. Мастер-пароль не уходит с устройства. На телефоне — вход по отпечатку/лицу: включить внутри, под кнопками. 🔢 — коды 2FA: ключ в записи ✏️ → «Ключ 2FA» (📷 QR или вручную), 👁 показывает живой код; из Google Authenticator: 🔢 → «⤓ Из Google Authenticator» → QR экспорта из галереи (можно несколько) — ключи сами допишутся в подходящие записи.', 1],
   ['gpt', '💬 GPT', 'Чат с ИИ, история сохраняется.'],
   ['storage', '📁 Хранилище', 'Файлы на сервере: папки, загрузка, превью; картинки приближаются.', 1],
   ['game', '🎮 Игра', 'NP Runner.']
@@ -13684,7 +13691,11 @@ window._tabHelpHtml = function () {
     }
     var dec = new TextDecoder();
     var acc = [];
+    acc.batch = { size: 1, index: 0, id: 0 };             // экспорт бывает на нескольких QR
     rd(buf, 0, buf.length).forEach(function (fld) {
+      if (fld.wt === 0 && fld.f === 3) acc.batch.size = fld.v || 1;
+      if (fld.wt === 0 && fld.f === 4) acc.batch.index = fld.v || 0;
+      if (fld.wt === 0 && fld.f === 5) acc.batch.id = fld.v || 0;
       if (fld.f !== 1 || fld.wt !== 2) return;            // OtpParameters
       var p = { secret: '', account: '', issuer: '', algo: 'SHA-1', digits: 6, period: 30, type: 2 };
       rd(fld.v, 0, fld.v.length).forEach(function (x) {
@@ -13783,10 +13794,11 @@ window.vaultCodes = async function () {
   var list = await _vaultTotpAll();
   var h = '<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;">'
     + '<button class="icon-btn" style="padding:9px 14px;border-radius:9px;background:var(--secondary);width:auto;" onclick="renderVault()">← Назад</button>'
-    + '<div style="font-size:15px;font-weight:600;flex:1;">🔢 Коды 2FA</div></div>';
+    + '<div style="font-size:15px;font-weight:600;flex:1;">🔢 Коды 2FA</div></div>'
+    + '<button class="icon-btn ga-btn" onclick="vaultGaImport()">⤓ Из Google Authenticator</button>';
   if (!list.length) {
     h += '<div class="empty">Пока ни у одной записи нет ключа 2FA.<br>Открой запись ✏️ → «Ключ 2FA» → 📷 QR со страницы включения 2FA.<br><br>'
-      + 'Переезд из Google Authenticator: там «Перенести аккаунты» → «Экспортировать», здесь — 📷 в любой записи.</div>';
+      + 'Перенос из Google Authenticator — кнопка выше: коды сами допишутся в подходящие записи.</div>';
   } else {
     h += list.map(function (x) {
       return _totpWidget(x.p, (x.it.fav ? '⭐ ' : '') + _vaultShortTitle(x.it.title) + (x.login ? ' · ' + x.login : ''));
@@ -13796,35 +13808,189 @@ window.vaultCodes = async function () {
   el.innerHTML = h;
   _totpTick();
 };
-// ── переезд из Google Authenticator (один QR на много аккаунтов) ──
-window.vaultImportMigration = async function (url) {
-  var acc = _totp.migration(url);
-  if (!acc || !acc.length) { toast('Не удалось прочитать экспорт Google Authenticator'); return; }
-  var totp = acc.filter(function (a) { return a.type === 2 && _totp.b32dec(a.secret); });
-  var skipped = acc.length - totp.length;
-  var have = {};
-  (await _vaultTotpAll()).forEach(function (x) { have[x.p.secret] = 1; });
-  var fresh = totp.filter(function (a) { return !have[a.secret]; });
-  if (!fresh.length) { toast(totp.length ? 'Все эти коды уже есть в «Паролях»' : 'В экспорте нет кодов по времени'); return; }
-  var names = fresh.map(function (a) { return '• ' + (a.issuer || a.account || 'без названия') + (a.issuer && a.account ? ' (' + a.account + ')' : ''); }).join('\n');
-  if (!confirm('Добавить в «Пароли» ' + fresh.length + ' код(а/ов) 2FA?\n\n' + names
-      + (totp.length - fresh.length ? '\n\nУже есть: ' + (totp.length - fresh.length) : '')
-      + (skipped ? '\nПропущу по счётчику (HOTP): ' + skipped : ''))) return;
-  var ok = 0;
-  for (var i = 0; i < fresh.length; i++) {
-    var a = fresh[i];
-    var payload = [a.account || '', '', '2FA: ' + _totp.store(a)].join(' | ');
-    try {
-      var enc = await _vaultEncrypt(_vaultKey, payload);
-      var r = await fetch('/api/vault/item', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: (a.issuer || a.account || '2FA').slice(0, 100), nonce: enc.nonce, blob: enc.blob }) });
-      if ((await r.json()).ok) ok++;
-    } catch (e) {}
+// ── TOTPSYNC v1: из Google Authenticator — ключи дописываются в подходящие записи ──
+var _ga = null;          // { acc: {secret: acc}, batches: {id: {size, seen:{}}}, bad: 0 }
+var _TR = {а:'a',б:'b',в:'v',г:'g',д:'d',е:'e',ё:'e',ж:'zh',з:'z',и:'i',й:'y',к:'k',л:'l',м:'m',н:'n',о:'o',п:'p',р:'r',с:'s',т:'t',у:'u',ф:'f',х:'h',ц:'c',ч:'ch',ш:'sh',щ:'sh',ъ:'',ы:'y',ь:'',э:'e',ю:'yu',я:'ya'};
+function _gaNorm(x) {
+  x = String(x || '').toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0];
+  x = x.replace(/\.(ru|com|net|org|io|рф|me|dev|app)$/, '');
+  return x.split('').map(function (c) { return _TR[c] !== undefined ? _TR[c] : c; }).join('').replace(/[^a-z0-9]+/g, '');
+}
+function _gaScore(a, rec) {
+  var s = 0, nt = _gaNorm(rec.title), ni = _gaNorm(a.issuer), na = String(a.account || '').trim().toLowerCase();
+  var lg = String(rec.login || '').trim().toLowerCase();
+  if (ni && nt) {
+    if (ni === nt) s += 3;
+    else if ((ni.length >= 3 && nt.indexOf(ni) >= 0) || (nt.length >= 3 && ni.indexOf(nt) >= 0)) s += 2;
   }
-  toast('Добавлено кодов 2FA: ' + ok + (ok < fresh.length ? ' из ' + fresh.length : ''));
+  if (na && lg && na === lg) s += 3;
+  else if (na && lg && na.length >= 4 && (na.split('@')[0] === lg.split('@')[0])) s += 1;
+  if (!ni && na && nt && _gaNorm(na).indexOf(nt) >= 0) s += 1;
+  return s;
+}
+function _gaAddText(t) {
+  var m = _totp.migration(t);
+  if (m) {
+    var b = m.batch || { size: 1, index: 0, id: 0 };
+    var bk = String(b.id || 'x');
+    _ga.batches[bk] = _ga.batches[bk] || { size: b.size, seen: {} };
+    _ga.batches[bk].seen[b.index] = 1;
+    m.forEach(function (a) { if (_totp.b32dec(a.secret)) _ga.acc[a.secret] = a; });
+    return m.length;
+  }
+  var p = _totp.parse(t);
+  if (p) { p.type = 2; _ga.acc[p.secret] = p; return 1; }
+  _ga.bad++;
+  return 0;
+}
+window.vaultGaImport = function () {
+  if (!_vaultKey) { toast('Сначала разблокируй'); return; }
+  _ga = { acc: {}, batches: {}, bad: 0 };
+  _gaPick();
+};
+// выбор: камера (по одному QR) или галерея (сразу несколько картинок)
+function _gaPick() {
+  var old = document.getElementById('qr-sheet'); if (old) old.remove();
+  var ov = document.createElement('div');
+  ov.id = 'qr-sheet'; ov.className = 'qr-sheet-ov';
+  ov.innerHTML = '<div class="qr-sheet"><div class="t">QR экспорта из Google Authenticator<br>(☰ → Перенести аккаунты → Экспортировать)</div>'
+    + '<button data-a="gal">🖼 Из галереи — можно несколько</button>'
+    + (_qrOk() ? '<button data-a="cam">📷 Камерой</button>' : '')
+    + '<button class="cancel" data-a="x">Отмена</button></div>';
+  ov.addEventListener('click', function (e) {
+    var a = e.target && e.target.getAttribute && e.target.getAttribute('data-a');
+    if (e.target === ov || a === 'x') { ov.remove(); if (!Object.keys(_ga.acc).length) vaultCodes(); return; }
+    if (a === 'cam') { ov.remove(); _qrCamera(function (t) { _gaAddText(t); _gaReview(); }); }
+    if (a === 'gal') { ov.remove(); _gaGallery(); }
+  });
+  document.body.appendChild(ov);
+}
+function _gaGallery() {
+  var inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true; inp.id = 'ga-files';
+  inp.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+  inp.onchange = async function () {
+    var fs = Array.prototype.slice.call(inp.files || []);
+    inp.remove();
+    if (!fs.length) return;
+    toast('Читаю QR-коды: ' + fs.length + '…');
+    for (var i = 0; i < fs.length; i++) {
+      try { var t = await qrFromFile(fs[i]); if (t) _gaAddText(String(t).trim()); else _ga.bad++; }
+      catch (e) { _ga.bad++; }
+    }
+    _gaReview();
+  };
+  var o = document.getElementById('ga-files'); if (o) o.remove();
+  document.body.appendChild(inp);
+  inp.click();
+}
+async function _gaRecords() {          // все записи: название, логин, есть ли 2FA и какой
+  var out = [];
+  await Promise.all(_vaultItems.map(async function (it) {
+    try {
+      var t = await _vaultDecrypt(_vaultKey, _b64ToBytes(it.nonce), _b64ToBytes(it.blob));
+      var a = String(t).split('|').map(function (x) { return x.trim(); }), sec = '';
+      for (var i = 2; i < a.length; i++) { var f = _vfSplit(a[i]); if (f.k === '2FA') { var p = _totp.parse(f.v); sec = p ? p.secret : '?'; break; } }
+      out.push({ id: it.id, title: it.title || '', login: a.length >= 2 ? a[0] : '', secret: sec });
+    } catch (e) {}
+  }));
+  out.sort(function (x, y) { return String(x.title).localeCompare(String(y.title), 'ru'); });
+  return out;
+}
+async function _gaReview() {
+  var el = document.getElementById('vault-list');
+  el.innerHTML = '<div class="loading">Сверяю с записями…</div>';
+  var recs = await _gaRecords(), bySecret = {};
+  recs.forEach(function (r) { if (r.secret) bySecret[r.secret] = r; });
+  var accs = Object.keys(_ga.acc).map(function (k) { return _ga.acc[k]; });
+  var miss = [];
+  Object.keys(_ga.batches).forEach(function (k) {
+    var b = _ga.batches[k], have = Object.keys(b.seen).length;
+    if (have < b.size) miss.push('загружено ' + have + ' из ' + b.size + ' QR');
+  });
+  var h = '<div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">'
+    + '<button class="icon-btn" style="padding:9px 14px;border-radius:9px;background:var(--secondary);width:auto;" onclick="vaultCodes()">← Назад</button>'
+    + '<div style="font-size:15px;font-weight:600;flex:1;">⤓ Из Google Authenticator</div></div>';
+  if (miss.length) h += '<div class="ga-warn">⚠️ Экспорт на нескольких QR — ' + miss.join(', ') + '. Добавь остальные кнопкой «＋ Ещё QR».</div>';
+  if (_ga.bad) h += '<div class="ga-warn">Не нашёл QR на картинках: ' + _ga.bad + '</div>';
+  if (!accs.length) {
+    h += '<div class="empty">Кодов не нашёл. Нужен QR из Google Authenticator: ☰ → «Перенести аккаунты» → «Экспортировать».</div>';
+  }
+  var used = {};
+  accs.forEach(function (a, i) {
+    var name = (a.issuer || a.account || 'без названия') + (a.issuer && a.account ? ' · ' + a.account : '');
+    if (a.type !== 2) {
+      h += '<div class="ga-row skip"><div class="n">' + escHtml(name) + '</div><div class="s">код по счётчику (HOTP) — не поддерживается</div></div>';
+      return;
+    }
+    var same = bySecret[a.secret];
+    if (same) {
+      h += '<div class="ga-row skip"><div class="n">' + escHtml(name) + '</div><div class="s">✓ уже есть в «' + escHtml(_vaultShortTitle(same.title)) + '»</div></div>';
+      return;
+    }
+    var scored = recs.map(function (r) { return { r: r, s: _gaScore(a, r) }; }).filter(function (x) { return x.s > 0; })
+      .sort(function (x, y) { return y.s - x.s; });
+    var best = scored[0] && scored[0].s >= 2 && !(scored[1] && scored[1].s === scored[0].s) && !used[scored[0].r.id] ? scored[0].r : null;
+    if (best) used[best.id] = 1;
+    var opts = '<option value="new"' + (best ? '' : ' selected') + '>➕ Новая запись</option><option value="skip">— Пропустить</option>';
+    var shown = {};
+    scored.concat(recs.map(function (r) { return { r: r, s: 0 }; })).forEach(function (x) {
+      if (shown[x.r.id]) return; shown[x.r.id] = 1;
+      opts += '<option value="' + x.r.id + '"' + (best && best.id === x.r.id ? ' selected' : '') + '>'
+        + (x.s >= 2 ? '★ ' : '') + escHtml(_vaultShortTitle(x.r.title)) + (x.r.login ? ' (' + escHtml(x.r.login) + ')' : '')
+        + (x.r.secret ? ' — заменит ключ' : '') + '</option>';
+    });
+    h += '<div class="ga-row"><div class="n">🔐 ' + escHtml(name) + '</div>'
+      + '<select class="ga-sel" data-i="' + i + '">' + opts + '</select></div>';
+  });
+  var todo = accs.filter(function (a) { return a.type === 2 && !bySecret[a.secret]; }).length;
+  h += '<div style="display:flex;gap:8px;margin-top:12px;">'
+    + (todo ? '<button class="btn-primary" style="flex:1;padding:11px;border-radius:9px;" onclick="vaultGaApply()">Применить</button>' : '')
+    + '<button class="icon-btn" style="flex:1;padding:11px;border-radius:9px;background:var(--secondary);" onclick="_gaPick()">＋ Ещё QR</button></div>'
+    + '<div class="vault-warn">★ — найдено по названию или логину. Пароли и другие поля записей не меняются, дописывается только ключ 2FA.</div>';
+  window._gaList = accs;
+  el.innerHTML = h;
+}
+window._gaPick = _gaPick;
+window.vaultGaApply = async function () {
+  var sels = Array.prototype.slice.call(document.querySelectorAll('.ga-sel'));
+  var add = 0, upd = 0, fail = 0;
+  for (var k = 0; k < sels.length; k++) {
+    var a = window._gaList[+sels[k].dataset.i], v = sels[k].value, f2 = '2FA: ' + _totp.store(Object.assign({}, a, { issuer: '', account: '' }));
+    try {
+      if (v === 'skip') continue;
+      if (v === 'new') {
+        var enc = await _vaultEncrypt(_vaultKey, [a.account || '', '', f2].join(' | '));
+        var r = await fetch('/api/vault/item', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: (a.issuer || a.account || '2FA').slice(0, 100), nonce: enc.nonce, blob: enc.blob }) });
+        if ((await r.json()).ok) add++; else fail++;
+        continue;
+      }
+      var it = _vaultItems.find(function (x) { return String(x.id) === v; });
+      if (!it) { fail++; continue; }
+      var txt = await _vaultDecrypt(_vaultKey, _b64ToBytes(it.nonce), _b64ToBytes(it.blob));
+      var parts = String(txt).split('|').map(function (x) { return x.trim(); });
+      while (parts.length < 2) parts.push('');
+      parts = parts.filter(function (x, i) { return i < 2 || _vfSplit(x).k !== '2FA'; });   // старый ключ — заменяем
+      parts.push(f2);
+      var enc2 = await _vaultEncrypt(_vaultKey, parts.join(' | '));
+      var r2 = await fetch('/api/vault/item/' + it.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: it.title, nonce: enc2.nonce, blob: enc2.blob }) });
+      if ((await r2.json()).ok) upd++; else fail++;
+    } catch (e) { fail++; }
+  }
+  toast('Готово: дописано в записи ' + upd + ', новых ' + add + (fail ? ', ошибок ' + fail : ''));
+  try { Telegram.WebApp.HapticFeedback.notificationOccurred(fail ? 'warning' : 'success'); } catch (e) {}
+  _ga = null;
   _vaultDropSearchCache();
   await vaultReload();
   vaultCodes();
+};
+// QR экспорта, отсканированный в форме записи, — туда же, в сверку
+window.vaultImportMigration = function (url) {
+  _ga = { acc: {}, batches: {}, bad: 0 };
+  _gaAddText(url);
+  _gaReview();
 };
 </script>
 <script>
