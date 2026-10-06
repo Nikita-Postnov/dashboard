@@ -54,3 +54,26 @@ def test_vkapp_same_page(monkeypatch, tmp_path):
     c = _client(monkeypatch, str(f))
     r = c.get("/vkapp")
     assert r.status_code == 200 and b"<body>x" in r.content and r.headers.get("etag")
+
+
+def test_version_follows_deploy(monkeypatch, tmp_path):
+    """LIVEUPDATE v1: /miniapp/version = ETag страницы, после «деплоя» меняется; без initData, без кеша."""
+    f = tmp_path / "miniapp.html"
+    shutil.copy(os.path.join(HERE, "miniapp.html"), f)
+    monkeypatch.setattr(D, "_MINIAPP_HTML", str(f))
+    c = TestClient(D.app)
+    r = c.get("/miniapp/version")
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+    v1 = r.json()["v"]
+    assert v1 and c.get("/miniapp").headers["etag"].strip('"') == v1
+    f.write_bytes(f.read_bytes().replace(b"</body>", b"<!-- v2 --></body>", 1))
+    os.utime(f, (1, 2_000_000_000))
+    v2 = c.get("/miniapp/version").json()["v"]
+    assert v2 and v2 != v1 and c.get("/miniapp").headers["etag"].strip('"') == v2
+
+
+def test_liveupdate_client():
+    h = open(os.path.join(HERE, "miniapp.html"), encoding="utf-8").read()
+    for s in ("LIVEUPDATE v1", "fetch('/miniapp/version'", "setInterval(_appVerCheck, 60000)", "visibilitychange",
+              "🔄 Обновление — нажми", "appUpdTried", "_appUpdRestore"):
+        assert s in h, s
