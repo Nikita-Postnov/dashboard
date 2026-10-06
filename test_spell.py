@@ -267,3 +267,12 @@ def test_phrase_keeps_one_whole_variant(cl, monkeypatch):
     D._SPELL_CACHE.clear()
     fake(monkeypatch, cl, [], {"correct": False, "comment": "", "variants": [{"word": "привет", "note": "a"}, {"word": "превед", "note": "b"}]})
     assert len(cl(O, "превет")[1]["variants"]) == 2                     # одно слово — варианты как раньше
+
+
+def test_prompt_names_disputed_spots():
+    """SPELLMEAN v4: «он пришол во время» — ИИ прямо говорят проверить «во время / вовремя» по смыслу; «ё»."""
+    p = D._spell_prompt("он пришол во время", [])
+    assert "Спорные места" in p and "«во время» — «вовремя»" in p and "ПО СМЫСЛУ" in p
+    assert "«ё»" in p
+    assert "Спорные места" not in D._spell_prompt("кот", [])
+    assert len(D._spell_pair_hints("я тоже не то что бы против, поэтому вместе зачем потому")) == 4
