@@ -400,3 +400,9 @@ def test_conjunction_rewrite_replaced_by_minimal_comma(cl, monkeypatch):
                                "variants": [{"word": "Ты пришёл в то время, как чайник вскипел.", "note": ""}]})
     d = cl(O, "Ты пришёл во время того как чайник вскипел.")[1]
     assert d["variants"][0]["word"] == "Ты пришёл во время того, как чайник вскипел."
+
+
+def test_history_single_delete():
+    """SPELLHISTDEL v1: у каждой записи в «Недавних» свой ✕, удаляет только её."""
+    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    assert "window.spellDelHist" in h and "event.stopPropagation();spellDelHist(" in h and "sp-hist-x" in h
