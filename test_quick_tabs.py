@@ -138,3 +138,39 @@ def test_tab_order_per_user(cl):
         assert not cl(O, "POST", "/api/ui_prefs/tab_order", {"order": bad})[1]["ok"]
     assert cl(O, "POST", "/api/ui_prefs/tab_order", {"order": []})[1]["ok"]   # «как было»
     assert cl(O, "GET", "/api/ui_prefs")[1]["tab_order"] == []
+
+
+def test_time_before_napomni_is_one_reminder(cl, monkeypatch):
+    """QUICKREM v1: «В субботу в 16 напомни пойти тест в воскресенье в 9» — ИИ делил на два напоминания.
+    Это одно: суббота 16:00, текст «Пойти тест в воскресенье в 9»."""
+    tz = ZoneInfo("Europe/Moscow")
+    now = datetime.now(tz)
+    sat = (now + timedelta(days=(5 - now.weekday()) % 7 or 7)).replace(hour=16, minute=0, second=0, microsecond=0)
+    sun = (sat + timedelta(days=1)).replace(hour=9)
+    seen = _ai(monkeypatch, {"items": [
+        {"type": "reminder", "text": "Пойти тест", "when": sat.strftime("%Y-%m-%d %H:%M")},
+        {"type": "reminder", "text": "Тест", "when": sun.strftime("%Y-%m-%d %H:%M")}]})
+    st, d = cl(O, "POST", "/api/quick_parse", {"text": "В субботу в 16 напомни пойти тест в воскресенье в 9"})
+    assert [(i["type"], i["text"]) for i in d["items"]] == [("reminder", "Пойти тест в воскресенье в 9")]
+    assert d["items"][0]["at_ts"] == int(sat.timestamp())                 # суббота 16:00, а не воскресенье
+    assert "ПЕРЕД словом «напомни»" in seen["prompt"] and "«в субботу в 16 напомни пойти на тест в воскресенье в 9»" in seen["prompt"]
+    # «мне что …» срезается
+    _ai(monkeypatch, {"items": [{"type": "reminder", "text": "Встреча", "when": sat.strftime("%Y-%m-%d %H:%M")},
+                                {"type": "reminder", "text": "Встреча", "when": sun.strftime("%Y-%m-%d %H:%M")}]})
+    d = cl(O, "POST", "/api/quick_parse", {"text": "в субботу в 16 напомни мне что встреча перенесена на воскресенье в 9"})[1]
+    assert [i["text"] for i in d["items"]] == ["Встреча перенесена на воскресенье в 9"]
+
+
+def test_two_real_reminders_not_merged(cl, monkeypatch):
+    """Два дела с разным временем без «напомни» в начале — остаются двумя; «купи …, а в субботу напомни» — не склеивается."""
+    tz = ZoneInfo("Europe/Moscow")
+    t1 = (datetime.now(tz) + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
+    t2 = t1.replace(hour=18)
+    _ai(monkeypatch, {"items": [{"type": "reminder", "text": "Позвонить маме", "when": t1.strftime("%Y-%m-%d %H:%M")},
+                                {"type": "reminder", "text": "Забрать посылку", "when": t2.strftime("%Y-%m-%d %H:%M")}]})
+    d = cl(O, "POST", "/api/quick_parse", {"text": "завтра в 9 позвонить маме и в 18 забрать посылку"})[1]
+    assert len(d["items"]) == 2
+    _ai(monkeypatch, {"items": [{"type": "shop", "text": "Молоко"},
+                                {"type": "reminder", "text": "Пойти на тест", "when": t2.strftime("%Y-%m-%d %H:%M")}]})
+    d = cl(O, "POST", "/api/quick_parse", {"text": "купи молоко, а завтра в 18 напомни пойти на тест"})[1]
+    assert [i["type"] for i in d["items"]] == ["shop", "reminder"]
