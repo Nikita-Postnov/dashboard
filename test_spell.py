@@ -106,16 +106,15 @@ def test_no_hint_line_and_short_placeholder():
 
 
 def test_meanings_with_examples(cl, monkeypatch):
-    """SPELLMEAN v1: «в течение / в течении» — каждое написание с объяснением и примером."""
+    """SPELLMEAN v1: пара не из готового списка — карточки от ИИ (написание, когда, пример), без мусора и дублей."""
     fake(monkeypatch, cl, [], {"correct": True, "variants": [], "comment": "", "obscene": False, "meanings": [
-        {"word": "в течение", "when": "предлог времени — «на протяжении»", "example": "Отвечу в течение дня."},
-        {"word": "в течении", "when": "существительное «течение» — о воде", "example": "В течении реки есть пороги."},
-        {"word": "В течение", "when": "дубль", "example": "x"},                   # дубль без учёта регистра
+        {"word": "прибывать", "when": "приезжать, увеличиваться", "example": "Поезд прибывает в шесть."},
+        {"word": "пребывать", "when": "находиться где-то", "example": "Он пребывает в отпуске."},
+        {"word": "Прибывать", "when": "дубль", "example": "x"},                   # дубль без учёта регистра
         {"word": "пусто"}, "мусор", {"word": "", "when": "без слова"}]})
-    d = cl(O, "в течении")[1]
-    assert d["correct"] and [m["word"] for m in d["meanings"]] == ["в течение", "в течении"]
-    assert d["meanings"][0] == {"word": "в течение", "when": "предлог времени — «на протяжении»",
-                                "example": "Отвечу в течение дня."}
+    d = cl(O, "прибывать")[1]
+    assert d["correct"] and [m["word"] for m in d["meanings"]] == ["прибывать", "пребывать"]
+    assert d["meanings"][0] == {"word": "прибывать", "when": "приезжать, увеличиваться", "example": "Поезд прибывает в шесть."}
 
 
 def test_meanings_single_is_dropped_and_variants_deduped(cl, monkeypatch):
@@ -187,3 +186,41 @@ def test_llm_payload_reasoning_and_fallback(monkeypatch):
     assert j == {"correct": True, "variants": []}
     assert sent[0]["reasoning_effort"] == "high" and sent[0]["max_tokens"] >= 4000
     assert "reasoning_effort" not in sent[1] and len(sent) == 2
+
+
+
+def test_curated_pairs_override_ai(cl, monkeypatch):
+    """SPELLMEAN v3: для частых пар — выверенные карточки, даже если ИИ их не дал или дал с ошибкой."""
+    fake(monkeypatch, cl, [], {"correct": True, "variants": [], "comment": "", "meanings": [
+        {"word": "в течение", "when": "x", "example": "Отвечу, в течение дня."}, {"word": "в течении", "when": "y", "example": "z"}]})
+    d = cl(O, "в течении")[1]
+    assert [m["word"] for m in d["meanings"]] == ["в течение", "в течении"]
+    assert d["meanings"][0]["example"] == "Отвечу в течение дня."                   # выверенный, а не от ИИ
+    for t, words in [("я также приду", ["также", "так же"]), ("Насчёт встречи", ["насчёт", "на счёт"]),
+                     ("надень шапку", ["надеть", "одеть"]), ("втечение", ["в течение", "в течении"])]:
+        assert [m["word"] for m in D._spell_pairs_for(t)] == words, t
+    for t in ("кот", "понадеяться", "одеяло", "чтение"):
+        assert D._spell_pairs_for(t) == [], t
+    for _, items in D._SPELL_PAIRS:                                                  # каждая пара полная
+        assert len(items) == 2 and all(w and wh and ex for w, wh, ex in items)
+
+
+def test_phrase_fitting_and_pairs_for_real_case(cl, monkeypatch):
+    """Живой ИИ вернул только «чтобы» и без карточек — во фразе подставлено, карточки «чтобы / что бы» есть."""
+    fake(monkeypatch, cl, [], {"correct": False, "variants": [{"word": "чтобы", "note": "«не то чтобы» — составной союз"}],
+                               "comment": "«Чтобы» здесь союз.", "meanings": []})
+    d = cl(O, "ну я не то что бы сильно хотел этого")[1]
+    assert d["variants"] == [{"word": "ну я не то чтобы сильно хотел этого", "note": "«не то чтобы» — составной союз"}]
+    assert [m["word"] for m in d["meanings"]] == ["чтобы", "что бы"]
+    f = D._spell_fit_phrase
+    assert f("Вобщем всё хорошо", "в общем") == "В общем всё хорошо"
+    assert f("я превет тебе говорю", "привет") == "я привет тебе говорю"
+    assert f("Мы приехали в течении часа.", "в течение") == "Мы приехали в течение часа."
+    assert f("он сказал то же самое", "абракадабра") is None and f("кот", "кит") is None
+    assert f("я тоже", "тоже") is None                                               # ничего не меняется — не трогаем
+
+
+def test_speller_only_also_gets_pairs(cl, monkeypatch):
+    fake(monkeypatch, cl, [{"word": "втечении", "s": ["в течении"]}], ValueError("Groq ответил 503"))
+    d = cl(O, "втечении")[1]
+    assert d["partial"] and [m["word"] for m in d["meanings"]] == ["в течение", "в течении"]
