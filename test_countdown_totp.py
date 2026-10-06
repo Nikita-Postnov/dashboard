@@ -107,3 +107,11 @@ def test_codes_screen_no_hint():
     """Подпись «Нажми на код — скопируется…» под кодами убрана по просьбе."""
     h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
     assert "Нажми на код" not in h
+
+
+def test_totp_manage_menu():
+    """⋯ у кода на экране 🔢: открыть запись / убрать 2FA (пустую запись — удалить целиком)."""
+    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    for s in ("TOTPMANAGE v1", "window._totpMenu", "async function _totpRemove", "🗑 Убрать 2FA", "✏️ Открыть запись",
+              "Удалить запись целиком?", "⋯ у кода — открыть запись или убрать 2FA", "x.it.id);"):
+        assert s in h, s
