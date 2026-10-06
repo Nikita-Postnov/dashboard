@@ -392,3 +392,11 @@ def test_compound_conjunction_comma(cl, monkeypatch):
                                "variants": [{"word": "Ты пришёл во время того как чайник вскипел.", "note": ""}]})
     d = cl(O, "Ты пришол во время того как чайник вскипел.")[1]
     assert d["variants"][0]["word"] == "Ты пришёл во время того, как чайник вскипел." and "Безударная." in d["comment"]
+
+
+def test_conjunction_rewrite_replaced_by_minimal_comma(cl, monkeypatch):
+    """Живой ИИ переписал «во время того как» на «в то время, как» — отдаём исходную фразу с одной запятой."""
+    fake(monkeypatch, cl, [], {"correct": False, "comment": "",
+                               "variants": [{"word": "Ты пришёл в то время, как чайник вскипел.", "note": ""}]})
+    d = cl(O, "Ты пришёл во время того как чайник вскипел.")[1]
+    assert d["variants"][0]["word"] == "Ты пришёл во время того, как чайник вскипел."
