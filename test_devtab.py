@@ -241,3 +241,9 @@ def test_forget_one_and_all_keeps_running(env, monkeypatch):
     assert sorted(p.name for p in env.logs.iterdir()) == ["deploy_run.log", "dev_tests_dashboard.log"]
     st, d = env(X, "POST", "/api/dev/forget", {"all": True})
     assert st == 403 and (env.logs / "deploy_run.log").exists()
+
+
+def test_banner_wording():
+    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    assert "DEVBANNER v1" in h and "Идёт выкатка " in h and "Ждёт очереди " in h
+    assert "не меняй файлы на сервере вручную" in h and "ничего не правь руками" not in h
