@@ -276,3 +276,23 @@ def test_prompt_names_disputed_spots():
     assert "«ё»" in p
     assert "Спорные места" not in D._spell_prompt("кот", [])
     assert len(D._spell_pair_hints("я тоже не то что бы против, поэтому вместе зачем потому")) == 4
+
+
+def test_yo_is_not_an_error(cl, monkeypatch):
+    """SPELLYO v1: «И все-таки я прав» — ИИ считал ошибкой отсутствие «ё». Это не ошибка."""
+    fake(monkeypatch, cl, [], {"correct": False, "comment": "Нарушено правило написания частицы «всё-таки» через букву ё",
+                               "variants": [{"word": "И всё-таки я прав", "note": "частица «всё-таки» пишется через ё"}]})
+    d = cl(O, "И все-таки я прав")[1]
+    assert d["correct"] and d["variants"] == []
+    assert d["comment"] == "Буква «ё» необязательна — можно писать и так: «И всё-таки я прав»."
+    D._SPELL_CACHE.clear()
+    fake(monkeypatch, cl, [], {"correct": False, "comment": "", "variants": [{"word": "еще", "note": ""}]})
+    d = cl(O, "ещё")[1]                                                    # и в обратную сторону
+    assert d["correct"] and d["variants"] == []
+    D._SPELL_CACHE.clear()
+    fake(monkeypatch, cl, [], {"correct": False, "comment": "Безударная гласная.",
+                               "variants": [{"word": "всё-таки", "note": ""}, {"word": "он пришёл вовремя", "note": ""}]})
+    d = cl(O, "он пришол во время")[1]                                     # настоящая ошибка рядом с «ё» — остаётся
+    assert not d["correct"] and d["variants"][0]["word"] == "он пришёл вовремя"
+    p = D._spell_prompt("все-таки", [])
+    assert "«е» вместо «ё»" in p and "НЕ ошибка" in p
