@@ -108,13 +108,13 @@ def test_no_hint_line_and_short_placeholder():
 def test_meanings_with_examples(cl, monkeypatch):
     """SPELLMEAN v1: пара не из готового списка — карточки от ИИ (написание, когда, пример), без мусора и дублей."""
     fake(monkeypatch, cl, [], {"correct": True, "variants": [], "comment": "", "obscene": False, "meanings": [
-        {"word": "прибывать", "when": "приезжать, увеличиваться", "example": "Поезд прибывает в шесть."},
-        {"word": "пребывать", "when": "находиться где-то", "example": "Он пребывает в отпуске."},
-        {"word": "Прибывать", "when": "дубль", "example": "x"},                   # дубль без учёта регистра
+        {"word": "болотный", "when": "относящийся к болоту", "example": "Болотный кулик."},
+        {"word": "болотистый", "when": "покрытый болотами", "example": "Болотистая местность."},
+        {"word": "Болотный", "when": "дубль", "example": "x"},                    # дубль без учёта регистра
         {"word": "пусто"}, "мусор", {"word": "", "when": "без слова"}]})
-    d = cl(O, "прибывать")[1]
-    assert d["correct"] and [m["word"] for m in d["meanings"]] == ["прибывать", "пребывать"]
-    assert d["meanings"][0] == {"word": "прибывать", "when": "приезжать, увеличиваться", "example": "Поезд прибывает в шесть."}
+    d = cl(O, "болотный")[1]
+    assert d["correct"] and [m["word"] for m in d["meanings"]] == ["болотный", "болотистый"]
+    assert d["meanings"][0] == {"word": "болотный", "when": "относящийся к болоту", "example": "Болотный кулик."}
 
 
 def test_meanings_single_is_dropped_and_variants_deduped(cl, monkeypatch):
@@ -143,7 +143,7 @@ def test_old_answer_without_meanings_ok(cl, monkeypatch):
 
 def test_meanings_block_in_miniapp():
     h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
-    for s in ("📖 Зависит от значения", "class=\"sp-mean\"", "пишется по-разному в зависимости от значения",
+    for s in ("📖 Зависит от значения", "class=\"sp-mean", "пишется по-разному в зависимости от значения",
               "«в течение дня» / «в течении реки»"):
         assert s in h, s
 
@@ -202,7 +202,24 @@ def test_curated_pairs_override_ai(cl, monkeypatch):
     for t in ("кот", "понадеяться", "одеяло", "чтение"):
         assert D._spell_pairs_for(t) == [], t
     for _, items in D._SPELL_PAIRS:                                                  # каждая пара полная
-        assert len(items) == 2 and all(w and wh and ex for w, wh, ex in items)
+        assert len(items) >= 2 and all(w and wh and ex for w, wh, ex in items)
+
+
+def test_curated_pairs_self_consistent():
+    """Каждое написание и каждый пример ловятся своей же регуляркой (опечатки в регулярках),
+    обычные слова ничего не вызывают, слова в примерах выделяются."""
+    import re
+    assert len(D._SPELL_PAIRS) >= 50
+    for rx, items in D._SPELL_PAIRS:
+        for w, wh, ex in items:
+            for probe in (w, ex):
+                assert re.search(rx, probe.lower().replace("ё", "е")), (w, probe)
+    for t in ("кот", "одеяло", "понадеяться", "чтение", "эффект", "экономика", "практика", "платье", "оплата",
+              "поставить", "предельно", "представитель", "преступник", "ведро", "поступил", "приступ",
+              "преданный", "прибыль", "развалины", "ведь"):
+        assert D._spell_pairs_for(t) == [], t
+    r = D._spell_pairs_for("я тоже не то что бы против, поэтому вместе пойдём")
+    assert [(m["word"], m["g"]) for m in r] == [("тоже", 0), ("то же", 0), ("чтобы", 1), ("что бы", 1)]  # 2 пары по порядку
 
 
 def test_phrase_fitting_and_pairs_for_real_case(cl, monkeypatch):
@@ -224,3 +241,12 @@ def test_speller_only_also_gets_pairs(cl, monkeypatch):
     fake(monkeypatch, cl, [{"word": "втечении", "s": ["в течении"]}], ValueError("Groq ответил 503"))
     d = cl(O, "втечении")[1]
     assert d["partial"] and [m["word"] for m in d["meanings"]] == ["в течение", "в течении"]
+
+
+def test_pairs_with_the_actual_error_first(cl, monkeypatch):
+    """«я тоже не то что бы против … поэтому» — ошибка в «что бы», её карточки первыми, «тоже» — потом."""
+    r = D._spell_pairs_for("я тоже не то что бы против, поэтому", ["я тоже не то чтобы против, поэтому"])
+    assert [m["word"] for m in r] == ["чтобы", "что бы", "тоже", "то же"]
+    fake(monkeypatch, cl, [], {"correct": False, "variants": [{"word": "чтобы", "note": ""}], "comment": ""})
+    d = cl(O, "я тоже не то что бы против")[1]
+    assert d["variants"][0]["word"] == "я тоже не то чтобы против" and d["meanings"][0]["word"] == "чтобы"
