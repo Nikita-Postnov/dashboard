@@ -147,3 +147,43 @@ def test_meanings_block_in_miniapp():
     for s in ("📖 Зависит от значения", "class=\"sp-mean\"", "пишется по-разному в зависимости от значения",
               "«в течение дня» / «в течении реки»"):
         assert s in h, s
+
+
+def test_prompt_compound_conjunctions_and_meanings_scope():
+    """«не то чтобы» — без запятой внутри; в meanings — только спорные слова (что бы / чтобы)."""
+    p = D._spell_prompt("ну я не то что бы сильно хотел этого", [])
+    assert "«не то чтобы»" in p and "запятая НЕ ставится" in p and "Розенталю" in p
+    assert "что бы / чтобы, а не «не то, чтобы»" in p and "перепроверь" in p
+
+
+def test_llm_payload_reasoning_and_fallback(monkeypatch):
+    """Groq: reasoning_effort=high; если параметр не принят (400) — тот же запрос без него."""
+    import httpx
+    sent = []
+
+    class R:
+        def __init__(self, code, body):
+            self.status_code, self._b, self.text = code, body, str(body)
+
+        def json(self):
+            return self._b
+
+    class C:
+        def __init__(self, *a, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+        def post(self, url, headers=None, json=None):
+            sent.append(dict(json))
+            if "reasoning_effort" in json:
+                return R(400, {"error": {"message": "reasoning_effort is not supported"}})
+            return R(200, {"choices": [{"message": {"content": '{"correct": true, "variants": []}'}}]})
+    monkeypatch.setattr(httpx, "Client", C)
+    monkeypatch.setattr(D, "_groq_proxy_url", lambda: None)
+    import builtins
+    real_open = builtins.open
+    monkeypatch.setattr(builtins, "open", lambda f, *a, **k: __import__("io").StringIO("key") if f == D._GROQ_KEY_PATH else real_open(f, *a, **k))
+    j = D._spell_llm("кот", [])
+    assert j == {"correct": True, "variants": []}
+    assert sent[0]["reasoning_effort"] == "high" and sent[0]["max_tokens"] >= 4000
+    assert "reasoning_effort" not in sent[1] and len(sent) == 2
