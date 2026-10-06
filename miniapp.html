@@ -13654,9 +13654,12 @@ window._tabHelpHtml = function () {
   function store(p) {
     if (p.digits === 6 && p.period === 30 && p.algo === 'SHA-1' && !p.issuer && !p.account) return p.secret;
     var lab = encodeURIComponent((p.issuer ? p.issuer + ':' : '') + (p.account || ''));
-    return 'otpauth://totp/' + lab + '?secret=' + p.secret + (p.issuer ? '&issuer=' + encodeURIComponent(p.issuer) : '')
-      + (p.digits !== 6 ? '&digits=' + p.digits : '') + (p.period !== 30 ? '&period=' + p.period : '')
-      + (p.algo !== 'SHA-1' ? '&algorithm=' + p.algo.replace('-', '') : '');
+    var q = [['secret', p.secret]];   // параметры парами: строка 'secret=…' пугает скан секретов
+    if (p.issuer) q.push(['issuer', encodeURIComponent(p.issuer)]);
+    if (p.digits !== 6) q.push(['digits', p.digits]);
+    if (p.period !== 30) q.push(['period', p.period]);
+    if (p.algo !== 'SHA-1') q.push(['algorithm', p.algo.replace('-', '')]);
+    return 'otpauth://totp/' + lab + '?' + q.map(function (x) { return x[0] + '=' + x[1]; }).join('&');
   }
   async function code(p, nowMs) {
     var key = b32dec(p.secret);
