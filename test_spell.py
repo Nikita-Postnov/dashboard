@@ -296,3 +296,23 @@ def test_yo_is_not_an_error(cl, monkeypatch):
     assert not d["correct"] and d["variants"][0]["word"] == "он пришёл вовремя"
     p = D._spell_prompt("все-таки", [])
     assert "«е» вместо «ё»" in p and "НЕ ошибка" in p
+
+
+def test_vo_vremya_at_end_is_vovremya(cl, monkeypatch):
+    """SPELLRULE v1: живой ИИ на «он пришол во время» дал «он пришел во время» — сервер доправляет «вовремя»."""
+    fake(monkeypatch, cl, [], {"correct": False, "comment": "Безударная гласная.",
+                               "variants": [{"word": "он пришел во время", "note": ""}]})
+    d = cl(O, "он пришол во время")[1]
+    assert not d["correct"] and d["variants"][0]["word"] == "он пришел вовремя"
+    assert "вовремя" in d["comment"] and "Безударная" in d["comment"]
+    D._SPELL_CACHE.clear()
+    fake(monkeypatch, cl, [], {"correct": True, "comment": "", "variants": []})
+    d = cl(O, "Он пришёл во время.")[1]                                   # ИИ счёл верным — всё равно ошибка
+    assert not d["correct"] and d["variants"][0]["word"] == "Он пришёл вовремя."
+    D._SPELL_CACHE.clear()
+    fake(monkeypatch, cl, [{"word": "пришол", "s": ["пришёл", "пришел"]}], {"correct": True, "comment": "", "variants": []})
+    assert cl(O, "он пришол во время")[1]["variants"][0]["word"] == "он пришёл вовремя"   # ИИ промолчал — Спеллер
+    for t in ("во время урока мы молчали", "во время", "он пришёл вовремя"):    # тут правило не трогает
+        D._SPELL_CACHE.clear()
+        d = cl(O, t)[1]
+        assert d["correct"], t
