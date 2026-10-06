@@ -247,3 +247,10 @@ def test_banner_wording():
     h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
     assert "DEVBANNER v1" in h and "Идёт выкатка " in h and "Ждёт очереди " in h
     assert "не меняй файлы на сервере вручную" in h and "ничего не правь руками" not in h
+
+
+def test_header_buttons_do_not_float():
+    """Кнопки в заголовках («🧹 Убрать завершённые», «⟳ Сверить с GitHub») — в потоке, а не float: на узком экране
+    с крупным шрифтом float уезжал на первую карточку."""
+    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    assert "DEVHD v1" in h and ".sys-hd .dev-fetch { float:right" not in h and "#dev-ops .sys-hd { display:flex" in h
