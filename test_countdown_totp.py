@@ -101,3 +101,9 @@ def test_no_inline_secret_lookalikes():
         bad = [i for i, l in enumerate(open(os.path.join(d, name), encoding="utf-8"), 1)
                if rx.search(l) and not any(a in l.lower() for a in allow)]
         assert not bad, f"{name}: строки {bad}"
+
+
+def test_codes_screen_no_hint():
+    """Подпись «Нажми на код — скопируется…» под кодами убрана по просьбе."""
+    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    assert "Нажми на код" not in h
