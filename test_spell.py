@@ -355,3 +355,17 @@ def test_cards_only_when_pair_switched_and_minimal_edits(cl, monkeypatch):
 def test_result_scrolls_into_view():
     h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
     assert "SPELLSCROLL v1" in h and "card.scrollIntoView(" in h
+
+
+def test_ai_meanings_follow_same_switch_rule(cl, monkeypatch):
+    """Живой ИИ: запятая исправлена, но свои карточки «во время / вовремя» прислал — их тоже убираем."""
+    mm = [{"word": "во время", "when": "предлог", "example": "Во время урока нельзя разговаривать."},
+          {"word": "вовремя", "when": "наречие", "example": "Он пришёл вовремя, как и планировалось."}]
+    fake(monkeypatch, cl, [], {"correct": False, "comment": "", "meanings": mm,
+                               "variants": [{"word": "Ты пришёл во время того, как чайник вскипел.", "note": ""}]})
+    assert cl(O, "Ты пришёл во время того как чайник вскипел.")[1]["meanings"] == []
+    D._SPELL_CACHE.clear()                                                  # пара не из списка, но сменилась — оставляем
+    fake(monkeypatch, cl, [], {"correct": False, "comment": "", "variants": [{"word": "болотистая местность тут", "note": ""}],
+                               "meanings": [{"word": "болотный", "when": "о болоте", "example": "Болотный кулик."},
+                                            {"word": "болотистая", "when": "с болотами", "example": "Болотистая местность."}]})
+    assert len(cl(O, "болотная местность тут")[1]["meanings"]) == 2
