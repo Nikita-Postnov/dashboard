@@ -40,3 +40,12 @@ def test_help_shown_in_system_and_commands():
     assert "📖 Справка по вкладкам</div>' + _tabHelpHtml()" in HTML                       # Система
     assert 'id="help-tabs-box"><summary>📖 Справка по вкладкам</summary>' in HTML          # Команды (видят и гости)
     assert "tab-help-body\">Таймер" not in HTML and "📷 Сканировать QR-код — текст с кода" not in HTML   # старый текст убран
+
+
+def test_qadd_fab_draggable():
+    """FABDRAG v1: ✨ перетаскивается, место запоминается, короткое нажатие открывает."""
+    import os
+    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    assert "FABDRAG v1" in h and 'onclick="_qaddFabClick()"' in h and "qadd_fab_pos_v1" in h
+    assert "touch-action:none" in h[h.index("#qadd-fab {"):h.index("#qadd-fab {") + 400]
+    assert "перетащи пальцем" in h
