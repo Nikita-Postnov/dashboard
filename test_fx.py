@@ -110,3 +110,18 @@ def test_details_and_fx_prefs_per_user(cl):
     cl(O, "POST", "/api/ui_prefs/tab_order", {"order": ["notes", "today"]})
     d = cl(O, "GET", "/api/ui_prefs")[1]
     assert d["tab_order"] == ["notes", "today"] and d["details"]["quiet-box"] is False
+
+
+def test_vault_fav_only_pref(cl):
+    """VAULTFAV v1: фильтр «только избранные» хранится на сервере, у каждого свой."""
+    assert cl(O, "GET", "/api/ui_prefs")[1]["vault"] == {}
+    assert cl(O, "POST", "/api/ui_prefs/vault", {"fav_only": True})[1]["ok"]
+    assert cl(O, "GET", "/api/ui_prefs")[1]["vault"] == {"fav_only": True}
+    assert cl(X, "GET", "/api/ui_prefs")[1]["vault"] == {}               # у гостя своё
+    for b in ({"fav_only": "1"}, {"fav_only": 1}, {}):
+        assert not cl(O, "POST", "/api/ui_prefs/vault", b)[1]["ok"]
+    assert cl(O, "GET", "/api/ui_prefs")[1]["vault"] == {"fav_only": True}  # мусор не затёр
+    cl(O, "POST", "/api/ui_prefs/fx", {"from": "USD", "to": "RUB", "amount": "1"})
+    assert cl(O, "POST", "/api/ui_prefs/vault", {"fav_only": False})[1]["ok"]
+    d = cl(O, "GET", "/api/ui_prefs")[1]
+    assert d["vault"] == {"fav_only": False} and d["fx"]["from"] == "USD"   # соседние ключи целы
