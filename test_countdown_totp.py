@@ -88,3 +88,15 @@ def test_ga_sync_review_flow():
     i = h.index("window.vaultGaApply")
     body = h[i:i + 3000]
     assert "issuer: ''" in body and "_vfSplit(x).k !== '2FA'" in body   # старый ключ заменяется, поля целы
+
+
+def test_no_inline_secret_lookalikes():
+    """Скан секретов в vps-infra (gitpush.sh) не должен спотыкаться о код MiniApp."""
+    import re
+    rx = re.compile(r'\b(?:password|passwd|secret|token|api_key)\s*[=:]\s*["\'][^"\']{8,}["\']', re.I)
+    allow = ("placeholder", "example", "your_", "redacted", "xxx", "os.environ", "getenv", "dummy", "fake", "test")
+    d = os.path.dirname(os.path.abspath(__file__))
+    for name in ("miniapp.html", "dashboard.py"):
+        bad = [i for i, l in enumerate(open(os.path.join(d, name), encoding="utf-8"), 1)
+               if rx.search(l) and not any(a in l.lower() for a in allow)]
+        assert not bad, f"{name}: строки {bad}"
