@@ -138,3 +138,12 @@ def test_totp_add_by_qr():
     assert "otpauth-migration" in body and "vaultImportMigration" in body      # экспорт GA — в массовую сверку
     assert "window._gaSingle = true" in body and "_gaReview()" in body
     assert "window._gaSingle = false" in h[h.index("window.vaultGaImport"):h.index("window.vaultGaImport") + 300]
+
+
+def test_countdown_peek_full_title_and_no_emoji_caption():
+    """Заголовок «⏳ Обратный отсчёт»: название ближайшего события целиком (режет только CSS, если не влезает),
+    срок всегда виден; у поля эмодзи нет подписи «Эмодзи (необязательно)»."""
+    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    assert "CDPEEK v1" in h and "title.slice(0, 18)" not in h and 'class="cd-peek-t"' in h and 'class="cd-peek-d"' in h
+    assert "Эмодзи (необязательно)" not in h and 'id="cd-emoji"' in h
+    assert '<span class="cd-h">⏳ Обратный отсчёт</span>' in h
