@@ -217,3 +217,27 @@ def test_fetch_skips_missing_repos(env, monkeypatch, tmp_path):
     monkeypatch.setattr(D, "_DEV_REPOS", [("нет", str(tmp_path / "nope"))])
     st, d = env(O, "POST", "/api/dev/fetch", {})
     assert d == {"ok": True, "result": {"нет": "skip"}}
+
+
+def test_old_template_ok_with_skipped_is_warn():
+    """Старый шаблон писал «запушено», хотя gitpush пропустил бота, — во вкладке это ⚠️, а не ✅."""
+    assert D._dev_parse_log(OLD_TPL_LOG)["status"] == "warn"
+
+
+def test_forget_one_and_all_keeps_running(env, monkeypatch):
+    for n in ("deploy_a", "deploy_b", "deploy_run"):
+        (env.logs / f"{n}.log").write_text(OK_LOG, encoding="utf-8")
+    (env.logs / "dev_tests_dashboard.log").write_text("x")
+    monkeypatch.setattr(D, "_dev_procs", lambda: ["python3 /tmp/deploy_run.py"])
+    st, d = env(O, "POST", "/api/dev/forget", {"name": "deploy_a"})
+    assert d == {"ok": True, "removed": ["deploy_a"], "busy": []} and not (env.logs / "deploy_a.log").exists()
+    st, d = env(O, "POST", "/api/dev/forget", {"name": "deploy_run"})
+    assert d["ok"] is False and "идёт" in d["error"] and (env.logs / "deploy_run.log").exists()
+    for bad in ("../x", "deploy_a/../../x", "dev_tests_dashboard", ""):
+        st, d = env(O, "POST", "/api/dev/forget", {"name": bad})
+        assert d["ok"] is False, bad
+    st, d = env(O, "POST", "/api/dev/forget", {"all": True})
+    assert d["removed"] == ["deploy_b"] and d["busy"] == ["deploy_run"]
+    assert sorted(p.name for p in env.logs.iterdir()) == ["deploy_run.log", "dev_tests_dashboard.log"]
+    st, d = env(X, "POST", "/api/dev/forget", {"all": True})
+    assert st == 403 and (env.logs / "deploy_run.log").exists()
