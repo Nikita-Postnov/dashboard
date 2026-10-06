@@ -122,3 +122,19 @@ def test_totp_form_no_caption():
     h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
     assert "сверь с сайтом" not in h and "QR со страницы включения 2FA или ключ вручную" not in h
     assert "Не похоже на ключ 2FA" in h
+
+
+def test_totp_add_by_qr():
+    """«📷 Добавить по QR» на экране кодов — как в Google Authenticator: QR со страницы включения 2FA (камера,
+    скриншот или ключ вручную) → код сразу на экране, ключ сохраняется в найденную запись или новую."""
+    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    for s in ("TOTPADD v1", "window.vaultTotpAdd", "function _totpAddText", "function _totpAddKey",
+              'onclick="vaultTotpAdd()">📷 Добавить по QR', "📷 Новый код 2FA", "💾 Сохранить", "class=\"ga-name\"",
+              "window._gaNameSync", "✅ Ключ 2FA добавлен в запись", "✅ Сохранено новой записью",
+              "поддерживаются только коды по времени", "В QR-коде нет ключа 2FA"):
+        assert s in h, s
+    i = h.index("function _totpAddText")
+    body = h[i:i + 900]
+    assert "otpauth-migration" in body and "vaultImportMigration" in body      # экспорт GA — в массовую сверку
+    assert "window._gaSingle = true" in body and "_gaReview()" in body
+    assert "window._gaSingle = false" in h[h.index("window.vaultGaImport"):h.index("window.vaultGaImport") + 300]
