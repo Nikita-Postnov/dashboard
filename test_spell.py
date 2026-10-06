@@ -103,3 +103,47 @@ def test_no_hint_line_and_short_placeholder():
     html = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
     assert "Проверяю любые слова" not in html and "sp-hint" not in html      # подпись убрана по просьбе
     assert 'placeholder="Слово или фраза"' in html
+
+
+def test_meanings_with_examples(cl, monkeypatch):
+    """SPELLMEAN v1: «в течение / в течении» — каждое написание с объяснением и примером."""
+    fake(monkeypatch, cl, [], {"correct": True, "variants": [], "comment": "", "obscene": False, "meanings": [
+        {"word": "в течение", "when": "предлог времени — «на протяжении»", "example": "Отвечу в течение дня."},
+        {"word": "в течении", "when": "существительное «течение» — о воде", "example": "В течении реки есть пороги."},
+        {"word": "В течение", "when": "дубль", "example": "x"},                   # дубль без учёта регистра
+        {"word": "пусто"}, "мусор", {"word": "", "when": "без слова"}]})
+    d = cl(O, "в течении")[1]
+    assert d["correct"] and [m["word"] for m in d["meanings"]] == ["в течение", "в течении"]
+    assert d["meanings"][0] == {"word": "в течение", "when": "предлог времени — «на протяжении»",
+                                "example": "Отвечу в течение дня."}
+
+
+def test_meanings_single_is_dropped_and_variants_deduped(cl, monkeypatch):
+    fake(monkeypatch, cl, [], {"correct": True, "variants": [], "comment": "", "meanings": [
+        {"word": "привет", "when": "приветствие", "example": "Привет!"}]})
+    assert cl(O, "привет")[1]["meanings"] == []                                  # одно написание — не показываем
+    D._SPELL_CACHE.clear()
+    fake(monkeypatch, cl, [{"word": "втечение", "s": ["в течение"]}], {"correct": False, "comment": "Пишется раздельно.",
+         "variants": [{"word": "в течение", "note": "предлог"}, {"word": "в течении", "note": "сущ."}],
+         "meanings": [{"word": "в течение", "when": "о времени", "example": "в течение часа"},
+                      {"word": "в течении", "when": "о реке", "example": "в течении реки"}]})
+    d = cl(O, "втечение")[1]
+    assert not d["correct"] and len(d["meanings"]) == 2 and d["variants"] == []   # варианты уже карточками
+
+
+def test_prompt_asks_for_meanings():
+    p = D._spell_prompt("в течении", [])
+    assert "meanings" in p and "в течение дня / в течении реки" in p and "example" in p
+    assert "также/так же" in p and "компания/кампания" in p
+
+
+def test_old_answer_without_meanings_ok(cl, monkeypatch):
+    fake(monkeypatch, cl, [], {"correct": True, "variants": [], "comment": ""})
+    assert cl(O, "кот")[1]["meanings"] == []
+
+
+def test_meanings_block_in_miniapp():
+    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    for s in ("📖 Зависит от значения", "class=\"sp-mean\"", "пишется по-разному в зависимости от значения",
+              "«в течение дня» / «в течении реки»"):
+        assert s in h, s
