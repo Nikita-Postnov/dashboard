@@ -316,3 +316,16 @@ def test_vo_vremya_at_end_is_vovremya(cl, monkeypatch):
         D._SPELL_CACHE.clear()
         d = cl(O, t)[1]
         assert d["correct"], t
+
+
+def test_correct_phrase_no_meaning_cards(cl, monkeypatch):
+    """SPELLCTX v1: «Он пришёл во время грозы» — верно, смысл ясен: без карточек и ⚖️. Слово само по себе — с карточками."""
+    fake(monkeypatch, cl, [], {"correct": True, "comment": "", "variants": []})
+    d = cl(O, "Он пришёл во время грозы")[1]
+    assert d["correct"] and d["meanings"] == []
+    for t in ("во время", "также", "в течении"):                             # проверяют само слово
+        D._SPELL_CACHE.clear()
+        assert len(cl(O, t)[1]["meanings"]) >= 2, t
+    D._SPELL_CACHE.clear()
+    fake(monkeypatch, cl, [], {"correct": False, "comment": "", "variants": [{"word": "я также приду завтра", "note": ""}]})
+    assert [m["word"] for m in cl(O, "я так же приду завтра")[1]["meanings"]] == ["также", "так же"]   # ошибка — карточки есть
