@@ -354,7 +354,7 @@ def test_cards_only_when_pair_switched_and_minimal_edits(cl, monkeypatch):
 
 def test_result_scrolls_into_view():
     h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
-    assert "SPELLSCROLL v1" in h and "card.scrollIntoView(" in h
+    assert "SPELLSCROLL v2" in h and "setTimeout(go, kb ? 380 : 0)" in h
 
 
 def test_ai_meanings_follow_same_switch_rule(cl, monkeypatch):
