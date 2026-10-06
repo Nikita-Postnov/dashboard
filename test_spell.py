@@ -329,3 +329,29 @@ def test_correct_phrase_no_meaning_cards(cl, monkeypatch):
     D._SPELL_CACHE.clear()
     fake(monkeypatch, cl, [], {"correct": False, "comment": "", "variants": [{"word": "я также приду завтра", "note": ""}]})
     assert [m["word"] for m in cl(O, "я так же приду завтра")[1]["meanings"]] == ["также", "так же"]   # ошибка — карточки есть
+
+
+def test_cards_only_when_pair_switched_and_minimal_edits(cl, monkeypatch):
+    """SPELLCTX v2: «Ты пришёл во время того как чайник вскипел.» — ИИ переписал на «в то время, как»:
+    карточки «вовремя / во время» тут не к месту. «что бы → чтобы» — к месту."""
+    fake(monkeypatch, cl, [], {"correct": False, "comment": "",
+                               "variants": [{"word": "Ты пришёл в то время, как чайник вскипел.", "note": ""}]})
+    d = cl(O, "Ты пришёл во время того как чайник вскипел.")[1]
+    assert not d["correct"] and d["meanings"] == []
+    D._SPELL_CACHE.clear()
+    fake(monkeypatch, cl, [], {"correct": False, "comment": "",
+                               "variants": [{"word": "Ты пришёл во время того, как чайник вскипел.", "note": "запятая"}]})
+    assert cl(O, "Ты пришёл во время того как чайник вскипел.")[1]["meanings"] == []   # пара не менялась
+    D._SPELL_CACHE.clear()
+    fake(monkeypatch, cl, [], {"correct": False, "comment": "", "variants": [{"word": "я тоже не то чтобы против", "note": ""}]})
+    assert [m["word"] for m in cl(O, "я тоже не то что бы против")[1]["meanings"]] == ["чтобы", "что бы"]  # «тоже» не трогали
+    D._SPELL_CACHE.clear()
+    fake(monkeypatch, cl, [], {"correct": False, "comment": "", "variants": [{"word": "флаг развевается на ветру", "note": ""}]})
+    assert [m["word"] for m in cl(O, "флаг развивается на ветру")[1]["meanings"]] == ["развевается", "развивается"]
+    p = D._spell_prompt("Ты пришёл во время того как чайник вскипел.", [])
+    assert "МИНИМАЛЬНО" in p and "«во время того как»" in p and "лучше: …" in p
+
+
+def test_result_scrolls_into_view():
+    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    assert "SPELLSCROLL v1" in h and "card.scrollIntoView(" in h
