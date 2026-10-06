@@ -250,3 +250,20 @@ def test_pairs_with_the_actual_error_first(cl, monkeypatch):
     fake(monkeypatch, cl, [], {"correct": False, "variants": [{"word": "чтобы", "note": ""}], "comment": ""})
     d = cl(O, "я тоже не то что бы против")[1]
     assert d["variants"][0]["word"] == "я тоже не то чтобы против" and d["meanings"][0]["word"] == "чтобы"
+
+
+def test_phrase_keeps_one_whole_variant(cl, monkeypatch):
+    """Живой ИИ на «флаг развивается на ветру» дал ещё «флаг развеваются…» и обрывок «развеваться» — оставляем один."""
+    fake(monkeypatch, cl, [], {"correct": False, "comment": "", "variants": [
+        {"word": "флаг развевается на ветру", "note": "колышется"}, {"word": "флаг развеваются на ветру", "note": ""},
+        {"word": "развеваться", "note": ""}]})
+    d = cl(O, "флаг развивается на ветру")[1]
+    assert d["variants"] == [{"word": "флаг развевается на ветру", "note": "колышется"}]
+    assert [m["word"] for m in d["meanings"]] == ["развевается", "развивается"]
+    assert "РОВНО ОДИН вариант" in D._spell_prompt("флаг развивается на ветру", [])
+    D._SPELL_CACHE.clear()
+    fake(monkeypatch, cl, [], {"correct": False, "comment": "", "variants": [{"word": "развеваться", "note": ""}]})
+    assert cl(O, "флаг развивается на ветру")[1]["variants"] == []      # только обрывок — лучше без него, карточки есть
+    D._SPELL_CACHE.clear()
+    fake(monkeypatch, cl, [], {"correct": False, "comment": "", "variants": [{"word": "привет", "note": "a"}, {"word": "превед", "note": "b"}]})
+    assert len(cl(O, "превет")[1]["variants"]) == 2                     # одно слово — варианты как раньше
