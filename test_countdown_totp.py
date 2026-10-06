@@ -87,6 +87,7 @@ def test_ga_sync_review_flow():
         assert s in h, s
     i = h.index("window.vaultGaApply")
     body = h[i:i + 3000]
+    assert "Сервис:логин" in h and "одна почта не повод" in h      # реальный экспорт GA: «Google:почта»
     assert "issuer: ''" in body and "_vfSplit(x).k !== '2FA'" in body   # старый ключ заменяется, поля целы
 
 
