@@ -115,3 +115,10 @@ def test_totp_manage_menu():
     for s in ("TOTPMANAGE v1", "window._totpMenu", "async function _totpRemove", "🗑 Убрать 2FA", "✏️ Открыть запись",
               "Удалить запись целиком?", "⋯ у кода — открыть запись или убрать 2FA", "x.it.id);"):
         assert s in h, s
+
+
+def test_totp_form_no_caption():
+    """Под полем «Ключ 2FA» нет подписи «Сейчас код… сверь с сайтом» — только ошибка при кривом ключе."""
+    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    assert "сверь с сайтом" not in h and "QR со страницы включения 2FA или ключ вручную" not in h
+    assert "Не похоже на ключ 2FA" in h
