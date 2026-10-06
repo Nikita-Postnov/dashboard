@@ -24,7 +24,7 @@ def test_every_tab_has_help_and_no_stale():
 
 def test_owner_only_tabs_marked():
     block = HTML[HTML.index("window._TAB_HELP = ["):HTML.index("window._TAB_HELP_EXTRA")]
-    for tab in ("words", "system", "storage", "vault"):
+    for tab in ("words", "system", "storage", "vault", "dev"):
         line = re.search(r"\['" + tab + r"', .*\]", block).group(0)
         assert line.endswith(", 1]"), f"{tab} — только владельцу, гостям в справке не показываем"
 
