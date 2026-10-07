@@ -245,8 +245,9 @@ def test_forget_one_and_all_keeps_running(env, monkeypatch):
 
 def test_banner_wording():
     h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
-    assert "DEVBANNER v1" in h and "Идёт выкатка " in h and "Ждёт очереди " in h
-    assert "не меняй файлы на сервере вручную" in h and "ничего не правь руками" not in h
+    assert "DEVBANNER v1" in h and "Идёт выкатка " in h and "в очереди " in h
+    # заметка себе, а не указание «тебе»
+    assert "файлы на сервере пока не трогаю" in h and "не меняй файлы" not in h and "ничего не правь руками" not in h
 
 
 def test_header_buttons_do_not_float():
@@ -269,3 +270,27 @@ def test_devpolish_tools_explained_and_refresh_always():
     assert "🆕 только что · " in h and h.count("(cached ? ") >= 2
     assert "🧪 Тесты <span" not in h and "Пока нет заметок с тегом Dev" not in h
     assert "🧮 Счётчики</button>" in h and "🔢 Счётчики" not in h
+
+
+def test_live_log_after_offset_and_running(env, monkeypatch):
+    """DEVLIVE v1: after=N — только дописанное; running — идёт ли выкатка; лог начат заново — reset."""
+    p = env.logs / "deploy_live.log"
+    p.write_text("строка 1\n", encoding="utf-8")
+    monkeypatch.setattr(D, "_dev_procs", lambda: ["python3 /tmp/deploy_live.py"])
+    st, d = env(O, "GET", "/api/dev/log?name=deploy_live")
+    assert d["ok"] and d["reset"] and d["text"] == "строка 1\n" and d["running"] is True
+    n = d["size"]
+    with open(p, "a", encoding="utf-8") as f:
+        f.write("строка 2 ✅\n")
+    st, d = env(O, "GET", f"/api/dev/log?name=deploy_live&after={n}")
+    assert d["text"] == "строка 2 ✅\n" and not d["reset"] and d["size"] > n
+    st, d2 = env(O, "GET", f"/api/dev/log?name=deploy_live&after={d['size']}")
+    assert d2["text"] == "" and not d2["reset"]
+    p.write_text("новый запуск\n", encoding="utf-8")                         # лог перезаписан — короче, чем было
+    monkeypatch.setattr(D, "_dev_procs", lambda: [])
+    st, d3 = env(O, "GET", f"/api/dev/log?name=deploy_live&after={d['size']}")
+    assert d3["reset"] and d3["text"] == "новый запуск\n" and d3["running"] is False
+    monkeypatch.setattr(D, "_dev_run", lambda a, cwd=None, timeout=15: (0, "active\n"))
+    (env.logs / "dev_tests_dashboard.log").write_text("__START=1\n")
+    st, d4 = env(O, "GET", "/api/dev/log?name=dev_tests_dashboard")
+    assert d4["running"] is True
