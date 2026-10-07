@@ -254,3 +254,18 @@ def test_header_buttons_do_not_float():
     с крупным шрифтом float уезжал на первую карточку."""
     h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
     assert "DEVHD v1" in h and ".sys-hd .dev-fetch { float:right" not in h and "#dev-ops .sys-hd { display:flex" in h
+
+
+def test_devpolish_tools_explained_and_refresh_always():
+    """Каждый инструмент — с описанием и примером; «↻ обновить» у любого конспекта (и в «Тестировании»);
+    без подписей у «Тесты» и под пустыми заметками; у счётчиков своя иконка (🔢 — коды 2FA)."""
+    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    i = h.index("var ABOUT = {")
+    about = h[i:h.index("};", i)]
+    for k in ("json", "re", "enc", "jwt", "ts", "hash", "cron", "uuid"):
+        assert f"\n    {k}: '" in about, k
+        assert f"k === '{k}'" in h, k
+    assert "Показать на примере" in h and "DEVPOLISH v1" in h
+    assert "🆕 только что · " in h and h.count("(cached ? ") >= 2
+    assert "🧪 Тесты <span" not in h and "Пока нет заметок с тегом Dev" not in h
+    assert "🧮 Счётчики</button>" in h and "🔢 Счётчики" not in h
