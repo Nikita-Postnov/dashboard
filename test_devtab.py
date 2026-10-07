@@ -246,8 +246,9 @@ def test_forget_one_and_all_keeps_running(env, monkeypatch):
 def test_banner_wording():
     h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
     assert "DEVBANNER v1" in h and "Идёт выкатка " in h and "в очереди " in h
-    # заметка себе, а не указание «тебе»
-    assert "файлы на сервере пока не трогаю" in h and "не меняй файлы" not in h and "ничего не правь руками" not in h
+    # только что идёт — без указаний к действию
+    assert "DEVBANNER v3" in h and "файлы на сервере пока не трогаю" not in h and "не меняй файлы" not in h and "ничего не правь руками" not in h
+    assert "перезапуститься" not in h[h.index("DEVBANNER v1"):h.index("DEVBANNER v3")]
 
 
 def test_header_buttons_do_not_float():
