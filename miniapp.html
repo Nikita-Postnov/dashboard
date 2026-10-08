@@ -13054,7 +13054,7 @@ window._storagePreview=function(rel,name,kind){
 };
 </script>
 <button id="qadd-fab" title="Быстро записать (можно перетащить)" onclick="_qaddFabClick()">✨</button>
-<div id="qadd-ov" class="modal-overlay" onclick="if(event.target===this)qaddClose()">
+<div id="qadd-ov" class="modal-overlay">
   <div class="modal">
     <textarea id="qadd-in" placeholder="Что записать?" spellcheck="true" lang="ru" oninput="if(_qaItems.length){_qaItems=[];_qaRender();}"></textarea>
     <div class="qadd-row">
@@ -13247,9 +13247,9 @@ window.qaddOpen = function () {
   var ov = document.getElementById('qadd-ov');
   var qb = document.getElementById('qadd-qr'); if (qb) qb.style.display = _qrAny() ? '' : 'none';
   ov.classList.add('show');
-  _qaItems = []; _qaRender();
-  var i = document.getElementById('qadd-in'); i.value = '';
-  setTimeout(function () { i.focus(); }, 50);
+  if (!document.getElementById('qadd-go').disabled) _qaRender();
+  var input = document.getElementById('qadd-in');
+  setTimeout(function () { input.focus(); }, 50);
 };
 window.qaddClose = function () {
   if (window._qaRec && window._qaRec.state === 'recording') { window._qaCancel = true; window._qaRec.stop(); }
@@ -13258,7 +13258,7 @@ window.qaddClose = function () {
 document.addEventListener('keydown', function (e) {
   var ov = document.getElementById('qadd-ov');
   if (!ov || !ov.classList.contains('show')) return;
-  if (e.key === 'Escape') qaddClose();
+  if (e.key === 'Escape' && e.target.tagName !== 'SELECT') qaddClose();
   if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'qadd-in' && window.matchMedia('(pointer: fine)').matches) {
     e.preventDefault(); qaddGo();
   }
@@ -13344,7 +13344,12 @@ async function _qaSave() {
     var map = { reminder: 'reminders', todo: 'todos', note: 'notes', shop: 'shop', expense: 'expenses' };
     if (done.some(function (x) { return map[x.type] === currentTab || currentTab === 'today'; })) showTab(currentTab);
   }
-  if (!left.length) { qaddClose(); return; }
+  if (!left.length) {
+    document.getElementById('qadd-in').value = '';
+    window._qaNoAi = false;
+    _qaRender();
+    qaddClose(); return;
+  }
   _qaRender();
 }
 window.qaddMic = async function () {
@@ -13523,6 +13528,7 @@ window.qrScan = function (onText) {
   document.body.appendChild(ov);
 };
 function _todayQrDone(t) {
+  _qaItems = []; window._qaNoAi = false;
   qaddOpen();
   document.getElementById('qadd-in').value = t;
   qaddGo();
