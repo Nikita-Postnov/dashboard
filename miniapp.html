@@ -1406,6 +1406,14 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
     <button type="button" class="cd-add-btn" id="cd-add-btn" onclick="cdForm(0)">+ Событие</button>
     <div id="cd-form"></div></div>
 </details>
+<section id="shared-widget" class="rem-settings-details" style="display:none;">
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
+    <strong>👥 Общий список</strong><button id="shared-widget-open" type="button" class="sys-btn" onclick="shWidgetOpen()">Открыть</button>
+  </div>
+  <select id="shared-widget-select" aria-label="Общий список для виджета" onchange="shWidgetSelect(this.value)" style="width:100%;margin-bottom:8px;padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--input-bg);color:var(--text);"></select>
+  <div id="shared-widget-items" style="max-height:240px;overflow:auto;"></div>
+  <button id="shared-widget-status" type="button" onclick="loadSharedWidget(true)" style="border:0;background:none;color:var(--hint);font-size:12px;text-align:left;padding:6px 0 0;">Загрузка…</button>
+</section>
 <div id="today-list" style="padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <div class="vc-bar" id="vc-bar-reminder" style="display:none"><button class="vc-btn" id="vc-btn-reminder" onclick="toggleVoiceCreate('reminder')">🎤 Голос</button><button class="vc-btn" id="vc-tpl-reminder" onclick="if(typeof openRemTemplatePicker==='function')openRemTemplatePicker()" style="margin-left:8px;">⭐ Из шаблона</button></div>
 <div id="reminders-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
@@ -5080,6 +5088,108 @@ function _shStartPoll() {
   }, 15000);
 }
 
+// ─────── Общий список на «Сегодня»: обновление без перезагрузки страницы ───────
+(function () {
+  var selected = null, key = null, detail = null, sequence = 0, busy = false;
+  var timer = null, mutating = false;
+  function el(id) { return document.getElementById('shared-widget-' + id); }
+  function settingsKey() {
+    var app = window.Telegram && window.Telegram.WebApp;
+    var user = app && app.initDataUnsafe && app.initDataUnsafe.user;
+    return 'shared_widget_v1:' + (user && /^\d+$/.test(String(user.id)) ? user.id : 'local');
+  }
+  function save() { try { localStorage.setItem(key, String(selected || '')); } catch (e) {} }
+  function visible() { return currentTab === 'today' && !document.hidden; }
+  function status(text) { if (el('status')) el('status').textContent = text; }
+  function render() {
+    var box = el('items');
+    if (!box) return;
+    if (!detail) { box.innerHTML = ''; box._markup = null; return; }
+    var items = detail.items || [], open = items.filter(function (it) { return !it.done; });
+    var done = items.filter(function (it) { return it.done; });
+    var markup = open.concat(done).map(function (it) {
+      return '<label class="shop-item' + (it.done ? ' done' : '') + '">' +
+        '<input type="checkbox" style="width:18px;height:18px;flex-shrink:0;accent-color:var(--btn);"' + (it.done ? ' checked' : '') + (mutating ? ' disabled' : '') +
+        ' onchange="shWidgetDone(' + Number(it.id) + ',this.checked)" aria-label="Отметить пункт">' +
+        '<span class="shop-text">' + escHtml(it.text) + '</span></label>';
+    }).join('') || '<div class="empty">Список пуст</div>';
+    if (box._markup !== markup) { box.innerHTML = markup; box._markup = markup; }
+    status('Осталось: ' + open.length + ' из ' + items.length + ' · обновление каждые 15 с');
+  }
+  async function get(url) {
+    var r = await fetch(url, { cache: 'no-store' });
+    var d = await r.json();
+    if (!r.ok || !d.ok) {
+      var error = new Error(d.error || 'Ошибка загрузки'); error.status = r.status; throw error;
+    }
+    return d;
+  }
+  window.loadSharedWidget = async function (force) {
+    if (!el('items') || !visible() || mutating || (busy && !force)) return;
+    var nextKey = settingsKey();
+    if (key !== nextKey) {
+      key = nextKey; detail = null; selected = null;
+      try { var saved = localStorage.getItem(key); if (/^[1-9]\d*$/.test(saved || '')) selected = Number(saved); } catch (e) {}
+      render();
+    }
+    if (!timer) timer = setInterval(function () { if (visible()) loadSharedWidget(false); }, 15000);
+    var request = ++sequence;
+    busy = true;
+    if (!detail) status('Загрузка…');
+    try {
+      // Обзор тоже обновляем: список могут удалить или закрыть доступ у другого участника.
+      var overview = await get('/api/shared');
+      if (request !== sequence || key !== settingsKey()) return;
+      var lists = overview.lists || [], picker = el('select');
+      if (!lists.some(function (list) { return list.id === selected; })) {
+        selected = lists.length ? lists[0].id : null; detail = null; save(); render();
+      }
+      var options = lists.map(function (list) {
+        return '<option value="' + Number(list.id) + '">' + escHtml(list.title) + '</option>';
+      }).join('') || '<option value="">Нет общих списков</option>';
+      // Не перестраиваем открытый select при каждом тике.
+      if (picker._options !== options) { picker.innerHTML = options; picker._options = options; }
+      picker.value = selected ? String(selected) : '';
+      picker.disabled = !lists.length;
+      el('open').disabled = !selected;
+      if (!selected) { status('Создай список или прими приглашение на вкладке «Общие»'); return; }
+      var id = selected;
+      var d = await get('/api/shared/' + id + (!force && detail ? '?rev=' + detail.rev : ''));
+      if (request !== sequence || key !== settingsKey() || selected !== id) return;
+      if (!d.unchanged) detail = d;
+      render();
+    } catch (e) {
+      if (request !== sequence) return;
+      if (e.status === 403 || e.status === 404) {
+        detail = null; selected = null; save(); render();
+        el('open').disabled = true;
+        status('Список недоступен. Обновить');
+      } else status(detail ? 'Нет связи — показаны последние данные. Обновить' : 'Не удалось загрузить. Обновить');
+    } finally { if (request === sequence) busy = false; }
+  };
+  window.shWidgetSelect = function (value) {
+    ++sequence; busy = false;
+    selected = /^[1-9]\d*$/.test(String(value)) ? Number(value) : null;
+    detail = null; save(); render(); loadSharedWidget(true);
+  };
+  window.shWidgetOpen = function () {
+    if (!selected) { showTab('shared'); return; }
+    _shOpen = selected; _shRev = -1; _shPicker = false; showTab('shared');
+  };
+  window.shWidgetDone = async function (id, done) {
+    if (mutating || !detail || !detail.items.some(function (it) { return it.id === id; })) return;
+    var listId = selected;
+    mutating = true; ++sequence; busy = false; render();
+    try {
+      var d = await _shPost('/api/shared/items/' + id, 'PATCH', { done: !!done });
+      if (d && _shOpen === listId) _shRev = -1;
+    } finally {
+      mutating = false; render(); await loadSharedWidget(true);
+    }
+  };
+  document.addEventListener('visibilitychange', function () { if (visible()) loadSharedWidget(true); });
+})();
+
 // ─────── PAGEWATCH v1: слежение за страницей/ценой ───────
 var _wtOpen = null;
 var _wtIntervals = [];
@@ -5386,15 +5496,22 @@ window.rcAsk = async function () {
   var lastPtr = 'mouse', menu = null;
   document.addEventListener('pointerdown', function (e) { lastPtr = e.pointerType || 'mouse'; }, true);
   function hide() { if (menu && menu.parentNode) menu.parentNode.removeChild(menu); menu = null; }
-  function copy(t) {
+  function copy(t, after) {
     if (!t) return;
-    var ok = function () { if (typeof toast === 'function') toast('Скопировано'); };
+    var ok = function () { if (after) after(); if (typeof toast === 'function') toast('Скопировано'); };
     var fb = function () {
+      var ta, copied = false, active = document.activeElement;
       try {
-        var ta = document.createElement('textarea');
+        ta = document.createElement('textarea');
         ta.value = t; ta.style.cssText = 'position:fixed;left:-9999px;top:0;';
-        document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta); ok();
+        document.body.appendChild(ta); ta.select(); copied = document.execCommand('copy');
       } catch (e) {}
+      finally {
+        if (ta && ta.parentNode) ta.parentNode.removeChild(ta);
+        if (active) try { active.focus(); } catch (e) {}
+      }
+      if (copied) ok();
+      else if (typeof toast === 'function') toast('Не удалось скопировать: доступ к буферу запрещён');
     };
     try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(t).then(ok, fb); return; } } catch (e) {}
     fb();
@@ -5406,9 +5523,30 @@ window.rcAsk = async function () {
     return !!el.isContentEditable;
   }
   function insertText(el, text, a, b) {
+    if (!text) return; // пустой/нетекстовый буфер не должен стирать выделение
     try { el.focus(); el.setRangeText(text, a, b, 'end'); }
     catch (e) { el.value = el.value.slice(0, a) + text + el.value.slice(b); }
     el.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  function paste(el, a, b) {
+    el.focus();
+    try { el.setSelectionRange(a, b); } catch (e) {}
+    // В WebView команда может быть разрешена даже без Async Clipboard API.
+    // Вызываем прямо из клика, пока действует пользовательская активация.
+    try { if (document.execCommand('paste')) return; } catch (e) {}
+    var before = el.value;
+    var fail = function () {
+      el.focus();
+      if (typeof toast === 'function') toast('Доступ к буферу запрещён. Используй системное меню поля или Ctrl+V');
+    };
+    try {
+      if (!navigator.clipboard || !navigator.clipboard.readText) return fail();
+      navigator.clipboard.readText().then(function (txt) {
+        // Ответ может прийти после продолжения ввода: не затираем новый текст.
+        if (!el.isConnected || !isEditable(el) || el.value !== before) return;
+        insertText(el, txt, a, b);
+      }, fail);
+    } catch (e) { fail(); }
   }
   window._ctxOpen = function (x, y, items) {
     hide();
@@ -5432,19 +5570,26 @@ window.rcAsk = async function () {
     if (pt && pt !== 'mouse') return;                       // телефон: долгое нажатие — системное меню
     var t = e.target;
     var items = [];
+    var app = window.Telegram && window.Telegram.WebApp;
+    // В браузерах системное меню умеет читать и изображения, и текст без
+    // разрешения странице на чтение буфера. Telegram Desktop требует своё меню.
+    if (isEditable(t) && (!app || !/^(tdesktop|macos)$/.test(app.platform || ''))) return;
     if (isEditable(t) && t.selectionStart != null) {
       var a = t.selectionStart, b = t.selectionEnd, sel = t.value.slice(a, b);
       if (sel) {
-        items.push(['Вырезать', function () { copy(sel); insertText(t, '', a, b); }]);
+        items.push(['Вырезать', function () {
+          var before = t.value;
+          copy(sel, function () {
+            if (t.isConnected && isEditable(t) && t.value === before) {
+              try { t.focus(); t.setRangeText('', a, b, 'end'); }
+              catch (e) { t.value = t.value.slice(0, a) + t.value.slice(b); }
+              t.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+          });
+        }]);
         items.push(['Копировать', function () { copy(sel); }]);
       }
-      items.push(['Вставить', function () {
-        var fail = function () { if (typeof toast === 'function') toast('Вставка: Ctrl+V'); t.focus(); };
-        try {
-          if (!navigator.clipboard || !navigator.clipboard.readText) return fail();
-          navigator.clipboard.readText().then(function (txt) { insertText(t, txt, a, b); }, fail);
-        } catch (er) { fail(); }
-      }]);
+      items.push(['Вставить', function () { paste(t, a, b); }]);
       if (t.value) items.push(['Выделить всё', function () { t.focus(); t.select(); }]);
     } else if (!isEditable(t)) {
       var gs = String(window.getSelection ? window.getSelection() : '');
@@ -8633,6 +8778,7 @@ function _todayFxApply(data, sequence) {
 }
 
 async function loadToday() {
+  loadSharedWidget(false);
   var box = document.getElementById('today-list');
   if (!box) return;
   if (!box.querySelector('.today-sec')) box.innerHTML = '<div class="loading">Загрузка...</div>';
@@ -8999,6 +9145,8 @@ function showTab(tab, focusId) {
     document.getElementById(t + '-list').style.display =
       tab === t ? '' : 'none';
   });
+  var _sw = document.getElementById('shared-widget');
+  if (_sw) _sw.style.display = tab === 'today' ? '' : 'none';
   var _escBox = document.getElementById('esc-settings');
   if (_escBox) _escBox.style.display = (tab === 'reminders') ? '' : 'none';
   var _remTplBox = document.getElementById('rem-tpl-btn');

@@ -56,6 +56,7 @@ function fixture() {
         .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     },
     _todayHuman(value) { return value; },
+    loadSharedWidget() {}, // widget has its own interaction suite
     toast(message) { toasts.push(message); },
     setTimeout, clearTimeout,
   };
