@@ -10,14 +10,19 @@ function fixture({platform = 'tdesktop', clipboard = {}, command = () => false} 
   const listeners = {}, toasts = [], commands = [], nodes = [];
   function element(tag) {
     return {tagName: tag.toUpperCase(), style: {}, children: [], handlers: {}, value: '', type: 'text',
-      isConnected: true, selectionStart: 1, selectionEnd: 3, events: [],
+      isConnected: true, selectionStart: 1, selectionEnd: 3, selectionDirection: 'backward', scrollTop: 25, scrollLeft: 4, events: [],
       addEventListener(name, fn) {this.handlers[name] = fn;},
       appendChild(child) {this.children.push(child); child.parentNode = this;},
-      removeChild(child) {this.children.splice(this.children.indexOf(child), 1); child.parentNode = null;},
-      focus() {runtime.document.activeElement = this;}, select() {},
-      setSelectionRange(a, b) {this.selectionStart = a; this.selectionEnd = b;},
-      setRangeText(text, a, b) {this.value = this.value.slice(0, a) + text + this.value.slice(b);},
-      dispatchEvent(ev) {this.events.push(ev.type);}, contains(el) {return this.children.includes(el);},
+      removeChild(child) {
+        const disconnect = node => {node.isConnected = false; node.children.forEach(disconnect);};
+        if (runtime.document.activeElement === child || child.contains(runtime.document.activeElement)) runtime.document.activeElement = runtime.document.body;
+        this.children.splice(this.children.indexOf(child), 1); child.parentNode = null; disconnect(child);
+      },
+      focus(options) {runtime.document.activeElement = this; this.focusOptions = options;},
+      select() {this.focus(); this.setSelectionRange(0, this.value.length, 'forward');},
+      setSelectionRange(a, b, direction) {this.selectionStart = a; this.selectionEnd = b; this.selectionDirection = direction || 'none';},
+      setRangeText(text, a, b) {this.value = this.value.slice(0, a) + text + this.value.slice(b); this.setSelectionRange(a + text.length, a + text.length);},
+      dispatchEvent(ev) {this.events.push(ev.type);}, contains(el) {return this.children.some(child => child === el || child.contains(el));},
       offsetWidth: 100, offsetHeight: 100};
   }
   const runtime = {navigator: {clipboard}, innerWidth: 800, innerHeight: 600, Event,
@@ -31,13 +36,13 @@ function fixture({platform = 'tdesktop', clipboard = {}, command = () => false} 
   function menu(target = input, options = {}) {
     let prevented = false;
     listeners.contextmenu({target, clientX: 20, clientY: 20, preventDefault() {prevented = true;}, ...options});
-    return {prevented, click(label) {
+    return {prevented, click(label, stealFocus = false) {
       const menu = runtime.document.body.children.find(node => node.className === 'ctx-menu');
       const button = menu.children.find(node => node.textContent === label);
-      assert.ok(button, label); button.handlers.click({stopPropagation() {}});
+      assert.ok(button, label); if (stealFocus) button.focus(); button.handlers.click({stopPropagation() {}});
     }};
   }
-  return {runtime, input, menu, toasts, commands, nodes};
+  return {runtime, input, menu, toasts, commands, nodes, listeners, element};
 }
 const flush = () => new Promise(resolve => setImmediate(resolve));
 test('browser fields retain native context menu for text and image paste', () => {
@@ -102,4 +107,76 @@ test('delayed cut cannot delete newly typed text', async () => {
   const f = fixture({clipboard: {writeText: () => new Promise(r => {resolve = r;})}});
   f.menu().click('Вырезать'); f.input.value = 'new draft'; resolve(); await flush();
   assert.equal(f.input.value, 'new draft');
+});
+test('copy restores the source field after menu button focus and preserves selection direction and scroll', async () => {
+  const f = fixture({clipboard: {writeText: async () => {}}});
+  f.menu().click('Копировать', true); await flush();
+  assert.equal(f.runtime.document.activeElement, f.input);
+  assert.equal(f.input.selectionStart, 1); assert.equal(f.input.selectionEnd, 3);
+  assert.equal(f.input.selectionDirection, 'backward');
+  assert.equal(f.input.scrollTop, 25); assert.equal(f.input.scrollLeft, 4);
+  assert.equal(f.input.focusOptions.preventScroll, true);
+});
+test('async clipboard dialog losing focus returns it to the source on completion', async () => {
+  let resolve;
+  const f = fixture({clipboard: {writeText: () => new Promise(r => {resolve = r;})}});
+  f.menu().click('Копировать', true); f.runtime.document.activeElement = f.runtime.document.body;
+  resolve(); await flush(); assert.equal(f.runtime.document.activeElement, f.input);
+  assert.equal(f.input.selectionStart, 1); assert.equal(f.input.selectionEnd, 3);
+});
+test('both successful and failed temporary-field copy restore source focus and selection', async () => {
+  for (const copied of [true, false]) {
+    const f = fixture({command: () => copied}); f.menu().click('Копировать', true); await flush();
+    assert.equal(f.runtime.document.activeElement, f.input);
+    assert.equal(f.input.selectionStart, 1); assert.equal(f.input.selectionEnd, 3);
+    assert.equal(f.input.selectionDirection, 'backward');
+    assert.equal(f.runtime.document.body.children.length, 0);
+  }
+});
+test('copy from another text block returns focus to the previously active input', async () => {
+  const f = fixture({clipboard: {writeText: async () => {}}});
+  const block = f.element('p'); block.innerText = 'example'; block.closest = () => block;
+  f.menu(block).click('Копировать текст', true); await flush();
+  assert.equal(f.runtime.document.activeElement, f.input);
+});
+test('Escape restores input focus, while clicking another input leaves that input focused', () => {
+  const f = fixture(); f.menu(); f.runtime.document.activeElement = f.runtime.document.body;
+  f.listeners.keydown({key: 'Escape'}); assert.equal(f.runtime.document.activeElement, f.input);
+  f.menu(); const other = f.element('textarea'); other.focus(); f.listeners.mousedown({target: other});
+  assert.equal(f.runtime.document.activeElement, other);
+});
+test('a late copy response cannot steal focus from another input or a closed editor', async () => {
+  for (const detach of [true, false]) {
+    let resolve;
+    const f = fixture({clipboard: {writeText: () => new Promise(r => {resolve = r;})}});
+    f.menu().click('Копировать', true);
+    if (detach) {f.input.isConnected = false; f.runtime.document.activeElement = f.runtime.document.body;}
+    else f.element('textarea').focus();
+    const active = f.runtime.document.activeElement; resolve(); await flush();
+    assert.equal(f.runtime.document.activeElement, active);
+  }
+});
+test('a late copy response preserves a newly moved cursor in the same input', async () => {
+  let resolve;
+  const f = fixture({clipboard: {writeText: () => new Promise(r => {resolve = r;})}});
+  f.menu().click('Копировать', true); f.input.setSelectionRange(4, 4);
+  resolve(); await flush(); assert.equal(f.input.selectionStart, 4); assert.equal(f.input.selectionEnd, 4);
+});
+test('cut returns focus and leaves the cursor at the deletion point', async () => {
+  const f = fixture({command: name => name === 'copy'}); f.menu().click('Вырезать', true); await flush();
+  assert.equal(f.runtime.document.activeElement, f.input); assert.equal(f.input.value, 'ad');
+  assert.equal(f.input.selectionStart, 1); assert.equal(f.input.selectionEnd, 1);
+});
+test('right-click copy returns focus to the clicked input even if another input was previously active', async () => {
+  const f = fixture({clipboard: {writeText: async () => {}}});
+  f.element('textarea').focus(); f.menu(f.input).click('Копировать'); await flush();
+  assert.equal(f.runtime.document.activeElement, f.input);
+});
+test('denied async copy restores focus even if its clipboard dialog blurred the input', async () => {
+  let reject;
+  const f = fixture({clipboard: {writeText: () => new Promise((resolve, r) => {reject = r;})}});
+  f.menu().click('Копировать', true); f.runtime.document.activeElement = f.runtime.document.body;
+  reject(new Error('denied')); await flush();
+  assert.equal(f.runtime.document.activeElement, f.input);
+  assert.equal(f.input.selectionStart, 1); assert.equal(f.input.selectionEnd, 3);
 });

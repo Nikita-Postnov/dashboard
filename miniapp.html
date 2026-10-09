@@ -5493,14 +5493,38 @@ window.rcAsk = async function () {
 
 // ─────── UXPACK v1: своё меню по правому клику (Telegram Desktop своё не показывает) ───────
 (function () {
-  var lastPtr = 'mouse', menu = null;
+  var lastPtr = 'mouse', menu = null, menuFocus = null;
   document.addEventListener('pointerdown', function (e) { lastPtr = e.pointerType || 'mouse'; }, true);
-  function hide() { if (menu && menu.parentNode) menu.parentNode.removeChild(menu); menu = null; }
+  function captureFocus(el) {
+    if (!isEditable(el)) return null;
+    return { el: el, value: el.value, start: el.selectionStart, end: el.selectionEnd,
+      direction: el.selectionDirection, top: el.scrollTop, left: el.scrollLeft };
+  }
+  function restoreFocus(saved, force) {
+    if (!saved || !saved.el.isConnected || !isEditable(saved.el)) return;
+    var active = document.activeElement;
+    if (active === saved.el) return; // пользователь мог уже передвинуть курсор
+    // Поздний ответ буфера не должен перетянуть фокус из другого поля/кнопки.
+    if (!force && active && active !== saved.el && active !== document.body && active.isConnected) return;
+    try { saved.el.focus({ preventScroll: true }); } catch (e) { saved.el.focus(); }
+    if (saved.el.value !== saved.value) return;
+    try {
+      if (saved.start != null) saved.el.setSelectionRange(saved.start, saved.end, saved.direction);
+      saved.el.scrollTop = saved.top; saved.el.scrollLeft = saved.left;
+    } catch (e) {}
+  }
+  function hide(restore) {
+    var saved = menuFocus;
+    if (menu && menu.parentNode) menu.parentNode.removeChild(menu);
+    menu = null; menuFocus = null;
+    if (restore === true) restoreFocus(saved, true);
+  }
   function copy(t, after) {
     if (!t) return;
-    var ok = function () { if (after) after(); if (typeof toast === 'function') toast('Скопировано'); };
+    var saved = captureFocus(document.activeElement);
+    var ok = function () { restoreFocus(saved); if (after) after(); if (typeof toast === 'function') toast('Скопировано'); };
     var fb = function () {
-      var ta, copied = false, active = document.activeElement;
+      var ta, copied = false, previous = document.activeElement, active = captureFocus(previous);
       try {
         ta = document.createElement('textarea');
         ta.value = t; ta.style.cssText = 'position:fixed;left:-9999px;top:0;';
@@ -5508,7 +5532,10 @@ window.rcAsk = async function () {
       } catch (e) {}
       finally {
         if (ta && ta.parentNode) ta.parentNode.removeChild(ta);
-        if (active) try { active.focus(); } catch (e) {}
+        if (active) restoreFocus(active);
+        else if (previous && previous !== document.body && previous.isConnected) {
+          try { previous.focus({ preventScroll: true }); } catch (e) {}
+        } else restoreFocus(saved);
       }
       if (copied) ok();
       else if (typeof toast === 'function') toast('Не удалось скопировать: доступ к буферу запрещён');
@@ -5548,14 +5575,15 @@ window.rcAsk = async function () {
       }, fail);
     } catch (e) { fail(); }
   }
-  window._ctxOpen = function (x, y, items) {
+  window._ctxOpen = function (x, y, items, focusTarget) {
     hide();
+    menuFocus = captureFocus(focusTarget || document.activeElement);
     menu = document.createElement('div');
     menu.className = 'ctx-menu';
     items.forEach(function (it) {
       var b = document.createElement('button');
       b.type = 'button'; b.textContent = it[0];
-      b.addEventListener('click', function (ev) { ev.stopPropagation(); hide(); it[1](); });
+      b.addEventListener('click', function (ev) { ev.stopPropagation(); hide(true); it[1](); });
       menu.appendChild(b);
     });
     menu.addEventListener('mousedown', function (ev) { ev.preventDefault(); });   // фокус и выделение остаются
@@ -5600,10 +5628,10 @@ window.rcAsk = async function () {
     }
     if (!items.length) return;
     e.preventDefault();
-    window._ctxOpen(e.clientX, e.clientY, items);
+    window._ctxOpen(e.clientX, e.clientY, items, isEditable(t) ? t : null);
   });
   document.addEventListener('mousedown', function (e) { if (menu && !menu.contains(e.target)) hide(); }, true);
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') hide(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') hide(true); });
   window.addEventListener('blur', hide);
   window.addEventListener('scroll', hide, true);
 })();
