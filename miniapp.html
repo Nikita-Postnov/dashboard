@@ -515,6 +515,24 @@ body {
 .today-list-label { font-size: 11px; opacity: 0.6; white-space: nowrap; }
 .today-empty { text-align: center; opacity: 0.7; padding: 40px 0; font-size: 15px; }
 .sys-sec { margin-bottom: 18px; }
+.translator-card { background:var(--secondary); border-radius:12px; padding:14px; margin-bottom:12px; }
+.translator-languages { display:grid; grid-template-columns:minmax(0,1fr) 44px minmax(0,1fr); gap:8px; align-items:start; }
+.translator-card label { display:block; color:var(--hint); font-size:13px; margin-bottom:6px; }
+.translator-card select, .translator-card input, .translator-card textarea { width:100%; box-sizing:border-box; min-width:0;
+  background:var(--bg); color:var(--text); border:1px solid var(--overlay); border-radius:9px; padding:10px; font:inherit; font-size:15px; }
+.translator-card input { margin-top:8px; }
+.translator-card textarea { resize:vertical; min-height:150px; line-height:1.5; }
+.translator-card button { border:1px solid var(--overlay); background:var(--bg); color:var(--text); border-radius:9px;
+  padding:10px 12px; font:inherit; font-size:14px; cursor:pointer; min-height:44px; }
+.translator-card button:disabled { opacity:.45; cursor:default; }
+.translator-languages button { margin-top:24px; padding:10px 0; }
+.translator-actions { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
+.translator-actions .primary { flex:1; background:var(--btn); color:var(--btn-text); font-weight:600; }
+.translator-meta { color:var(--hint); font-size:12px; line-height:1.5; overflow-wrap:anywhere; margin-top:8px; }
+#translator-status { min-height:20px; font-size:14px; line-height:1.5; margin:10px 2px; overflow-wrap:anywhere; }
+#translator-status.error, #translator-count.error { color:#e57373; }
+@media (max-width:350px) { .translator-languages { grid-template-columns:minmax(0,1fr); }
+  .translator-languages button { margin-top:0; } }
 .sys-hd { font-size: 14px; font-weight: 500; opacity: 0.75; margin-bottom: 8px; }
 .sys-row { display: flex; align-items: center; gap: 9px; padding: 9px 12px; background: var(--secondary);
   border-radius: 9px; margin-bottom: 6px; font-size: 14px; }
@@ -1298,6 +1316,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
   <button class="tab" data-tab="recall" onclick="showTab('recall')">🧠 Спроси</button>
   <button class="tab" data-tab="words" onclick="showTab('words')">📚 Словарь</button>
   <button class="tab" data-tab="spell" onclick="showTab('spell')">✍️ Правописание</button>
+  <button class="tab" data-tab="translator" onclick="showTab('translator')">🌐 Переводчик</button>
   <button class="tab" data-tab="checks" onclick="showTab('checks')">🏋️ Тренировка<span class="counter" id="checks-count"></span></button>
   <button class="tab" data-tab="checks2" onclick="showTab('checks2')">📋 Чек-лист<span class="counter" id="checks2-count"></span></button>
   <button class="tab" data-tab="calendar" onclick="showTab('calendar')">📅 Календарь</button>
@@ -1531,6 +1550,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 <div id="recall-list" style="display:none;padding-bottom:88px;"></div>
 <div id="words-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <div id="spell-list" style="display:none;padding-bottom:88px;"></div>
+<div id="translator-list" style="display:none;padding-bottom:24px;"></div>
 <div id="vault-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <div id="gpt-list" style="display:none;padding-bottom:12px;">
   <div id="gpt-chat" style="display:flex;flex-direction:column;gap:10px;min-height:200px;padding-bottom:8px;"></div>
@@ -8975,7 +8995,7 @@ function showTab(tab, focusId) {
   document.querySelectorAll('.tab').forEach(t => {
     t.classList.toggle('active', t.dataset.tab === tab);
   });
-  ['today', 'reminders', 'notes', 'todos', 'checks', 'checks2', 'calendar', 'search', 'birthdays', 'help', 'qa', 'dev', 'system', 'shop', 'subs', 'expenses', 'meters', 'shared', 'watch', 'recall', 'words', 'spell', 'vault', 'gpt', 'storage', 'map'].forEach(t => {
+  ['today', 'reminders', 'notes', 'todos', 'checks', 'checks2', 'calendar', 'search', 'birthdays', 'help', 'qa', 'dev', 'system', 'shop', 'subs', 'expenses', 'meters', 'shared', 'watch', 'recall', 'words', 'spell', 'translator', 'vault', 'gpt', 'storage', 'map'].forEach(t => {
     document.getElementById(t + '-list').style.display =
       tab === t ? '' : 'none';
   });
@@ -9039,6 +9059,7 @@ function showTab(tab, focusId) {
   else if (tab === 'recall') loadRecall();
   else if (tab === 'words') loadWords();
   else if (tab === 'spell') loadSpell();
+  else if (tab === 'translator') loadTranslator();
   else if (tab === 'watch') loadWatch();
   else if (tab === 'shared') loadShared();
   else if (tab === 'subs') loadSubs();
@@ -9062,6 +9083,190 @@ function showTab(tab, focusId) {
   if (focusId != null && (tab === 'reminders' || tab === 'todos')) {
     _scrollToCard(tab === 'reminders' ? ('rem-' + focusId) : ('todo-' + focusId));
   }
+}
+
+var _translatorState = { languages: [], maxLength: 8000, sequence: 0, busy: false, result: null, configPromise: null };
+
+function _translatorElement(name) { return document.getElementById('translator-' + name); }
+
+function _translatorLanguage(side) {
+  var code = _translatorElement(side).value;
+  if (code === 'other') return _translatorElement(side + '-custom').value.trim();
+  var language = _translatorState.languages.find(function (item) { return item.code === code; });
+  return language ? language.name : code;
+}
+
+function _translatorRequest() {
+  return { text: _translatorElement('input').value, source: _translatorLanguage('from'), target: _translatorLanguage('to') };
+}
+
+function _translatorFresh() {
+  return !!(_translatorState.result && _translatorState.result.request === JSON.stringify(_translatorRequest()));
+}
+
+function _translatorStatus(message, error) {
+  var element = _translatorElement('status');
+  element.textContent = message || '';
+  element.classList.toggle('error', !!error);
+}
+
+function _translatorSetLanguage(side, value) {
+  var select = _translatorElement(side);
+  var language = _translatorState.languages.find(function (item) {
+    return [item.code, item.name, item.label].some(function (name) { return name.toLowerCase() === value.toLowerCase(); });
+  });
+  select.value = value === 'auto' && side === 'from' ? 'auto' : language ? language.code : 'other';
+  _translatorElement(side + '-custom').value = language || value === 'auto' ? '' : value;
+  _translatorElement(side + '-custom').hidden = select.value !== 'other';
+}
+
+function _translatorUpdate() {
+  ['from', 'to'].forEach(function (side) { _translatorElement(side + '-custom').hidden = _translatorElement(side).value !== 'other'; });
+  var count = Array.from(_translatorElement('input').value).length;
+  _translatorElement('count').textContent = count + ' / ' + _translatorState.maxLength;
+  _translatorElement('count').classList.toggle('error', count > _translatorState.maxLength);
+  _translatorElement('go').disabled = _translatorState.busy || !count || count > _translatorState.maxLength;
+  _translatorElement('go').textContent = _translatorState.busy ? 'Перевожу…' : 'Перевести';
+  _translatorElement('copy').disabled = !_translatorFresh();
+}
+
+function translatorChanged() {
+  _translatorState.sequence++;
+  _translatorState.busy = false;
+  _translatorStatus(_translatorState.result && !_translatorFresh() ? 'Текст или язык изменён — нажми «Перевести» заново.' : '');
+  _translatorUpdate();
+}
+
+async function loadTranslator() {
+  var root = document.getElementById('translator-list');
+  if (!_translatorElement('input')) {
+    root.innerHTML = '<div class="translator-card"><div class="translator-languages">' +
+      '<div><label for="translator-from">С какого языка</label><select id="translator-from" onchange="translatorChanged()">' +
+      '<option value="auto">Определить язык</option><option value="other">Другой язык…</option></select>' +
+      '<input id="translator-from-custom" aria-label="Исходный язык" placeholder="Название языка" maxlength="64" hidden oninput="translatorChanged()"></div>' +
+      '<button type="button" onclick="translatorSwap()" title="Поменять языки местами" aria-label="Поменять языки местами">⇄</button>' +
+      '<div><label for="translator-to">На какой язык</label><select id="translator-to" onchange="translatorChanged()"><option value="other">Другой язык…</option></select>' +
+      '<input id="translator-to-custom" aria-label="Язык перевода" placeholder="Название языка" value="English" maxlength="64" oninput="translatorChanged()"></div></div></div>' +
+      '<div class="translator-card"><label for="translator-input">Текст для перевода</label>' +
+      '<textarea id="translator-input" dir="auto" placeholder="Напиши или вставь текст…" oninput="translatorChanged()" ' +
+      'onkeydown="if ((event.ctrlKey || event.metaKey) && event.key === \'Enter\') { event.preventDefault(); translatorTranslate(); }"></textarea>' +
+      '<div id="translator-count" class="translator-meta"></div><div class="translator-actions">' +
+      '<button type="button" id="translator-go" class="primary" onclick="translatorTranslate()">Перевести</button>' +
+      '<button type="button" onclick="translatorClear()">Очистить</button></div></div>' +
+      '<div id="translator-status" role="status" aria-live="polite"></div>' +
+      '<div class="translator-card"><label for="translator-output">Перевод</label>' +
+      '<textarea id="translator-output" dir="auto" readonly placeholder="Здесь появится перевод"></textarea>' +
+      '<div id="translator-detected" class="translator-meta"></div><div class="translator-actions">' +
+      '<button type="button" id="translator-copy" onclick="translatorCopy()" disabled>⎘ Копировать</button></div></div>' +
+      '<div class="translator-meta">Мат и сленг переводятся без смягчения. «Другой язык…» — укажи любой язык по названию; качество редких языков зависит от AI.<br>' +
+      'По кнопке «Перевести» текст отправляется в Groq, при сбое — в OpenRouter. Не отправляй пароли и секреты. История переводов в приложении не сохраняется.</div>';
+    _translatorUpdate();
+  }
+  if (_translatorState.languages.length || _translatorState.configPromise) return _translatorState.configPromise;
+  _translatorState.configPromise = (async function () {
+    try {
+      var response = await fetch('/api/translator/languages');
+      var data = await response.json();
+      if (!response.ok || !data.ok || !Array.isArray(data.languages) || !data.languages.length) throw new Error('languages');
+      var previous = { from: _translatorLanguage('from'), to: _translatorLanguage('to') };
+      _translatorState.languages = data.languages.filter(function (item) {
+        return item && /^[a-z-]{2,12}$/.test(item.code) && typeof item.label === 'string' && typeof item.name === 'string';
+      });
+      if (Number.isInteger(data.max_length) && data.max_length > 0) _translatorState.maxLength = data.max_length;
+      ['from', 'to'].forEach(function (side) {
+        var select = _translatorElement(side);
+        select.innerHTML = (side === 'from' ? '<option value="auto">Определить язык</option>' : '') +
+          _translatorState.languages.map(function (item) { return '<option value="' + item.code + '">' + escHtml(item.label) + '</option>'; }).join('') +
+          '<option value="other">Другой язык…</option>';
+        _translatorSetLanguage(side, previous[side]);
+      });
+      _translatorUpdate();
+      if (_translatorElement('status').textContent.indexOf('Список языков не загрузился.') === 0) _translatorStatus('');
+    } catch (failure) {
+      if (!_translatorState.busy && !_translatorState.result) _translatorStatus('Список языков не загрузился. Можно указать язык вручную; повторная попытка — при открытии вкладки.', true);
+    } finally { _translatorState.configPromise = null; }
+  })();
+  return _translatorState.configPromise;
+}
+
+async function translatorTranslate() {
+  if (_translatorState.busy) return;
+  var body = _translatorRequest();
+  if (!body.text.trim()) { _translatorStatus('Введи текст для перевода', true); return; }
+  if (Array.from(body.text).length > _translatorState.maxLength) { _translatorStatus('Раздели текст на части: не больше ' + _translatorState.maxLength + ' символов', true); return; }
+  if (!body.source || !body.target || body.target === 'auto') { _translatorStatus('Укажи исходный язык и язык перевода', true); return; }
+  var signature = JSON.stringify(body);
+  var sequence = ++_translatorState.sequence;
+  _translatorState.busy = true;
+  _translatorStatus('Перевожу…');
+  _translatorUpdate();
+  try {
+    var response = await fetch('/api/translator', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: signature, cache: 'no-store' });
+    var data;
+    try { data = await response.json(); } catch (failure) { throw new Error('Сервис перевода вернул ошибку. Попробуй снова'); }
+    if (sequence !== _translatorState.sequence || signature !== JSON.stringify(_translatorRequest())) return;
+    if (!data || typeof data !== 'object') throw new Error('Сервис перевода вернул ошибку. Попробуй снова');
+    if (!response.ok || !data.ok) throw new Error(typeof data.error === 'string' ? data.error : typeof data.detail === 'string' ? data.detail : 'Не удалось получить перевод');
+    if (typeof data.text !== 'string' || !data.text.trim() || typeof data.detected_language !== 'string') throw new Error('Сервис не вернул перевод. Попробуй снова');
+    _translatorState.result = { request: signature, text: data.text, detected: data.detected_language };
+    _translatorElement('output').value = data.text;
+    var detected = _translatorState.languages.find(function (item) { return item.name.toLowerCase() === data.detected_language.toLowerCase(); });
+    _translatorElement('detected').textContent = 'Исходный язык: ' + (data.detected_language === 'mixed' ? 'несколько языков' : detected ? detected.label : data.detected_language);
+    _translatorStatus('Готово');
+  } catch (failure) {
+    if (sequence === _translatorState.sequence && signature === JSON.stringify(_translatorRequest()))
+      _translatorStatus(failure.name === 'AbortError' ? 'Запрос отменён. Текст сохранён в поле.' : failure.message || 'Нет связи. Попробуй снова', true);
+  } finally {
+    if (sequence === _translatorState.sequence) { _translatorState.busy = false; _translatorUpdate(); }
+  }
+}
+
+function translatorSwap() {
+  var source = _translatorLanguage('from');
+  var target = _translatorLanguage('to');
+  var fresh = _translatorFresh();
+  if (source === 'auto') {
+    if (!fresh || _translatorState.result.detected === 'mixed') { toast('Сначала переведи текст или укажи исходный язык'); return; }
+    source = _translatorState.result.detected;
+  }
+  if (!source || !target) { _translatorStatus('Укажи языки для обмена', true); return; }
+  if (fresh) _translatorElement('input').value = _translatorState.result.text;
+  _translatorSetLanguage('from', target);
+  _translatorSetLanguage('to', source);
+  _translatorState.result = null;
+  _translatorElement('output').value = '';
+  _translatorElement('detected').textContent = '';
+  translatorChanged();
+  _translatorStatus('Языки поменяны местами. Нажми «Перевести» для обратного перевода.');
+}
+
+function translatorClear() {
+  if ((_translatorElement('input').value || _translatorState.result) && !confirm('Очистить текст и перевод?')) return;
+  _translatorElement('input').value = '';
+  _translatorElement('output').value = '';
+  _translatorElement('detected').textContent = '';
+  _translatorState.result = null;
+  translatorChanged();
+}
+
+async function translatorCopy() {
+  if (!_translatorFresh()) return;
+  var text = _translatorState.result.text;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      if (_translatorFresh() && _translatorState.result.text === text) toast('Перевод скопирован');
+      return;
+    }
+  } catch (failure) {}
+  if (!_translatorFresh() || _translatorState.result.text !== text) return;
+  try {
+    var output = _translatorElement('output');
+    output.focus(); output.select();
+    if (document.execCommand('copy')) { toast('Перевод скопирован'); return; }
+  } catch (failure) {}
+  toast('Не удалось скопировать. Выдели перевод и скопируй вручную');
 }
 
 // ── GPT чат ─────────────────────────────────────────────────────────
@@ -9648,7 +9853,7 @@ window.gptToNote = async function (idx) {
 };
 
 // === Свайп между вкладками (влево=следующая, вправо=предыдущая) ===
-const _SWIPE_TABS = ['today', 'reminders', 'notes', 'todos', 'checks', 'checks2', 'calendar', 'birthdays', 'search', 'help', 'qa', 'dev', 'system', 'pos', 'shop', 'subs', 'expenses', 'meters', 'shared', 'watch', 'recall', 'words', 'spell', 'map'];
+const _SWIPE_TABS = ['today', 'reminders', 'notes', 'todos', 'checks', 'checks2', 'calendar', 'birthdays', 'search', 'help', 'qa', 'dev', 'system', 'pos', 'shop', 'subs', 'expenses', 'meters', 'shared', 'watch', 'recall', 'words', 'spell', 'translator', 'map'];
 let _swipeX = 0, _swipeY = 0, _swipeT = 0;
 
 function _pullRefresh() {
@@ -11786,6 +11991,8 @@ async function _appVerGet() {
   catch (e) { return ''; }
 }
 function _appBusy() {
+  var translationInput = document.getElementById('translator-input');
+  if (translationInput && (translationInput.value.trim() || _translatorState.busy)) return true;
   if (typeof _vaultKey !== 'undefined' && _vaultKey) return true;              // сейф разблокирован
   var a = document.activeElement;
   if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable)) return true;
@@ -13554,7 +13761,7 @@ function _qaBusy(busy) {
 }
 window._qaddSync = function (tab) {
   var b = document.getElementById('qadd-fab');
-  if (b) b.style.display = (tab === 'gpt' || tab === 'game') ? 'none' : '';
+  if (b) b.style.display = (tab === 'gpt' || tab === 'game' || tab === 'translator') ? 'none' : '';
 };
 // FABDRAG v1: ✨ можно перетащить — ведёшь пальцем, кнопка едет следом; короткое нажатие открывает.
 // Место — на этом устройстве (localStorage), в долях экрана: переживает поворот и другой размер окна.
@@ -14511,6 +14718,7 @@ window._TAB_HELP = [
   ['system', '🖥️ Система', 'Сервисы, ресурсы, метрики за 24 ч. AI-Ops: автопочинка, аудит, последняя проверка, журнал (🧹 очистить). Пользователи, кэш, эта справка.', 1],
   ['vault', '🔐 Пароли', 'Сейф. Мастер-пароль не уходит с устройства. На телефоне — вход по отпечатку/лицу: включить внутри, под кнопками. 🔢 — коды 2FA: ключ в записи ✏️ → «Ключ 2FA» (📷 QR или вручную), 👁 показывает живой код; из Google Authenticator: 🔢 → «⤓ Из Google Authenticator» → QR экспорта из галереи (можно несколько) — ключи сами допишутся в подходящие записи; ⋯ у кода — открыть запись или убрать 2FA.', 1],
   ['gpt', '💬 GPT', 'Чат с ИИ, история сохраняется.'],
+  ['translator', '🌐 Переводчик', 'Автоопределение исходного языка, выбор языка перевода; «Другой язык…» — любой язык по названию. Мат и сленг без смягчения, ⇄ — обратный перевод, ⎘ — копирование. До 8000 символов за запрос; Ctrl/⌘ + Enter — перевести. Текст уходит в Groq, при сбое — в OpenRouter; история в приложении не сохраняется. Не отправляй пароли и секреты.'],
   ['storage', '📁 Хранилище', 'Файлы на сервере: папки, загрузка, превью; картинки приближаются.', 1],
   ['game', '🎮 Игра', 'NP Runner.']
 ];

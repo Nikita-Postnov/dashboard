@@ -1375,6 +1375,49 @@ def _gpt_chat(messages: list) -> str:
     return _gpt_call(messages).get("content", "")
 
 
+@app.get("/api/translator/languages")
+async def api_translator_languages():
+    from translator import LANGUAGES, MAX_TEXT_LENGTH
+    return {"ok": True, "max_length": MAX_TEXT_LENGTH,
+            "languages": [{"code": code, "label": label, "name": name} for code, label, name in LANGUAGES]}
+
+
+def _translator_call(data: dict) -> dict:
+    from translator import TranslationError, translation_payload, translation_result
+    if data["source"] == data["target"]:
+        return {"ok": True, "text": data["text"], "detected_language": data["source"],
+                "source": data["source"], "target": data["target"]}
+    try:
+        key = Path(_GROQ_KEY_PATH).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
+        raise TranslationError("Не настроен ключ сервиса перевода", 503) from None
+    if not key:
+        raise TranslationError("Не настроен ключ сервиса перевода", 503)
+    try:
+        with httpx.Client(proxy=_groq_proxy_url(), timeout=60) as client:
+            response = client.post("https://api.groq.com/openai/v1/chat/completions",
+                                   headers={"Authorization": f"Bearer {key}"},
+                                   json=translation_payload(data))
+    except httpx.TimeoutException:
+        raise TranslationError("Сервис перевода не ответил вовремя. Попробуй снова", 504) from None
+    except Exception:
+        raise TranslationError("Нет связи с сервисом перевода. Попробуй снова", 503) from None
+    return translation_result(response, data)
+
+
+@app.post("/api/translator")
+async def api_translator(body: dict):
+    from fastapi.responses import JSONResponse
+    from translator import TranslationError, validate_request
+    try:
+        data = validate_request(body)
+        result = await asyncio.to_thread(_translator_call, data)
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+    except TranslationError as failure:
+        return JSONResponse({"ok": False, "error": str(failure)}, status_code=failure.status,
+                            headers={"Cache-Control": "no-store"})
+
+
 _GPT_MODELS_CACHE = {"ts": 0.0, "items": []}
 
 
