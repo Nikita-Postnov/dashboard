@@ -3029,7 +3029,8 @@ function renderHelp() {
   if (!el) return;
   let box = document.getElementById('help-sections');
   if (!box) {
-    el.innerHTML = '<details class="rem-settings-details" id="help-tabs-box"><summary>📖 Справка по вкладкам</summary>' +
+    el.innerHTML = (typeof _ctxNativeSettingsHtml === 'function' ? _ctxNativeSettingsHtml() : '') +
+      '<details class="rem-settings-details" id="help-tabs-box"><summary>📖 Справка по вкладкам</summary>' +
       '<div style="margin-top:10px;">' + _tabHelpHtml() + '</div></details>' +
       '<input id="help-search" placeholder="Поиск команды..." oninput="renderHelp()" style="width:100%;padding:9px 12px;border-radius:8px;border:1px solid var(--border);background:var(--input-bg);color:var(--text);font-size:14px;margin-bottom:12px;box-sizing:border-box;"><div id="help-sections"></div>';
     box = document.getElementById('help-sections');
@@ -5494,6 +5495,38 @@ window.rcAsk = async function () {
 // ─────── UXPACK v1: своё меню по правому клику (Telegram Desktop своё не показывает) ───────
 (function () {
   var lastPtr = 'mouse', menu = null, menuFocus = null;
+  var modeKey = null, nativeMode = false;
+  function nativeKey() {
+    var app = window.Telegram && window.Telegram.WebApp;
+    var user = app && app.initDataUnsafe && app.initDataUnsafe.user;
+    return 'desktop_context_menu_v1:' + (user && /^\d+$/.test(String(user.id)) ? user.id : 'local');
+  }
+  window._ctxNativeEnabled = function () {
+    var key = nativeKey();
+    if (key !== modeKey) {
+      modeKey = key; nativeMode = false;
+      try { nativeMode = localStorage.getItem(key) === 'native'; } catch (e) {}
+    }
+    return nativeMode;
+  };
+  window._ctxSetNative = function (enabled) {
+    modeKey = nativeKey(); nativeMode = !!enabled;
+    try { localStorage.setItem(modeKey, nativeMode ? 'native' : 'app'); } catch (e) {}
+    var checkbox = document.getElementById('ctx-native-toggle');
+    if (checkbox) checkbox.checked = nativeMode;
+    hide(true);
+    toast(nativeMode ? 'Системное меню включено. В Telegram должна быть включена настройка Enable webview inspecting' : 'Меню приложения включено');
+  };
+  window._ctxNativeSettingsHtml = function () {
+    var app = window.Telegram && window.Telegram.WebApp;
+    if (!app || app.platform !== 'tdesktop') return '';
+    return '<details class="rem-settings-details"><summary>🖱 Контекстное меню на ПК</summary>' +
+      '<label style="display:flex;align-items:center;gap:8px;margin-top:10px;">' +
+      '<input id="ctx-native-toggle" type="checkbox" style="width:18px;height:18px;"' +
+      (_ctxNativeEnabled() ? ' checked' : '') + ' onchange="_ctxSetNative(this.checked)">Системное меню полей ввода</label>' +
+      '<div style="margin-top:8px;font-size:13px;line-height:1.4;">Для системной вставки в Telegram Desktop включи: ' +
+      'Settings → Advanced → Experimental settings → Enable webview inspecting. Затем заново открой Mini App.</div></details>';
+  };
   document.addEventListener('pointerdown', function (e) { lastPtr = e.pointerType || 'mouse'; }, true);
   function captureFocus(el) {
     if (!isEditable(el)) return null;
@@ -5599,6 +5632,7 @@ window.rcAsk = async function () {
     var t = e.target;
     var items = [];
     var app = window.Telegram && window.Telegram.WebApp;
+    if ((t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable) && _ctxNativeEnabled()) return;
     // В браузерах системное меню умеет читать и изображения, и текст без
     // разрешения странице на чтение буфера. Telegram Desktop требует своё меню.
     if (isEditable(t) && (!app || !/^(tdesktop|macos)$/.test(app.platform || ''))) return;
@@ -5619,6 +5653,7 @@ window.rcAsk = async function () {
       }
       items.push(['Вставить', function () { paste(t, a, b); }]);
       if (t.value) items.push(['Выделить всё', function () { t.focus(); t.select(); }]);
+      if (app && app.platform === 'tdesktop') items.push(['Включить системное меню', function () { _ctxSetNative(true); }]);
     } else if (!isEditable(t)) {
       var gs = String(window.getSelection ? window.getSelection() : '');
       if (gs.trim()) items.push(['Копировать', function () { copy(gs); }]);

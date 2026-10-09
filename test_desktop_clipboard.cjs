@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const html = fs.readFileSync(path.join(__dirname, 'miniapp.html'), 'utf8');
 const start = html.indexOf('// ─────── UXPACK v1: своё меню');
 const source = html.slice(start, html.indexOf('// ─────── UXPACK v1: «📚 Словарь»', start));
-function fixture({platform = 'tdesktop', clipboard = {}, command = () => false} = {}) {
+function fixture({platform = 'tdesktop', clipboard = {}, command = () => false, storage = new Map(), uid = 111} = {}) {
   const listeners = {}, toasts = [], commands = [], nodes = [];
   function element(tag) {
     return {tagName: tag.toUpperCase(), style: {}, children: [], handlers: {}, value: '', type: 'text',
@@ -26,8 +26,10 @@ function fixture({platform = 'tdesktop', clipboard = {}, command = () => false} 
       offsetWidth: 100, offsetHeight: 100};
   }
   const runtime = {navigator: {clipboard}, innerWidth: 800, innerHeight: 600, Event,
-    Telegram: {WebApp: {platform}}, toast(text) {toasts.push(text);}, addEventListener() {},
+    Telegram: {WebApp: {platform, initDataUnsafe: {user: {id: uid}}}}, toast(text) {toasts.push(text);}, addEventListener() {},
+    localStorage: {getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value)},
     document: {addEventListener(name, fn) {listeners[name] = fn;},
+      getElementById() {return null;},
       createElement(tag) {const node = element(tag); nodes.push(node); return node;},
       execCommand(name) {commands.push(name); return command(name, runtime.document.activeElement);}}};
   runtime.window = runtime; runtime.document.body = element('body');
@@ -179,4 +181,34 @@ test('denied async copy restores focus even if its clipboard dialog blurred the 
   reject(new Error('denied')); await flush();
   assert.equal(f.runtime.document.activeElement, f.input);
   assert.equal(f.input.selectionStart, 1); assert.equal(f.input.selectionEnd, 3);
+});
+test('native mode leaves the trusted context event untouched instead of reading the clipboard', () => {
+  let reads = 0;
+  const f = fixture({clipboard: {readText() {reads++;}}}); f.runtime._ctxSetNative(true);
+  assert.equal(f.menu().prevented, false); assert.equal(reads, 0);
+  assert.equal(f.runtime.document.body.children.length, 0);
+});
+test('native mode includes readonly fields and contenteditable', () => {
+  const f = fixture(); f.runtime._ctxSetNative(true);
+  f.input.readOnly = true; assert.equal(f.menu().prevented, false);
+  const content = f.element('div'); content.isContentEditable = true;
+  assert.equal(f.menu(content).prevented, false);
+});
+test('native mode persists on reopening and remains isolated by Telegram user', () => {
+  const storage = new Map(); const f = fixture({storage}); f.runtime._ctxSetNative(true);
+  assert.equal(fixture({storage}).menu().prevented, false);
+  assert.equal(fixture({storage, uid: 222}).menu().prevented, true);
+});
+test('switching from the menu is reversible from the Help control', () => {
+  const f = fixture(); f.menu().click('Включить системное меню', true);
+  assert.equal(f.runtime.document.activeElement, f.input); assert.equal(f.menu().prevented, false);
+  assert.match(f.runtime._ctxNativeSettingsHtml(), /id="ctx-native-toggle"/);
+  assert.match(f.runtime._ctxNativeSettingsHtml(), / checked/);
+  f.runtime._ctxSetNative(false); assert.equal(f.menu().prevented, true);
+});
+test('native settings are desktop-only and leave element-specific menus intact', () => {
+  assert.equal(fixture({platform: 'android'}).runtime._ctxNativeSettingsHtml(), '');
+  assert.equal(fixture({platform: 'weba'}).runtime._ctxNativeSettingsHtml(), '');
+  const f = fixture(); f.runtime._ctxSetNative(true);
+  assert.equal(f.menu(f.input, {defaultPrevented: true}).prevented, false);
 });
