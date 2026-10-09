@@ -13,12 +13,30 @@ import logging
 import shutil
 import threading
 import httpx
+import json_storage
 log = logging.getLogger("dashboard")
 
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
 
 app = FastAPI()
+
+
+@app.exception_handler(json_storage.StorageError)
+async def _storage_failure(request, failure):
+    from fastapi.responses import JSONResponse
+    log.error("JSON storage failed for %s", request.url.path, exc_info=failure)
+    return JSONResponse(status_code=409 if isinstance(failure, json_storage.StorageConflict) else 503,
+                        content={"ok": False, "error": str(failure)})
+
+
+@app.middleware("http")
+async def _storage_request(request, call_next):
+    token = json_storage.begin_request()
+    try:
+        return await call_next(request)
+    finally:
+        json_storage.end_request(token)
 
 def _gate_uid_ok(uid) -> bool:
     """Пускать ли uid в MiniApp. Пока предохранитель изоляции
@@ -90,7 +108,8 @@ async def _admin_gate(request, call_next):
                 uid = _ADMIN_USER_ID
         if not _gate_uid_ok(uid):
             return JSONResponse(status_code=403,
-                                content={"detail": "Доступ только администратору"})
+                                headers={"X-NPCore-Auth": "reopen"},
+                                content={"detail": "Не удалось подтвердить вход. Закрой приложение и открой его заново из бота"})
         try:
             request.state.uid = int(uid)
         except Exception:
@@ -262,6 +281,18 @@ _VK_SECRET_PATH = "/root/telegram_bot/Data/vk_app_secret.txt"
 _VK_ADMIN_ID = 508804553  # id владельца во ВКонтакте
 
 
+_AUTH_MAX_AGE = 86400  # Reopen after a day to obtain fresh signed launch data.
+_AUTH_FUTURE_SKEW = 300
+
+
+def _auth_time_valid(value) -> bool:
+    try:
+        age = time.time() - int(value)
+        return -_AUTH_FUTURE_SKEW <= age <= _AUTH_MAX_AGE
+    except (ValueError, TypeError, OverflowError):
+        return False
+
+
 def _verify_vk_sign(query: str):
     """Проверяет подпись launch-параметров VK Mini App.
 
@@ -278,7 +309,10 @@ def _verify_vk_sign(query: str):
     if not secret or not query:
         return None
     try:
-        pairs = dict(parse_qsl(query, keep_blank_values=True))
+        parsed = parse_qsl(query, keep_blank_values=True)
+        pairs = dict(parsed)
+        if len(parsed) != len(pairs):
+            return None
         sign = pairs.pop("sign", None)
         if not sign:
             return None
@@ -292,7 +326,10 @@ def _verify_vk_sign(query: str):
             return None
         if str(vk_pairs.get("vk_app_id") or "") != str(_VK_APP_ID):
             return None
-        return int(vk_pairs.get("vk_user_id") or 0)
+        if not _auth_time_valid(vk_pairs.get("vk_ts")):
+            return None
+        uid = int(vk_pairs.get("vk_user_id") or 0)
+        return uid if uid > 0 else None
     except Exception:
         return None
 
@@ -316,7 +353,10 @@ def _verify_init_data(init_data: str) -> int | None:
     if not token:
         return None
     try:
-        pairs = dict(parse_qsl(init_data, strict_parsing=True))
+        parsed = parse_qsl(init_data, strict_parsing=True, keep_blank_values=True)
+        pairs = dict(parsed)
+        if len(parsed) != len(pairs):
+            return None
         received_hash = pairs.pop("hash", None)
         if not received_hash:
             return None
@@ -328,11 +368,13 @@ def _verify_init_data(init_data: str) -> int | None:
         calc_hash = hmac.new(secret_key, check_string.encode(), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(calc_hash, received_hash):
             return None
+        if not _auth_time_valid(pairs.get("auth_date")):
+            return None
         user_json = pairs.get("user")
         if not user_json:
             return None
         uid = _json.loads(user_json).get("id")
-        return int(uid) if uid is not None else None
+        return uid if type(uid) is int and uid > 0 else None
     except Exception:
         return None
 
@@ -913,15 +955,12 @@ async def api_metrics(hours: int = 24):
     return {"points": points}
 
 def _read_json(path):
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            return _mjson.load(f)
-    except Exception:
-        return []
+    expected = list if path in (_NOTES_PATH, _SHOP_PATH, _WORDS_PATH) else (
+        dict if path == _TODOS_PATH else None)
+    return json_storage.read(path, expected_type=expected)
 
 def _write_json(path, data):
-    with open(path, "w", encoding="utf-8") as f:
-        _mjson.dump(data, f, ensure_ascii=False, indent=2)
+    json_storage.write(path, data)
 
 
 @app.get("/api/notes")
@@ -1966,18 +2005,7 @@ def _next_note_id(notes) -> int:
     Иначе после удаления #47 следующая новая тоже получит #47 — и undo,
     восстановив старую, создаст дубль id (а UI удалит «не ту» карточку).
     """
-    cur_max = max((n.get("id", 0) for n in notes if isinstance(n, dict)), default=0)
-    try:
-        saved = int(open(_NOTE_SEQ_PATH, encoding="utf-8").read().strip())
-    except Exception:
-        saved = 0
-    nxt = max(cur_max, saved) + 1
-    try:
-        with open(_NOTE_SEQ_PATH, "w", encoding="utf-8") as f:
-            f.write(str(nxt))
-    except Exception:
-        pass
-    return nxt
+    return json_storage.allocate_id(notes, _NOTE_SEQ_PATH)
 
 
 @app.post("/api/notes")
@@ -2163,15 +2191,20 @@ def _rem_atts_read(rem_id: int):
     if not row[0]:
         return []
     try:
-        return _json.loads(row[0])
-    except Exception:
-        return []
+        attachments = _json.loads(row[0])
+        if not isinstance(attachments, list):
+            raise ValueError("invalid attachments structure")
+        return attachments
+    except (ValueError, TypeError) as failure:
+        raise json_storage.StorageError("Описание вложений повреждено. Исходные данные сохранены") from failure
 
 def _rem_atts_write(rem_id: int, atts: list) -> None:
     conn = sqlite3.connect(DB_PATH)
     try:
-        conn.execute("UPDATE reminders SET attachments=? WHERE id=? AND user_id=?",
-                     (_json.dumps(atts, ensure_ascii=False), rem_id, _cur_uid()))
+        result = conn.execute("UPDATE reminders SET attachments=? WHERE id=? AND user_id=?",
+                              (_json.dumps(atts, ensure_ascii=False), rem_id, _cur_uid()))
+        if result.rowcount != 1:
+            raise json_storage.StorageConflict("Напоминание удалено или недоступно")
         conn.commit()
     finally:
         conn.close()
@@ -2231,12 +2264,12 @@ async def api_rem_attach_del(rem_id: int, att_id: str):
         return {"ok": False, "error": "not found"}
     path = os.path.join(_attach_rem_dir(rem_id),
                         att_id + "_" + _safe_filename(meta.get("name", "file")))
+    _rem_atts_write(rem_id, [a for a in atts if a.get("id") != att_id])
     try:
         if os.path.exists(path):
             os.remove(path)
     except OSError:
         pass
-    _rem_atts_write(rem_id, [a for a in atts if a.get("id") != att_id])
     return {"ok": True}
 
 @app.post("/api/todos/{todo_id}/attach")
@@ -2309,13 +2342,13 @@ async def api_todo_attach_del(todo_id: int, att_id: str):
         return {"ok": False, "error": "not found"}
     path = os.path.join(_attach_todo_dir(todo_id),
                         att_id + "_" + _safe_filename(meta.get("name", "file")))
+    todo["attachments"] = [a for a in atts if a.get("id") != att_id]
+    _write_json(_TODOS_PATH, todos)
     try:
         if os.path.exists(path):
             os.remove(path)
     except OSError:
         pass
-    todo["attachments"] = [a for a in atts if a.get("id") != att_id]
-    _write_json(_TODOS_PATH, todos)
     return {"ok": True}
 
 @app.post("/api/notes/{note_id}/attach")
@@ -2514,14 +2547,14 @@ async def api_note_attach_delete(note_id: int, att_id: str):
         return {"ok": False, "error": "attachment not found"}
 
     path = os.path.join(_attach_note_dir(note_id), att_id + "_" + _safe_filename(meta.get("name", "file")))
+    note["attachments"] = [a for a in atts if a.get("id") != att_id]
+    _write_json(_NOTES_PATH, notes)
     try:
         if os.path.exists(path):
             os.unlink(path)
     except OSError:
         pass
 
-    note["attachments"] = [a for a in atts if a.get("id") != att_id]
-    _write_json(_NOTES_PATH, notes)
     return {"ok": True}
 
 
@@ -2541,10 +2574,29 @@ def _undo_pending_note_ids():
     """id заметок, которые ещё можно вернуть (у всех пользователей) — их вложения не трогаем."""
     out = set()
     for slot in _undo_by_uid.values():
-        if slot.get("kind") == "note_delete" and (time.time() - slot.get("ts", 0)) <= _UNDO_TTL:
-            nid = ((slot.get("data") or {}).get("note") or {}).get("id")
-            if nid is not None:
-                out.add(str(nid))
+        if (time.time() - slot.get("ts", 0)) > _UNDO_TTL:
+            continue
+        data = slot.get("data") or {}
+        notes = [data.get("note") or {}] if slot.get("kind") == "note_delete" else (
+            data.get("notes", []) if slot.get("kind") == "note_delete_bulk" else [])
+        out.update(str(note["id"]) for note in notes if isinstance(note, dict) and note.get("id") is not None)
+    return out
+
+
+def _undo_pending_todo_ids():
+    out = set()
+    for slot in _undo_by_uid.values():
+        if (time.time() - slot.get("ts", 0)) > _UNDO_TTL:
+            continue
+        data = slot.get("data") or {}
+        kind = slot.get("kind")
+        records = [data] if kind == "todo_delete" else (
+            data.get("todos", []) if kind == "todo_delete_bulk" else (
+                data.get("items", []) if kind == "todos_clear" else []))
+        for record in records:
+            todo = record.get("todo") or {}
+            if todo.get("id") is not None:
+                out.add("todo_" + str(todo["id"]))
     return out
 
 
@@ -2999,18 +3051,10 @@ _USERS_LEGACY_GUEST = 993665110
 _USERS_ISOLATION_READY = True
 
 def _users_read() -> dict:
-    try:
-        d = _json.loads(open(_USERS_JSON_PATH, encoding="utf-8").read())
-        return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
+    return json_storage.read(_USERS_JSON_PATH, default={}, expected_type=dict)
 
 def _users_write(d: dict) -> None:
-    _dir = os.path.dirname(_USERS_JSON_PATH)
-    fd, tmp = tempfile.mkstemp(dir=_dir, suffix=".tmp")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        _json.dump(d, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, _USERS_JSON_PATH)
+    _write_json(_USERS_JSON_PATH, d)
 
 def _user_active(uid: int, info: dict) -> bool:
     """Активен ли пользователь СЕЙЧАС (с учётом предохранителя изоляции)."""
@@ -3918,12 +3962,7 @@ def _words_load() -> list:
 
 
 def _words_save(words: list) -> None:
-    import os as _wo
-    import tempfile as _wt
-    fd, tmp = _wt.mkstemp(dir=_wo.path.dirname(_WORDS_PATH), suffix=".tmp")
-    with _wo.fdopen(fd, "w", encoding="utf-8") as f:
-        _mjson.dump(words, f, ensure_ascii=False, indent=2)
-    _wo.replace(tmp, _WORDS_PATH)
+    _write_json(_WORDS_PATH, words)
 
 
 def _words_find(words, word):
@@ -4745,10 +4784,7 @@ def _ui_prefs_update(uid, key, value):
     if not isinstance(d, dict):
         d = {}
     d.setdefault(str(uid), {})[key] = value
-    fd, tmp = _tf.mkstemp(dir=_o.path.dirname(_UI_PREFS_PATH), suffix=".tmp")
-    with _o.fdopen(fd, "w", encoding="utf-8") as f:
-        _mjson.dump(d, f, ensure_ascii=False, indent=1)
-    _o.replace(tmp, _UI_PREFS_PATH)
+    _write_json(_UI_PREFS_PATH, d)
 
 
 @app.post("/api/ui_prefs/details")
@@ -4809,10 +4845,7 @@ async def api_ui_tab_order(body: dict, request: Request = None):
     d.setdefault(str(_req_uid(request)), {})["tab_order"] = clean
     import os as _o
     import tempfile as _tf
-    fd, tmp = _tf.mkstemp(dir=_o.path.dirname(_UI_PREFS_PATH), suffix=".tmp")
-    with _o.fdopen(fd, "w", encoding="utf-8") as f:
-        _mjson.dump(d, f, ensure_ascii=False, indent=1)
-    _o.replace(tmp, _UI_PREFS_PATH)
+    _write_json(_UI_PREFS_PATH, d)
     return {"ok": True, "order": clean}
 
 
@@ -5895,9 +5928,19 @@ async def api_undo_peek():
 @app.post("/api/undo")
 async def api_undo():
     """Отменить последнее действие."""
-    action = _undo_pop()
-    if not action:
+    slot = _undo_slot()
+    if not slot.get("kind") or time.time() - slot.get("ts", 0) > _UNDO_TTL:
         return {"ok": False, "error": "Нечего отменять (или прошло больше 5 минут)"}
+    action = dict(slot)
+    result = await _apply_undo(action)
+    # Keep the action and its files on a failed write, so the user can retry.
+    # Do not clear a newer action recorded while an asynchronous restore ran.
+    if result.get("ok") and slot == action:
+        slot.update({"kind": None, "data": None, "ts": 0.0, "desc": ""})
+    return result
+
+
+async def _apply_undo(action):
 
     kind, data = action["kind"], action["data"]
 
@@ -5960,15 +6003,16 @@ async def api_undo():
                 "desc": action.get("desc", "")}
 
     # Массовое восстановление задач
-    if kind == "todo_delete_bulk":
+    if kind in ("todo_delete_bulk", "todos_clear"):
         todos = _read_json(_TODOS_PATH)
         if not isinstance(todos, dict):
             todos = {}
         cont = _todos_container(todos, _cur_uid())
-        for rec in data["todos"]:
+        records = data["todos"] if kind == "todo_delete_bulk" else data["items"]
+        for rec in records:
             cont.setdefault(rec.get("list", "default"), []).append(rec["todo"])
         _write_json(_TODOS_PATH, todos)
-        return {"ok": True, "restored": "todo", "count": len(data["todos"]),
+        return {"ok": True, "restored": "todo", "count": len(records),
                 "desc": action.get("desc", "")}
 
     # Массовое восстановление напоминаний
@@ -7066,6 +7110,7 @@ def _cleanup_orphan_attachments() -> int:
     в undo-буфере, не трогаем — её ещё можно восстановить (TTL 5 мин).
     """
     import shutil as _shutil
+    import contextlib
     removed = 0
     try:
         if not os.path.isdir(_ATTACH_DIR):
@@ -7078,8 +7123,8 @@ def _cleanup_orphan_attachments() -> int:
 
         # заметка в undo-буфере — её вложения нужны для восстановления
         _pend = _undo_pending_note_ids()
-        pending = next(iter(_pend)) if len(_pend) == 1 else None
         alive |= _pend
+        alive |= _undo_pending_todo_ids()
 
         # Каталоги задач и напоминаний тоже живые — раньше их не было
         # в alive, и уборщик сносил их при удалении ЛЮБОЙ заметки.
@@ -7099,17 +7144,16 @@ def _cleanup_orphan_attachments() -> int:
             # чем снести вложения из-за сбоя чтения.
             return 0
         try:
-            _conn = sqlite3.connect(DB_PATH)
-            for (_rid,) in _conn.execute("SELECT id FROM reminders"):
-                alive.add("rem_" + str(_rid))
-            _conn.close()
+            with contextlib.closing(sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)) as _conn:
+                for (_rid,) in _conn.execute("SELECT id FROM reminders"):
+                    alive.add("rem_" + str(_rid))
         except Exception:
             return 0
         for name in os.listdir(_ATTACH_DIR):
             path = os.path.join(_ATTACH_DIR, name)
             if not os.path.isdir(path):
                 continue
-            if name in alive or name == pending:
+            if name in alive:
                 continue
             # Незнакомый формат имени — не наше дело, оставляем.
             if not (name.isdigit() or name.startswith("todo_") or name.startswith("rem_")):
@@ -8541,7 +8585,7 @@ async def api_places(request: Request = None):
 # ─────────────────────────────────────────────────────────────────────────────
 # Перенос записи между типами (заметка ↔ задача ↔ напоминание).
 # Перемещение: создаём в целевом типе, затем удаляем из исходного.
-# АТОМАРНОСТЬ: исходную удаляем ТОЛЬКО после успешного создания цели —
+# Защита от потери: исходную удаляем ТОЛЬКО после успешного создания цели —
 # иначе при сбое запись потеряется.
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -8588,11 +8632,76 @@ def _extract_text(from_type: str, rec_id: int) -> str | None:
     return None
 
 
-def _delete_source(from_type: str, rec_id: int) -> bool:
+def _convert_source(kind, rec_id):
+    if kind == "note":
+        return next((note for note in _read_json(_NOTES_PATH)
+                     if isinstance(note, dict) and note.get("id") == rec_id and _note_owned(note, _cur_uid())), None)
+    if kind == "todo":
+        data = _read_json(_TODOS_PATH)
+        container = _todos_container(data, _cur_uid())
+        return next((item for items in container.values() if isinstance(items, list)
+                     for item in items if isinstance(item, dict) and item.get("id") == rec_id), None)
+    connection = sqlite3.connect(DB_PATH)
+    try:
+        connection.row_factory = sqlite3.Row
+        row = connection.execute("SELECT * FROM reminders WHERE id=? AND user_id=?", (rec_id, _cur_uid())).fetchone()
+        return dict(row) if row else None
+    finally:
+        connection.close()
+
+
+def _convert_version(record):
+    import quick_notes
+    return quick_notes.version(record)
+
+
+def _convert_files(from_kind, from_id, to_kind, to_id, attachments):
+    import re
+    directories = {"note": _attach_note_dir, "todo": _attach_todo_dir, "reminder": _attach_rem_dir}
+    source, target = Path(directories[from_kind](from_id)), Path(directories[to_kind](to_id))
+    written = []
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        for attachment in attachments:
+            aid = str(attachment.get("id") or "")
+            if not re.fullmatch(r"[a-zA-Z0-9-]{1,64}", aid):
+                raise ValueError("Неверное описание вложения")
+            name = aid + "_" + _safe_filename(attachment.get("name", "file"))
+            destination = target / name
+            with (source / name).open("rb") as original, destination.open("xb") as output:
+                written.append(destination)
+                shutil.copyfileobj(original, output)
+                output.flush()
+                os.fsync(output.fileno())
+            destination.chmod(0o600)
+        return written
+    except Exception:
+        for path in written:
+            path.unlink(missing_ok=True)
+        raise
+
+
+def _convert_save_attachments(kind, rec_id, attachments):
+    if kind == "reminder":
+        _rem_atts_write(rec_id, attachments)
+        return
+    path = _NOTES_PATH if kind == "note" else _TODOS_PATH
+    data = _read_json(path)
+    record = next((n for n in data if isinstance(n, dict) and n.get("id") == rec_id and _note_owned(n, _cur_uid())), None) if kind == "note" else _find_todo(data, rec_id)
+    if record is None:
+        raise json_storage.StorageConflict("Целевая запись изменилась во время переноса")
+    record["attachments"] = attachments
+    _write_json(path, data)
+
+
+def _delete_source(from_type: str, rec_id: int, expected_version=None) -> bool:
     """Удалить исходную запись. Возвращает True при успехе."""
     if from_type == "note":
         notes = _read_json(_NOTES_PATH)
         if isinstance(notes, list):
+            if expected_version is not None and any(_convert_version(n) != expected_version for n in notes
+                    if isinstance(n, dict) and n.get("id") == rec_id and _note_owned(n, _cur_uid())):
+                return False
             new = [n for n in notes if not (isinstance(n, dict) and n.get("id") == rec_id
                                             and _note_owned(n, _cur_uid()))]
             if len(new) != len(notes):
@@ -8609,6 +8718,10 @@ def _delete_source(from_type: str, rec_id: int) -> bool:
             if owner != str(_ADMIN_USER_ID):
                 return False                       # плоский легаси-формат — только владельца
         target = user_data if isinstance(user_data, dict) else data
+        if expected_version is not None and any(_convert_version(t) != expected_version
+                for items in target.values() if isinstance(items, list) for t in items
+                if isinstance(t, dict) and t.get("id") == rec_id):
+            return False
         removed = False
         for lst, items in target.items():
             if isinstance(items, list):
@@ -8622,6 +8735,12 @@ def _delete_source(from_type: str, rec_id: int) -> bool:
     if from_type == "reminder":
         conn = sqlite3.connect(DB_PATH)
         try:
+            if expected_version is not None:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.row_factory = sqlite3.Row
+                row = conn.execute("SELECT * FROM reminders WHERE id=? AND user_id=?", (rec_id, _cur_uid())).fetchone()
+                if row is None or _convert_version(dict(row)) != expected_version:
+                    return False
             cur = conn.execute(
                 "DELETE FROM reminders WHERE id = ? AND user_id = ?",
                 (rec_id, _cur_uid()),
@@ -8639,7 +8758,7 @@ def _create_target(to_type: str, text: str, when: str | None, list_name: str | N
         notes = _read_json(_NOTES_PATH)
         if not isinstance(notes, list):
             notes = []
-        nid = max((n.get("id", 0) for n in notes if isinstance(n, dict)), default=0) + 1
+        nid = _next_note_id(notes)
         _nn = {
             "id": nid, "text": text, "tags": [], "pinned": False,
             "created_at": datetime.now(MSK).strftime("%Y-%m-%d %H:%M"),
@@ -8653,12 +8772,7 @@ def _create_target(to_type: str, text: str, when: str | None, list_name: str | N
         if not isinstance(data, dict):
             data = {}
         owner = str(_cur_uid())
-        # пишем в секцию пользователя, если структура с user_key; иначе (только у владельца) — в плоскую
-        is_legacy_flat = (owner == str(_ADMIN_USER_ID) and owner not in data
-                          and any(isinstance(v, list) for v in data.values()))
-        container = data if is_legacy_flat else data.setdefault(owner, {})
-        if not isinstance(container, dict):
-            container = data
+        container = _todos_container(data, _cur_uid())
         lname = (list_name or "default").strip() or "default"
         container.setdefault(lname, [])
         all_ids = [
@@ -8758,17 +8872,47 @@ async def api_convert(body: _ConvertBody):
     if body.from_type == body.to_type:
         return {"ok": False, "error": "same type"}
 
-    text = _extract_text(body.from_type, body.id)
-    if not text:
+    source = _convert_source(body.from_type, body.id)
+    if source is None:
         return {"ok": False, "error": "source not found or empty"}
+    text = str(source.get("text") or "").strip()
+    attachments = source.get("attachments") or []
+    if isinstance(attachments, str):
+        try:
+            attachments = _json.loads(attachments)
+        except ValueError as failure:
+            raise json_storage.StorageError("Описание вложений повреждено. Исходная запись сохранена") from failure
+    if not isinstance(attachments, list) or any(not isinstance(item, dict) for item in attachments):
+        return {"ok": False, "error": "Описание вложений повреждено. Исходная запись сохранена"}
+    if not text and (not attachments or body.to_type == "reminder"):
+        return {"ok": False, "error": "Для напоминания нужен текст" if attachments else "source not found or empty"}
+    if any(source.get(field) for field in ("photo_file_id", "voice_file_id", "attachment_file_id")):
+        return {"ok": False, "error": "Старое вложение Telegram нужно сначала загрузить в запись. Исходная запись сохранена"}
+    version = _convert_version(source)
 
     # 1) создаём цель
     ok, res = _create_target(body.to_type, text, body.datetime, body.list, body.recurring)
     if not ok:
         return {"ok": False, "error": res}
 
-    # 2) только теперь удаляем исходную (атомарность: при сбое выше запись цела)
-    if not _delete_source(body.from_type, body.id):
+    if attachments:
+        copied = []
+        try:
+            copied = await asyncio.to_thread(_convert_files, body.from_type, body.id, body.to_type, res, attachments)
+            _convert_save_attachments(body.to_type, res, attachments)
+        except (OSError, ValueError, sqlite3.Error, json_storage.StorageError):
+            try:
+                rolled_back = _delete_source(body.to_type, res)
+            except Exception:
+                rolled_back = False
+            if rolled_back:
+                for path in copied:
+                    path.unlink(missing_ok=True)
+            return {"ok": False, "error": "Не удалось перенести вложения. Исходная запись и её файлы сохранены",
+                    "id": res, "warning": None if rolled_back else "Целевая запись могла сохраниться; проверь список"}
+
+    # 2) удаляем исходную только после сохранения текста и файлов в цели.
+    if not _delete_source(body.from_type, body.id, version):
         # цель создана, но исходную удалить не вышло — сообщаем, чтобы не было дубля втихую
         return {"ok": True, "id": res, "warning": "source not deleted (manual cleanup)"}
 
@@ -8793,16 +8937,11 @@ _DAYS_IN_MONTH = {1:31,2:29,3:31,4:30,5:31,6:30,7:31,8:31,9:30,10:31,11:30,12:31
 
 
 def _read_birthdays():
-    try:
-        data = _mjson.loads(Path(_BDAY_PATH).read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else []
-    except Exception:
-        return []
+    return json_storage.read(_BDAY_PATH, expected_type=list)
 
 
 def _write_birthdays(data):
-    Path(_BDAY_PATH).write_text(
-        _mjson.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_json(_BDAY_PATH, data)
 
 
 def _owner_bday_context(data, uid=None):

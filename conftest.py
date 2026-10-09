@@ -1,0 +1,22 @@
+"""Locate shared bot modules in a sibling checkout or an explicit test path."""
+import os
+from pathlib import Path
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def shared_module_paths(monkeypatch, tmp_path):
+    import dashboard as D
+    monkeypatch.setattr(D, "_NOTE_SEQ_PATH", str(tmp_path / "notes_seq.txt"))
+    candidates = [Path(os.environ["NPCORE_BOT_DIR"])] if os.environ.get("NPCORE_BOT_DIR") else [
+        Path(__file__).resolve().parent.parent / "telegram-bot", Path("/root/telegram_bot")]
+    bot = next((path.resolve() for path in candidates if (path / "shared_core.py").is_file()), None)
+    if bot:
+        for setting, module in (("_SHARED_CORE_PATH", "shared_core"), ("_SUBS_CORE_PATH", "subs_core"),
+                                ("_WATCH_CORE_PATH", "watch_core"), ("_RU_DICT_PATH", "ru_dict")):
+            monkeypatch.setattr(D, setting, str(bot / (module + ".py")))
+    import json_storage
+    token = json_storage.begin_request()
+    yield
+    json_storage.end_request(token)

@@ -98,6 +98,22 @@ test('network failure keeps the last data with a visible stale-data message and 
   assert.match(f.el('status').textContent, /последние данные/);
   offline = false; await f.runtime.loadSharedWidget(true); assert.match(f.el('status').textContent, /Осталось/);
 });
+
+test('expired session keeps the selected list and cached items instead of revoking preferences', async () => {
+  let expired = false;
+  const f = fixture(url => {
+    if (expired) return {...response({detail: 'reopen'}, 403), headers: {get: key => key === 'X-NPCore-Auth' ? 'reopen' : null}};
+    return response(url === '/api/shared' ? {ok: true, lists} : detail());
+  });
+  await f.runtime.loadSharedWidget(false);
+  const items = f.el('items').innerHTML, saved = Array.from(f.storage.entries());
+  expired = true; await f.runtime.loadSharedWidget(false);
+  assert.equal(f.el('items').innerHTML, items);
+  assert.deepEqual(Array.from(f.storage.entries()), saved);
+  assert.match(f.el('status').textContent, /Обнови вход/);
+  expired = false; await f.runtime.loadSharedWidget(true);
+  assert.match(f.el('status').textContent, /Осталось/);
+});
 test('checkbox sends explicit done once, refreshes, and invalidates the shared tab revision', async () => {
   const f = fixture(); await f.runtime.loadSharedWidget(false); f.runtime._shOpen = 1;
   let resolve; f.runtime._shPost = async (url, method, body) => {f.calls.push({url, method, body}); return new Promise(r => {resolve = r;});};

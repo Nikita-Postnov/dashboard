@@ -1,5 +1,5 @@
 """Интеграционные тесты вложений заметок: upload/list/download/delete."""
-import json, os, tempfile, sys, asyncio, shutil
+import json, os, tempfile, sys, asyncio, shutil, sqlite3
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dashboard as D
 
@@ -22,6 +22,14 @@ class Env:
 
         self.att_dir = tempfile.mkdtemp()
         self._att_saved = D._ATTACH_DIR; D._ATTACH_DIR = self.att_dir
+        self._todos_saved, self._db_saved = D._TODOS_PATH, D.DB_PATH
+        D._TODOS_PATH = os.path.join(self.att_dir, "todos.json")
+        with open(D._TODOS_PATH, "w") as handle:
+            json.dump({}, handle)
+        D.DB_PATH = os.path.join(self.att_dir, "reminders.db")
+        with sqlite3.connect(D.DB_PATH) as connection:
+            connection.execute("CREATE TABLE reminders(id INTEGER PRIMARY KEY)")
+        D._undo_by_uid.clear()
 
     def read_notes(self):
         return json.load(open(self.notes_path, encoding="utf-8"))
@@ -29,6 +37,8 @@ class Env:
     def teardown(self):
         D._NOTES_PATH = self._notes_saved
         D._ATTACH_DIR = self._att_saved
+        D._TODOS_PATH, D.DB_PATH = self._todos_saved, self._db_saved
+        D._undo_by_uid.clear()
         try: os.unlink(self.notes_path)
         except OSError: pass
         shutil.rmtree(self.att_dir, ignore_errors=True)
