@@ -199,7 +199,7 @@ test('native mode persists on reopening and remains isolated by Telegram user', 
   assert.equal(fixture({storage}).menu().prevented, false);
   assert.equal(fixture({storage, uid: 222}).menu().prevented, true);
 });
-test('switching from the menu is reversible from the Help control', () => {
+test('switching from the menu is reversible from the System control', () => {
   const f = fixture(); f.menu().click('Включить системное меню', true);
   assert.equal(f.runtime.document.activeElement, f.input); assert.equal(f.menu().prevented, false);
   assert.match(f.runtime._ctxNativeSettingsHtml(), /id="ctx-native-toggle"/);
