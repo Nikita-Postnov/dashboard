@@ -754,7 +754,7 @@ body {
   box-shadow:0 4px 14px rgba(0,0,0,.4); touch-action:none; -webkit-user-select:none; user-select:none; }
 #qadd-fab.dragging { transform:scale(1.12); box-shadow:0 8px 22px rgba(0,0,0,.5); opacity:.92; transition:none; }
 #qadd-ov .modal textarea { min-height:84px; margin-bottom:8px; }
-.qadd-row { display:flex; gap:8px; align-items:center; }
+.qadd-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
 .qadd-row .grow { flex:1; }
 .qadd-mic { background:var(--overlay); color:var(--text); border:none; border-radius:8px; padding:9px 12px; font-size:16px; cursor:pointer; }
 .qadd-mic.rec { background:#e74c3c; color:#fff; }
@@ -1642,7 +1642,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
           <button type="button" onclick="document.getElementById('qc-attach-input').click()" class="attach-add-btn">+ Файл</button>
         </div>
       </div>
-      <input id="qc-attach-input" type="file" style="display:none" onchange="uploadAttach(this)">
+      <input id="qc-attach-input" type="file" multiple style="display:none" onchange="uploadAttach(this)">
       <div id="qc-attach-list"></div>
       <div id="qc-attach-hint" style="font-size:12px; opacity:0.6; margin-top:4px;"></div>
     </div>
@@ -1658,7 +1658,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
     </div>
     <div style="display:flex; gap:8px; margin-top:12px; justify-content:flex-end">
       <button onclick="qcCancel()">Отмена</button>
-      <button class="btn-primary" onmousedown="event.preventDefault()" onclick="qcSave()">Сохранить</button>
+      <button id="qc-save" class="btn-primary" onmousedown="event.preventDefault()" onclick="qcSave()">Сохранить</button>
     </div>
   </div>
 </div>
@@ -11016,6 +11016,8 @@ async function dupNote(id) {
   }
 }
 async function qcCancel() {
+  if (window._qcSaving || window._qcAttachBusy || window._voiceBusy || (window._mediaRec && window._mediaRec.state === 'recording')) return;
+  if (window._qcDiscardDraft) window._qcDiscardDraft();
   var fresh = window._freshNoteId;
   var editing = window._qcEditNoteId;
   window._freshNoteId = null;
@@ -11466,6 +11468,8 @@ async function delNote(id) {
 }
 
 function editNote(id) {
+  if (window._qcSaving || window._qcAttachBusy || window._voiceBusy || (window._mediaRec && window._mediaRec.state === 'recording')) return;
+  if (window._qcCaptureDraft) window._qcCaptureDraft();
   const notes = window._notesCache || [];
   const note = notes.find(x => x.id === id);
   if (!note) { if (typeof toast === 'function') toast('Нет заметки'); return; }
@@ -11506,6 +11510,8 @@ window._qcResetFs = function () {
 };
 
 async function editTodo(id) {
+  if (window._qcSaving || window._qcAttachBusy || window._voiceBusy || (window._mediaRec && window._mediaRec.state === 'recording')) return;
+  if (window._qcCaptureDraft) window._qcCaptureDraft();
   const todos = window._todosCache || [];
   const todo = todos.find(x => x.id === id);
   if (!todo) { if (typeof toast === 'function') toast('Нет задачи'); return; }
@@ -12212,6 +12218,75 @@ function escCal(s) {
 })();
 
 
+var _draftFileSequence = 0;
+function _draftRequestId() {
+  if (!window.crypto || !window.crypto.getRandomValues) throw new Error('Открой Mini App по HTTPS для безопасного сохранения');
+  var bytes = new Uint8Array(16); window.crypto.getRandomValues(bytes);
+  return Array.from(bytes, function (value) { return value.toString(16).padStart(2, '0'); }).join('');
+}
+function _draftAddFiles(current, uploads) {
+  var incoming = Array.from(uploads || []);
+  if (current.length + incoming.length > 10) throw new Error('Можно выбрать не больше 10 файлов');
+  var total = current.reduce(function (size, entry) { return size + entry.file.size; }, 0);
+  incoming.forEach(function (file) {
+    if (!file.size || file.size > 20 * 1024 * 1024) throw new Error('Файл должен быть непустым, не больше 20 МБ');
+    total += file.size;
+  });
+  if (total > 50 * 1024 * 1024) throw new Error('Общий размер файлов — не больше 50 МБ');
+  incoming.forEach(function (file) {
+    current.push({ key: ++_draftFileSequence, file: file,
+      url: file.type.indexOf('image/') === 0 ? URL.createObjectURL(file) : '' });
+  });
+}
+function _draftReleaseFiles(files) {
+  (files || []).forEach(function (entry) { if (entry.url) URL.revokeObjectURL(entry.url); });
+}
+function _draftFilesMarkup(files, removeHandler) {
+  return (files || []).map(function (entry) {
+    return '<div class="attach-row">' + (entry.url ? '<img class="attach-thumb" alt="Предпросмотр" src="' + entry.url + '">' : '<span class="attach-ic">📎</span>') +
+      '<span class="attach-name">' + escHtml(entry.file.name || 'file') + '</span><span class="attach-size">' + Math.ceil(entry.file.size / 1024) + ' KB</span>' +
+      '<button type="button" class="attach-del" aria-label="Убрать файл" onclick="' + removeHandler + '(' + entry.key + ')">✕</button></div>';
+  }).join('');
+}
+async function _draftCreateRecord(record, files) {
+  var data = new FormData(); data.append('record', JSON.stringify(record));
+  files.forEach(function (entry) { data.append('files', entry.file, entry.file.name || 'file'); });
+  var response = await fetch('/api/records/with-attachments', { method: 'POST', body: data });
+  var result = await response.json();
+  if (!response.ok || !result.ok) throw new Error(result.error || result.detail || 'Не удалось сохранить запись с вложениями');
+  return result;
+}
+window._qcDrafts = {};
+window._qcNewDraft = function () {
+  if (window._qcEditNoteId || window._qcEditTodoId || (window._qcMode !== 'note' && window._qcMode !== 'todo')) return null;
+  return window._qcDrafts[window._qcMode] || null;
+};
+window._qcCaptureDraft = function () {
+  var draft = window._qcNewDraft(); if (!draft) return;
+  draft.text = document.getElementById('qc-text').value;
+  draft.tags = document.getElementById('qc-tags').value;
+  draft.list = document.getElementById('qc-list').value;
+  draft.custom = document.getElementById('qc-list-custom').value;
+};
+window._qcDiscardDraft = function () {
+  var draft = window._qcNewDraft(); if (!draft) return;
+  _draftReleaseFiles(draft.files); delete window._qcDrafts[window._qcMode];
+};
+window._qcRemoveDraftFile = function (key) {
+  var draft = window._qcNewDraft(); if (!draft || window._qcSaving) return;
+  _draftReleaseFiles(draft.files.filter(function (entry) { return entry.key === key; }));
+  draft.files = draft.files.filter(function (entry) { return entry.key !== key; }); renderAttachList();
+};
+window._qcQueueFiles = function (files) {
+  var draft = window._qcNewDraft(); if (!draft || window._qcSaving) return false;
+  try { _draftAddFiles(draft.files, files); renderAttachList(); return true; }
+  catch (failure) { toast(failure.message); return false; }
+};
+window._qcSetBusy = function (busy) {
+  window._qcSaving = busy;
+  document.getElementById('qc-overlay').querySelectorAll('input,textarea,select,button').forEach(function (element) { element.disabled = busy; });
+};
+
 // === FAB context-aware click + quick-create modal ===
 (function() {
   window.loadTodoListsIntoSelect = loadTodoListsIntoSelect;
@@ -12257,15 +12332,16 @@ function escCal(s) {
     }
   }
   async function qcOpen(mode) {
+    if (window._qcSaving || window._qcAttachBusy || window._voiceBusy || (window._mediaRec && window._mediaRec.state === 'recording')) return;
+    window._qcCaptureDraft();
     window._qcMode = mode;
     window._qcEditNoteId = null;
     window._qcEditTodoId = null;
-    document.getElementById('qc-text').value = '';
-    document.getElementById('qc-tags').value = '';
-    // Секция вложений принадлежит РЕДАКТИРУЕМОЙ записи: при создании
-    // новой её нужно спрятать и очистить, иначе показываются чужие файлы.
+    var draft = window._qcDrafts[mode] || (window._qcDrafts[mode] = { files: [], text: '', tags: '', list: 'default', custom: '', request_id: null });
+    document.getElementById('qc-text').value = draft.text;
+    document.getElementById('qc-tags').value = draft.tags;
     var _asecNew = document.getElementById('qc-attach-sec');
-    if (_asecNew) _asecNew.style.display = 'none';
+    if (_asecNew) _asecNew.style.display = '';
     var _alistNew = document.getElementById('qc-attach-list');
     if (_alistNew) _alistNew.innerHTML = '';
     document.getElementById('qc-title').textContent =
@@ -12273,16 +12349,25 @@ function escCal(s) {
     document.getElementById('qc-tags-wrap').style.display = mode === 'note' ? '' : 'none';
     document.getElementById('qc-list-wrap').style.display = mode === 'todo' ? '' : 'none';
     document.getElementById('qc-list-custom').style.display = 'none';
-    document.getElementById('qc-list-custom').value = '';
+    document.getElementById('qc-list-custom').value = draft.custom;
     if (mode === 'todo') {
       await loadTodoListsIntoSelect();
+      var selected = document.getElementById('qc-list');
+      if (!Array.from(selected.options).some(function (option) { return option.value === draft.list; })) {
+        var option = document.createElement('option'); option.value = draft.list; option.textContent = draft.list; selected.appendChild(option);
+      }
+      selected.value = draft.list;
+      document.getElementById('qc-list-custom').style.display = draft.list === '__custom' ? '' : 'none';
     }
+    renderAttachList();
     document.getElementById('qc-overlay').classList.add('show');
     _kbReset();
     setTimeout(() => document.getElementById('qc-text').focus(), 100);
   }
   window.qcOpen = qcOpen;
   window.qcClose = function() {
+    if (window._qcSaving || window._qcAttachBusy || window._voiceBusy || (window._mediaRec && window._mediaRec.state === 'recording')) return;
+    window._qcCaptureDraft();
     if(window._qcResetFs)window._qcResetFs(); document.getElementById('qc-overlay').classList.remove('show');
     if (window._stShow) window._stShow();
     _kbReset();
@@ -12335,6 +12420,13 @@ function escCal(s) {
   window.renderAttachList = function() {
     var box = document.getElementById('qc-attach-list');
     if (!box) return;
+    var draft = window._qcNewDraft();
+    if (draft) {
+      box.innerHTML = _draftFilesMarkup(draft.files, '_qcRemoveDraftFile') || '<div class="qadd-note">Можно сохранить запись только с вложением</div>';
+      var draftHint = document.getElementById('qc-attach-hint');
+      if (draftHint) draftHint.textContent = 'Файлы загрузятся после нажатия «Сохранить». До 10 файлов, по 20 МБ; всего до 50 МБ.';
+      return;
+    }
     var t = window._qcAttachTarget();
     var id = t.id;
     var atts = (t.rec && t.rec.attachments) || [];
@@ -12359,8 +12451,10 @@ function escCal(s) {
   window._voiceBusy = false;
 
   window.toggleVoiceRec = async function () {
+    if (window._qcSaving || window._qcAttachBusy) return;
     var id = window._qcEditNoteId;
-    if (!id) { toast('Сначала сохраните заметку'); return; }
+    var draft = window._qcNewDraft();
+    if (!id && !draft) { toast('Голосовое распознавание доступно при создании или редактировании заметки'); return; }
     var btn = document.getElementById('qc-voice-btn');
     var hint = document.getElementById('qc-attach-hint');
 
@@ -12376,6 +12470,7 @@ function escCal(s) {
     // Стартуем запись
     try {
       var stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (window._qcNewDraft() !== draft || window._qcEditNoteId !== id) { stream.getTracks().forEach(function (track) { track.stop(); }); return; }
       var mime = '';
       if (window.MediaRecorder) {
         var cands = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
@@ -12409,6 +12504,24 @@ function escCal(s) {
         var ext = (rec.mimeType || '').indexOf('ogg') >= 0 ? 'ogg'
                 : (rec.mimeType || '').indexOf('mp4') >= 0 ? 'm4a' : 'webm';
         var fname = 'voice_' + Date.now() + '.' + ext;
+
+        if (!id) {
+          try {
+            if (window._qcNewDraft() !== draft) return;
+            var audioFile = new File([blob], fname, { type: blob.type });
+            if (!window._qcQueueFiles([audioFile])) return;
+            var voiceData = new FormData(); voiceData.append('file', audioFile);
+            var voiceResponse = await fetch('/api/quick_voice', { method: 'POST', body: voiceData });
+            var voiceResult = await voiceResponse.json();
+            if (!voiceResponse.ok || !voiceResult.ok) { toast('Аудио осталось в черновике; текст не распознан'); return; }
+            if (window._qcNewDraft() === draft && voiceResult.text) {
+              var voiceText = document.getElementById('qc-text');
+              voiceText.value = voiceText.value.trim() ? voiceText.value + '\n' + voiceResult.text : voiceResult.text;
+            }
+          } catch (failure) { toast('Аудио осталось в черновике; нет связи с распознаванием'); }
+          finally { window._voiceBusy = false; if (btn) btn.disabled = false; renderAttachList(); }
+          return;
+        }
 
         try {
           if (hint) hint.textContent = '⏳ Распознаю...';
@@ -12465,6 +12578,13 @@ function escCal(s) {
 
   // Вставка картинки из буфера обмена в заметку.
   window.uploadPastedImage = async function(file) {
+    if (window._qcSaving) return;
+    if (window._qcNewDraft()) {
+      if (!file) return;
+      var extension = (file.type || '').split('/')[1] || 'png';
+      window._qcQueueFiles([new File([file], file.name || ('pasted_' + Date.now() + '.' + extension), { type: file.type })]);
+      return;
+    }
     var _tp = window._qcAttachTarget();
     var id = _tp.id;
     if (!id) { toast('Сначала сохраните запись'); return; }
@@ -12472,6 +12592,7 @@ function escCal(s) {
     if (file.size > 20 * 1024 * 1024) { toast('Файл больше 20 МБ'); return; }
     var hint = document.getElementById('qc-attach-hint');
     if (hint) hint.textContent = '⬆️ Вставка из буфера...';
+    window._qcAttachBusy = (window._qcAttachBusy || 0) + 1;
     try {
       var fd = new FormData();
       var nm = 'pasted_' + Date.now() + '.png';
@@ -12480,7 +12601,7 @@ function escCal(s) {
       var d = await r.json();
       if (d.ok) {
         if (hint) hint.textContent = '';
-        _qcPushAttach(d.attachment);
+        if (_tp.rec) { if (!Array.isArray(_tp.rec.attachments)) _tp.rec.attachments = []; _tp.rec.attachments.push(d.attachment); }
         renderAttachList();
         toast('Картинка вставлена');
       } else {
@@ -12490,22 +12611,30 @@ function escCal(s) {
     } catch (e) {
       if (hint) hint.textContent = '';
       toast('Ошибка вставки');
-    }
+    } finally { window._qcAttachBusy--; }
   };
 
   document.addEventListener('paste', function (e) {
-    // Работает, когда открыта форма заметки или задачи.
-    if (!window._qcEditNoteId && !window._qcEditTodoId) return;
+    if (!document.getElementById('qc-overlay').classList.contains('show') || window._qcSaving) return;
+    if (e.target && e.target.closest && !e.target.closest('#qc-overlay')) return;
+    if (!window._qcNewDraft() && !window._qcEditNoteId && !window._qcEditTodoId) return;
     var items = (e.clipboardData && e.clipboardData.items) || [];
-    for (var i = 0; i < items.length; i++) {
-      if (items[i].type && items[i].type.indexOf('image') === 0) {
-        var f = items[i].getAsFile();
-        if (f) { e.preventDefault(); window.uploadPastedImage(f); return; }
-      }
+    var files = Array.from(items).filter(function (item) { return typeof item.getAsFile === 'function'; }).map(function (item) { return item.getAsFile(); }).filter(Boolean);
+    if (files.length) {
+      e.preventDefault();
+      if (window._qcNewDraft()) window._qcQueueFiles(files);
+      else files.forEach(function (file) { if (file.type.indexOf('image/') === 0) window.uploadPastedImage(file); else window.uploadAttach({ files: [file], value: '' }); });
     }
   });
 
   window.uploadAttach = async function(input) {
+    if (window._qcSaving) return;
+    var chosen = Array.from(input.files || []);
+    if (window._qcNewDraft()) { window._qcQueueFiles(chosen); input.value = ''; return; }
+    if (chosen.length > 1) {
+      for (var fileIndex = 0; fileIndex < chosen.length; fileIndex++) await window.uploadAttach({ files: [chosen[fileIndex]], value: '' });
+      input.value = ''; return;
+    }
     var _t0 = window._qcAttachTarget();
     var id = _t0.id;
     if (!id) { toast('Сначала сохраните запись'); input.value = ''; return; }
@@ -12514,6 +12643,7 @@ function escCal(s) {
     if (file.size > 20 * 1024 * 1024) { toast('Файл больше 20 МБ'); input.value = ''; return; }
     var hint = document.getElementById('qc-attach-hint');
     if (hint) hint.textContent = '\u2b06\ufe0f Загрузка ' + file.name + '...';
+    window._qcAttachBusy = (window._qcAttachBusy || 0) + 1;
     try {
       var fd = new FormData();
       fd.append('file', file);
@@ -12521,7 +12651,7 @@ function escCal(s) {
       var d = await r.json();
       if (d.ok) {
         if (hint) hint.textContent = '';
-        _qcPushAttach(d.attachment);
+        if (_t0.rec) { if (!Array.isArray(_t0.rec.attachments)) _t0.rec.attachments = []; _t0.rec.attachments.push(d.attachment); }
         renderAttachList();
         toast('Файл добавлен');
       } else if (d.duplicate) {
@@ -12534,10 +12664,11 @@ function escCal(s) {
     } catch (e) {
       if (hint) hint.textContent = '';
       toast('Ошибка загрузки');
-    }
+    } finally { window._qcAttachBusy--; }
     input.value = '';
   };
   window.deleteAttach = async function(attId) {
+    if (window._qcSaving || window._qcAttachBusy) return;
     var _td = window._qcAttachTarget();
     var id = _td.id;
     if (!id) return;
@@ -12556,70 +12687,97 @@ function escCal(s) {
   };
 
   window.qcSave = async function() {
+    if (window._qcSaving || window._qcAttachBusy || window._voiceBusy || (window._mediaRec && window._mediaRec.state === 'recording')) { toast('Дождись завершения загрузки или записи'); return; }
     const text = document.getElementById('qc-text').value.trim();
-    if (!text) { if (typeof toast === 'function') toast('Нет текста'); return; }
-    let url, body;
-    if (window._qcMode === 'note') {
-      const tagsStr = document.getElementById('qc-tags').value.trim();
-      const tags = tagsStr ? tagsStr.split(',').map(s => s.trim()).filter(Boolean) : [];
-      if (window._qcEditNoteId) {
-        try {
-          const r = await fetch('/api/notes/' + window._qcEditNoteId, {
-            method: 'PUT', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ text, tags })
-          });
-          const d = await r.json();
-          if (d.ok) { if (typeof toast === 'function') toast('Сохранено'); window._freshNoteId = null; window._qcEditNoteId = null; qcClose(); loadNotes(); }
-          else { if (typeof toast === 'function') toast('Ошибка: ' + (d.error || '?')); }
-        } catch (e) { if (typeof toast === 'function') toast('Ошибка: ' + e.message); }
-        return;
+    var draft = window._qcNewDraft();
+    var existing = window._qcAttachTarget();
+    if (!text && !(draft && draft.files.length) && !(existing.rec && (existing.rec.attachments || []).length)) { toast('Добавь текст или вложение'); return; }
+    if (draft && (draft.files.length || draft.request_id)) {
+      window._qcCaptureDraft();
+      var record = { type: window._qcMode, text: text, tags: draft.tags.split(',').map(function (tag) { return tag.trim(); }).filter(Boolean), list: draft.list };
+      if (record.type === 'todo' && record.list === '__custom') {
+        record.list = draft.custom.trim(); if (!record.list) { toast('Нужно имя списка'); return; }
       }
-      url = '/api/notes'; body = { text, tags };
-    } else {
-      let list = document.getElementById('qc-list').value;
-      if (list === '__custom') {
-        list = document.getElementById('qc-list-custom').value.trim();
-        if (!list) {
-          if (typeof toast === 'function') toast('Нужно имя списка');
-          document.getElementById('qc-list-custom').focus();
+      if (!draft.files.length) { toast('Верни вложения исходного запроса или отмени этот черновик'); return; }
+      try {
+        if (!draft.request_id) draft.request_id = _draftRequestId();
+        record.request_id = draft.request_id;
+        window._qcSetBusy(true);
+        await _draftCreateRecord(record, draft.files);
+        var mode = window._qcMode;
+        window._qcDiscardDraft(); window._qcSetBusy(false); qcClose(); toast('Создано');
+        if (mode === 'note') loadNotes(); else loadTodos();
+      } catch (failure) { toast(failure.message || 'Нет связи. Повтори сохранение этого черновика'); }
+      finally { window._qcSetBusy(false); }
+      return;
+    }
+    window._qcSetBusy(true);
+    try {
+      let url, body;
+      if (window._qcMode === 'note') {
+        const tagsStr = document.getElementById('qc-tags').value.trim();
+        const tags = tagsStr ? tagsStr.split(',').map(s => s.trim()).filter(Boolean) : [];
+        if (window._qcEditNoteId) {
+          try {
+            const r = await fetch('/api/notes/' + window._qcEditNoteId, {
+              method: 'PUT', headers: {'Content-Type': 'application/json'},
+              body: JSON.stringify({ text, tags })
+            });
+            const d = await r.json();
+            if (d.ok) { if (typeof toast === 'function') toast('Сохранено'); window._qcSetBusy(false); window._freshNoteId = null; qcClose(); loadNotes(); }
+            else { if (typeof toast === 'function') toast('Ошибка: ' + (d.error || '?')); }
+          } catch (e) { if (typeof toast === 'function') toast('Ошибка: ' + e.message); }
           return;
         }
-      }
-      if (window._qcEditTodoId) {
-        try {
-          const r = await fetch('/api/todos/' + window._qcEditTodoId, {
-            method: 'PUT', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ text, list })
-          });
-          const d = await r.json();
-          if (d.ok) { if (typeof toast === 'function') toast('Сохранено'); window._qcEditTodoId = null; qcClose(); loadTodos(); }
-          else { if (typeof toast === 'function') toast('Ошибка: ' + (d.error || '?')); }
-        } catch (e) { if (typeof toast === 'function') toast('Ошибка: ' + e.message); }
-        return;
-      }
-      url = '/api/todos'; body = { text, list };
-    }
-    try {
-      const r = await fetch(url, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(body)
-      });
-      const data = await r.json();
-      if (data.ok) {
-        if (typeof toast === 'function') toast('Создано');
-        // Режим запоминаем ДО qcClose(): он обнуляет _qcMode, и проверка
-        // ниже уходила в else — после создания заметки грузились задачи.
-        var _wasNote = (window._qcMode === 'note');
-        qcClose();
-        if (_wasNote) { if (typeof loadNotes === 'function') loadNotes(); }
-        else { if (typeof loadTodos === 'function') loadTodos(); }
+        url = '/api/notes'; body = { text, tags };
       } else {
-        if (typeof toast === 'function') toast('Ошибка: ' + (data.error || '?'));
+        let list = document.getElementById('qc-list').value;
+        if (list === '__custom') {
+          list = document.getElementById('qc-list-custom').value.trim();
+          if (!list) {
+            if (typeof toast === 'function') toast('Нужно имя списка');
+            document.getElementById('qc-list-custom').focus();
+            return;
+          }
+        }
+        if (window._qcEditTodoId) {
+          try {
+            const r = await fetch('/api/todos/' + window._qcEditTodoId, {
+              method: 'PUT', headers: {'Content-Type': 'application/json'},
+              body: JSON.stringify({ text, list })
+            });
+            const d = await r.json();
+            if (d.ok) { if (typeof toast === 'function') toast('Сохранено'); window._qcSetBusy(false); qcClose(); loadTodos(); }
+            else { if (typeof toast === 'function') toast('Ошибка: ' + (d.error || '?')); }
+          } catch (e) { if (typeof toast === 'function') toast('Ошибка: ' + e.message); }
+          return;
+        }
+        url = '/api/todos'; body = { text, list };
       }
-    } catch (e) {
-      if (typeof toast === 'function') toast('Ошибка: ' + e.message);
-    }
+      try {
+        const r = await fetch(url, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(body)
+        });
+        const data = await r.json();
+        if (data.ok) {
+          window._qcDiscardDraft();
+          window._qcSetBusy(false);
+          if (typeof toast === 'function') toast('Создано');
+          // Режим запоминаем ДО qcClose(): он обнуляет _qcMode, и проверка
+          // ниже уходила в else — после создания заметки грузились задачи.
+          var _wasNote = (window._qcMode === 'note');
+          qcClose();
+          if (_wasNote) { if (typeof loadNotes === 'function') loadNotes(); }
+          else { if (typeof loadTodos === 'function') loadTodos(); }
+        } else {
+          if (typeof toast === 'function') toast('Ошибка: ' + (data.error || '?'));
+        }
+      } catch (e) {
+        if (typeof toast === 'function') toast('Ошибка: ' + e.message);
+      }
+    } finally { window._qcSetBusy(false); }
   };
 
   // Переопределяем FAB click handler
@@ -13138,15 +13296,18 @@ window._storagePreview=function(rel,name,kind){
 <button id="qadd-fab" title="Быстро записать (можно перетащить)" onclick="_qaddFabClick()">✨</button>
 <div id="qadd-ov" class="modal-overlay">
   <div class="modal">
-    <textarea id="qadd-in" placeholder="Что записать?" spellcheck="true" lang="ru" oninput="if(_qaItems.length){_qaItems=[];_qaRender();}"></textarea>
+    <textarea id="qadd-in" placeholder="Что записать?" spellcheck="true" lang="ru" oninput="_qaResetParsed()"></textarea>
     <div class="qadd-row">
       <button class="qadd-mic" id="qadd-mic" onclick="qaddMic()" title="Голосом">🎤</button>
       <button class="qadd-mic" id="qadd-qr" onclick="qaddQr()" title="Сканировать QR-код" style="display:none;font-size:14px">📷 QR</button>
+      <button class="qadd-mic" id="qadd-files-button" onclick="document.getElementById('qadd-files-input').click()" title="Добавить вложения">📎</button>
+      <input id="qadd-files-input" type="file" multiple style="display:none" onchange="_qaChooseFiles(this)">
       <span class="grow"></span>
       <button class="btn-secondary" style="padding:9px 14px;border:none;border-radius:8px;font-weight:600;cursor:pointer" onclick="qaddClose()">✕</button>
       <button class="btn-primary" id="qadd-go" style="padding:9px 16px;border:none;border-radius:8px;font-weight:600;cursor:pointer" onclick="qaddGo()">Разобрать</button>
     </div>
     <div id="qadd-items"></div>
+    <div id="qadd-files-list"></div>
   </div>
 </div>
 <button id="scroll-top" onclick="window.scrollTo({top:0,behavior:'smooth'})"
@@ -13260,6 +13421,38 @@ window._storagePreview=function(rel,name,kind){
 
 // ─────── QUICKADD v1: «✨» — пишешь как есть, ИИ раскладывает по разделам ───────
 var _qaItems = [];
+var _qaFiles = [];
+window._qaResetParsed = function () {
+  _qaItems.forEach(function (item) { _qaFiles = _qaFiles.concat(item.files || []); });
+  _qaItems = []; _qaRender();
+};
+window._qaChooseFiles = function (input, index) {
+  if (document.getElementById('qadd-go').disabled) return;
+  if (index == null && _qaItems.length) {
+    _qaItems.push({ type: 'note', text: '', files: [] }); index = _qaItems.length - 1;
+  }
+  var files = index == null ? _qaFiles : (_qaItems[index].files || (_qaItems[index].files = []));
+  try { _draftAddFiles(files, input.files); _qaRender(); }
+  catch (failure) { toast(failure.message); }
+  input.value = '';
+};
+window._qaRemoveFile = function (index, key) {
+  if (document.getElementById('qadd-go').disabled) return;
+  var files = index == null ? _qaFiles : _qaItems[index].files;
+  _draftReleaseFiles(files.filter(function (entry) { return entry.key === key; }));
+  files = files.filter(function (entry) { return entry.key !== key; });
+  if (index == null) _qaFiles = files; else _qaItems[index].files = files;
+  _qaRender();
+};
+document.addEventListener('paste', function (event) {
+  if (!document.getElementById('qadd-ov').classList.contains('show') || document.getElementById('qadd-go').disabled) return;
+  if (event.target && event.target.closest && !event.target.closest('#qadd-ov')) return;
+  var files = Array.from((event.clipboardData && event.clipboardData.items) || []).filter(function (item) { return typeof item.getAsFile === 'function'; }).map(function (item) { return item.getAsFile(); }).filter(Boolean);
+  if (!files.length) return;
+  event.preventDefault();
+  var match = event.target && event.target.id && event.target.id.match(/^qa-text-(\d+)$/);
+  _qaChooseFiles({ files: files, value: '' }, match ? Number(match[1]) : undefined);
+});
 var _QA_T = { reminder: '🔔 Напомнить', todo: '✅ Задача', note: '📝 Заметка', shop: '🛒 Купить', shared: '👥 Общий список', note_append: '➕ Дописать в заметку', expense: '💸 Расход' };
 var _qaSharedLists = null, _qaSharedLoading = false, _qaSharedError = '';
 function _qaTarget(item) {
@@ -13325,7 +13518,10 @@ window._qaCheckNote = async function (index) {
 };
 function _qaBusy(busy) {
   document.getElementById('qadd-go').disabled = busy;
-  ['qadd-in', 'qadd-mic', 'qadd-qr'].forEach(function (id) { var element = document.getElementById(id); if (element) element.disabled = busy; });
+  ['qadd-in', 'qadd-mic', 'qadd-qr', 'qadd-files-button', 'qadd-files-input'].forEach(function (id) { var element = document.getElementById(id); if (element) element.disabled = busy; });
+  if (!busy && _qaItems.some(function (item) { return item.attachment_request_id; })) {
+    ['qadd-in', 'qadd-mic', 'qadd-qr'].forEach(function (id) { var element = document.getElementById(id); if (element) element.disabled = true; });
+  }
 }
 window._qaddSync = function (tab) {
   var b = document.getElementById('qadd-fab');
@@ -13418,7 +13614,9 @@ function _qaRender() {
   var focusId = active && active.id && active.id.indexOf('qa-') === 0 ? active.id : '';
   var cursor = focusId ? active.selectionStart : null;
   var disabled = go.disabled ? ' disabled' : '';
-  if (!_qaItems.length) { box.innerHTML = ''; go.textContent = 'Разобрать'; return; }
+  var fileBox = document.getElementById('qadd-files-list');
+  if (fileBox) fileBox.innerHTML = _draftFilesMarkup(_qaFiles, '_qaRemoveFile.bind(null,null)');
+  if (!_qaItems.length) { box.innerHTML = ''; go.textContent = _qaFiles.length ? 'Продолжить' : 'Разобрать'; return; }
   go.textContent = go.disabled ? '⏳' : 'Сохранить' + (_qaItems.length > 1 ? ' (' + _qaItems.length + ')' : '');
   box.innerHTML = _qaItems.map(function (it, i) {
     var opts = Object.keys(_QA_T).map(function (k) {
@@ -13430,6 +13628,9 @@ function _qaRender() {
       (it.type === 'note_append' ? '<textarea id="qa-text-' + i + '" aria-label="Добавляемый текст"' + disabled + ' oninput="_qaSet(' + i + ',\'text\',this.value,1)">' + escHtml(it.text) + '</textarea>' :
         '<input id="qa-text-' + i + '" value="' + escHtml(it.text) + '"' + disabled + ' oninput="_qaSet(' + i + ',\'text\',this.value,1)">') +
       _qaDestination(it, i, disabled) +
+      (['note', 'todo', 'reminder'].indexOf(it.type) >= 0 ? '<div class="qadd-destination"><button type="button"' + disabled + ' onclick="document.getElementById(\'qa-files-' + i + '\').click()">📎 Добавить файлы</button>' +
+        '<input id="qa-files-' + i + '" type="file" multiple style="display:none"' + disabled + ' onchange="_qaChooseFiles(this,' + i + ')"></div>' : '') +
+      (it.files && it.files.length ? _draftFilesMarkup(it.files, '_qaRemoveFile.bind(null,' + i + ')') + '<div class="qadd-note">Файлы сохранятся вместе с этой записью</div>' : '') +
       (it.type === 'reminder' ? '<input type="datetime-local"' + disabled + ' value="' + escHtml(it.when || '') + '" onchange="_qaSet(' + i + ',\'when\',this.value)">' : '') +
       (it.type === 'expense' ? '<div class="qadd-exp"><input inputmode="decimal" placeholder="Сумма, ₽" value="' + escHtml(it.amount == null ? '' : String(it.amount).replace('.', ',')) +
         '"' + disabled + ' oninput="_qaSet(' + i + ',\'amount\',this.value,1)"><select' + disabled + ' onchange="_qaSet(' + i + ',\'category\',this.value,1)">' +
@@ -13455,12 +13656,13 @@ window._qaSet = function (i, k, v, quiet) {
   if (!quiet || k === 'note_id') _qaRender();
   if (k === 'type' && v === 'shared' && !_qaSharedLists) return _qaLoadShared();
 };
-window._qaDel = function (i) { if (!document.getElementById('qadd-go').disabled) { _qaItems.splice(i, 1); _qaRender(); } };
+window._qaDel = function (i) { if (!document.getElementById('qadd-go').disabled) { _draftReleaseFiles(_qaItems[i].files); _qaItems.splice(i, 1); _qaBusy(false); _qaRender(); } };
 window.qaddGo = async function () {
   var go = document.getElementById('qadd-go');
   if (go.disabled) return;
   if (_qaItems.length) return _qaSave();
   var text = document.getElementById('qadd-in').value.trim();
+  if (!text && _qaFiles.length) { _qaItems = [{ type: 'note', text: '', files: _qaFiles }]; _qaFiles = []; _qaRender(); return; }
   if (!text) { document.getElementById('qadd-in').focus(); return; }
   _qaBusy(true); go.textContent = '⏳';
   try {
@@ -13469,6 +13671,11 @@ window.qaddGo = async function () {
     var d = await r.json();
     if (!d.ok) { toast(d.error || 'Не вышло'); return; }
     _qaItems = d.items || []; window._qaNoAi = !d.ai && !d.direct;
+    if (_qaFiles.length) {
+      if (_qaItems.length === 1 && ['note', 'todo', 'reminder'].indexOf(_qaItems[0].type) >= 0) _qaItems[0].files = _qaFiles;
+      else _qaItems.unshift({ type: 'note', text: '', files: _qaFiles });
+      _qaFiles = [];
+    }
   } catch (e) { toast('Нет связи'); }
   finally { _qaBusy(false); _qaRender(); }
 };
@@ -13485,8 +13692,22 @@ async function _qaSave() {
   for (var i = 0; i < _qaItems.length; i++) {
     var it = _qaItems[i], text = (it.text || '').trim();
     try {
-      if (!text) throw new Error('пустой текст');
-      if (it.type === 'reminder') {
+      if (!text && !(it.files && it.files.length)) throw new Error('Добавь текст или вложение');
+      if ((it.files && it.files.length) || it.attachment_request_id) {
+        if (['note', 'todo', 'reminder'].indexOf(it.type) < 0) throw new Error('Вложения доступны для новой заметки, задачи или напоминания');
+        if (!it.files || !it.files.length) throw new Error('Верни вложения исходного запроса или убери этот черновик');
+        var record = { type: it.type, text: text, tags: it.tags || [], list: it.list || 'default' };
+        if (it.type === 'reminder') {
+          if (!it.when) throw new Error('Когда напомнить?');
+          if (!it.at_ts) it.at_ts = (await _qaPost('/api/quick_reminder_ts', { when: it.when })).at_ts;
+          record.datetime = it.when; record.at_ts = it.at_ts;
+        }
+        if (!it.attachment_request_id) it.attachment_request_id = _draftRequestId();
+        record.request_id = it.attachment_request_id;
+        await _draftCreateRecord(record, it.files);
+        _draftReleaseFiles(it.files);
+      }
+      else if (it.type === 'reminder') {
         if (!it.when) throw new Error('когда напомнить?');
         if (!it.at_ts) it.at_ts = (await _qaPost('/api/quick_reminder_ts', { when: it.when })).at_ts;
         await _qaPost('/api/reminders', { text: text, datetime: it.when, at_ts: it.at_ts });
@@ -13518,8 +13739,8 @@ async function _qaSave() {
       done.push(it);
     } catch (e) { it.err = e.message || 'не сохранилось'; left.push(it); }
   }
-  _qaBusy(false);
   _qaItems = left;
+  _qaBusy(false);
   if (done.length) {
     var kinds = {}; done.forEach(function (x) { kinds[x.type] = (kinds[x.type] || 0) + 1; });
     toast('Сохранено: ' + Object.keys(kinds).map(function (k) { return _QA_T[k].split(' ')[0] + (kinds[k] > 1 ? '×' + kinds[k] : ''); }).join(' '));
@@ -13558,7 +13779,7 @@ window.qaddMic = async function () {
         if (!d.ok) { toast(d.error || 'Не разобрал'); return; }
         var inp = document.getElementById('qadd-in');
         inp.value = (inp.value.trim() ? inp.value.trim() + ' ' : '') + d.text;
-        _qaItems = []; qaddGo();
+        _qaResetParsed(); qaddGo();
       } catch (e) { toast('Нет связи'); }
       finally { btn.disabled = false; btn.textContent = '🎤'; }
     };
@@ -13711,6 +13932,7 @@ window.qrScan = function (onText) {
   document.body.appendChild(ov);
 };
 function _todayQrDone(t) {
+  if (_qaFiles.length || _qaItems.some(function (item) { return (item.files && item.files.length) || item.attachment_request_id; })) { toast('Сначала сохрани или убери черновик с вложениями'); qaddOpen(); return; }
   _qaItems = []; window._qaNoAi = false;
   qaddOpen();
   document.getElementById('qadd-in').value = t;
@@ -13724,7 +13946,7 @@ window.qaddQr = function () {
   qrScan(function (t) {
     var inp = document.getElementById('qadd-in');
     inp.value = (inp.value.trim() ? inp.value.trim() + ' ' : '') + t;
-    _qaItems = []; qaddGo();
+    _qaResetParsed(); qaddGo();
   });
 };
 
