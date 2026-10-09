@@ -15,12 +15,12 @@ const languages = [
   { code: 'ar', label: 'Арабский', name: 'Arabic' },
 ];
 
-function fixture() {
+function fixture(storage = new Map(), userId = 111) {
   const pending = [];
   const toasts = [];
   const copied = [];
   const fields = new Map();
-  const flags = { confirm: true, execCopy: true, selected: false };
+  const flags = { confirm: true, execCopy: true, selected: false, storageReadsDenied: false, storageWritesDenied: false, writes: 0 };
   for (const name of ['list', 'from', 'to', 'from-custom', 'to-custom', 'input', 'output', 'status', 'count', 'go', 'copy', 'detected']) {
     const classes = new Set();
     const element = {
@@ -39,6 +39,11 @@ function fixture() {
       execCommand(command) { assert.equal(command, 'copy'); return flags.execCopy; },
     },
     navigator: { clipboard: { async writeText(text) { copied.push(text); } } },
+    Telegram: { WebApp: { initDataUnsafe: { user: { id: userId } } } },
+    localStorage: {
+      getItem(key) { if (flags.storageReadsDenied) throw Error('blocked'); return storage.get(key) || null; },
+      setItem(key, value) { if (flags.storageWritesDenied) throw Error('blocked'); flags.writes++; storage.set(key, value); },
+    },
     confirm() { return flags.confirm; },
     fetch(url, options) { return new Promise((resolve, reject) => pending.push({ url, options, resolve, reject })); },
     escHtml(value) { return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); },
@@ -61,7 +66,7 @@ function fixture() {
     respond(pending.length - 1, { ok: true, text: output, detected_language: detected });
     await request;
   }
-  return { runtime, pending, toasts, copied, flags, field, respond, initialize, translate };
+  return { runtime, pending, toasts, copied, flags, field, respond, initialize, translate, storage };
 }
 
 test('all inline scripts remain valid and new tab joins help, switching and swiping', () => {
@@ -74,7 +79,7 @@ test('all inline scripts remain valid and new tab joins help, switching and swip
   assert.match(html, /const _SWIPE_TABS = .*'translator'/);
   assert.match(html, /tab === 'game' \|\| tab === 'translator'/);
   assert.match(source, /textarea id="translator-output" dir="auto" readonly/);
-  assert.doesNotMatch(source, /localStorage|sessionStorage|\/api\/notes|\/api\/gpt/);
+  assert.doesNotMatch(source, /sessionStorage|\/api\/notes|\/api\/gpt/);
 });
 
 test('metadata initializes defaults and repeat visits preserve typed text', async () => {
@@ -87,6 +92,112 @@ test('metadata initializes defaults and repeat visits preserve typed text', asyn
   await state.runtime.loadTranslator();
   assert.equal(state.pending.length, 1);
   assert.equal(state.field('input').value, 'Не потеряй этот черновик');
+});
+
+test('selected languages restore in a fresh Mini App session without translation calls', async () => {
+  const first = fixture(); await first.initialize();
+  first.field('from').value = 'en'; first.field('to').value = 'ru';
+  first.runtime.translatorChanged();
+  const second = fixture(first.storage); await second.initialize();
+  assert.equal(second.field('from').value, 'en');
+  assert.equal(second.field('to').value, 'ru');
+  assert.equal(second.field('from-custom').hidden, true);
+  assert.equal(second.field('to-custom').hidden, true);
+  assert.equal(second.pending.length, 1);
+  assert.equal(second.pending[0].url, '/api/translator/languages');
+  assert.equal(second.field('input').value, '');
+  assert.equal(second.field('output').value, '');
+});
+
+test('auto source and custom target names persist across reopening', async () => {
+  const first = fixture(); await first.initialize();
+  first.field('to').value = 'other'; first.field('to-custom').value = 'Western Armenian';
+  first.runtime.translatorChanged();
+  const second = fixture(first.storage); await second.initialize();
+  assert.equal(second.field('from').value, 'auto');
+  assert.equal(second.field('to').value, 'other');
+  assert.equal(second.field('to-custom').value, 'Western Armenian');
+  assert.equal(second.field('to-custom').hidden, false);
+});
+
+test('custom source and standard target restore before metadata and survive failed loading', async () => {
+  const first = fixture(); await first.initialize();
+  first.field('from').value = 'other'; first.field('from-custom').value = '日本語';
+  first.field('to').value = 'ru'; first.runtime.translatorChanged();
+  const second = fixture(first.storage);
+  const ready = second.runtime.loadTranslator();
+  assert.equal(second.field('from-custom').value, '日本語');
+  assert.equal(second.field('to-custom').value, 'Russian');
+  second.respond(0, { ok: false }, 503); await ready;
+  assert.equal(second.runtime._translatorRequest().source, '日本語');
+  assert.equal(second.runtime._translatorRequest().target, 'Russian');
+  await second.initialize();
+  assert.equal(second.field('from-custom').value, '日本語');
+  assert.equal(second.field('to').value, 'ru');
+});
+
+test('language changes during metadata fetch remain current and persisted', async () => {
+  const first = fixture();
+  const ready = first.runtime.loadTranslator();
+  first.field('from').value = 'other'; first.field('from-custom').value = 'Arabic';
+  first.field('to-custom').value = 'Russian'; first.runtime.translatorChanged();
+  first.respond(0, { ok: true, languages }); await ready;
+  assert.equal(first.field('from').value, 'ar'); assert.equal(first.field('to').value, 'ru');
+  const second = fixture(first.storage); await second.initialize();
+  assert.equal(second.field('from').value, 'ar'); assert.equal(second.field('to').value, 'ru');
+});
+
+test('swap and clear preserve the last direction across reopening', async () => {
+  const first = fixture(); await first.initialize();
+  first.field('from').value = 'ru'; first.field('to').value = 'en';
+  first.runtime.translatorChanged(); first.runtime.translatorSwap(); first.runtime.translatorClear();
+  const second = fixture(first.storage); await second.initialize();
+  assert.equal(second.field('from').value, 'en'); assert.equal(second.field('to').value, 'ru');
+});
+
+test('stored preference contains only languages and ignores repeated text edits', async () => {
+  const state = fixture(); await state.initialize();
+  state.field('from').value = 'ru'; state.field('to').value = 'en'; state.runtime.translatorChanged();
+  const writes = state.flags.writes;
+  await state.translate('Секретный текст', 'Private translation');
+  state.field('input').value += ' ещё текст'; state.runtime.translatorChanged();
+  assert.equal(state.flags.writes, writes);
+  assert.equal(state.storage.size, 1);
+  assert.deepEqual(JSON.parse([...state.storage.values()][0]), { from: 'Russian', to: 'English' });
+  assert.doesNotMatch([...state.storage.values()].join(''), /Секретный|Private translation/);
+});
+
+test('language choices are separate for different users on one device', async () => {
+  const first = fixture(); await first.initialize();
+  first.field('from').value = 'ar'; first.field('to').value = 'ru'; first.runtime.translatorChanged();
+  const other = fixture(first.storage, 222); await other.initialize();
+  assert.equal(other.field('from').value, 'auto'); assert.equal(other.field('to').value, 'en');
+  other.field('to').value = 'ar'; other.runtime.translatorChanged();
+  const again = fixture(first.storage); await again.initialize();
+  assert.equal(again.field('from').value, 'ar'); assert.equal(again.field('to').value, 'ru');
+});
+
+for (const value of ['not-json', 'null', '[]', '{"from":12,"to":"Russian"}', '{"from":"English","to":"auto"}', JSON.stringify({ from: 'x'.repeat(65), to: 'Russian' })]) {
+  test('invalid stored preferences fall back safely: ' + value.slice(0, 30), async () => {
+    const state = fixture(new Map([['translator_languages_v1:111', value]]));
+    await state.initialize();
+    assert.equal(state.field('from').value, 'auto'); assert.equal(state.field('to').value, 'en');
+  });
+}
+
+test('unavailable storage does not prevent selecting languages, translating and copying', async () => {
+  const state = fixture(); state.flags.storageReadsDenied = true; state.flags.storageWritesDenied = true;
+  await state.initialize();
+  state.field('from').value = 'ru'; state.field('to').value = 'en';
+  await state.translate('Привет', 'Hello'); await state.runtime.translatorCopy();
+  assert.equal(state.field('output').value, 'Hello'); assert.deepEqual(state.copied, ['Hello']);
+});
+
+test('plain browser without Telegram user data also restores its language choices', async () => {
+  const first = fixture(); first.runtime.Telegram = null; await first.initialize();
+  first.field('from').value = 'en'; first.field('to').value = 'ru'; first.runtime.translatorChanged();
+  const second = fixture(first.storage); second.runtime.Telegram = null; await second.initialize();
+  assert.equal(second.field('from').value, 'en'); assert.equal(second.field('to').value, 'ru');
 });
 
 test('source and target allow named languages outside dropdown without automatic requests', async () => {
