@@ -9085,9 +9085,34 @@ function showTab(tab, focusId) {
   }
 }
 
-var _translatorState = { languages: [], maxLength: 8000, sequence: 0, busy: false, result: null, configPromise: null };
+var _translatorState = { languages: [], maxLength: 8000, sequence: 0, busy: false, result: null, configPromise: null, settingsLoaded: false, settingsValue: null };
 
 function _translatorElement(name) { return document.getElementById('translator-' + name); }
+
+function _translatorSettingsKey() {
+  var app = window.Telegram && window.Telegram.WebApp;
+  var user = app && app.initDataUnsafe && app.initDataUnsafe.user;
+  return 'translator_languages_v1:' + (user && /^\d+$/.test(String(user.id)) ? user.id : 'local');
+}
+
+function _translatorLoadLanguages() {
+  try {
+    var saved = JSON.parse(localStorage.getItem(_translatorSettingsKey()) || 'null');
+    if (!saved || Array.isArray(saved) || typeof saved.from !== 'string' || typeof saved.to !== 'string' ||
+        saved.from.length > 64 || saved.to.length > 64 || saved.to === 'auto') return;
+    _translatorSetLanguage('from', saved.from);
+    _translatorSetLanguage('to', saved.to);
+  } catch (failure) {}
+}
+
+function _translatorSaveLanguages() {
+  var saved = JSON.stringify({ from: _translatorLanguage('from'), to: _translatorLanguage('to') });
+  if (saved === _translatorState.settingsValue) return;
+  try {
+    localStorage.setItem(_translatorSettingsKey(), saved);
+    _translatorState.settingsValue = saved;
+  } catch (failure) {}
+}
 
 function _translatorLanguage(side) {
   var code = _translatorElement(side).value;
@@ -9135,6 +9160,7 @@ function translatorChanged() {
   _translatorState.busy = false;
   _translatorStatus(_translatorState.result && !_translatorFresh() ? 'Текст или язык изменён — нажми «Перевести» заново.' : '');
   _translatorUpdate();
+  _translatorSaveLanguages();
 }
 
 async function loadTranslator() {
@@ -9160,6 +9186,11 @@ async function loadTranslator() {
       '<button type="button" id="translator-copy" onclick="translatorCopy()" disabled>⎘ Копировать</button></div></div>' +
       '<div class="translator-meta">Мат и сленг переводятся без смягчения. «Другой язык…» — укажи любой язык по названию; качество редких языков зависит от AI.<br>' +
       'По кнопке «Перевести» текст отправляется в Groq, при сбое — в OpenRouter. Не отправляй пароли и секреты. История переводов в приложении не сохраняется.</div>';
+    _translatorUpdate();
+  }
+  if (!_translatorState.settingsLoaded) {
+    _translatorLoadLanguages();
+    _translatorState.settingsLoaded = true;
     _translatorUpdate();
   }
   if (_translatorState.languages.length || _translatorState.configPromise) return _translatorState.configPromise;
