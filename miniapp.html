@@ -9183,9 +9183,7 @@ async function loadTranslator() {
       '<div class="translator-card"><label for="translator-output">Перевод</label>' +
       '<textarea id="translator-output" dir="auto" readonly placeholder="Здесь появится перевод"></textarea>' +
       '<div id="translator-detected" class="translator-meta"></div><div class="translator-actions">' +
-      '<button type="button" id="translator-copy" onclick="translatorCopy()" disabled>⎘ Копировать</button></div></div>' +
-      '<div class="translator-meta">Мат и сленг переводятся без смягчения. «Другой язык…» — укажи любой язык по названию; качество редких языков зависит от AI.<br>' +
-      'По кнопке «Перевести» текст отправляется в Groq, при сбое — в OpenRouter. Не отправляй пароли и секреты. История переводов в приложении не сохраняется.</div>';
+      '<button type="button" id="translator-copy" onclick="translatorCopy()" disabled>⎘ Копировать</button></div></div>';
     _translatorUpdate();
   }
   if (!_translatorState.settingsLoaded) {
