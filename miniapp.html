@@ -11991,6 +11991,7 @@ async function _appVerGet() {
   catch (e) { return ''; }
 }
 function _appBusy() {
+  if (_appUpdateInFlight() || _appHasDrafts()) return true;
   var translationInput = document.getElementById('translator-input');
   if (translationInput && (translationInput.value.trim() || _translatorState.busy)) return true;
   if (typeof _vaultKey !== 'undefined' && _vaultKey) return true;              // сейф разблокирован
@@ -12002,11 +12003,42 @@ function _appBusy() {
   }
   return !!document.getElementById('qr-sheet');
 }
-function _appReloadNow() {
+function _appHasDrafts() {
+  var input = document.getElementById('qadd-in');
+  if (input && String(input.value || '').trim()) return true;
+  if (typeof _qaFiles !== 'undefined' && _qaFiles.length) return true;
+  if (typeof _qaItems !== 'undefined' && _qaItems.length) return true;
+  var drafts = window._qcDrafts || {};
+  return Object.keys(drafts).some(function (mode) {
+    var draft = drafts[mode];
+    return draft && ((draft.files && draft.files.length) ||
+      String(draft.text || '').trim() || String(draft.tags || '').trim() ||
+      String(draft.custom || '').trim() || (draft.list && draft.list !== 'default'));
+  });
+}
+function _appUpdateInFlight() {
+  if (window._qcSaving || window._qcAttachBusy || window._voiceBusy || window._vcBusy) return true;
+  if (typeof _translatorState !== 'undefined' && _translatorState.busy) return true;
+  if (window._mediaRec && window._mediaRec.state === 'recording') return true;
+  if (window._qaRec && window._qaRec.state === 'recording') return true;
+  var go = document.getElementById('qadd-go'), mic = document.getElementById('qadd-mic');
+  return !!((go && go.disabled) || (mic && mic.disabled));
+}
+function _appReloadNow(automatic) {
+  if (_appUpdateInFlight()) {
+    if (typeof toast === 'function') toast('Дождись завершения сохранения, загрузки или записи');
+    return false;
+  }
+  if (_appBusy()) {
+    if (automatic === true) { _appUpdBar(); return false; }
+    if (!confirm('Обновить приложение? Несохранённый текст и вложения будут потеряны.')) return false;
+  }
   try {
+    sessionStorage.setItem('appUpdTried', JSON.stringify(_appVerNew));
     sessionStorage.setItem('appUpd', JSON.stringify({ to: _appVerNew, tab: typeof currentTab !== 'undefined' ? currentTab : 'today', y: window.scrollY || 0 }));
   } catch (e) {}
   location.reload();
+  return true;
 }
 window._appReloadNow = _appReloadNow;
 document.addEventListener('input', function (e) {
@@ -12020,7 +12052,7 @@ function _appUpdBar() {
   b.textContent = '🔄 Обновление — нажми';
   b.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);top:calc(8px + env(safe-area-inset-top));z-index:99997;'
     + 'background:var(--link);color:#fff;padding:8px 16px;border-radius:18px;font-size:14px;font-weight:600;white-space:nowrap;box-shadow:0 2px 10px rgba(0,0,0,.35);cursor:pointer;';
-  b.onclick = _appReloadNow;
+  b.onclick = function () { _appReloadNow(); };
   document.body.appendChild(b);
 }
 async function _appVerCheck() {
@@ -12032,8 +12064,7 @@ async function _appVerCheck() {
   _appVerNew = v;
   var tried = null; try { tried = JSON.parse(sessionStorage.getItem('appUpdTried') || 'null'); } catch (e) {}
   if (tried === v || _appBusy()) { _appUpdBar(); return; }   // уже пробовали — без петли перезагрузок
-  try { sessionStorage.setItem('appUpdTried', JSON.stringify(v)); } catch (e) {}
-  _appReloadNow();
+  _appReloadNow(true);
 }
 window._appVerCheck = _appVerCheck;
 (function () {

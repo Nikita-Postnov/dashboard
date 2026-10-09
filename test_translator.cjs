@@ -8,7 +8,7 @@ const html = fs.readFileSync(path.join(__dirname, 'miniapp.html'), 'utf8');
 const start = html.indexOf('var _translatorState =');
 assert.notEqual(start, -1);
 const source = html.slice(start, html.indexOf('// ── GPT чат', start));
-const busySource = html.slice(html.indexOf('function _appBusy()'), html.indexOf('function _appReloadNow()'));
+const busySource = html.slice(html.indexOf('function _appBusy()'), html.indexOf('function _appReloadNow('));
 const languages = [
   { code: 'ru', label: 'Русский', name: 'Russian' },
   { code: 'en', label: 'Английский', name: 'English' },
