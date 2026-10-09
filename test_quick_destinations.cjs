@@ -1,0 +1,245 @@
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+
+const html = fs.readFileSync(path.join(__dirname, 'miniapp.html'), 'utf8');
+const start = html.indexOf('var _qaItems = [];');
+const source = html.slice(start, html.indexOf('</script>', start));
+const target = { id: 7, preview: 'Исходный текст <не разметка>', version: 'a'.repeat(64) };
+
+function fixture(handler) {
+  const elements = new Map();
+  for (const id of ['qadd-ov', 'qadd-in', 'qadd-qr', 'qadd-go', 'qadd-items', 'qadd-mic', 'qa-confirm-0']) {
+    const classes = new Set();
+    elements.set(id, {
+      id, value: '', innerHTML: '', textContent: '', disabled: false, checked: false, style: {}, focus() {},
+      classList: { add(name) { classes.add(name); }, remove(name) { classes.delete(name); }, contains(name) { return classes.has(name); } },
+    });
+  }
+  const calls = [];
+  const runtime = {
+    document: { readyState: 'loading', getElementById(id) { return elements.get(id); }, addEventListener() {} },
+    crypto: crypto.webcrypto,
+    setTimeout() {}, currentTab: 'system', _qrAny() { return false; }, toast() {},
+    escHtml(value) { return String(value).replace(/[&<>"']/g, symbol => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[symbol]); },
+    fetch: async (url, options) => {
+      const body = options && options.body ? JSON.parse(options.body) : null;
+      calls.push({ url, body });
+      return handler ? handler(url, body) : response({ ok: true });
+    },
+  };
+  runtime.window = runtime;
+  vm.createContext(runtime);
+  vm.runInContext(source, runtime);
+  runtime.qaddOpen();
+  return { runtime, elements, calls };
+}
+
+function response(data, status = 200) {
+  return { ok: status >= 200 && status < 300, status, json: async () => data };
+}
+
+function appendItem(changes = {}) {
+  return { type: 'note_append', note_id: 7, text: 'Добавление\nВторой абзац', targets: [target], ...changes };
+}
+
+test('shared destination loads lazily and ignores invitations', async () => {
+  const state = fixture(() => response({ ok: true, lists: [{ id: 12, title: 'Продукты <семья>' }], invites: [{ id: 77, title: 'Приглашение' }] }));
+  assert.equal(state.calls.length, 0);
+  state.runtime._qaItems = [{ type: 'shop', text: 'Хлеб' }];
+  await state.runtime._qaSet(0, 'type', 'shared');
+  assert.equal(state.calls[0].url, '/api/shared');
+  assert.equal(state.runtime._qaItems[0].shared_id, undefined);
+  assert.match(state.elements.get('qadd-items').innerHTML, /Продукты &lt;семья&gt;/);
+  assert.doesNotMatch(state.elements.get('qadd-items').innerHTML, /Приглашение/);
+  state.runtime._qaSet(0, 'shared_id', '12');
+  await state.runtime.qaddGo();
+  assert.equal(state.calls[1].url, '/api/shared/12/items');
+  assert.equal(state.calls[1].body.text, 'Хлеб');
+});
+
+test('shared destination requires explicit available list selection', async () => {
+  const state = fixture();
+  state.runtime._qaSharedLists = [{ id: 12, title: 'Продукты' }];
+  state.runtime._qaItems = [{ type: 'shared', text: 'Хлеб' }];
+  await state.runtime.qaddGo();
+  assert.equal(state.calls.length, 0);
+  assert.match(state.runtime._qaItems[0].err, /Выбери/);
+  state.runtime._qaSet(0, 'shared_id', '99');
+  await state.runtime.qaddGo();
+  assert.equal(state.calls.length, 0);
+  assert.equal(state.runtime._qaItems.length, 1);
+});
+
+test('empty lists and loading failures are visible without discarding draft', async () => {
+  let fail = false;
+  const state = fixture(() => fail ? response({ error: 'Недоступно' }, 503) : response({ ok: true, lists: [] }));
+  state.runtime._qaItems = [{ type: 'shared', text: 'Хлеб' }];
+  await state.runtime._qaLoadShared();
+  assert.match(state.elements.get('qadd-items').innerHTML, /Нет общих списков/);
+  fail = true;
+  await state.runtime._qaLoadShared();
+  assert.match(state.elements.get('qadd-items').innerHTML, /Недоступно/);
+  assert.equal(state.runtime._qaItems[0].text, 'Хлеб');
+});
+
+test('removed membership rejects save and retains selection and text', async () => {
+  const state = fixture(() => response({ detail: 'Нет доступа к списку' }, 403));
+  state.runtime._qaSharedLists = [{ id: 12, title: 'Продукты' }];
+  state.runtime._qaItems = [{ type: 'shared', text: 'Хлеб', shared_id: 12 }];
+  await state.runtime.qaddGo();
+  state.runtime.qaddClose(); state.runtime.qaddOpen();
+  assert.equal(state.runtime._qaItems[0].shared_id, 12);
+  assert.equal(state.runtime._qaItems[0].text, 'Хлеб');
+  assert.match(state.runtime._qaItems[0].err, /Нет доступа/);
+  assert.equal(state.calls.length, 1);
+});
+
+test('multiple shared items are saved to their explicitly selected lists', async () => {
+  const state = fixture();
+  state.runtime._qaSharedLists = [{ id: 12, title: 'Первый' }, { id: 13, title: 'Второй' }];
+  state.runtime._qaItems = [{ type: 'shared', text: 'Хлеб', shared_id: 12 }, { type: 'shared', text: 'Яблоки', shared_id: 13 }];
+  await state.runtime.qaddGo();
+  assert.deepEqual(state.calls.map(call => call.url), ['/api/shared/12/items', '/api/shared/13/items']);
+});
+
+test('direct append parsing shows target without misleading AI failure message', async () => {
+  const state = fixture(() => response({ ok: true, ai: false, direct: true, items: [appendItem()] }));
+  state.elements.get('qadd-in').value = 'Допиши в заметку №7: тест';
+  await state.runtime.qaddGo();
+  assert.equal(state.runtime._qaNoAi, false);
+  assert.match(state.elements.get('qadd-items').innerHTML, /Заметка №7/);
+  assert.match(state.elements.get('qadd-items').innerHTML, /&lt;не разметка&gt;/);
+  assert.doesNotMatch(state.elements.get('qadd-items').innerHTML, /ИИ не ответил/);
+});
+
+test('append requires explicit confirmation and never uses note creation', async () => {
+  const state = fixture();
+  state.runtime._qaItems = [appendItem()];
+  await state.runtime.qaddGo();
+  assert.equal(state.calls.length, 0);
+  assert.match(state.runtime._qaItems[0].err, /Подтверди/);
+  state.runtime._qaSet(0, 'confirmed', true, true);
+  await state.runtime.qaddGo();
+  assert.equal(state.calls.length, 1);
+  assert.equal(state.calls[0].url, '/api/notes/7/append');
+  assert.equal(state.calls[0].body.version, target.version);
+  assert.equal(state.calls[0].body.confirmed, true);
+  assert.equal(state.calls[0].body.text, 'Добавление\nВторой абзац');
+  assert.match(state.calls[0].body.request_id, /^[a-f0-9]{32}$/);
+});
+
+test('tag results never select a note automatically even for one candidate', async () => {
+  const state = fixture();
+  state.runtime._qaItems = [appendItem({ note_id: undefined, tag: 'Соня', targets: [target], confirmed: true })];
+  await state.runtime.qaddGo();
+  assert.equal(state.calls.length, 0);
+  assert.match(state.elements.get('qadd-items').innerHTML, /Выбери заметку/);
+  state.runtime._qaSet(0, 'note_id', '7');
+  assert.equal(state.runtime._qaItems[0].confirmed, false);
+});
+
+test('missing target or invalid type never creates a new note', async () => {
+  for (const item of [appendItem({ targets: [], confirmed: true }), { type: 'unknown', text: 'Не создавать' }]) {
+    const state = fixture();
+    state.runtime._qaItems = [item];
+    await state.runtime.qaddGo();
+    assert.equal(state.calls.length, 0);
+    assert.equal(state.runtime._qaItems.length, 1);
+  }
+});
+
+test('text and target changes reset confirmation and retry identity', () => {
+  const state = fixture();
+  state.runtime._qaItems = [appendItem({ confirmed: true, request_id: 'old-request-123456' })];
+  state.elements.get('qa-confirm-0').checked = true;
+  state.runtime._qaSet(0, 'text', 'Другой текст', true);
+  assert.equal(state.runtime._qaItems[0].confirmed, false);
+  assert.equal(state.elements.get('qa-confirm-0').checked, false);
+  assert.equal(state.runtime._qaItems[0].request_id, null);
+  state.runtime._qaSet(0, 'confirmed', true, true);
+  state.runtime._qaSet(0, 'note_id', '88', true);
+  assert.equal(state.runtime._qaItems[0].confirmed, false);
+  assert.doesNotMatch(state.elements.get('qadd-items').innerHTML, /Заметка №7/);
+});
+
+test('ambiguous tag selection shows selected real ID and not the first result', async () => {
+  const state = fixture();
+  state.runtime._qaItems = [appendItem({ note_id: undefined, tag: 'Соня', targets: [{ ...target, id: 88, preview: 'Другая заметка' }, target] })];
+  state.runtime._qaSet(0, 'note_id', '7');
+  assert.match(state.elements.get('qadd-items').innerHTML, /Заметка №7/);
+  state.runtime._qaSet(0, 'confirmed', true, true);
+  await state.runtime.qaddGo();
+  assert.equal(state.calls[0].url, '/api/notes/7/append');
+});
+
+test('refresh obtains a new preview and requires fresh confirmation', async () => {
+  const state = fixture(() => response({ ok: true, items: [{ ...target, preview: 'Изменено', version: 'b'.repeat(64) }] }));
+  state.runtime._qaItems = [appendItem({ confirmed: true })];
+  await state.runtime._qaCheckNote(0);
+  assert.equal(state.calls[0].url, '/api/quick_notes?note_id=7');
+  assert.equal(state.runtime._qaItems[0].confirmed, false);
+  assert.equal(state.runtime._qaItems[0].targets[0].version, 'b'.repeat(64));
+  assert.match(state.elements.get('qadd-items').innerHTML, /Изменено/);
+});
+
+test('late lookup response cannot restore an old target after ID edit', async () => {
+  let respond;
+  const state = fixture(() => new Promise(resolve => { respond = resolve; }));
+  state.runtime._qaItems = [appendItem()];
+  const checking = state.runtime._qaCheckNote(0);
+  state.runtime._qaSet(0, 'note_id', '88', true);
+  respond(response({ ok: true, items: [target] }));
+  await checking;
+  assert.equal(state.runtime._qaItems[0].targets.length, 0);
+  assert.equal(state.runtime._qaItems[0].confirmed, false);
+});
+
+test('late lookup response cannot modify a replaced draft', async () => {
+  let respond;
+  const state = fixture(() => new Promise(resolve => { respond = resolve; }));
+  state.runtime._qaItems = [appendItem()];
+  const checking = state.runtime._qaCheckNote(0);
+  state.runtime._qaItems = [{ type: 'note', text: 'Новый черновик' }];
+  respond(response({ ok: true, items: [target] }));
+  await checking;
+  assert.equal(state.runtime._qaItems[0].targets, undefined);
+  assert.equal(state.runtime._qaItems[0].text, 'Новый черновик');
+});
+
+test('lost response retries with the same idempotency key and retains draft', async () => {
+  let failed = true;
+  const state = fixture(() => {
+    if (failed) throw new Error('Потерян ответ');
+    return response({ ok: true, duplicate: true });
+  });
+  state.runtime._qaItems = [appendItem({ confirmed: true })];
+  await state.runtime.qaddGo();
+  state.runtime.qaddClose(); state.runtime.qaddOpen();
+  const requestId = state.calls[0].body.request_id;
+  assert.equal(state.runtime._qaItems[0].request_id, requestId);
+  assert.equal(state.runtime._qaItems[0].confirmed, true);
+  failed = false;
+  await state.runtime.qaddGo();
+  assert.equal(state.calls[1].body.request_id, requestId);
+  assert.equal(state.runtime._qaItems.length, 0);
+});
+
+test('pending save blocks repeat actions and changes', async () => {
+  let respond;
+  const state = fixture(() => new Promise(resolve => { respond = resolve; }));
+  state.runtime._qaItems = [appendItem({ confirmed: true })];
+  const saving = state.runtime.qaddGo();
+  assert.equal(state.elements.get('qadd-in').disabled, true);
+  state.runtime._qaSet(0, 'text', 'Не заменить', true);
+  state.runtime._qaDel(0);
+  await state.runtime.qaddGo();
+  assert.equal(state.calls.length, 1);
+  assert.equal(state.runtime._qaItems[0].text, 'Добавление\nВторой абзац');
+  respond(response({ ok: true }));
+  await saving;
+  assert.equal(state.elements.get('qadd-in').disabled, false);
+});
