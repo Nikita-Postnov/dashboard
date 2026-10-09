@@ -3158,12 +3158,19 @@ async def api_shop_create(body: dict, request: Request = None):
 
 
 @app.patch("/api/shop/{item_id}")
-async def api_shop_toggle(item_id: int, request: Request = None):
-    """Отметить купленным."""
+async def api_shop_toggle(item_id: int, request: Request = None, body: dict | None = None):
+    """Изменить текст покупки или переключить отметку без тела запроса."""
     _uid = getattr(request.state, "uid", ADMIN_USER_ID_FOR_REMINDERS) if request is not None else ADMIN_USER_ID_FOR_REMINDERS
     items = _shop_load()
     for i in items:
         if isinstance(i, dict) and i.get("id") == item_id and _shop_owned(i, _uid):
+            if body is not None:
+                text = body.get("text")
+                if not isinstance(text, str) or not text.strip():
+                    return {"ok": False, "error": "empty text"}
+                i["text"] = text.strip()
+                _write_json(_SHOP_PATH, items)
+                return {"ok": True, "text": i["text"], "done": bool(i.get("done", False))}
             i["done"] = not i.get("done", False)
             if i["done"]:
                 i["done_at"] = datetime.now(MSK).strftime("%Y-%m-%d %H:%M")
