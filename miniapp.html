@@ -1604,6 +1604,17 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
   <span id="undo-text">Удалено</span>
   <button onclick="doUndo()">Отменить</button>
 </div>
+<div id="shop-edit-overlay" class="modal-overlay">
+  <div class="modal">
+    <h3>✏️ Изменить покупку</h3>
+    <textarea id="shop-edit-text" rows="3" aria-label="Что купить" placeholder="Что купить?"></textarea>
+    <div id="shop-edit-error" role="alert" style="color:#e74c3c;font-size:13px;margin-top:8px;"></div>
+    <div style="display:flex;gap:8px;margin-top:12px;justify-content:flex-end;">
+      <button type="button" onclick="shopEditClose()" style="background:var(--overlay);color:var(--text);border:none;border-radius:8px;padding:10px 16px;min-height:44px;font-size:14px;cursor:pointer;">Отмена</button>
+      <button type="button" id="shop-edit-save" class="btn-primary" onclick="shopEditSave()" style="background:var(--btn);color:var(--btn-text);border:none;border-radius:8px;padding:10px 16px;min-height:44px;font-size:14px;cursor:pointer;">Сохранить</button>
+    </div>
+  </div>
+</div>
 <div id="qc-overlay" class="modal-overlay">
   <div class="modal">
     <h3 id="qc-title">Новый элемент</h3>
@@ -4420,6 +4431,7 @@ async function loadShop() {
       return '<div class="shop-item ' + (it.done ? 'done' : '') + '" id="shop-' + it.id + '">' +
         '<div class="shop-check ' + (it.done ? 'done' : '') + '" onclick="shopToggle(' + it.id + ')"></div>' +
         '<div class="shop-text" onclick="shopToggle(' + it.id + ')">' + escHtml(it.text) + '</div>' +
+        '<button type="button" class="icon-btn" onclick="shopEdit(' + it.id + ')" title="Изменить покупку" aria-label="Изменить покупку">✏️</button>' +
         '<button class="icon-btn del" onclick="shopDel(' + it.id + ')">' + _icon('trash') + '</button>' +
       '</div>';
     }).join('');
@@ -4457,6 +4469,7 @@ window.shopAdd = async function () {
     el.innerHTML =
       '<div class="shop-check" onclick="shopToggle(' + d.id + ')"></div>' +
       '<div class="shop-text" onclick="shopToggle(' + d.id + ')">' + escHtml(v) + '</div>' +
+      '<button type="button" class="icon-btn" onclick="shopEdit(' + d.id + ')" title="Изменить покупку" aria-label="Изменить покупку">✏️</button>' +
       '<button class="icon-btn del" onclick="shopDel(' + d.id + ')">' + _icon('trash') + '</button>';
     var clearBtn = box.querySelector('.shop-clear');
     if (clearBtn) box.insertBefore(el, clearBtn);
@@ -4465,6 +4478,49 @@ window.shopAdd = async function () {
     if (cnt) cnt.textContent = (parseInt(cnt.textContent || '0', 10) || 0) + 1;
     inp.focus();
   } catch (e) { toast('Ошибка'); }
+};
+
+var _shopEditId = null;
+window.shopEdit = function (id) {
+  var card = document.getElementById('shop-' + id);
+  var text = card && card.querySelector('.shop-text');
+  if (!text || document.getElementById('shop-edit-save').disabled) return;
+  _shopEditId = id;
+  var input = document.getElementById('shop-edit-text');
+  input.value = text.textContent;
+  document.getElementById('shop-edit-error').textContent = '';
+  document.getElementById('shop-edit-overlay').classList.add('show');
+  setTimeout(function () { input.focus(); }, 50);
+};
+window.shopEditClose = function () {
+  if (document.getElementById('shop-edit-save').disabled) return;
+  document.getElementById('shop-edit-overlay').classList.remove('show');
+  _shopEditId = null;
+};
+window.shopEditSave = async function () {
+  var button = document.getElementById('shop-edit-save');
+  if (_shopEditId === null || button.disabled) return;
+  var input = document.getElementById('shop-edit-text');
+  var text = input.value.trim();
+  var error = document.getElementById('shop-edit-error');
+  if (!text) { error.textContent = 'Напиши, что купить'; input.focus(); return; }
+  button.disabled = true;
+  input.disabled = true;
+  error.textContent = '';
+  try {
+    var response = await fetch('/api/shop/' + _shopEditId, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: text })
+    });
+    var result = await response.json();
+    if (!response.ok || !result.ok) { error.textContent = result.error || 'Не удалось сохранить'; return; }
+    button.disabled = false;
+    shopEditClose();
+    toast('Покупка изменена');
+    loadShop();
+  } catch (failure) {
+    error.textContent = 'Нет связи. Текст не потерян — попробуй ещё раз';
+  } finally { button.disabled = false; input.disabled = false; }
 };
 
 window.shopToggle = async function (id) {
@@ -6779,11 +6835,32 @@ function vfAddAccount() {
 // Генератор: 20 символов из букв обоих регистров, цифр и спецсимволов.
 // Похожие знаки (0/O, 1/l/I) исключены, чтобы пароль можно было прочесть.
 // Генерация в произвольное поле по id.
+async function _vfCopyGenerated(element) {
+  const password = element.value;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(password);
+      if (element.value === password && typeof toast === 'function') toast('Сгенерирован и скопирован');
+      return;
+    }
+  } catch (failure) {}
+  if (element.value !== password) return;
+  try {
+    element.focus();
+    element.select();
+    if (document.execCommand('copy')) {
+      if (typeof toast === 'function') toast('Сгенерирован и скопирован');
+      return;
+    }
+  } catch (failure) {}
+  if (typeof toast === 'function') toast('Сгенерирован. Скопируй пароль из поля вручную');
+}
+
 function vfGenInto(elId) {
-  const el = document.getElementById(elId);
-  if (el === null) return;
-  el.value = _genPassStr();
-  if (typeof toast === 'function') toast('Сгенерирован');
+  const element = document.getElementById(elId);
+  if (!element) return;
+  element.value = _genPassStr();
+  return _vfCopyGenerated(element);
 }
 
 function _genPassStr() {
@@ -6795,13 +6872,11 @@ function _genPassStr() {
 }
 
 function vfGenPass() {
-  const AB = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%^&*-_=+';
-  const r = crypto.getRandomValues(new Uint8Array(20));
-  let out = '';
-  for (let i = 0; i < 20; i++) out += AB[r[i] % AB.length];
-  const el = document.getElementById('vf-pass');
-  if (el) { el.value = out; el.type = 'text'; }
-  if (typeof toast === 'function') toast('Сгенерирован');
+  const element = document.getElementById('vf-pass');
+  if (!element) return;
+  element.value = _genPassStr();
+  element.type = 'text';
+  return _vfCopyGenerated(element);
 }
 
 function vfAddField() {
