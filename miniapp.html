@@ -3041,9 +3041,7 @@ function renderHelp() {
   if (!el) return;
   let box = document.getElementById('help-sections');
   if (!box) {
-    el.innerHTML = '<details class="rem-settings-details" id="help-tabs-box"><summary>📖 Справка по вкладкам</summary>' +
-      '<div style="margin-top:10px;">' + _tabHelpHtml() + '</div></details>' +
-      '<input id="help-search" placeholder="Поиск команды..." oninput="renderHelp()" style="width:100%;padding:9px 12px;border-radius:8px;border:1px solid var(--border);background:var(--input-bg);color:var(--text);font-size:14px;margin-bottom:12px;box-sizing:border-box;"><div id="help-sections"></div>';
+    el.innerHTML = '<input id="help-search" placeholder="Поиск команды..." oninput="renderHelp()" style="width:100%;padding:9px 12px;border-radius:8px;border:1px solid var(--border);background:var(--input-bg);color:var(--text);font-size:14px;margin-bottom:12px;box-sizing:border-box;"><div id="help-sections"></div>';
     box = document.getElementById('help-sections');
   }
   const sections = _parseHelp();

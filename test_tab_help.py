@@ -1,4 +1,4 @@
-"""📖 Справка по вкладкам: у каждой вкладки есть строка, лишних нет; справка есть и в «Командах»."""
+"""📖 Справка по вкладкам: у каждой вкладки есть строка, лишних нет; справка находится в «Системе»."""
 import os
 import re
 
@@ -36,9 +36,9 @@ def test_fresh_features_described():
         assert must in block, must
 
 
-def test_help_shown_in_system_and_commands():
+def test_help_shown_only_in_system():
     assert "📖 Справка по вкладкам</div>' + _tabHelpHtml()" in HTML                       # Система
-    assert 'id="help-tabs-box"><summary>📖 Справка по вкладкам</summary>' in HTML          # Команды (видят и гости)
+    assert 'id="help-tabs-box"' not in HTML                                          # Без дублирования в «Справке»
     assert "tab-help-body\">Таймер" not in HTML and "📷 Сканировать QR-код — текст с кода" not in HTML   # старый текст убран
 
 
