@@ -11,6 +11,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 import logging
 import shutil
+import threading
 import httpx
 log = logging.getLogger("dashboard")
 
@@ -8804,46 +8805,9 @@ def _validate_bday(name, day, month, birth_year):
     return {"name": name, "day": day, "month": month, "birth_year": by}, None
 
 
-_RATES_CACHE = {"ts": 0, "data": None}
-
-
-def _fetch_rates():
-    """Курсы валют к рублю. Запрос ПРЯМОЙ: импортировать info_addon из
-    бота нельзя — он тянет PTB из venv бота, которого у дашборда нет.
-    Кэш 1 час: курс меняется редко."""
-    import time as _t
-    if _RATES_CACHE["data"] and (_t.time() - _RATES_CACHE["ts"]) < 3600:
-        return _RATES_CACHE["data"]
-    try:
-        import httpx
-        url = "https://api.exchangerate-api.com/v4/latest/RUB"
-        try:
-            with httpx.Client(timeout=20) as c:
-                r = c.get(url, headers={"User-Agent": "curl/7.68.0"})
-                js = r.json()
-        except Exception:
-            # Прямой доступ режется всё чаще — пробуем через прокси.
-            with httpx.Client(proxy=_groq_proxy_url(), timeout=25) as c:
-                r = c.get(url, headers={"User-Agent": "curl/7.68.0"})
-                js = r.json()
-        raw = js.get("rates") or {}
-        out = {}
-        for code in ("USD", "EUR", "CNY"):
-            v = raw.get(code)
-            if v:
-                out[code] = round(1.0 / float(v), 2)
-        if not out:
-            return _RATES_CACHE["data"]
-        _RATES_CACHE["data"] = out
-        _RATES_CACHE["ts"] = int(_t.time())
-        return out
-    except Exception as e:
-        log.warning("rates fetch failed: %r", e)
-        return _RATES_CACHE["data"]
-
-
 # ── FXCONV v1: конвертер валют на «Сегодня» — курсы ЦБ РФ (запасные источники) ──
 _FX_CACHE = {"ts": 0, "data": None}
+_FX_LOCK = threading.Lock()
 _FX_TTL = 3600
 # порядок в выпадающем списке; показываются только те, что есть у источника
 _FX_CODES = ("RUB", "USD", "EUR", "CNY", "KZT", "BYN", "TRY", "AED", "GBP", "JPY", "CHF", "GEL",
@@ -8928,9 +8892,14 @@ def _fx_parse_erapi(js: dict):
 def _fx_fetch(force: bool = False):
     """Курсы «сколько ₽ за 1 единицу». ЦБ РФ → зеркало ЦБ → exchangerate-api. Кэш 1 час;
     если все источники молчат — отдаём последний удачный (с пометкой stale)."""
+    with _FX_LOCK:
+        return _fx_fetch_locked(force)
+
+
+def _fx_fetch_locked(force: bool = False):
     import time as _t
     c = _FX_CACHE
-    if not force and c["data"] and _t.time() - c["ts"] < _FX_TTL:
+    if not force and c["data"] and not c["data"].get("stale") and _t.time() - c["ts"] < _FX_TTL:
         return c["data"]
     sources = (
         ("ЦБ РФ", lambda: _fx_parse_cbr_xml(_fx_get("https://www.cbr.ru/scripts/XML_daily.asp").content)),
@@ -8957,7 +8926,8 @@ def _fx_fetch(force: bool = False):
         return data
     log.warning("fx: все источники недоступны: %s", "; ".join(errs))
     if c["data"]:
-        return dict(c["data"], stale=True)
+        c["data"] = dict(c["data"], stale=True)
+        return c["data"]
     return {"ok": False, "error": "Курсы сейчас недоступны"}
 
 
@@ -9516,9 +9486,12 @@ async def api_today(request: Request = None):
     except Exception:
         res["weather"] = None
     try:
-        res["rates"] = _fetch_rates()
+        res["fx"] = await asyncio.to_thread(_fx_fetch)
+        res["rates"] = {code: value for code, value in (res["fx"].get("rates") or {}).items()
+                        if code in ("USD", "EUR", "CNY")} if res["fx"].get("ok") else None
     except Exception:
         res["rates"] = None
+        res["fx"] = {"ok": False, "error": "Курсы сейчас недоступны"}
 
     # 1) Напоминания: срабатывают сегодня (активные)
     try:

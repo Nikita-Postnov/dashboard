@@ -2,6 +2,13 @@
 import json
 import os
 import sys
+import pathlib
+import shutil
+import sqlite3
+import subprocess
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace as NS
 
 import pytest
@@ -125,3 +132,132 @@ def test_vault_fav_only_pref(cl):
     assert cl(O, "POST", "/api/ui_prefs/vault", {"fav_only": False})[1]["ok"]
     d = cl(O, "GET", "/api/ui_prefs")[1]
     assert d["vault"] == {"fav_only": False} and d["fx"]["from"] == "USD"   # соседние ключи целы
+
+
+@pytest.fixture
+def today_fx_client(cl, monkeypatch, tmp_path):
+    database = tmp_path / "reminders.db"
+    with sqlite3.connect(database) as connection:
+        connection.execute("CREATE TABLE reminders (user_id INTEGER, enabled INTEGER, next_run_utc_ts INTEGER)")
+    monkeypatch.setattr(D, "DB_PATH", str(database))
+    monkeypatch.setattr(D, "_read_json", lambda path: {})
+    monkeypatch.setattr(D, "_read_birthdays", lambda: [])
+    monkeypatch.setattr(D, "_fetch_weather", lambda: {"temp": 11, "desc": "Synthetic weather"})
+    monkeypatch.setattr(D, "_FX_CACHE", {"ts": 0, "data": None})
+    monkeypatch.setattr(D, "_FX_LOCK", threading.Lock())
+    return cl
+
+
+@pytest.mark.parametrize("first", ["/api/today", "/api/fx"])
+def test_today_and_converter_share_one_source_and_cache(today_fx_client, monkeypatch, first):
+    calls = []
+
+    def get(url, **options):
+        calls.append(url)
+        assert "XML_daily" in url
+        return Resp(CBR_XML)
+
+    monkeypatch.setattr(D, "_fx_get", get)
+    assert today_fx_client(O, "GET", first)[0] == 200
+    today = today_fx_client(O, "GET", "/api/today")[1]
+    quote = today_fx_client(O, "GET", "/api/fx")[1]
+    assert today["fx"] == quote and quote["source"] == "ЦБ РФ"
+    assert today["rates"] == {"USD": quote["rates"]["USD"], "EUR": quote["rates"]["EUR"]}
+    assert len(calls) == 1
+
+
+def test_converter_refresh_updates_today_snapshot(today_fx_client, monkeypatch):
+    responses = [CBR_XML, CBR_XML.replace(b"81,2345", b"86,2500")]
+
+    def get(url, **options):
+        assert "XML_daily" in url
+        return Resp(responses.pop(0))
+
+    monkeypatch.setattr(D, "_fx_get", get)
+    before = today_fx_client(O, "GET", "/api/today")[1]
+    refreshed = today_fx_client(O, "GET", "/api/fx?refresh=1")[1]
+    after = today_fx_client(O, "GET", "/api/today")[1]
+    assert before["rates"]["USD"] == pytest.approx(81.2345)
+    assert after["fx"] == refreshed and after["rates"]["USD"] == 86.25
+    assert after["weather"] == before["weather"] and responses == []
+
+
+def test_failed_refresh_stays_stale_in_today_and_retries(today_fx_client, monkeypatch):
+    monkeypatch.setattr(D, "_fx_get", lambda url, **options: Resp(CBR_XML))
+    original = today_fx_client(O, "GET", "/api/fx")[1]
+    calls = []
+
+    def offline(url, **options):
+        calls.append(url)
+        raise OSError("Synthetic offline response")
+
+    monkeypatch.setattr(D, "_fx_get", offline)
+    refreshed = today_fx_client(O, "GET", "/api/fx?refresh=1")[1]
+    today = today_fx_client(O, "GET", "/api/today")[1]
+    assert refreshed["stale"] is True and today["fx"].get("stale") is True
+    assert today["fx"]["rates"] == original["rates"] and len(calls) == 8
+    monkeypatch.setattr(D, "_fx_get", lambda url, **options: Resp(CBR_XML))
+    recovered = today_fx_client(O, "GET", "/api/today")[1]
+    assert recovered["fx"].get("stale") is not True
+
+
+def test_offline_without_saved_rates_keeps_today_contents(today_fx_client, monkeypatch):
+    def offline(url, **options):
+        raise OSError("Synthetic offline response")
+
+    monkeypatch.setattr(D, "_fx_get", offline)
+    today = today_fx_client(O, "GET", "/api/today")[1]
+    assert today["fx"] == {"ok": False, "error": "Курсы сейчас недоступны"}
+    assert today["rates"] is None and today["weather"]["temp"] == 11
+    assert today["reminders"] == [] and today["todos"] == [] and today["birthdays"] == []
+
+
+def test_unexpected_fx_failure_does_not_break_today(today_fx_client, monkeypatch):
+    def fail():
+        raise RuntimeError("Synthetic failure")
+
+    monkeypatch.setattr(D, "_fx_fetch", fail)
+    status, today = today_fx_client(O, "GET", "/api/today")
+    assert status == 200 and today["rates"] is None and today["fx"]["ok"] is False
+    assert today["weather"]["temp"] == 11
+
+
+def test_parallel_requests_fetch_once(today_fx_client, monkeypatch):
+    barrier = threading.Barrier(4)
+    calls = []
+
+    def get(url, **options):
+        calls.append(url)
+        time.sleep(0.05)
+        return Resp(CBR_XML)
+
+    def fetch():
+        barrier.wait(timeout=5)
+        return D._fx_fetch()
+
+    monkeypatch.setattr(D, "_fx_get", get)
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        futures = [executor.submit(fetch) for _ in range(4)]
+        results = [future.result(timeout=5) for future in futures]
+    assert len(calls) == 1 and all(result == results[0] for result in results)
+
+
+def test_cache_lock_releases_on_unexpected_failure(today_fx_client, monkeypatch):
+    def fail(force=False):
+        raise RuntimeError("Synthetic cache failure")
+
+    monkeypatch.setattr(D, "_fx_fetch_locked", fail)
+    with pytest.raises(RuntimeError):
+        D._fx_fetch()
+    assert D._FX_LOCK.acquire(timeout=1)
+    D._FX_LOCK.release()
+
+
+def test_currency_and_map_interactions():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required for MiniApp interaction tests")
+    script = pathlib.Path(__file__).with_name("test_currency_map.cjs")
+    result = subprocess.run([node, "--test", str(script)], capture_output=True, text=True,
+                            encoding="utf-8", timeout=30, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr

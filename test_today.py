@@ -1,6 +1,7 @@
 """Интеграционные тесты /api/today: агрегация напоминаний/задач/ДР на сегодня."""
 import json, os, tempfile, sys, asyncio, sqlite3
 from datetime import datetime, timedelta
+import pytest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dashboard as D
 
@@ -18,6 +19,12 @@ _SCHEMA = """CREATE TABLE reminders (
     not_after_local_hhmm TEXT, checklist TEXT, cmd_msg_id INTEGER, card_msg_id INTEGER)"""
 
 UID = D.ADMIN_USER_ID_FOR_REMINDERS
+
+
+@pytest.fixture(autouse=True)
+def isolate_external_sources(monkeypatch):
+    monkeypatch.setattr(D, "_fetch_weather", lambda: None)
+    monkeypatch.setattr(D, "_fx_fetch", lambda: {"ok": False, "error": "Synthetic offline response"})
 
 
 class Env:

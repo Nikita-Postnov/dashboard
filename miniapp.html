@@ -370,6 +370,8 @@ body {
 }
 .toast.show { opacity: 1; }
 
+#map-canvas { position: relative; z-index: 0; }
+
 .rem-settings-details { background: var(--secondary); border: 1px solid var(--overlay-strong); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; }
 .rem-settings-details > summary { font-size: 14px; font-weight: 500; cursor: pointer; list-style: none; display: flex; align-items: center; }
 .rem-settings-details > summary::-webkit-details-marker { display: none; }
@@ -8577,12 +8579,47 @@ async function _saveQuiet() {
   }
 }
 window.loadToday = loadToday;
+var _todayFxData = null, _todayFxSequence = 0, _todayFxApplied = 0;
+
+function _ratesLine(rates, quote) {
+  var parts = [];
+  [['USD', '$'], ['EUR', '€'], ['CNY', '¥']].forEach(function (entry) {
+    var value = rates && rates[entry[0]];
+    if (typeof value === 'number' && isFinite(value) && value > 0) {
+      parts.push(entry[1] + ' ' + (Math.round(value * 100) / 100).toFixed(2));
+    }
+  });
+  if (!parts.length) return quote && !quote.ok ? '<div style="font-size:12px;opacity:.55;margin-top:6px;">Курсы сейчас недоступны</div>' : '';
+  var metadata = quote ? escHtml((quote.source || '') + (quote.date ? ' на ' + quote.date : '')) : '';
+  if (quote && quote.stale) metadata += (metadata ? ' · ' : '') + '<span class="fx-err">не обновились</span>';
+  return '<div style="font-size:12px;opacity:.55;margin-top:6px;">' + parts.join(' · ') + ' ₽'
+    + (metadata ? '<div style="margin-top:2px;">' + metadata + '</div>' : '') + '</div>';
+}
+
+function _todayFxApply(data, sequence) {
+  if (!data || typeof data.ok !== 'boolean' || (data.ok && !data.rates)) return false;
+  var fetched = Number(data.fetched) || 0, previous = Number(_todayFxData && _todayFxData.fetched) || 0;
+  if (_todayFxData && ((data.ok && fetched < previous) || (sequence < _todayFxApplied && fetched <= previous))) return false;
+  if (!data.ok && _todayFxData && _todayFxData.ok) data = Object.assign({}, _todayFxData, { stale: true });
+  _todayFxData = data;
+  _todayFxApplied = Math.max(sequence, _todayFxApplied);
+  if (typeof window.fxUseRates === 'function') window.fxUseRates(data);
+  document.querySelectorAll('[data-today-rates]').forEach(function (element) {
+    element.innerHTML = _ratesLine(data.ok ? data.rates : null, data);
+    var card = element.closest('[data-today-rates-card]');
+    if (card) card.hidden = !element.innerHTML;
+  });
+  return true;
+}
+
 async function loadToday() {
   var box = document.getElementById('today-list');
   if (!box) return;
   if (!box.querySelector('.today-sec')) box.innerHTML = '<div class="loading">Загрузка...</div>';
+  var fxSequence = ++_todayFxSequence;
   try {
     var d = await _cachedJson('/api/today');
+    if (d.fx) _todayFxApply(d.fx, fxSequence);
     box.innerHTML = _renderToday(d);
     _updateTodayBadge(d);
   } catch (e) {
@@ -8711,16 +8748,8 @@ function _wxForecastHtml(w) {
   }).join('');
   return '<div style="display:flex;gap:4px;overflow-x:auto;margin-top:8px;padding-bottom:2px;-webkit-overflow-scrolling:touch;">' + cells + '</div>';
 }
-function _ratesLine(r) {
-  if (!r) return '';
-  var parts = [];
-  if (r.USD) parts.push('$ ' + r.USD.toFixed(2));
-  if (r.EUR) parts.push('\u20ac ' + r.EUR.toFixed(2));
-  if (r.CNY) parts.push('\u00a5 ' + r.CNY.toFixed(2));
-  if (!parts.length) return '';
-  return '<div style="font-size:12px;opacity:.55;margin-top:6px;">'
-    + parts.join(' \u00b7 ') + ' \u20bd</div>';
-  }
+  var quote = _todayFxData || d.fx;
+  var ratesHtml = _ratesLine(quote ? (quote.ok ? quote.rates : null) : d.rates, quote);
   var w = d.weather;
   if (w && w.temp != null) {
     var _wt = '\u0441\u0435\u0433\u043e\u0434\u043d\u044f ' + escHtml(String(w.today.min)) + '\u2026' + escHtml(String(w.today.max)) + '\u00b0';
@@ -8732,11 +8761,11 @@ function _ratesLine(r) {
       '<span style="font-size:13px;opacity:.6;font-weight:400;margin-left:8px;">' + escHtml(String(w.desc || '')) + '</span></div>' +
       '<div style="font-size:12px;opacity:.55;margin-top:3px;">' + _wt + '</div>'
       + _wxForecastHtml(w)
-      + _ratesLine(d.rates) + '</div>';
-  } else if (d.rates) {
+      + '<div data-today-rates>' + ratesHtml + '</div></div>';
+  } else {
     // Погоды нет — курс показываем отдельной карточкой.
-    html += '<div style="background:var(--secondary);border-radius:12px;padding:10px 14px;margin-bottom:12px;">'
-      + _ratesLine(d.rates).replace('margin-top:6px', 'margin-top:0') + '</div>';
+    html += '<div data-today-rates-card' + (ratesHtml ? '' : ' hidden') + ' style="background:var(--secondary);border-radius:12px;padding:10px 14px;margin-bottom:12px;">'
+      + '<div data-today-rates>' + ratesHtml + '</div></div>';
   }
 
   if (!total) {
@@ -14239,9 +14268,9 @@ window.wdOwnSave = async function () {
     var codes = Object.keys(fx.data.rates);
     ['fx-from', 'fx-to'].forEach(function (id) {
       var sel = $(id); if (!sel) return;
-      if (sel.options.length === codes.length) return;
+      if (sel.options.length === codes.length && codes.every(function (code, index) { return sel.options[index].value === code; })) return;
       sel.innerHTML = codes.map(function (c) {
-        return '<option value="' + c + '" title="' + (fx.data.names[c] || c) + '">' + (FLAGS[c] || '') + ' ' + c + '</option>';
+        return '<option value="' + c + '" title="' + escHtml(fx.data.names[c] || c) + '">' + (FLAGS[c] || '') + ' ' + c + '</option>';
       }).join('');
     });
     if (codes.indexOf(fx.from) < 0) fx.from = 'USD';
@@ -14261,7 +14290,8 @@ window.wdOwnSave = async function () {
     if (!fx.data) return;
     if (!fx.data.ok) {
       res.textContent = '—';
-      $('fx-rate').innerHTML = '<span class="fx-err">' + (fx.data.error || 'Курсы недоступны') + '</span>';
+      res.dataset.value = '';
+      $('fx-rate').innerHTML = '<span class="fx-err">' + escHtml(fx.data.error || 'Курсы недоступны') + '</span>';
       $('fx-more').innerHTML = ''; $('fx-src').textContent = ''; $('fx-peek').textContent = '';
       return;
     }
@@ -14273,32 +14303,38 @@ window.wdOwnSave = async function () {
     var n = fx.data.names || {};
     $('fx-rate').innerHTML = fx.from === fx.to ? 'Одна и та же валюта' :
       '1 ' + fx.from + ' = <b>' + fmt(one) + '</b> ' + fx.to + ' · 1 ' + fx.to + ' = ' + fmt(back) + ' ' + fx.from +
-      '<div style="font-size:11px;color:var(--hint);margin-top:2px;">' + (n[fx.from] || fx.from) + ' → ' + (n[fx.to] || fx.to) + '</div>';
+      '<div style="font-size:11px;color:var(--hint);margin-top:2px;">' + escHtml(n[fx.from] || fx.from) + ' → ' + escHtml(n[fx.to] || fx.to) + '</div>';
     var more = POPULAR.filter(function (c) { return c !== fx.from && c !== fx.to && fx.data.rates[c]; });
     $('fx-more').innerHTML = v == null ? '' : more.map(function (c) {
       return '<span onclick="fxPickTo(\'' + c + '\')">≈ ' + fmt(conv(v, fx.from, c)) + ' ' + c + '</span>';
     }).join('');
     var src = (fx.data.source || '') + (fx.data.date ? ' на ' + fx.data.date : '');
-    $('fx-src').innerHTML = src + (fx.data.stale ? ' · <span class="fx-err">не обновились</span>' : '');
+    $('fx-src').innerHTML = escHtml(src) + (fx.data.stale ? ' · <span class="fx-err">не обновились</span>' : '');
     // в заголовке — курс пары, чтобы видеть и в свёрнутом виде
     var pf = fx.from === 'RUB' ? fx.to : fx.from, pt = fx.from === 'RUB' ? 'RUB' : (fx.to === fx.from ? 'RUB' : fx.to);
     $('fx-peek').textContent = pf !== pt ? (FLAGS[pf] || '') + ' ' + pf + ' ' + fmt(conv(1, pf, pt)) + (pt === 'RUB' ? ' ₽' : ' ' + pt) : '';
   }
+  window.fxUseRates = function (data) {
+    fx.data = data; fx.at = Date.now();
+    if (data && data.ok) fillSelects();
+    render();
+  };
   window.fxLoad = function (force) {
     if (!$('fx-box')) return Promise.resolve();
-    if (!force && fx.data && fx.data.ok && Date.now() - fx.at < 30 * 60 * 1000) { render(); return Promise.resolve(); }
+    if (!force && fx.data && fx.data.ok && !fx.data.stale && Date.now() - fx.at < 30 * 60 * 1000) { render(); return Promise.resolve(); }
     if (fx.loading && !force) return fx.loading;
     if (force) $('fx-src').textContent = 'Обновляю…';
-    fx.loading = fetch('/api/fx' + (force ? '?refresh=1' : '')).then(function (r) { return r.json(); }).then(function (d) {
-      fx.data = d; fx.at = Date.now();
-      if (d && d.ok) fillSelects();
-      render();
-      if (force && d && d.ok && typeof toast === 'function') toast('Курсы обновлены');
+    var sequence = ++_todayFxSequence;
+    var loading = fetch('/api/fx' + (force ? '?refresh=1' : '')).then(function (r) { return r.json(); }).then(function (d) {
+      if (!_todayFxApply(d, sequence)) { render(); return; }
+      if (force && typeof toast === 'function') toast(_todayFxData.ok && !_todayFxData.stale ? 'Курсы обновлены' : 'Не удалось обновить курсы');
     }).catch(function () {
-      if (!fx.data) { fx.data = { ok: false, error: 'Нет связи с сервером' }; render(); }
-      else { render(); }
-    }).then(function () { fx.loading = null; });
-    return fx.loading;
+      var applied = _todayFxApply({ ok: false, error: 'Нет связи с сервером' }, sequence);
+      if (!applied) render();
+      if (applied && force && typeof toast === 'function') toast('Не удалось обновить курсы');
+    }).then(function () { if (fx.loading === loading) fx.loading = null; });
+    fx.loading = loading;
+    return loading;
   };
   window.fxSwap = function () {
     var a = fx.from; fx.from = fx.to; fx.to = a;
@@ -14324,6 +14360,7 @@ window.wdOwnSave = async function () {
     });
     // показать сразу, если «Сегодня» уже открыта (код грузится позже первой вкладки)
     var box = $('fx-box');
+    if (_todayFxData) window.fxUseRates(_todayFxData);
     if (typeof currentTab === 'undefined' || currentTab === 'today') { box.style.display = ''; fxLoad(false); }
     // с сервера: раскрытие блоков и последняя пара — одинаково на всех устройствах
     fetch('/api/ui_prefs').then(function (r) { return r.json(); }).then(function (d) {
