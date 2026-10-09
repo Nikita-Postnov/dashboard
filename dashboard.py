@@ -2022,6 +2022,54 @@ _ATTACH_DIR = "/root/telegram_bot/Data/attachments"
 _ATTACH_MAX_BYTES = 20 * 1024 * 1024  # 20 MB
 
 
+@app.post("/api/records/with-attachments")
+async def api_record_with_attachments(request: Request):
+    import record_attachments
+    import quick_notes
+    from starlette.datastructures import UploadFile as MultipartFile
+    uid = _shared_uid(request)
+    try:
+        async with request.form(max_files=record_attachments.MAX_FILES, max_fields=5, max_part_size=131072) as form:
+            record = record_attachments.normalize(_json.loads(form.get("record") or "{}"))
+            uploads = form.getlist("files")
+            if not uploads or len(uploads) > record_attachments.MAX_FILES:
+                raise ValueError("Выбери от 1 до 10 файлов")
+            files = []
+            total = 0
+            for upload in uploads:
+                if not isinstance(upload, MultipartFile):
+                    raise ValueError("Неверное вложение")
+                raw = await upload.read(record_attachments.MAX_BYTES + 1)
+                total += len(raw)
+                if not raw or len(raw) > record_attachments.MAX_BYTES:
+                    raise ValueError("Файл должен быть непустым, не больше 20 МБ")
+                if total > record_attachments.MAX_TOTAL_BYTES:
+                    raise ValueError("Общий размер файлов не должен превышать 50 МБ")
+                files.append({"name": _safe_filename(upload.filename), "mime": upload.content_type or "application/octet-stream", "raw": raw})
+        created_at = datetime.now(MSK).strftime("%Y-%m-%d %H:%M")
+        if record["type"] == "reminder":
+            next_ts = int(record["at_ts"]) if record["at_ts"] is not None else _rem_local_to_utc_ts(record["datetime"])
+            chat_id, thread_id = _user_chat_thread(uid)
+            result = await asyncio.to_thread(record_attachments.create_reminder, DB_PATH, _ATTACH_DIR, uid,
+                                             record, files, created_at, chat_id, thread_id, next_ts)
+            if not result.get("duplicate"):
+                _wake_bot()
+            return result
+        def container(data, owner):
+            if any(isinstance(value, list) for value in data.values()):
+                _todos_container(data, _ADMIN_USER_ID)
+            return _todos_container(data, owner)
+        path = _NOTES_PATH if record["type"] == "note" else _TODOS_PATH
+        return await asyncio.to_thread(record_attachments.create_json, path, _ATTACH_DIR, uid, record, files,
+                                       created_at, _note_owned, _next_note_id, container)
+    except quick_notes.NoteConflict as failure:
+        return JSONResponse({"ok": False, "conflict": True, "error": str(failure)}, status_code=409)
+    except (ValueError, TypeError) as failure:
+        return {"ok": False, "error": str(failure)}
+    except (quick_notes.NoteStorageError, OSError, sqlite3.Error):
+        return JSONResponse({"ok": False, "error": "Запись с вложениями не сохранена. Черновик можно отправить повторно"}, status_code=503)
+
+
 def _attach_note_dir(note_id: int) -> str:
     return os.path.join(_ATTACH_DIR, str(int(note_id)))
 
@@ -6672,8 +6720,6 @@ async def api_todo_update(todo_id: int, payload: dict, request: Request = None):
     _uid = getattr(request.state, "uid", _ADMIN_USER_ID) if request is not None else _ADMIN_USER_ID
     from datetime import datetime as _dt
     text = (payload.get("text") or "").strip()
-    if not text:
-        return {"ok": False, "error": "empty text"}
     new_list = (payload.get("list") or "").strip() or "default"
     data = _read_json(_TODOS_PATH)
     if not isinstance(data, dict):
@@ -6691,6 +6737,8 @@ async def api_todo_update(todo_id: int, payload: dict, request: Request = None):
             break
     if not found_todo:
         return {"ok": False, "error": "not found"}
+    if not text and not found_todo.get("attachments"):
+        return {"ok": False, "error": "empty text"}
     found_todo["text"] = text
     found_todo["edited_at"] = _dt.now().strftime("%Y-%m-%dT%H:%M:%S")
     if new_list == found_list:
@@ -6872,8 +6920,6 @@ async def api_note_update(note_id: int, payload: dict, request: Request = None):
     _uid = getattr(request.state, "uid", _ADMIN_USER_ID) if request is not None else _ADMIN_USER_ID
     from datetime import datetime as _dt
     text = (payload.get("text") or "").strip()
-    if not text:
-        return {"ok": False, "error": "empty text"}
     tags = payload.get("tags") or []
     if not isinstance(tags, list):
         tags = []
@@ -6883,6 +6929,8 @@ async def api_note_update(note_id: int, payload: dict, request: Request = None):
     note = next((n for n in notes if n.get("id") == note_id and _note_owned(n, _uid)), None)
     if not note:
         return {"ok": False, "error": "not found"}
+    if not text and not note.get("attachments"):
+        return {"ok": False, "error": "empty text"}
     note["text"] = text
     note["tags"] = tags
     note["edited_at"] = _dt.now().strftime("%Y-%m-%dT%H:%M:%S")
