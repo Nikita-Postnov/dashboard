@@ -764,6 +764,13 @@ body {
 .qadd-it .x { background:none; border:none; color:var(--hint); font-size:18px; cursor:pointer; padding:2px 6px; }
 .qadd-it input { margin-bottom:6px !important; background:var(--secondary) !important; padding:8px 10px !important; }
 .qadd-it input:last-child { margin-bottom:0 !important; }
+.qadd-it textarea { min-height:80px; margin-bottom:6px; background:var(--secondary); }
+.qadd-destination { display:grid; gap:6px; margin-top:6px; }
+.qadd-destination select { width:100%; min-width:0; }
+.qadd-destination button { min-height:36px; padding:7px 10px; background:var(--secondary); color:var(--link); border:1px solid var(--overlay); border-radius:7px; cursor:pointer; }
+.qadd-preview { white-space:pre-wrap; overflow-wrap:anywhere; max-height:160px; overflow:auto; padding:8px; border:1px solid var(--overlay); border-radius:7px; font-size:13px; }
+.qadd-confirm { display:flex; gap:8px; align-items:center; font-size:13px; }
+.qadd-confirm input { width:16px !important; height:16px; padding:0 !important; margin:0 !important; flex-shrink:0; }
 .qadd-it .err { color:#e74c3c; font-size:12px; margin-top:4px; }
 .qadd-it.need input[type=datetime-local] { border-color:#e67e22; }
 .qadd-note { font-size:12px; color:var(--hint); margin-top:6px; }
@@ -13253,7 +13260,73 @@ window._storagePreview=function(rel,name,kind){
 
 // ─────── QUICKADD v1: «✨» — пишешь как есть, ИИ раскладывает по разделам ───────
 var _qaItems = [];
-var _QA_T = { reminder: '🔔 Напомнить', todo: '✅ Задача', note: '📝 Заметка', shop: '🛒 Купить', expense: '💸 Расход' };
+var _QA_T = { reminder: '🔔 Напомнить', todo: '✅ Задача', note: '📝 Заметка', shop: '🛒 Купить', shared: '👥 Общий список', note_append: '➕ Дописать в заметку', expense: '💸 Расход' };
+var _qaSharedLists = null, _qaSharedLoading = false, _qaSharedError = '';
+function _qaTarget(item) {
+  return (item.targets || []).find(function (target) { return target.id === Number(item.note_id); });
+}
+function _qaDestination(item, index, disabled) {
+  if (item.type === 'shared') {
+    var choices = (_qaSharedLists || []).map(function (list) {
+      return '<option value="' + Number(list.id) + '"' + (Number(item.shared_id) === list.id ? ' selected' : '') + '>' + escHtml(list.title) + '</option>';
+    }).join('');
+    return '<div class="qadd-destination"><select aria-label="Общий список"' + disabled + ' onchange="_qaSet(' + index + ',\'shared_id\',this.value)">' +
+      '<option value="">Выбери общий список…</option>' + choices + '</select>' +
+      '<button type="button"' + (disabled || (_qaSharedLoading ? ' disabled' : '')) + ' onclick="_qaLoadShared()">Обновить списки</button>' +
+      (_qaSharedLoading ? '<div class="qadd-note">Загружаю списки…</div>' : '') +
+      (_qaSharedError || (_qaSharedLists && !_qaSharedLists.length) ? '<div class="err">' + escHtml(_qaSharedError || 'Нет общих списков. Создай список или прими приглашение на вкладке «Общие»') + '</div>' : '') + '</div>';
+  }
+  if (item.type !== 'note_append') return '';
+  var target = _qaTarget(item);
+  var candidates = item.tag ? '<div class="qadd-note">Тег: ' + escHtml(item.tag) + '. Выбери конкретную заметку:</div><select aria-label="Найденные заметки"' + disabled +
+    ' onchange="_qaSet(' + index + ',\'note_id\',this.value)"><option value="">Выбери заметку…</option>' + (item.targets || []).map(function (candidate) {
+      return '<option value="' + candidate.id + '"' + (target && target.id === candidate.id ? ' selected' : '') + '>№' + candidate.id + ' — ' + escHtml(candidate.preview.slice(0, 70)) + '</option>';
+    }).join('') + '</select>' : '';
+  return '<div class="qadd-destination">' + candidates +
+    '<input id="qa-note-id-' + index + '" type="number" min="1" step="1" inputmode="numeric" aria-label="Номер заметки" placeholder="Номер заметки, например 123" value="' + escHtml(item.note_id || '') + '"' + disabled +
+    ' oninput="_qaSet(' + index + ',\'note_id\',this.value,1)">' +
+    '<button type="button"' + (disabled || (item.target_loading ? ' disabled' : '')) + ' onclick="_qaCheckNote(' + index + ')">' + (item.target_loading ? 'Проверяю…' : 'Проверить заметку') + '</button>' +
+    (target ? '<div class="qadd-preview">Заметка №' + target.id + '\n' + escHtml(target.preview || '(без текста)') + '</div>' : '<div class="qadd-note">Новая заметка не создаётся. Сначала выбери и проверь номер.</div>') +
+    '<label class="qadd-confirm"><input id="qa-confirm-' + index + '" type="checkbox"' + (item.confirmed && target ? ' checked' : '') + (disabled || (!target ? ' disabled' : '')) +
+    ' onchange="_qaSet(' + index + ',\'confirmed\',this.checked,1)">Дописать этот текст в выбранную заметку' + (target ? ' №' + target.id : '') + '</label></div>';
+}
+window._qaLoadShared = async function () {
+  if (_qaSharedLoading || document.getElementById('qadd-go').disabled) return;
+  _qaSharedLoading = true; _qaSharedError = ''; _qaRender();
+  try {
+    var response = await fetch('/api/shared');
+    var data = await response.json();
+    if (!response.ok || !data.ok || !Array.isArray(data.lists)) throw new Error(data.error || data.detail || 'Не удалось загрузить общие списки');
+    _qaSharedLists = data.lists.filter(function (list) { return Number.isSafeInteger(list.id) && list.id > 0; });
+  } catch (failure) { _qaSharedLists = null; _qaSharedError = failure.message || 'Нет связи'; }
+  finally { _qaSharedLoading = false; _qaRender(); }
+};
+window._qaCheckNote = async function (index) {
+  var item = _qaItems[index];
+  if (!item || item.type !== 'note_append' || document.getElementById('qadd-go').disabled) return;
+  var noteId = Number(item.note_id);
+  item.confirmed = false; item.request_id = null; item.targets = [];
+  if (!Number.isSafeInteger(noteId) || noteId <= 0) { item.err = 'Укажи положительный номер заметки'; _qaRender(); return; }
+  var sequence = item.target_sequence = (item.target_sequence || 0) + 1;
+  item.target_loading = true; item.err = ''; _qaRender();
+  try {
+    var response = await fetch('/api/quick_notes?note_id=' + noteId);
+    var data = await response.json();
+    if (_qaItems[index] !== item || item.type !== 'note_append' || sequence !== item.target_sequence || Number(item.note_id) !== noteId) return;
+    if (!response.ok || !data.ok) throw new Error(data.error || data.detail || 'Не удалось проверить заметку');
+    item.targets = data.items || [];
+    if (!_qaTarget(item)) item.err = 'Заметка не найдена или недоступна';
+  } catch (failure) {
+    if (_qaItems[index] === item && sequence === item.target_sequence) item.err = failure.message || 'Нет связи';
+  } finally {
+    if (sequence === item.target_sequence) item.target_loading = false;
+    _qaRender();
+  }
+};
+function _qaBusy(busy) {
+  document.getElementById('qadd-go').disabled = busy;
+  ['qadd-in', 'qadd-mic', 'qadd-qr'].forEach(function (id) { var element = document.getElementById(id); if (element) element.disabled = busy; });
+}
 window._qaddSync = function (tab) {
   var b = document.getElementById('qadd-fab');
   if (b) b.style.display = (tab === 'gpt' || tab === 'game') ? 'none' : '';
@@ -13341,46 +13414,63 @@ document.addEventListener('keydown', function (e) {
 function _qaRender() {
   var box = document.getElementById('qadd-items');
   var go = document.getElementById('qadd-go');
+  var active = document.activeElement;
+  var focusId = active && active.id && active.id.indexOf('qa-') === 0 ? active.id : '';
+  var cursor = focusId ? active.selectionStart : null;
+  var disabled = go.disabled ? ' disabled' : '';
   if (!_qaItems.length) { box.innerHTML = ''; go.textContent = 'Разобрать'; return; }
-  go.textContent = 'Сохранить' + (_qaItems.length > 1 ? ' (' + _qaItems.length + ')' : '');
+  go.textContent = go.disabled ? '⏳' : 'Сохранить' + (_qaItems.length > 1 ? ' (' + _qaItems.length + ')' : '');
   box.innerHTML = _qaItems.map(function (it, i) {
     var opts = Object.keys(_QA_T).map(function (k) {
       return '<option value="' + k + '"' + (k === it.type ? ' selected' : '') + '>' + _QA_T[k] + '</option>';
     }).join('');
     return '<div class="qadd-it' + (it.type === 'reminder' && !it.when ? ' need' : '') + '">' +
-      '<div class="top"><select onchange="_qaSet(' + i + ',\'type\',this.value)">' + opts + '</select>' +
-      '<button class="x" title="Убрать" onclick="_qaDel(' + i + ')">✕</button></div>' +
-      '<input value="' + escHtml(it.text) + '" oninput="_qaSet(' + i + ',\'text\',this.value,1)">' +
-      (it.type === 'reminder' ? '<input type="datetime-local" value="' + escHtml(it.when || '') + '" onchange="_qaSet(' + i + ',\'when\',this.value)">' : '') +
+      '<div class="top"><select' + disabled + ' onchange="_qaSet(' + i + ',\'type\',this.value)">' + opts + '</select>' +
+      '<button class="x" title="Убрать"' + disabled + ' onclick="_qaDel(' + i + ')">✕</button></div>' +
+      (it.type === 'note_append' ? '<textarea id="qa-text-' + i + '" aria-label="Добавляемый текст"' + disabled + ' oninput="_qaSet(' + i + ',\'text\',this.value,1)">' + escHtml(it.text) + '</textarea>' :
+        '<input id="qa-text-' + i + '" value="' + escHtml(it.text) + '"' + disabled + ' oninput="_qaSet(' + i + ',\'text\',this.value,1)">') +
+      _qaDestination(it, i, disabled) +
+      (it.type === 'reminder' ? '<input type="datetime-local"' + disabled + ' value="' + escHtml(it.when || '') + '" onchange="_qaSet(' + i + ',\'when\',this.value)">' : '') +
       (it.type === 'expense' ? '<div class="qadd-exp"><input inputmode="decimal" placeholder="Сумма, ₽" value="' + escHtml(it.amount == null ? '' : String(it.amount).replace('.', ',')) +
-        '" oninput="_qaSet(' + i + ',\'amount\',this.value,1)"><select onchange="_qaSet(' + i + ',\'category\',this.value,1)">' +
+        '"' + disabled + ' oninput="_qaSet(' + i + ',\'amount\',this.value,1)"><select' + disabled + ' onchange="_qaSet(' + i + ',\'category\',this.value,1)">' +
         (typeof _expCatOpts === 'function' ? _expCatOpts(it.category || 'other') : '') + '</select></div>' : '') +
       (it.err ? '<div class="err">' + escHtml(it.err) + '</div>' : '') +
     '</div>';
   }).join('') + (window._qaNoAi ? '<div class="qadd-note">ИИ не ответил — выбери раздел сам</div>' : '');
+  var restored = focusId && document.getElementById(focusId);
+  if (restored && !restored.disabled && document.getElementById('qadd-ov').classList.contains('show')) {
+    restored.focus();
+    if (typeof cursor === 'number' && restored.setSelectionRange) restored.setSelectionRange(cursor, cursor);
+  }
 }
 window._qaSet = function (i, k, v, quiet) {
-  var it = _qaItems[i]; if (!it) return;
+  var it = _qaItems[i]; if (!it || document.getElementById('qadd-go').disabled) return;
   it[k] = v; it.err = '';
+  if (k === 'type' || k === 'note_id' || k === 'text') {
+    it.confirmed = false; it.request_id = null;
+    var confirmation = document.getElementById('qa-confirm-' + i); if (confirmation) confirmation.checked = false;
+  }
+  if (k === 'note_id' || k === 'type') { it.target_sequence = (it.target_sequence || 0) + 1; it.target_loading = false; }
   if (k === 'when') it.at_ts = null;                     // время правили руками — пересчитаем на сервере
-  if (!quiet) _qaRender();
+  if (!quiet || k === 'note_id') _qaRender();
+  if (k === 'type' && v === 'shared' && !_qaSharedLists) return _qaLoadShared();
 };
-window._qaDel = function (i) { _qaItems.splice(i, 1); _qaRender(); };
+window._qaDel = function (i) { if (!document.getElementById('qadd-go').disabled) { _qaItems.splice(i, 1); _qaRender(); } };
 window.qaddGo = async function () {
   var go = document.getElementById('qadd-go');
   if (go.disabled) return;
   if (_qaItems.length) return _qaSave();
   var text = document.getElementById('qadd-in').value.trim();
   if (!text) { document.getElementById('qadd-in').focus(); return; }
-  go.disabled = true; go.textContent = '⏳';
+  _qaBusy(true); go.textContent = '⏳';
   try {
     var r = await fetch('/api/quick_parse', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                                               body: JSON.stringify({ text: text }) });
     var d = await r.json();
     if (!d.ok) { toast(d.error || 'Не вышло'); return; }
-    _qaItems = d.items || []; window._qaNoAi = !d.ai;
+    _qaItems = d.items || []; window._qaNoAi = !d.ai && !d.direct;
   } catch (e) { toast('Нет связи'); }
-  finally { go.disabled = false; _qaRender(); }
+  finally { _qaBusy(false); _qaRender(); }
 };
 async function _qaPost(url, body) {
   var r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -13390,7 +13480,7 @@ async function _qaPost(url, body) {
 }
 async function _qaSave() {
   var go = document.getElementById('qadd-go');
-  go.disabled = true; go.textContent = '⏳';
+  _qaBusy(true); _qaRender(); go.textContent = '⏳';
   var done = [], left = [];
   for (var i = 0; i < _qaItems.length; i++) {
     var it = _qaItems[i], text = (it.text || '').trim();
@@ -13402,21 +13492,39 @@ async function _qaSave() {
         await _qaPost('/api/reminders', { text: text, datetime: it.when, at_ts: it.at_ts });
       } else if (it.type === 'todo') await _qaPost('/api/todos', { text: text });
       else if (it.type === 'shop') await _qaPost('/api/shop', { text: text });
+      else if (it.type === 'shared') {
+        var listId = Number(it.shared_id);
+        if (!_qaSharedLists || !_qaSharedLists.some(function (list) { return list.id === listId; })) throw new Error('Выбери доступный общий список');
+        await _qaPost('/api/shared/' + listId + '/items', { text: text });
+      }
+      else if (it.type === 'note_append') {
+        var target = _qaTarget(it);
+        if (!target || it.target_loading) throw new Error('Сначала проверь номер заметки');
+        if (!it.confirmed) throw new Error('Подтверди дописывание в заметку №' + target.id);
+        if (!it.request_id) {
+          if (!window.crypto || !window.crypto.getRandomValues) throw new Error('Для безопасного сохранения открой Mini App по HTTPS');
+          var random = new Uint8Array(16);
+          window.crypto.getRandomValues(random);
+          it.request_id = Array.from(random, function (value) { return value.toString(16).padStart(2, '0'); }).join('');
+        }
+        await _qaPost('/api/notes/' + target.id + '/append', { text: text, version: target.version, confirmed: true, request_id: it.request_id });
+      }
       else if (it.type === 'expense') {
         if (it.amount == null || String(it.amount).trim() === '') throw new Error('сколько потрачено?');
         await _qaPost('/api/expenses', { amount: it.amount, category: it.category || 'other', note: text, day: it.day || '' });
       }
-      else await _qaPost('/api/notes', { text: text });
+      else if (it.type === 'note') await _qaPost('/api/notes', { text: text });
+      else throw new Error('Выбери раздел записи');
       done.push(it);
     } catch (e) { it.err = e.message || 'не сохранилось'; left.push(it); }
   }
-  go.disabled = false;
+  _qaBusy(false);
   _qaItems = left;
   if (done.length) {
     var kinds = {}; done.forEach(function (x) { kinds[x.type] = (kinds[x.type] || 0) + 1; });
     toast('Сохранено: ' + Object.keys(kinds).map(function (k) { return _QA_T[k].split(' ')[0] + (kinds[k] > 1 ? '×' + kinds[k] : ''); }).join(' '));
     if (typeof loadCounts === 'function') loadCounts();
-    var map = { reminder: 'reminders', todo: 'todos', note: 'notes', shop: 'shop', expense: 'expenses' };
+    var map = { reminder: 'reminders', todo: 'todos', note: 'notes', note_append: 'notes', shop: 'shop', shared: 'shared', expense: 'expenses' };
     if (done.some(function (x) { return map[x.type] === currentTab || currentTab === 'today'; })) showTab(currentTab);
   }
   if (!left.length) {

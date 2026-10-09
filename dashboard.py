@@ -4875,6 +4875,21 @@ def _quick_clean(data, tz, now):
 
 @app.post("/api/quick_parse")
 async def api_quick_parse(body: dict, request: Request = None):
+    import quick_notes
+    original = str((body or {}).get("text") or "").strip()
+    try:
+        command = quick_notes.parse_command(original)
+        if command is not None:
+            if len(command["text"]) > 3000:
+                return {"ok": False, "error": "Добавляемый текст слишком длинный: максимум 3000 символов"}
+            choices = quick_notes.targets(_NOTES_PATH, _req_uid(request), _note_owned,
+                                          note_id=command.get("note_id"), tag=command.get("tag"))
+            item = {"type": "note_append", **command, "targets": choices["items"], "when": None, "at_ts": None}
+            if not choices["items"]:
+                item["err"] = "Заметка не найдена или недоступна — укажи другой номер"
+            return {"ok": True, "ai": False, "direct": True, "items": [item]}
+    except (ValueError, quick_notes.NoteStorageError) as failure:
+        return {"ok": False, "error": str(failure)}
     text = " ".join(str((body or {}).get("text") or "").split())
     if not text:
         return {"ok": False, "error": "пусто"}
@@ -4890,6 +4905,32 @@ async def api_quick_parse(body: dict, request: Request = None):
         print(f"[quick_parse] ИИ не ответил: {type(e).__name__}", flush=True)
     # ИИ недоступен или ничего не понял — одной заметкой, тип можно сменить в окне
     return {"ok": True, "ai": False, "items": [{"type": "note", "text": text, "when": None, "at_ts": None}]}
+
+
+@app.get("/api/quick_notes")
+async def api_quick_notes(note_id: int | None = None, tag: str = "", request: Request = None):
+    import quick_notes
+    try:
+        result = quick_notes.targets(_NOTES_PATH, _shared_uid(request), _note_owned, note_id=note_id, tag=tag)
+        return {"ok": True, **result}
+    except (ValueError, quick_notes.NoteStorageError) as failure:
+        return {"ok": False, "error": str(failure)}
+
+
+@app.post("/api/notes/{note_id}/append")
+async def api_note_append(note_id: int, body: dict, request: Request = None):
+    import quick_notes
+    if body.get("confirmed") is not True:
+        return {"ok": False, "error": "Подтверди выбранную заметку перед сохранением"}
+    try:
+        return await asyncio.to_thread(quick_notes.append, _NOTES_PATH, _shared_uid(request), _note_owned, note_id,
+                                       body.get("text"), body.get("version"), body.get("request_id"))
+    except quick_notes.NoteConflict as failure:
+        return JSONResponse({"ok": False, "conflict": True, "error": str(failure)}, status_code=409)
+    except ValueError as failure:
+        return {"ok": False, "error": str(failure)}
+    except (quick_notes.NoteStorageError, OSError):
+        return JSONResponse({"ok": False, "error": "Не удалось сохранить заметку; черновик не потерян"}, status_code=503)
 
 
 @app.post("/api/quick_reminder_ts")
