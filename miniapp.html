@@ -2238,18 +2238,30 @@ const tg = window.Telegram?.WebApp;
     return t ? (base + '?tgauth=' + encodeURIComponent(t)) : base;
   };
   window.fetch = function (input, init) {
-    init = init || {};
+    init = Object.assign({}, init || {});
     let url = (typeof input === "string") ? input : (input && input.url) || "";
-    const _needsAuth = (url.indexOf("/api/") !== -1) || (url.indexOf("/restart/") !== -1);
+    let _api = false, _needsAuth = false;
+    try {
+      const target = new URL(url, window.location.href);
+      if (target.origin === window.location.origin) {
+        _api = target.pathname.startsWith('/api/');
+        _needsAuth = _api || target.pathname.startsWith('/restart/');
+      }
+    } catch (e) {}
     if (_needsAuth) {
-      const headers = new Headers(init.headers || {});
+      const headers = new Headers(init.headers || (input && input.headers) || {});
       headers.set("X-Telegram-Init-Data", _getInitData());
       init.headers = headers;
     }
     const _p = _origFetch(input, init);
-    if (url.indexOf("/api/") !== -1) {
-      _p.then(function (r) { if (r && r.ok) _connOk(); else _connFail(); return r; })
-        .catch(function (e) { _connFail(); throw e; });
+    if (_api) {
+      _p.then(function (r) {
+        if (r && r.status < 500) _connOk(); else _connFail();
+        if (r && r.headers && r.headers.get('X-NPCore-Auth') === 'reopen' && !window._authReopenShown) {
+          window._authReopenShown = true;
+          if (typeof toast === 'function') toast('Закрой приложение и открой его заново из бота, чтобы обновить вход');
+        }
+      }).catch(function () { _connFail(); });
     }
     return _p;
   };
@@ -5121,7 +5133,9 @@ function _shStartPoll() {
     var r = await fetch(url, { cache: 'no-store' });
     var d = await r.json();
     if (!r.ok || !d.ok) {
-      var error = new Error(d.error || 'Ошибка загрузки'); error.status = r.status; throw error;
+      var error = new Error(d.error || 'Ошибка загрузки'); error.status = r.status;
+      error.authExpired = !!(r.headers && r.headers.get('X-NPCore-Auth') === 'reopen');
+      throw error;
     }
     return d;
   }
@@ -5161,7 +5175,9 @@ function _shStartPoll() {
       render();
     } catch (e) {
       if (request !== sequence) return;
-      if (e.status === 403 || e.status === 404) {
+      if (e.authExpired) {
+        status('Обнови вход: закрой приложение и открой его заново из бота');
+      } else if (e.status === 403 || e.status === 404) {
         detail = null; selected = null; save(); render();
         el('open').disabled = true;
         status('Список недоступен. Обновить');

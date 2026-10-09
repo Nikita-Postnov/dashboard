@@ -313,7 +313,7 @@ def test_delete_failure_returns_warning():
     e = Env().setup(notes=[{"id": 8, "text": "дубль-кейс"}])
     saved = D._delete_source
     try:
-        D._delete_source = lambda ft, rid: False  # имитируем сбой удаления
+        D._delete_source = lambda ft, rid, expected_version=None: False  # имитируем сбой удаления
         r = convert(from_type="note", id=8, to_type="todo")
         assert r["ok"] is True and "warning" in r, r
         # цель создана

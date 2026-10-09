@@ -32,7 +32,6 @@ def cl(monkeypatch, tmp_path):
     wp = tmp_path / "words.json"
     wp.write_text("[]", encoding="utf-8")
     monkeypatch.setattr(D, "_WORDS_PATH", str(wp))
-    monkeypatch.setattr(D, "_RU_DICT_PATH", os.path.join(os.path.realpath("/root/telegram_bot"), "ru_dict.py"))
     monkeypatch.setattr(D, "_word_lookup", lambda w: DICT[w])
     ai_calls = []
 
@@ -112,7 +111,6 @@ def test_guest_403(cl):
 
 
 def test_ru_dict_loaded_from_bot_and_errors_swallowed(monkeypatch):
-    monkeypatch.setattr(D, "_RU_DICT_PATH", os.path.join(os.path.realpath("/root/telegram_bot"), "ru_dict.py"))
     sys.modules.pop("ru_dict", None)
     m = D._ru_dict()
     assert hasattr(m, "lookup") and hasattr(m, "entry_fields") and D._ru_dict() is m

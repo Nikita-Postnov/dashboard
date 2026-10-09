@@ -1,5 +1,5 @@
 """Undo в Mini App: отмена удаления заметки/задачи + уборка сирот."""
-import sys, os, json, tempfile, shutil, asyncio
+import sys, os, json, tempfile, shutil, asyncio, sqlite3
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dashboard as D
 
@@ -20,6 +20,10 @@ class Env:
         fd, self.todos = tempfile.mkstemp(suffix=".json"); os.close(fd)
         json.dump(todos or {}, open(self.todos, "w", encoding="utf-8"), ensure_ascii=False)
         self.att = tempfile.mkdtemp()
+        self._db = D.DB_PATH
+        D.DB_PATH = os.path.join(self.att, "reminders.db")
+        with sqlite3.connect(D.DB_PATH) as connection:
+            connection.execute("CREATE TABLE reminders(id INTEGER PRIMARY KEY)")
         self._sn, self._st, self._sa = D._NOTES_PATH, D._TODOS_PATH, D._ATTACH_DIR
         D._NOTES_PATH, D._TODOS_PATH, D._ATTACH_DIR = self.notes, self.todos, self.att
         D._undo_by_uid.clear()
@@ -32,6 +36,7 @@ class Env:
 
     def teardown(self):
         D._NOTES_PATH, D._TODOS_PATH, D._ATTACH_DIR = self._sn, self._st, self._sa
+        D.DB_PATH = self._db
         D._undo_by_uid.clear()
         for f in (self.notes, self.todos):
             try:
