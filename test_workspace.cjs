@@ -89,7 +89,10 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
       if(path==='/api/birthdays')return json([{idx:0,name:'Человек',day:10,month:10}]);
       if(path==='/api/shared')return json({ok:true,lists:[],invites:[]});
       if(/^\/api\/shared\/\d+$/.test(path))return json({ok:true,id:Number(path.split('/').at(-1)),items:[],members:[],title:'Общий',kind:'shop',role:'owner',rev:1});
-      if(path==='/api/users')return json({ok:true,items:server.users || []});
+      if(path==='/api/system')return json(server.system || {ok:true,services:[],system:{},healthchecks:{},errors:[],ts:'2026-10-10 17:55'});
+      if(path==='/api/monitor') {if(opt.method==='POST'){server.monitorWrites ||= [];const body=JSON.parse(opt.body);server.monitorWrites.push(body);server.monitorEnabled=body.enabled;}return json({ok:true,enabled:!!server.monitorEnabled});}
+      if(path==='/api/metrics')return json({ok:true,points:server.metrics || []});
+      if(path==='/api/users') {if(opt.method==='POST'){server.usersWrites ||= [];server.usersWrites.push(JSON.parse(opt.body));}return json({ok:true,items:server.users || []});}
       if(path==='/api/today')return json({ok:true,reminders:[],todos:server.todos,birthdays:[],date:'2026-10-10'});
       if(path==='/miniapp/version')return json({v:'one'});
       if(path==='/api/fx')return json({ok:true,rates:{USD:80,EUR:90,RUB:1},names:{},date:'2026-10-10'});
@@ -1086,4 +1089,46 @@ test('System help folds independently from tab settings and restores after refre
   help=f.$('system-tab-help');help.querySelector('summary').click();await delay(20);await f.w.loadSystem();assert.equal(f.$('system-tab-help').open,false);
   assert.equal(server.uiPrefs.details['system-tab-help'],false);f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);
  }finally{await delay(50);f.close();second?.close();}
+});
+
+
+const systemSections=['system-metrics-guide','system-aiops','system-errors','system-cache','system-integrity','system-monitor','system-metrics','system-users','system-update'];
+test('System requested sections contain their content in independent collapsible blocks',async()=>{
+ const server=state();server.users=[{id:507121583,name:'Никита',role:'owner',active:true}];server.system={errors:[{src:'TG',text:'Ошибка теста',detail:'<не HTML>',count:3}],ts:'2026-10-10 17:55'};
+ server.metrics=[{ts:100,ram_used_pct:30,disk:20,load:0.1},{ts:200,ram_used_pct:40,disk:25,load:0.2}];
+ const f=await fixture({server});try {
+  f.w.showTab('system');await delay(100);
+  for(const id of systemSections){const section=f.$(id);assert.equal(section.tagName,'DETAILS',id);assert.equal(section.parentNode,f.$('system-list'),id);assert.equal(section.open,false,id);assert.equal(section.firstElementChild.tagName,'SUMMARY',id);assert.equal(f.w.document.querySelectorAll('#'+id).length,1,id);}
+  const children={'system-aiops':'aiops-box','system-errors':'selfcheck-result','system-integrity':'doctor-result','system-monitor':'monitor-toggle','system-metrics':'metrics-chart','system-users':'users-box'};
+  for(const [section,child]of Object.entries(children))assert.equal(f.$(child).closest('details').id,section);
+  assert.equal(f.$('system-errors').querySelector('.sys-err').closest('details').id,'system-errors');assert.match(f.$('system-errors').textContent,/Ошибка теста/);assert.equal(f.$('system-errors').querySelector('не'),null);
+  assert.ok(f.$('metrics-chart').querySelector('svg'));assert.match(f.$('system-users').textContent,/👨‍💻 владелец/);assert.match(f.$('system-update').textContent,/Обновлено: 2026-10-10 17:55/);
+  assert.doesNotMatch(f.$('system-cache').textContent,/Порядок вкладок|Как было/);assert.equal(f.$('system-list').querySelector('[onclick="tabOrderReset()"]'),null);assert.ok(f.$('system-cache').querySelector('button'));
+  assert.equal(f.errors.length,0);
+ }finally{await delay(50);f.close();}
+});
+
+test('System fold states remain independent across refresh and devices, including user reload',async()=>{
+ const server=state(),f=await fixture({server});let second;try {
+  f.w.showTab('system');await delay(40);const opened=systemSections.filter((id,i)=>i%2===0||id==='system-users');
+  for(const id of opened)f.$(id).querySelector('summary').click();await delay(30);
+  await f.w.loadSystem();await delay(30);for(const id of systemSections)assert.equal(f.$(id).open,opened.includes(id),id);
+  const users=f.$('system-users');await f.w.loadUsers();assert.equal(f.$('system-users'),users);assert.equal(users.open,true);
+  second=await fixture({server});second.w.showTab('system');await delay(40);for(const id of systemSections)assert.equal(second.$(id).open,opened.includes(id),id);
+  f.$('system-users').querySelector('summary').click();await delay(20);await f.w.loadUsers();assert.equal(users.open,false);assert.equal(server.uiPrefs.details['system-users'],false);
+  f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);
+ }finally{await delay(50);f.close();second?.close();}
+});
+
+test('System controls and timestamp refresh stay functional inside collapsed sections',async()=>{
+ const server=state(),f=await fixture({server});try {
+  f.w.showTab('system');await delay(80);
+  const actions=[];f.w.sysSelfCheck=()=>actions.push('check');f.w.sysErrorsClear=()=>actions.push('clear-errors');f.w.doctorFix=()=>actions.push('doctor');f.w.cacheClearAll=()=>actions.push('cache');
+  f.$('system-errors').querySelector('summary').click();f.$('system-errors').querySelectorAll('button')[0].click();f.$('system-errors').querySelectorAll('button')[1].click();
+  f.$('system-integrity').querySelector('summary').click();f.$('system-integrity').querySelector('button').click();assert.deepEqual(actions,['check','clear-errors','doctor']);
+  f.$('system-monitor').querySelector('summary').click();f.$('monitor-toggle').click();await delay(20);assert.deepEqual(server.monitorWrites,[{enabled:true}]);assert.equal(f.$('monitor-toggle').checked,true);
+  f.$('system-users').querySelector('summary').click();f.$('user-id').value='444';f.$('user-name').value='Участник';f.$('users-box').querySelector('button').click();await delay(20);assert.deepEqual(server.usersWrites,[{id:'444',name:'Участник'}]);assert.equal(f.$('system-users').open,true);
+  f.$('system-cache').querySelector('summary').click();await delay(20);f.$('system-cache').querySelector('button').click();await delay(40);assert.equal(actions.at(-1),'cache');assert.equal(f.$('system-cache').open,true);
+  f.$('system-update').querySelector('summary').click();await delay(20);server.system={ts:'2026-10-10 18:00',errors:[]};f.$('system-update').querySelector('a').click();await delay(40);assert.match(f.$('system-update').textContent,/Обновлено: 2026-10-10 18:00/);assert.equal(f.$('system-update').open,true);assert.equal(f.errors.length,0);
+ }finally{await delay(50);f.close();}
 });
