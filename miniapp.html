@@ -7149,7 +7149,12 @@ function _renderSystem(d) {
     html += '<div class="sys-sec"><div class="sys-hd">⚠️ Последние ошибки (' + errs.length + ')</div>';
     html += errs.slice(0, 8).map(function (e) {
       var txt = (typeof e === 'string') ? e : (e.text || e.message || JSON.stringify(e));
-      return '<div class="sys-err">' + escHtml(String(txt).slice(0, 160)) + '</div>';
+      var count = Number(e.count) || 1;
+      var meta = (e.time ? String(e.time).slice(11, 16) + ' · ' : '') + (e.src || '') + (count > 1 ? ' · повторов: ' + count : '');
+      return '<div class="sys-err" style="white-space:normal;overflow-wrap:anywhere;">'
+        + (meta ? '<div style="font-size:12px;opacity:.7;margin-bottom:4px;">' + escHtml(meta) + '</div>' : '')
+        + escHtml(String(txt).slice(0, 300))
+        + (e.detail ? '<div style="margin-top:5px;">' + escHtml(String(e.detail).slice(0, 800)) + '</div>' : '') + '</div>';
     }).join('');
     html += '</div>';
   } else {
