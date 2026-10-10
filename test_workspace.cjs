@@ -978,8 +978,8 @@ test('queue drawer updates correction controls after an automatic server rejecti
 
 test('personal tabs hide only requested buttons, skip swipes and keep System accessible',async()=>{
  const f=await fixture();try {
-  f.w.showTab('system');await delay(20);const system=f.$('personal-tabs').querySelector('[data-tab-setting="system"]');assert.equal(system.checked,true);assert.equal(system.disabled,true);
-  f.w.showTab('notes');f.w.NPPersonal.change({hidden_tabs:['notes','memes','system']});await delay(20);
+  f.w.showTab('system');await delay(20);for (const id of ['today','system']) {const input=f.$('personal-tabs').querySelector('[data-tab-setting="'+id+'"]');assert.equal(input.checked,true);assert.equal(input.disabled,true);}
+  f.w.showTab('notes');f.w.NPPersonal.change({hidden_tabs:['notes','memes','system','today']});await delay(20);
   assert.equal(f.w.eval('currentTab'),'system');assert.equal(f.w.document.querySelector('[data-tab="notes"]').classList.contains('np-tab-hidden'),true);assert.equal(f.w.document.querySelector('[data-tab="system"]').classList.contains('np-tab-hidden'),false);
   assert.deepEqual(f.server.uiPrefs.personal.hidden_tabs,['notes','memes']);f.w.showTab('reminders');f.w._switchTabBy(1);assert.equal(f.w.eval('currentTab'),'todos');
   f.w.showTab('system');await delay(20);f.$('personal-tabs').querySelector('button').click();await delay(20);assert.equal(f.w.document.querySelectorAll('.np-tab-hidden').length,0);assert.equal(f.errors.length,0);
@@ -1034,4 +1034,17 @@ test('image viewer puts Close after Download and removes copy on Desktop and And
   assert.equal(buttons.length,4);assert.match(buttons[2].textContent,/Скачать/);assert.match(buttons[3].textContent,/Закрыть/);assert.equal(buttons[2].parentNode,buttons[3].parentNode);assert.doesNotMatch(viewer.textContent,/Копировать|Ссылка/);
   let download;f.w._attachSaveBlob=(...args)=>{download=args;};buttons[2].click();assert.deepEqual(download,['/api/attachments/test.png','test.png']);buttons[3].click();assert.equal(f.$('attach-lightbox'),null);
  }finally{await delay(50);f.close();}}
+});
+
+
+test('Today restores from legacy local and server hidden settings without losing other preferences',async()=>{
+ const server=state();server.uiPrefs.personal={hidden_tabs:['today','system','map'],rest_seconds:45};
+ const storage={'np-personal-v1:507121583':JSON.stringify({prefs:{hidden_tabs:['today','system','map'],rest_seconds:45},pending:{}})};
+ const f=await fixture({server,storage});try {
+  assert.equal(f.w.eval('currentTab'),'today');
+  for(const id of ['today','system']) assert.equal(f.w.document.querySelector('[data-tab="'+id+'"]').classList.contains('np-tab-hidden'),false);
+  assert.equal(f.w.document.querySelector('[data-tab="map"]').classList.contains('np-tab-hidden'),true);
+  assert.equal(f.$('rest-seconds').value,'45');
+  const cached=JSON.parse(f.saved()['np-personal-v1:507121583']);assert.deepEqual(cached.prefs.hidden_tabs,['map']);
+ }finally{await delay(50);f.close();}
 });

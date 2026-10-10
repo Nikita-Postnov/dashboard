@@ -4797,7 +4797,7 @@ async def api_ui_prefs(request: Request = None):
     me = d.get(str(_req_uid(request)), {}) if isinstance(d, dict) else {}
     return {"ok": True, "tab_order": me.get("tab_order") or [],
             "details": me.get("details") or {}, "fx": me.get("fx") or {}, "vault": me.get("vault") or {},
-            "personal": me.get("personal") or {"hidden_tabs": [], "rest_seconds": 90}}
+            "personal": _ui_personal_clean(me.get("personal"))}
 
 
 def _ui_prefs_update(uid, key, value):
@@ -4811,10 +4811,21 @@ def _ui_prefs_update(uid, key, value):
     _write_json(_UI_PREFS_PATH, d)
 
 
-_HIDEABLE_TABS = frozenset(("today", "reminders", "notes", "memes", "todos", "map", "shop", "subs",
+_HIDEABLE_TABS = frozenset(("reminders", "notes", "memes", "todos", "map", "shop", "subs",
                           "expenses", "meters", "shared", "watch", "words", "spell", "translator", "checks",
                           "checks2", "calendar", "birthdays", "search", "help", "qa", "dev", "vault", "gpt",
                           "storage", "game"))
+
+
+def _ui_personal_clean(value):
+    """Восстанавливает обязательные вкладки в прежних сохранённых настройках."""
+    value = value if isinstance(value, dict) else {}
+    tabs = value.get("hidden_tabs")
+    hidden = list(dict.fromkeys(t for t in tabs if isinstance(t, str) and t in _HIDEABLE_TABS)) if isinstance(tabs, list) else []
+    seconds = value.get("rest_seconds", 90)
+    if type(seconds) is not int or not 1 <= seconds <= 3600:
+        seconds = 90
+    return {"hidden_tabs": hidden, "rest_seconds": seconds}
 
 
 @app.patch("/api/ui_prefs/personal")
@@ -4830,7 +4841,7 @@ async def api_ui_personal(body: dict, request: Request):
         tabs = body["hidden_tabs"]
         if (not isinstance(tabs, list) or len(tabs) > len(_HIDEABLE_TABS)
                 or any(not isinstance(t, str) or t not in _HIDEABLE_TABS for t in tabs)):
-            raise HTTPException(422, "Систему скрыть нельзя")
+            raise HTTPException(422, "Сегодня и Систему скрыть нельзя")
         body["hidden_tabs"] = list(dict.fromkeys(tabs))
     if "rest_seconds" in body:
         seconds = body["rest_seconds"]
@@ -4838,7 +4849,7 @@ async def api_ui_personal(body: dict, request: Request):
             raise HTTPException(422, "Отдых: от 1 секунды до 60 минут")
     data = _read_json(_UI_PREFS_PATH)
     cur = ((data.get(str(uid)) or {}).get("personal") if isinstance(data, dict) else None) or {}
-    value = {"hidden_tabs": cur.get("hidden_tabs") or [], "rest_seconds": cur.get("rest_seconds", 90)}
+    value = _ui_personal_clean(cur)
     value.update(body)
     _ui_prefs_update(uid, "personal", value)
     return {"ok": True, "personal": value}
