@@ -341,7 +341,6 @@
   };
   W.showDrafts = async function () {
     W.captureAll(); const box = sheet('Мои черновики и очередь');
-    const intro = document.createElement('p'); intro.textContent = 'Черновики остаются на этом устройстве. Очередь отправляется при связи, пока приложение открыто. Секреты и пароли сюда не попадают.'; box.appendChild(intro);
     for (const [id,draft] of Object.entries(W.drafts()).sort((a,b) => b[1].updated-a[1].updated)) {
       const row = document.createElement('div'); row.className = 'workspace-card'; const p = document.createElement('p'); p.textContent = Object.values(draft.fields).filter(x => typeof x === 'string' && x).join(' · ').slice(0,240) || draft.title; row.appendChild(p);
       row.append(button('Продолжить',() => W.openDraft(id)),button('Скопировать',() => window.copyNoteText?.(Object.values(draft.fields).filter(x => typeof x === 'string').join('\n'))),button('Удалить',() => W.deleteDraft(id).catch(e => notify(e.message)))); box.appendChild(row);
@@ -373,7 +372,6 @@
       }));
       row.append(button('Удалить из очереди',async () => { if (!confirm('Убрать запрос с устройства? Уже отправленная запись на сервере останется.')) return; await del(op.id); await badge(); W.showDrafts(); })); box.appendChild(row);
     }
-    if (!ops.length && !Object.keys(W.drafts()).length) { const p = document.createElement('p'); p.textContent = 'Черновиков и ожидающих записей нет'; box.appendChild(p); }
   };
   function init() {
     bootUID = owner(); if (!bootUID) return; prefix = 'npcore_workspace_v1:'+bootUID+':'; nativeFetch = window.fetch.bind(window);
