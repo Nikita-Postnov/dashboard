@@ -738,6 +738,11 @@ body {
 .rc-ask button { flex:0 0 auto; height:44px; background:var(--btn); color:var(--btn-text); border:none;
   border-radius:10px; padding:0 16px; font-size:15px; font-weight:600; cursor:pointer; }
 .rc-ask button:disabled { opacity:.6; }
+#search-list .rc-ask { display:block; }
+#search-list .rc-ask textarea { width:100%; }
+.search-actions { display:flex; flex-wrap:wrap; gap:7px; margin-top:7px; }
+.search-actions button { flex:1 1 150px; }
+.search-actions button[aria-pressed="false"] { background:var(--secondary); color:var(--text); border:1px solid var(--overlay); }
 /* RECALL v1.2: чипы переносятся на новую строку — листать не нужно (в Desktop листать нечем) */
 .rc-chips { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
 .rc-chips button { flex:0 1 auto; max-width:100%; background:var(--overlay); color:var(--text); border:none;
@@ -1293,7 +1298,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<!-- WORKSPACE-ASSETS:aa0d489aae92de21385d7f04f3b95053df1524504150a8d6f268fdef997d2e7c -->
+<!-- WORKSPACE-ASSETS:1415ad659c293d9304b5b0c4b2de922a306fcedb40c39a5990d5862bf9b61fdc -->
 </head>
 <body>
 
@@ -1315,7 +1320,6 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
   <button class="tab" data-tab="meters" onclick="showTab('meters')">🧮 Счётчики</button>
   <button class="tab" data-tab="shared" onclick="showTab('shared')">👥 Общие<span class="counter" id="shared-count"></span></button>
   <button class="tab" data-tab="watch" onclick="showTab('watch')">👁 Слежение<span class="counter" id="watch-count"></span></button>
-  <button class="tab" data-tab="recall" onclick="showTab('recall')">🧠 Спроси</button>
   <button class="tab" data-tab="words" onclick="showTab('words')">📚 Словарь</button>
   <button class="tab" data-tab="spell" onclick="showTab('spell')">✍️ Правописание</button>
   <button class="tab" data-tab="translator" onclick="showTab('translator')">🌐 Переводчик</button>
@@ -1557,7 +1561,6 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 </div>
 <div id="shared-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <div id="watch-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
-<div id="recall-list" style="display:none;padding-bottom:88px;"></div>
 <div id="words-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <div id="spell-list" style="display:none;padding-bottom:88px;"></div>
 <div id="translator-list" style="display:none;padding-bottom:24px;"></div>
@@ -1601,11 +1604,22 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 </div>
 </div>
 <div id="storage-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
-<div id="search-list" style="display:none">
-  <div style="padding:8px 4px;">
-    <input id="search-input" type="text" placeholder="Поиск по всему" oninput="onSearchInput()" style="width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--input-bg);color:var(--text);font-size:15px;">
+<div id="search-list" style="display:none;padding-bottom:88px;">
+  <div id="recall-list">
+    <div class="rc-ask">
+      <textarea id="rc-in" rows="1" maxlength="500" aria-label="Поиск и вопрос по моим записям" placeholder="Найти запись или спросить о моих данных…" oninput="onSearchInput()" onkeydown="searchKeyDown(event)"></textarea>
+      <div class="search-actions">
+        <button id="search-btn" aria-pressed="true" onclick="doSearch()">Найти записи</button>
+        <button id="rc-btn" aria-pressed="false" onclick="rcAsk()">Спросить ИИ</button>
+      </div>
+    </div>
+    <div id="search-ai-chips" class="rc-chips"></div>
+    <div id="search-results" aria-live="polite"></div>
+    <div id="search-ai-results" style="display:none" aria-live="polite">
+      <button id="rc-clear" class="rc-clear" onclick="rcClear()" style="display:none">🧹 Очистить ответы</button>
+      <div id="rc-feed"></div>
+    </div>
   </div>
-  <div id="search-results"></div>
 </div>
 <div id="calendar-list" style="display:none">
   <div class="cal-header">
@@ -4941,20 +4955,14 @@ var _RC_CHIPS = ['Что я писал про VPS?', 'Какие подписк�
 
 window.loadRecall = loadRecall;
 function loadRecall() {
-  var box = document.getElementById('recall-list');
-  if (!box) return;
-  if (!document.getElementById('rc-in')) {
-    box.innerHTML =
-      '<div class="rc-ask"><textarea id="rc-in" rows="1" maxlength="500" ' +
-        'placeholder="Спроси о своих записях…" oninput="_rcGrow(this)" ' +
-        'onkeydown="if(event.key===\'Enter\'&&!event.shiftKey){event.preventDefault();rcAsk();}"></textarea>' +
-        '<button id="rc-btn" onclick="rcAsk()">Спросить</button></div>' +
-      '<div class="rc-chips">' + _RC_CHIPS.map(function (c, i) {
-        return '<button onclick="rcChip(' + i + ')">' + escHtml(c) + '</button>';
-      }).join('') + '</div>' +
-      '<button id="rc-clear" class="rc-clear" onclick="rcClear()" style="display:none">🧹 Очистить</button>' +
-      '<div id="rc-feed"></div>';
+  var chips = document.getElementById('search-ai-chips');
+  if (chips && !chips.children.length) {
+    chips.innerHTML = _RC_CHIPS.map(function (c, i) {
+      return '<button onclick="rcChip(' + i + ')">' + escHtml(c) + '</button>';
+    }).join('');
   }
+  var input = document.getElementById('rc-in');
+  if (input) _rcGrow(input);
   _rcRenderFeed();
 }
 
@@ -4971,6 +4979,7 @@ window._rcGrow = _rcGrow;
 window.rcChip = function (i) {
   var inp = document.getElementById('rc-in');
   inp.value = _RC_CHIPS[i];
+  inp.dispatchEvent(new Event('input', { bubbles: true }));
   rcAsk();
 };
 
@@ -5035,11 +5044,10 @@ window.rcAsk = async function () {
   var inp = document.getElementById('rc-in');
   var q = inp ? inp.value.trim() : '';
   if (!q || _rcBusy) return;
+  _searchSetMode('ai');
   _rcBusy = true;
   var btn = document.getElementById('rc-btn');
   btn.disabled = true;
-  inp.value = '';
-  _rcGrow(inp);
   var item = { q: q, pending: true, ai: true };
   _rcHistory.unshift(item);
   if (_rcHistory.length > 10) _rcHistory.pop();
@@ -8770,6 +8778,7 @@ function _tcCountdown(){
   document.getElementById("tc-result").textContent = txt;
 }
 function showTab(tab, focusId) {
+  if (tab === 'recall') tab = 'search';
   window.NPWorkspace?.captureAll();
   _clearCardFocus();
   try { window.dispatchEvent(new Event('scroll')); } catch (e) {}
@@ -8840,7 +8849,6 @@ function showTab(tab, focusId) {
   if (tab === 'shop') loadShop();
 
   else if (tab === 'system') loadSystem();
-  else if (tab === 'recall') loadRecall();
   else if (tab === 'words') loadWords();
   else if (tab === 'spell') loadSpell();
   else if (tab === 'translator') loadTranslator();
@@ -9666,7 +9674,7 @@ window.gptToNote = async function (idx) {
 };
 
 // === Свайп между вкладками (влево=следующая, вправо=предыдущая) ===
-const _SWIPE_TABS = ['today', 'reminders', 'notes', 'todos', 'checks', 'checks2', 'calendar', 'birthdays', 'search', 'help', 'qa', 'dev', 'system', 'pos', 'shop', 'subs', 'expenses', 'meters', 'shared', 'watch', 'recall', 'words', 'spell', 'translator', 'map'];
+const _SWIPE_TABS = ['today', 'reminders', 'notes', 'todos', 'checks', 'checks2', 'calendar', 'birthdays', 'search', 'help', 'qa', 'dev', 'system', 'pos', 'shop', 'subs', 'expenses', 'meters', 'shared', 'watch', 'words', 'spell', 'translator', 'map'];
 let _swipeX = 0, _swipeY = 0, _swipeT = 0;
 
 function _pullRefresh() {
@@ -9771,6 +9779,8 @@ function setShowBirthdays(val) {
 }
 
 let _searchTimer = null;
+let _searchSequence = 0;
+let _searchMode = 'records';
 function _srActions(type, rid) {
   return '<div class="sr-actions">' +
     '<button class="sr-btn sr-btn-copy" onclick="event.stopPropagation();copySrCard(this)">\u041a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u0442\u044c</button>' +
@@ -9850,32 +9860,65 @@ function _srScrollCheck(listName, tries) {
 
 function onSearchInput() {
   clearTimeout(_searchTimer);
-  _searchTimer = setTimeout(doSearch, 350);
+  _searchSequence++;
+  const input = document.getElementById('rc-in');
+  if (input) _rcGrow(input);
+  window._searchData = null;
+  const box = document.getElementById('search-results');
+  if (box) box.innerHTML = '';
+  if (_searchMode === 'records') _searchTimer = setTimeout(doSearch, 350);
+}
+function _searchSetMode(mode) {
+  if (mode !== _searchMode) {
+    clearTimeout(_searchTimer);
+    _searchSequence++;
+  }
+  _searchMode = mode;
+  document.getElementById('search-results').style.display = mode === 'records' ? '' : 'none';
+  document.getElementById('search-ai-results').style.display = mode === 'ai' ? '' : 'none';
+  document.getElementById('search-btn').setAttribute('aria-pressed', String(mode === 'records'));
+  document.getElementById('rc-btn').setAttribute('aria-pressed', String(mode === 'ai'));
+}
+function searchKeyDown(event) {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  if (event.ctrlKey || event.metaKey || _searchMode === 'ai') rcAsk();
+  else doSearch();
 }
 function loadSearch() {
-  const inp = document.getElementById('search-input');
+  document.getElementById('recall-list').style.display = '';
+  loadRecall();
+  _searchSetMode(_searchMode);
+  const inp = document.getElementById('rc-in');
   if (inp) inp.focus();
 }
 async function doSearch() {
-  const q = (document.getElementById('search-input').value || '').trim();
+  clearTimeout(_searchTimer);
+  _searchSetMode('records');
+  const sequence = ++_searchSequence;
+  const q = (document.getElementById('rc-in').value || '').trim();
   const box = document.getElementById('search-results');
   if (q.length < 2) { box.innerHTML = '<div class="empty">Минимум 2 символа</div>'; return; }
   box.innerHTML = '<div class="loading">Поиск...</div>';
   try {
     const r = await fetch('/api/search?q=' + encodeURIComponent(q));
+    if (!r.ok) throw new Error('Поиск недоступен');
     const d = await r.json();
+    if (sequence !== _searchSequence) return;
+    if (!d || ['notes', 'todos', 'checks', 'reminders'].some(key => !Array.isArray(d[key]))) throw new Error('Некорректный ответ поиска');
     renderSearch(d);
   } catch (e) {
+    if (sequence !== _searchSequence) return;
     box.innerHTML = '<div class="empty">Ошибка поиска</div>';
   }
 }
 function _hl(text, q) {
-  const tt = escHtml(text || '');
-  if (!q) return tt;
+  const value = String(text || '');
+  if (!q) return escHtml(value);
   try {
     const re = new RegExp('(' + q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig');
-    return tt.replace(re, '<mark>$1</mark>');
-  } catch (e) { return tt; }
+    return value.split(re).map((part, index) => index % 2 ? '<mark>' + escHtml(part) + '</mark>' : escHtml(part)).join('');
+  } catch (e) { return escHtml(value); }
 }
 function _grp(title) {
   return '<div style="margin:14px 0 6px;font-weight:bold;opacity:.75;">' + title + '</div>';
@@ -13435,6 +13478,7 @@ window._storagePreview=function(rel,name,kind){
   function ids() { return Array.prototype.map.call(bar().querySelectorAll(':scope > .tab'), function (t) { return t.dataset.tab; }); }
   function apply(order) {
     var b = bar(); if (!b || !Array.isArray(order)) return;
+    order = order.map(function (id) { return id === 'recall' ? 'search' : id; });
     var by = {}; Array.prototype.forEach.call(b.querySelectorAll(':scope > .tab'), function (t) { by[t.dataset.tab] = t; });
     var def = window._TAB_DEFAULT || ids();
     var fin = order.filter(function (id, i) { return by[id] && order.indexOf(id) === i; });
@@ -14558,7 +14602,6 @@ window._TAB_HELP = [
   ['subs', '💳 Подписки', 'Мои регулярные платежи. Сверху вижу ближайшее списание и сумму за 30 дней. Могу написать «яндекс плюс 399 каждый месяц 15-го». «Оплачено до» заполняю, если заплатил наперёд. Выбираю, за сколько дней бот должен напомнить.'],
   ['shared', '👥 Общие', 'Мои списки вместе с другими. Создаю список, приглашаю участников, отмечаю выполненное; вижу, кто добавил запись. Изменения приходят сводкой в бот после 2 минут тишины. Нужный список вывожу виджетом на «Сегодня».'],
   ['watch', '👁 Слежение', 'Мои наблюдения за ценой или текстом страницы. Задаю условие, например «ниже 5000», и частоту проверки. Бот сообщает об изменении; 🔁 проверяю сразу. Ссылку могу взять из QR камерой или из галереи. Яндекс Маркет — только цена.'],
-  ['recall', '🧠 Спроси', 'Спрашиваю о моих записях. Получаю ответ со ссылками [1], по источнику открываю запись. Поиск выполняется на сервере, Groq формулирует ответ. 🧹 очищаю текущий диалог.'],
   ['words', '📚 Словарь', 'Мой словарь, общий с /word в боте. ＋ нахожу значение в Викисловаре: значения, пометы, пример, синонимы и источник 📚. Опечатки исправляются автоматически. Если слова нет в словаре, ответ ИИ помечен 🤖 — стоит проверить. 📖 сверяю старые слова; ✍️ записываю своё определение, 🎤 надиктовываю, ✏️ правлю. 🎯 проверяю себя.', 1],
   ['spell', '✍️ Правописание', 'Проверяю слово или короткую фразу, смотрю исправления и правило. Если написание зависит от смысла («в течение дня» / «в течении реки», «также» / «так же»), сравниваю варианты с примерами 📖. Мат тоже проверяется (🔞). Нажатием копирую вариант, в «Недавних» проверяю снова.'],
   ['checks', '🏋️ Тренировка', 'Моя тренировка: чек-листы подходов, отметки и сброс. Таймером отслеживаю отдых, радио включаю для фона. У тренировки своё время таймера.'],
@@ -14567,20 +14610,21 @@ window._TAB_HELP = [
   ['birthdays', '🎂 Дни рождения', 'Мои дни рождения: сохраняю дату, вижу возраст, готовлю поздравление с помощью ИИ. 🎁 записываю идеи подарков, по одной на строку; «✨ Подсказать идеи» помогает выбрать. Бот присылает идеи в напоминании о дне рождения и за неделю до него.'],
   ['expenses', '💸 Расходы', 'Мои расходы по месяцам. Сравниваю сумму с прошлым месяцем к тому же числу; нажатием на категорию оставляю только её. Записываю «такси 450», «вчера кофе 220» или «такси 450, кофе 200». Могу добавить трату через ✨, нажатием изменить или удалить.'],
   ['meters', '🧮 Счётчики', 'Мои показания воды, света и газа. «📝 Внести показания» заполняет все счётчики разом. Смотрю расход за период, стоимость по тарифу и сравнение с прошлым разом. Повторная запись в тот же день заменяет показание. «📋 Для УК» копирует последние значения для отправки. День ежемесячного напоминания выбираю сам.'],
-  ['search', '🔍 Поиск', 'Ищу в моих заметках, задачах, чек-листах и напоминаниях. «Перейти» открывает найденную запись.'],
+  ['search', '🔍 Поиск', 'Одно поле для поиска и вопросов о моих записях. «Найти записи» ищет совпадения текста в заметках, задачах, чек-листах и напоминаниях; «Перейти» открывает запись. «Спросить ИИ» формирует ответ по найденным источникам: нажимаю ссылку [1] или карточку, чтобы проверить оригинал. Подсказки под полем сразу задают вопрос ИИ. Enter запускает текущий режим, Ctrl/⌘ + Enter — вопрос ИИ, Shift + Enter — новую строку. «Очистить ответы» убирает текущий диалог; текст запроса остаётся в моих черновиках на этом устройстве.'],
   ['help', '📖 Команды', 'Моя памятка по командам бота. Ищу команду по разделу или названию; нажатием копирую её. Справку по вкладкам открываю в «Системе».'],
   ['qa', '🧪 Тестирование', 'Мои материалы по тестированию. Изучаю конспекты от ИИ, 📖 раскрываю подробности, 💼 готовлюсь к собеседованию. Pairwise, BVA, классы эквивалентности, злые значения и таблица решений помогают составить проверки.'],
   ['dev', '🛠 Разработка', 'Мои инструменты разработки. 🚀 смотрю результат выкатки, откат и лог; 🧪 запускаю тесты бота, MiniApp и VK отдельным процессом. 🌿 проверяю коммиты и состояние репозиториев. 🧰 работаю с JSON, Regex, Base64 / URL, JWT, Unix-временем, хешами, Cron и UUID прямо на устройстве; «📋 Показать на примере» напоминает, как пользоваться. 📚 сохраняю конспекты и заметки по Python, 1С, Git, SQL и Linux.', 1],
   ['system', '🖥️ Система', 'Состояние моего сервера и бота: нагрузка, сервисы, пользователи и кэш. Здесь храню справку по вкладкам и настройку вставки на ПК. Черновики и ожидающие отправки записи открываю через «Мои черновики».', 1],
   ['vault', '🔐 Пароли', 'Мой сейф. Мастер-пароль остаётся на устройстве. Вход по отпечатку или лицу включаю внутри сейфа на телефоне. 🔢 храню коды 2FA: ключ добавляю через ✏️ → «Ключ 2FA», вручную или из QR; 👁 смотрю текущий код. «⤓ Из Google Authenticator» переносит ключи из QR экспорта из галереи. ⋯ открывает запись или убирает 2FA.', 1],
-  ['gpt', '💬 GPT', 'Мой чат с ИИ. Возвращаюсь к разговору по сохранённой истории.'],
+  ['gpt', '💬 GPT', 'Мой чат с ИИ для общих вопросов. Выбираю модель, создаю новый разговор или возвращаюсь к сохранённому через «Чаты». Вопросы по моим записям задаю во вкладке «Поиск» → «Спросить ИИ».'],
   ['translator', '🌐 Переводчик', 'Перевожу с любого языка на нужный мне. Могу оставить автоопределение или выбрать исходный язык; «Другой язык…» позволяет указать название. Мат и сленг переводятся без смягчения. ⇄ меняю направление, ⎘ копирую результат, Ctrl/⌘ + Enter запускает перевод. Пара языков запоминается; до 8000 символов за запрос. Текст отправляется в Groq, при сбое — в OpenRouter; история перевода не сохраняется. Пароли и секреты сюда не вставляю.'],
   ['storage', '📁 Хранилище', 'Мои файлы на сервере. Создаю папки, загружаю и просматриваю материалы; изображения могу приблизить.', 1],
   ['game', '🎮 Игра', 'Моя пауза: NP Runner.']
 ];
 window._TAB_HELP_EXTRA = [
-  ['✨ Быстро записать', 'Кнопку ✨ перетаскиваю пальцем туда, где мне удобно; место запомнится. Пишу или говорю как есть, проверяю раздел, текст и время перед сохранением. Без связи выбираю раздел вручную. QR беру камерой или из галереи.'],
-  ['📝 Мои черновики', 'Незаконченный текст сохраняется на этом устройстве отдельно для каждого аккаунта. В «Мои черновики» продолжаю запись, копирую текст или удаляю черновик. Новые записи без связи ждут отправки, пока приложение открыто; сомнительный результат сначала проверяю в очереди.'],
+  ['✨ Быстро распознать', 'Кнопку ✨ перетаскиваю пальцем туда, где мне удобно; место запомнится. Пишу или говорю как есть, нажимаю «Разобрать»: ИИ предлагает заметку, задачу, покупку, расход или напоминание с датой и временем. Проверяю и исправляю результат перед сохранением; нужный общий список выбираю сам. Добавляю вложения, в том числе картинку из буфера; запись может состоять только из файла. Если ИИ не ответил или нет связи, выбираю раздел вручную. QR беру камерой или из галереи.'],
+  ['📝 Мои черновики', 'Незаконченный текст и вложения сохраняются на этом устройстве отдельно для каждого аккаунта. В «Мои черновики» продолжаю запись, копирую текст или удаляю черновик. Новые записи без связи ждут отправки; очередь продолжается при восстановлении сети в открытом приложении или после следующего входа. Изменение существующих записей и распознавание ИИ требуют связи. Сомнительный результат сначала проверяю в очереди.'],
+  ['🔄 Обновление записей', 'Изменения с другого устройства или из бота появляются в открытом приложении при проверке данных примерно раз в 20 секунд и при возвращении. Пока набираю текст или держу форму открытой, обновление откладывается. Черновики остаются на устройстве, а записи и настройки «Мой экран» сохраняются на сервере.'],
   ['🔍 Картинки во вложениях', 'Нажатием открываю картинку. Два пальца или двойное нажатие приближают её; одним пальцем перемещаю. На ПК использую колесо мыши, двойной клик или ➕ / ➖.'],
   ['↕ Порядок вкладок', 'На телефоне удерживаю вкладку и перетаскиваю, на ПК — тащу мышью. Порядок общий для всех устройств; справка и свайпы следуют ему. Сбросить порядок можно в «Системе» → «Кэш».', 1],
   ['↕ Порядок вкладок', 'На телефоне удерживаю вкладку и перетаскиваю, на ПК — тащу мышью. Порядок общий для всех устройств; справка и свайпы следуют ему.', 2],
