@@ -23,7 +23,7 @@ cp "$widget_root/build/outputs/apk/androidTest/release/NPCoreWidget-release-andr
 WIDGET_TEST_DIR="$widget_test" python3 "$widget_root/tests/serve_fixture.py" > "$widget_test/server.log" 2>&1 &
 widget_server_pid=$!
 for widget_attempt in {1..30}; do
-  if curl -fsS --cacert "$widget_test/ca.pem" https://127.0.0.1:8444/fixture >/dev/null 2>&1; then break; fi
+  if curl -fsS --max-time 2 --noproxy '*' --cacert "$widget_test/ca.pem" https://127.0.0.1:8444/fixture >/dev/null 2>&1; then break; fi
   if ! kill -0 "$widget_server_pid" 2>/dev/null; then cat "$widget_test/server.log"; exit 1; fi
   sleep .2
 done

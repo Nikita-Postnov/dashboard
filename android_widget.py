@@ -28,14 +28,18 @@ CREATE TABLE IF NOT EXISTS widget_devices (
  expires REAL NOT NULL, seen REAL NOT NULL, revoked INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS widget_devices_user ON widget_devices(uid, list_id);
+CREATE TABLE IF NOT EXISTS widget_add_requests (
+ device TEXT NOT NULL, request_id TEXT NOT NULL, text TEXT NOT NULL,
+ item_id INTEGER NOT NULL, PRIMARY KEY(device, request_id)
+);
 """
 
 
 def native_route(method, path):
-    return (method == "POST" and path in ("/api/widget/redeem", "/api/widget/disconnect", "/api/widget/push")
+    return (method == "POST" and path in ("/api/widget/redeem", "/api/widget/disconnect", "/api/widget/push", "/api/widget/items")
             or method == "GET" and path == "/api/widget/list"
             or method in ("GET", "HEAD") and path == "/api/widget/android.apk"
-            or method == "POST" and re.fullmatch(r"/api/widget/items/[1-9][0-9]*", path) is not None)
+            or method == "POST" and re.fullmatch(r"/api/widget/items/[1-9][0-9]*(?:/delete)?", path) is not None)
 
 
 def _digest(value):
@@ -185,6 +189,53 @@ def register(app, env):
             return {"ok": True, "device_id": row["id"],
                     "push_available": request.app.state.widget_push.sender.configured()}
         return await run(connect)
+
+    @app.post("/api/widget/items")
+    async def add(body: dict, request: Request):
+        text, request_id = body.get("text"), body.get("request_id")
+        if not isinstance(text, str) or not isinstance(request_id, str) or not re.fullmatch(r"[a-f0-9]{32}", request_id):
+            raise HTTPException(422, "Нужны текст и код отправки")
+        text = " ".join(text.split())
+        if not text or len(text) > 200:
+            raise HTTPException(422, "От 1 до 200 символов в пункте")
+        def create(s, db):
+            row = device(s, db, request)
+            previous = db.execute("SELECT text,item_id FROM widget_add_requests WHERE device=? AND request_id=?",
+                                  (row["id"], request_id)).fetchone()
+            if previous is not None:
+                if previous["text"] != text:
+                    raise HTTPException(409, "Эта отправка уже содержит другой текст")
+                return {"ok": True, "changed": False, "item_id": previous["item_id"]}
+            count = db.execute("SELECT count(*) FROM shared_items WHERE list_id=?", (row["list_id"],)).fetchone()[0]
+            if count >= s.MAX_ITEMS_PER_LIST:
+                raise HTTPException(422, f"В списке уже {s.MAX_ITEMS_PER_LIST} пунктов")
+            now = time.time()
+            item_id = db.execute("INSERT INTO shared_items(list_id,text,added_by,created_at,updated_at) VALUES(?,?,?,?,?)",
+                                 (row["list_id"], text, row["uid"], now, now)).lastrowid
+            db.execute("INSERT INTO widget_add_requests VALUES(?,?,?,?)", (row["id"], request_id, text, item_id))
+            s._event(db, row["list_id"], row["uid"], "add", text)
+            s._bump(db, row["list_id"])
+            return {"ok": True, "changed": True, "item_id": item_id}
+        return await run(create)
+
+    @app.post("/api/widget/items/{item_id}/delete")
+    async def delete(item_id: int, body: dict, request: Request):
+        if type(body.get("version")) is not int or body["version"] < 1:
+            raise HTTPException(422, "Нужна версия пункта")
+        def remove(s, db):
+            row = device(s, db, request)
+            item = db.execute("SELECT * FROM shared_items WHERE id=?", (item_id,)).fetchone()
+            if item is None:
+                return {"ok": True, "changed": False}
+            if item["list_id"] != row["list_id"]:
+                raise HTTPException(404, "Пункт не найден в этом списке")
+            if item["version"] != body["version"]:
+                raise HTTPException(409, "Пункт изменился. Обнови виджет")
+            db.execute("DELETE FROM shared_items WHERE id=?", (item_id,))
+            s._event(db, row["list_id"], row["uid"], "del", item["text"])
+            s._bump(db, row["list_id"])
+            return {"ok": True, "changed": True}
+        return await run(remove)
 
     @app.post("/api/widget/items/{item_id}")
     async def mark(item_id: int, body: dict, request: Request):

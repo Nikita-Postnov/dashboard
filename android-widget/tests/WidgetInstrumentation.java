@@ -20,6 +20,7 @@ import java.security.cert.CertificateFactory;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** Separate test APK: only this runner trusts the local fixture CA. Release APK never does. */
@@ -34,6 +35,10 @@ public final class WidgetInstrumentation extends Instrumentation {
     private Activity screen;
     private void check(boolean value, String message) { if (!value) throw new AssertionError(message); }
     private interface Condition { boolean ready() throws Exception; }
+    private boolean hasMarked(JSONArray items) {
+        for (int i=0;i<items.length();i++) if (items.optJSONObject(i).optInt("done")!=0) return true;
+        return false;
+    }
     private void await(Condition condition, String message) throws Exception {
         for (int i=0;i<120;i++) { if (condition.ready()) return; Thread.sleep(250); }
         throw new AssertionError(message);
@@ -52,6 +57,17 @@ public final class WidgetInstrumentation extends Instrumentation {
         }
         return null;
     }
+    private Activity open(View view) throws Exception {
+        check(view != null, "widget action missing");
+        ActivityMonitor monitor = addMonitor(EditItem.class.getName(), null, false);
+        runOnMainSync(() -> view.performClick());
+        Activity next = monitor.waitForActivityWithTimeout(30000); removeMonitor(monitor);
+        check(next != null, "widget action did not open editor"); return next;
+    }
+    private Activity remove(String text) throws Exception {
+        View label = find(hostView, text); check(label != null, "item not displayed: " + text);
+        return open(find((View)label.getParent(), "×"));
+    }
     @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); stage=arguments.getString("stage",""); start(); }
     @Override public void onStart() {
         Bundle summary = new Bundle();
@@ -65,11 +81,13 @@ public final class WidgetInstrumentation extends Instrumentation {
             SSLContext ssl = SSLContext.getInstance("TLS"); ssl.init(null, factory.getTrustManagers(), null);
             HttpsURLConnection.setDefaultSSLSocketFactory(ssl.getSocketFactory());
             if ("upgrade-check".equals(stage)) {
-                int[] ids=Widget.ids(context); check(ids.length==1,"upgrade lost widget binding");
-                JSONObject kept=Store.get(context,ids[0]); check(kept!=null,"upgrade lost encrypted configuration");
+                int seeded=context.getSharedPreferences("widget-test",Context.MODE_PRIVATE).getInt("upgrade-id",-1);
+                boolean retained=false;for(int value:Widget.ids(context))if(value==seeded)retained=true;
+                check(seeded>0&&retained,"upgrade lost widget binding");
+                JSONObject kept=Store.get(context,seeded); check(kept!=null,"upgrade lost encrypted configuration");
                 check(kept.getJSONObject("snapshot").getJSONArray("items").length()==2,"upgrade lost cached list");
                 check(Api.call(origin,kept.getString("token"),"/api/widget/list","GET",null).getLong("id")==kept.getLong("list_id"),"upgrade lost working access key");
-                host=new AppWidgetHost(context,19841); id=ids[0];
+                host=new AppWidgetHost(context,19841); id=seeded;
                 summary.putString("stream","PASS: APK upgrade preserved binding, encrypted list and working access key\n");
                 finish(Activity.RESULT_OK,summary); return;
             }
@@ -91,6 +109,7 @@ public final class WidgetInstrumentation extends Instrumentation {
             String raw=context.getSharedPreferences("widgets",Context.MODE_PRIVATE).getString("w"+id,"");
             check(!raw.contains(config.getString("token"))&&!raw.contains("Молоко"),"unencrypted credentials/cache");
             if ("upgrade-seed".equals(stage)) {
+                check(context.getSharedPreferences("widget-test",Context.MODE_PRIVATE).edit().putInt("upgrade-id",id).commit(),"could not persist upgrade fixture id");
                 preserve=true;
                 summary.putString("stream","PASS: seeded old APK with encrypted widget configuration\n");
                 finish(Activity.RESULT_OK,summary); return;
@@ -111,7 +130,7 @@ public final class WidgetInstrumentation extends Instrumentation {
                 list.performItemClick(list.getChildAt(position-list.getFirstVisiblePosition()),position,list.getAdapter().getItemId(position));
             });
             await(() -> Api.call(origin,null,"/fixture","GET",null).getJSONArray("items").toString().contains("\"done\":true"),"real row click did not mark item");
-            await(() -> Store.get(context,id).getJSONObject("snapshot").getJSONArray("items").toString().contains("\"done\":true"),"marked snapshot did not settle");
+            await(() -> hasMarked(Store.get(context,id).getJSONObject("snapshot").getJSONArray("items")),"marked snapshot did not settle");
             Api.call(origin,null,"/fixture/add","POST",null);
             java.util.Map<String,String> event=new java.util.HashMap<>();
             event.put("event","list_changed"); event.put("device",Store.get(context,id).getString("device_id"));
@@ -122,6 +141,68 @@ public final class WidgetInstrumentation extends Instrumentation {
 
             await(() -> Store.get(context,id).getJSONObject("snapshot").getJSONArray("items").length()==3,"push event did not sync without tapping refresh");
             await(() -> find(hostView,"Кофе")!=null,"collection did not refresh");
+
+            // Real launcher button opens the editor; cancelling makes no server write.
+            Activity cancelled = open(find(hostView,"+"));
+            runOnMainSync(() -> { input(cancelled.getWindow().getDecorView()).setText("Не сохранять"); find(cancelled.getWindow().getDecorView(),"Закрыть").performClick(); });
+            check(Api.call(origin,null,"/fixture","GET",null).getJSONArray("items").length()==3,"cancelled editor added item");
+            Activity adding = open(find(hostView,"+"));
+            check(input(adding.getWindow().getDecorView()).hasFocus(),"add field not focused");
+            runOnMainSync(() -> {
+                input(adding.getWindow().getDecorView()).setText("Яйца");
+                find(adding.getWindow().getDecorView(),"Добавить").performClick();
+                find(adding.getWindow().getDecorView(),"Добавить").performClick();
+            });
+            await(() -> Api.call(origin,null,"/fixture","GET",null).getJSONArray("items").length()==4,"widget did not add item");
+            await(() -> find(hostView,"Яйца")!=null && Store.get(context,id).optJSONObject("pending_add")==null,"add did not settle in widget");
+            // Delete requires confirmation; its child tap must not toggle the row.
+            Activity deleteCancelled = remove("Яйца");
+            check(find(deleteCancelled.getWindow().getDecorView(),"Удалить пункт?")!=null,"delete confirmation missing");
+            check(Api.call(origin,null,"/fixture","GET",null).getJSONArray("items").length()==4,"delete happened before confirmation");
+            runOnMainSync(() -> find(deleteCancelled.getWindow().getDecorView(),"Закрыть").performClick());
+            Activity deleting = remove("Яйца");
+            runOnMainSync(() -> find(deleting.getWindow().getDecorView(),"Удалить").performClick());
+            await(() -> Api.call(origin,null,"/fixture","GET",null).getJSONArray("items").length()==3,"delete did not reach server");
+            await(() -> find(hostView,"Яйца")==null,"deleted row not removed from widget");
+
+            // An offline attempt survives closing and re-opening without duplicating on retry.
+            JSONObject noNetwork=Store.get(context,id); noNetwork.put("origin","https://10.0.2.2:1"); Store.put(context,id,noNetwork);
+            Activity offlineAdd = open(find(hostView,"+"));
+            runOnMainSync(() -> { input(offlineAdd.getWindow().getDecorView()).setText("Чай"); find(offlineAdd.getWindow().getDecorView(),"Добавить").performClick(); });
+            await(() -> find(offlineAdd.getWindow().getDecorView(),"Нет подтверждения от сервера. Повторить отправку")!=null,"offline add reported success");
+            check(Store.get(context,id).getJSONObject("pending_add").getString("text").equals("Чай"),"offline attempt lost text");
+            JSONObject staleSync=Store.get(context,id);staleSync.remove("pending_add");
+            Store.saveCurrent(context,id,staleSync.getString("generation"),staleSync);
+            check(Store.get(context,id).has("pending_add"),"background sync erased pending attempt");
+            runOnMainSync(() -> find(offlineAdd.getWindow().getDecorView(),"Закрыть").performClick());
+            JSONObject backOnline=Store.get(context,id);backOnline.put("origin",origin);Store.put(context,id,backOnline);
+            Activity retryAdd = open(find(hostView,"+"));
+            check(input(retryAdd.getWindow().getDecorView()).getText().toString().equals("Чай"),"retry did not restore text");
+            check(!input(retryAdd.getWindow().getDecorView()).isEnabled(),"uncertain payload could change on retry");
+            runOnMainSync(() -> find(retryAdd.getWindow().getDecorView(),"Добавить").performClick());
+            await(() -> find(hostView,"Чай")!=null&&Store.get(context,id).optJSONObject("pending_add")==null,"offline retry did not settle");
+            check(Api.call(origin,null,"/fixture","GET",null).getJSONArray("items").length()==4,"retry duplicated item");
+            JSONObject completedSync=Store.get(context,id);completedSync.put("pending_add",backOnline.getJSONObject("pending_add"));
+            Store.saveCurrent(context,id,backOnline.getString("generation"),completedSync);
+            check(!Store.get(context,id).has("pending_add"),"background sync restored a completed attempt");
+            Activity cleanupAdd = remove("Чай");
+            runOnMainSync(() -> find(cleanupAdd.getWindow().getDecorView(),"Удалить").performClick());
+            await(() -> find(hostView,"Чай")==null&&Store.get(context,id).getJSONObject("snapshot").getJSONArray("items").length()==3,"retry cleanup failed");
+
+            // Server committed, but acknowledgement was lost: reopening retries the same request.
+            Api.call(origin,null,"/fixture/lose-add-reply","POST",null);
+            Activity uncertain = open(find(hostView,"+"));
+            runOnMainSync(() -> { input(uncertain.getWindow().getDecorView()).setText("Сыр"); find(uncertain.getWindow().getDecorView(),"Добавить").performClick(); });
+            await(() -> find(uncertain.getWindow().getDecorView(),"Нет подтверждения от сервера. Повторить отправку")!=null,"lost acknowledgement was not reported");
+            check(Api.call(origin,null,"/fixture","GET",null).getJSONArray("items").length()==4,"lost reply fixture did not commit");
+            runOnMainSync(() -> find(uncertain.getWindow().getDecorView(),"Закрыть").performClick());
+            Activity resend = open(find(hostView,"+"));
+            runOnMainSync(() -> find(resend.getWindow().getDecorView(),"Добавить").performClick());
+            await(() -> find(hostView,"Сыр")!=null&&Store.get(context,id).optJSONObject("pending_add")==null,"lost reply retry did not settle");
+            check(Api.call(origin,null,"/fixture","GET",null).getJSONArray("items").length()==4,"lost reply retry duplicated item");
+            Activity cleanupReply = remove("Сыр");
+            runOnMainSync(() -> find(cleanupReply.getWindow().getDecorView(),"Удалить").performClick());
+            await(() -> find(hostView,"Сыр")==null&&Store.get(context,id).getJSONObject("snapshot").getJSONArray("items").length()==3,"lost reply cleanup failed");
             android.graphics.Bitmap image=getUiAutomation().takeScreenshot();
             if(image!=null)try(java.io.FileOutputStream out=new java.io.FileOutputStream(
                     new java.io.File(context.getExternalFilesDir(null),"widget-test.png"))) {
@@ -140,7 +221,7 @@ public final class WidgetInstrumentation extends Instrumentation {
             Api.call(origin,null,"/fixture/revoke","POST",null); Sync.refresh(context,id,null);
             check(Store.get(context,id)==null,"revocation did not erase cache");
             await(() -> find(hostView,"Подключить список")!=null,"revoked widget not redrawn");
-            summary.putString("stream","PASS: pairing UI, encrypted cache, real RemoteViews collection/row click, push event/job/server sync without tapping refresh, offline cache, stale generation, revocation\n");
+            summary.putString("stream","PASS: pairing UI, encrypted cache, real RemoteViews collection/row click, add and confirmed delete from launcher, cancelled edits, offline add restore and retry, lost acknowledgement retry without duplicate, pending attempt sync races, push event/job/server sync without tapping refresh, offline cache, stale generation, revocation\n");
             finish(Activity.RESULT_OK,summary);
         } catch(Throwable failure) {
             summary.putString("stream","FAIL: "+android.util.Log.getStackTraceString(failure)); finish(Activity.RESULT_CANCELED,summary);
