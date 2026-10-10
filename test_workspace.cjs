@@ -247,6 +247,83 @@ test('passwords and vault fields never enter local drafts or queue',async()=>{
 test('birthday index zero and subscription draft reopen in their own forms',async()=>{
  const f=await fixture();try{f.w.showTab('birthdays');await f.w.loadBirthdays();f.w.editBirthday(0);await delay(15);f.type('bday-name','Моё исправление');f.W.captureAll();f.w.closeBdayModal();await f.W.openDraft('bday-overlay:0');await delay(15);assert.equal(f.$('bday-name').value,'Моё исправление');f.w.closeBdayModal();f.w.subsOpenForm();await delay(15);f.type('subs-f-name','Подписка черновик');f.W.captureAll();f.w.subsCloseForm();await f.W.openDraft('subs-overlay:new');await delay(15);assert.equal(f.$('subs-f-name').value,'Подписка черновик');}finally{f.close();}
 });
+test('empty form defaults never become drafts after change events or reopening',async()=>{
+ const f=await fixture();try{
+  f.w.subsOpenForm();f.type('subs-f-rb','2');f.$('subs-f-cur').value='USD';f.$('subs-f-cur').dispatchEvent(new f.w.Event('change',{bubbles:true}));
+  f.W.captureAll();assert.equal(f.W.drafts()['subs-overlay:new'],undefined);f.w.subsCloseForm();
+  f.w.openCreateModal();f.type('rem-geo-radius','200');f.W.captureAll();assert.equal(f.W.drafts()['modal-overlay:new'],undefined);f.w.closeModal();
+  await f.w.qcOpen('todo');f.$('qc-list').dispatchEvent(new f.w.Event('change',{bubbles:true}));f.W.captureAll();assert.equal(f.W.drafts()['qc-overlay:todo:new'],undefined);f.w.qcClose();
+  for(let i=0;i<3;i++){f.w.subsOpenForm();f.W.captureAll();f.w.subsCloseForm();await f.W.showDrafts();assert.equal(Object.keys(f.W.drafts()).length,0);f.$('workspace-sheet').remove();}
+  assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('clearing the last content removes drafts even when dates and settings remain',async()=>{
+ const f=await fixture();try{
+  f.w.subsOpenForm();f.type('subs-f-name','Проверка');assert.ok(f.W.drafts()['subs-overlay:new']);f.type('subs-f-name','  ');assert.equal(f.W.drafts()['subs-overlay:new'],undefined);f.w.subsCloseForm();
+  f.w.openCreateModal();f.type('rem-text','Напомнить');assert.ok(f.W.drafts()['modal-overlay:new']);f.type('rem-text','');assert.equal(f.W.drafts()['modal-overlay:new'],undefined);f.w.closeModal();
+  f.w.openRecurringModal();f.type('rec-text','Повтор');assert.ok(f.W.drafts()['rec-overlay']);f.type('rec-text','');assert.equal(f.W.drafts()['rec-overlay'],undefined);f.w.closeRecurringModal();
+  await f.w.qcOpen('todo');f.type('qc-text','Задача');assert.ok(f.W.drafts()['qc-overlay:todo:new']);f.type('qc-text','');assert.equal(f.W.drafts()['qc-overlay:todo:new'],undefined);
+  f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('legacy settings-only drafts are cleaned without deleting numeric text, amounts or edit work',async()=>{
+ const key='npcore_workspace_v1:507121583:drafts';
+ const storage={[key]:JSON.stringify({
+  'subs-overlay:new':{root:'subs-overlay',fields:{'subs-f-rb':'2'},updated:1},
+  'modal-overlay:new':{root:'modal-overlay',fields:{'rem-text':'','rem-time':'12:00','rem-geo-radius':'200'},updated:1},
+  'qc-overlay:todo:new':{root:'qc-overlay',fields:{'qc-text':'','qc-list':'default','qc-priority':'normal'},updated:1},
+  'qc-overlay:note:new':{root:'qc-overlay',fields:{'qc-text':'2'},updated:1},
+  'exp-overlay:new':{root:'exp-overlay',fields:{'exp-f-amount':'2'},updated:1},
+  'qc-overlay:note:8':{root:'qc-overlay',fields:{'qc-text':''},baseline:{'qc-text':'Удалить текст'},updated:1},
+  'qa-list':{root:'qa-list',fields:{'ec-type':'number','td-cat':'number'},updated:1}
+ })};
+ const f=await fixture({storage});try{
+  await f.W.ready;const all=f.W.drafts();assert.deepEqual(Object.keys(all).sort(),['exp-overlay:new','qc-overlay:note:8','qc-overlay:note:new']);
+  assert.equal(all['qc-overlay:note:new'].fields['qc-text'],'2');assert.equal(all['exp-overlay:new'].fields['exp-f-amount'],'2');
+  assert.equal(JSON.parse(f.w.localStorage.getItem(key))['subs-overlay:new'],undefined);await f.W.showDrafts();f.$('workspace-sheet').remove();
+  f.w.subsOpenForm();f.W.captureAll();assert.equal(f.W.drafts()['subs-overlay:new'],undefined);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('only content appears in draft previews while companion settings still restore',async()=>{
+ const f=await fixture();try{
+  f.w.subsOpenForm();f.type('subs-f-name','Моя подписка');f.type('subs-f-amount','399');f.type('subs-f-rb','2');f.w.subsCloseForm();await f.W.showDrafts();
+  assert.equal(f.$('workspace-sheet').querySelector('.workspace-card p').textContent,'Моя подписка · 399');
+  await f.W.openDraft('subs-overlay:new');assert.equal(f.$('subs-f-rb').value,'2');assert.equal(f.$('subs-f-name').value,'Моя подписка');assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('returning an edit to its original fields clears the draft but deadline-only work survives',async()=>{
+ const server=state();server.todos=[{id:7,text:'Моя задача',list:'default',priority:'normal'}];const f=await fixture({server});try{
+  f.w.showTab('todos');await f.w.loadTodos();await f.w.editTodo(7);f.type('qc-deadline','2026-12-01T12:00');assert.ok(f.W.drafts()['qc-overlay:todo:7']);
+  f.type('qc-deadline','');assert.equal(f.W.drafts()['qc-overlay:todo:7'],undefined);f.type('qc-text','');assert.ok(f.W.drafts()['qc-overlay:todo:7']);
+  f.type('qc-text','Моя задача');assert.equal(f.W.drafts()['qc-overlay:todo:7'],undefined);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('a file-only meme draft survives startup cleanup and is removed after its last attachment',async()=>{
+ const f=await fixture();await f.w.qcOpen('meme');f.w._qcQueueFiles([new File(['meme bytes'],'meme.png',{type:'image/png'})]);await f.W.persistFiles();const storage=f.saved(),db=f.db;f.close();
+ const r=await fixture({storage,db});try{
+  await r.W.ready;assert.ok(r.W.drafts()['qc-overlay:meme:new']);await r.W.openDraft('qc-overlay:meme:new');
+  assert.equal(await r.w._qcDrafts.meme.files[0].file.text(),'meme bytes');r.w._qcRemoveDraftFile(r.w._qcDrafts.meme.files[0].key);await r.W.persistFiles();
+  assert.equal(r.W.drafts()['qc-overlay:meme:new'],undefined);assert.deepEqual(r.errors,[]);
+ }finally{r.close();}
+});
+test('real numeric input and task planning survive while tool selectors alone do not create drafts',async()=>{
+ const f=await fixture();try{
+  await f.w.qcOpen('note');f.type('qc-text','2');assert.equal(f.W.drafts()['qc-overlay:note:new'].fields['qc-text'],'2');f.w.qcClose();
+  f.w.subsOpenForm();f.type('subs-f-amount','2');assert.equal(f.W.drafts()['subs-overlay:new'].fields['subs-f-amount'],'2');f.w.subsCloseForm();
+  await f.w.qcOpen('todo');f.type('qc-deadline','2026-12-01T12:00');assert.ok(f.W.drafts()['qc-overlay:todo:new']);f.type('qc-deadline','');assert.equal(f.W.drafts()['qc-overlay:todo:new'],undefined);f.w.qcClose();
+  f.w.showTab('qa');f.$('qa-list').innerHTML='<select id="ec-type"><option>number</option><option>string</option></select><input id="ec-min">';
+  f.$('ec-type').value='string';f.$('ec-type').dispatchEvent(new f.w.Event('change',{bubbles:true}));assert.equal(f.W.drafts()['qa-list'],undefined);
+  f.type('ec-min','2');assert.equal(f.W.drafts()['qa-list'].fields['ec-min'],'2');f.type('ec-min','');assert.equal(f.W.drafts()['qa-list'],undefined);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('opening the draft drawer cannot overwrite an edit waiting for explicit restoration',async()=>{
+ const server=state();server.notes=[{id:8,text:'Исходный текст',tags:[],user_id:507121583}];const f=await fixture({server});try{
+  f.w.showTab('notes');await f.w.loadNotes();await f.w.editNote(8);f.type('qc-text','Мой незаконченный вариант');f.w.qcClose();await delay(10);
+  server.notes[0].text='Новая версия с другого устройства';await f.W.openDraft('qc-overlay:note:8');f.W.captureAll();await f.W.showDrafts();
+  assert.equal(f.$('qc-text').value,'Новая версия с другого устройства');assert.equal(f.W.drafts()['qc-overlay:note:8'].fields['qc-text'],'Мой незаконченный вариант');
+  f.$('workspace-sheet').remove();f.$('qc-overlay').querySelector('[data-restore-draft]').click();assert.equal(f.$('qc-text').value,'Мой незаконченный вариант');assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
 test('QA and developer tools stay out of initial HTML and are loaded only when needed',async()=>{
  assert.ok(!htmlSource.includes('var ABOUT = {'));assert.ok(!htmlSource.includes('function _pwParse(text)'));assert.ok(htmlSource.includes('/miniapp/devtools.js'));assert.ok(htmlSource.includes('/miniapp/qa-tools.js'));
  const f=await fixture();try{assert.equal(f.w.document.querySelector('script[src="/miniapp/qa-tools.js"]'),null);f.w.loadQA();assert.ok(f.w.document.querySelector('script[src="/miniapp/qa-tools.js"]'));}finally{f.close();}
