@@ -14827,7 +14827,7 @@ window._TAB_HELP = [
   ['help', '📖 Команды', 'Моя памятка по командам бота. Ищу команду по разделу или названию; нажатием копирую её. Справку по вкладкам открываю в «Системе».'],
   ['qa', '🧪 Тестирование', 'Мои материалы по тестированию. Изучаю конспекты от ИИ, 📖 раскрываю подробности, 💼 готовлюсь к собеседованию. Pairwise, BVA, классы эквивалентности, злые значения и таблица решений помогают составить проверки.'],
   ['dev', '🛠 Разработка', 'Мои инструменты разработки. 🚀 смотрю результат выкатки, откат и лог; 🧪 запускаю тесты бота, MiniApp и VK отдельным процессом. 🌿 проверяю коммиты и состояние репозиториев. 🧰 работаю с JSON, Regex, Base64 / URL, JWT, Unix-временем, хешами, Cron и UUID прямо на устройстве; «📋 Показать на примере» напоминает, как пользоваться. 📚 сохраняю конспекты и заметки по Python, 1С, Git, SQL и Linux.', 1],
-  ['system', '🖥️ Система', 'Состояние моего сервера и бота: нагрузка, сервисы, пользователи и кэш. Здесь выбираю нужные вкладки (Система всегда остаётся), храню справку и настройку вставки на ПК. Черновики и ожидающие отправки записи открываю через «Мои черновики».', 1],
+  ['system', '🖥️ Система', 'Состояние моего сервера и бота: нагрузка, сервисы, пользователи и кэш. Здесь выбираю нужные вкладки (Сегодня и Система всегда остаются), храню справку и настройку вставки на ПК. Черновики и ожидающие отправки записи открываю через «Мои черновики».', 1],
   ['vault', '🔐 Пароли', 'Мой сейф. Мастер-пароль остаётся на устройстве. Вход по отпечатку или лицу включаю внутри сейфа на телефоне. 🔢 храню коды 2FA: ключ добавляю через ✏️ → «Ключ 2FA», вручную или из QR; 👁 смотрю текущий код. «⤓ Из Google Authenticator» переносит ключи из QR экспорта из галереи. ⋯ открывает запись или убирает 2FA.', 1],
   ['gpt', '💬 GPT', 'Мой чат с ИИ для общих вопросов. Выбираю модель, создаю новый разговор или возвращаюсь к сохранённому через «Чаты». Вопросы по моим записям задаю во вкладке «Поиск» → «Спросить ИИ».'],
   ['translator', '🌐 Переводчик', 'Перевожу с любого языка на нужный мне. Могу оставить автоопределение или выбрать исходный язык; «Другой язык…» позволяет указать название. Мат и сленг переводятся без смягчения. ⇄ меняю направление, ⎘ копирую результат, Ctrl/⌘ + Enter запускает перевод. Пара языков запоминается; до 8000 символов за запрос. Текст отправляется в Groq, при сбое — в OpenRouter; история перевода не сохраняется. Пароли и секреты сюда не вставляю.'],
@@ -15911,7 +15911,7 @@ window.loadDev = async function _devLazy () {
   const read = (k, fallback) => { try { return JSON.parse(localStorage.getItem(k)) || fallback; } catch (_) { return fallback; } };
   const write = (k,v) => { try { localStorage.setItem(k,JSON.stringify(v)); } catch (_) {} };
   function clean(v) {
-    const allowed = tabs().map(t => t.dataset.tab).filter(id => id !== 'system');
+    const allowed = tabs().map(t => t.dataset.tab).filter(id => id !== 'system' && id !== 'today');
     return {hidden_tabs:uid === 507121583 && Array.isArray(v?.hidden_tabs) ? [...new Set(v.hidden_tabs.filter(id => allowed.includes(id)))] : [],
       rest_seconds:Number.isInteger(v?.rest_seconds) && v.rest_seconds >= 1 && v.rest_seconds <= 3600 ? v.rest_seconds : 90};
   }
@@ -15934,13 +15934,13 @@ window.loadDev = async function _devLazy () {
       current.forEach(input => { input.checked = !prefs.hidden_tabs.includes(input.dataset.tabSetting); }); status(); return;
     }
     box.replaceChildren();
-    const note = document.createElement('p'); note.textContent = 'Оставляю нужные. Система всегда доступна.'; note.style.fontSize = '13px'; box.append(note);
+    const note = document.createElement('p'); note.textContent = 'Оставляю нужные. Сегодня и Система всегда доступны.'; note.style.fontSize = '13px'; box.append(note);
     tabs().forEach(tab => {
       const row = document.createElement('label'); row.className = 'sys-row';
       const label = document.createElement('span'); label.className = 'sys-name';
       const clone = tab.cloneNode(true); clone.querySelectorAll('.counter').forEach(el => el.remove()); label.textContent = clone.textContent.trim();
       const input = document.createElement('input'); input.type = 'checkbox'; input.style.cssText = 'width:20px;height:20px;';
-      input.checked = !prefs.hidden_tabs.includes(tab.dataset.tab); input.disabled = tab.dataset.tab === 'system'; input.dataset.tabSetting = tab.dataset.tab;
+      input.checked = !prefs.hidden_tabs.includes(tab.dataset.tab); input.disabled = tab.dataset.tab === 'system' || tab.dataset.tab === 'today'; input.dataset.tabSetting = tab.dataset.tab;
       input.addEventListener('change',() => {
         const hidden = new Set(prefs.hidden_tabs);
         if (input.checked) hidden.delete(tab.dataset.tab); else hidden.add(tab.dataset.tab);
