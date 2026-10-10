@@ -45,7 +45,8 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
         return json(server.prefs);
       }
       if(path==='/api/workspace/revision')return json({ok:true,revision:server.revision});
-      if(path==='/api/notes')return json(server.notes);
+      if(path==='/api/notes')return json(server.notes.filter(n=>n.collection!=='memes'));
+      if(path==='/api/memes')return json(server.memes ? await server.memes() : server.notes.filter(n=>n.collection==='memes'));
       if(path==='/api/search') {
         const q=url.searchParams.get('q');
         return json(server.search ? await server.search(q,Object.fromEntries(url.searchParams)) : {q,notes:[],todos:[],checks:[],reminders:[]});
@@ -66,6 +67,9 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
         const q=JSON.parse(opt.body).q;
         return json(server.recall ? await server.recall(q) : {ok:true,ai:true,answer:'Ответ [1]',sources:[{n:1,id:'note:7',label:'Моя заметка',snippet:'Источник ответа'}]});
       }
+      if(/^\/api\/notes\/\d+$/.test(path) && opt.method==='PUT'){const note=server.notes.find(n=>n.id===Number(path.split('/').at(-1)));if(!note)return json({ok:false},404);Object.assign(note,JSON.parse(opt.body));server.revision='edit';return json({ok:true});}
+      if(path==='/api/undo' && server.deletedMeme){server.notes.push(server.deletedMeme);server.deletedMeme=null;return json({ok:true,restored:'note'});}
+      if(/^\/api\/note\/\d+$/.test(path) && opt.method==='DELETE'){server.deletedMeme=server.notes.find(n=>n.id===Number(path.split('/').at(-1)));server.notes=server.notes.filter(n=>n.id!==Number(path.split('/').at(-1)));server.revision='delete';return json({ok:true});}
       if(path==='/api/todos')return json(server.todos);
       if(path==='/api/todos/lists')return json(server.todoLists ? await server.todoLists() : ['default']);
       if(path==='/api/shop') { if(server.waitShop) await server.waitShop; return json({ok:true,items:server.shop}); }
@@ -508,5 +512,55 @@ test('vault decryption does not steal focus from the selected field',async()=>{
  const f=await fixture();try{
   await f.w.showTab('vault');await delay(30);let resolve;f.w._vaultDecrypt=()=>new Promise(r=>{resolve=r;});f.w.eval("_vaultKey={};_vaultItems=[{id:1,title:'Аккаунт',nonce:'AA==',blob:'AA=='}]");
   f.w.vaultForm(1);assert.equal(f.w.document.activeElement,f.$('vf-title'));f.$('vf-login').focus();resolve('login|password');await delay(160);assert.equal(f.w.document.activeElement,f.$('vf-login'));assert.equal(f.$('vf-login').value,'login');assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+
+test('Memes tab has its own gallery, help, authenticated thumbnails and safe captions',async()=>{
+ const server=state();server.notes=[{id:1,text:'Обычная заметка'},{id:2,text:'<img src=x onerror=alert(1)>',collection:'memes',attachments:[{id:'gif',name:'cats.gif',mime:'image/gif'},{id:'video',name:'clip.mp4',mime:'video/mp4'}]}];const f=await fixture({server});try{
+  await f.w.showTab('memes');assert.equal(f.w.document.querySelectorAll('.tab[data-tab="memes"]').length,1);assert.equal(f.$('notes-list').style.display,'none');assert.ok(f.w._TAB_HELP.some(row=>row[0]==='memes'));
+  const card=f.$('meme-2');assert.equal(card.querySelector('.meme-caption').textContent,'<img src=x onerror=alert(1)>');assert.equal(card.querySelectorAll('img').length,1);
+  assert.equal(new URL(card.querySelector('img').src).searchParams.get('tgauth'),'signed');assert.equal(card.querySelector('video').preload,'none');assert.equal(card.querySelector('video').controls,true);
+  card.querySelector('img').click();assert.ok(f.$('attach-lightbox'));f.$('attach-lightbox').remove();
+  f.type('memes-search','cats.gif');assert.ok(f.$('meme-2'));f.type('memes-search','Нет такого');assert.equal(f.$('meme-2'),null);assert.match(f.$('memes-gallery').textContent,/не найден/);
+  await f.w.showTab('notes');await delay(40);assert.ok(f.$('note-1'));assert.equal(f.$('note-2'),null);f.w._switchTabBy(1);await delay(30);assert.equal(f.w.document.querySelector('.tab.active').dataset.tab,'memes');f.w._switchTabBy(-1);await delay(40);assert.equal(f.w.document.querySelector('.tab.active').dataset.tab,'notes');assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('meme and note drafts stay separate including files and reopen from the drafts drawer',async()=>{
+ const f=await fixture();try{
+  f.w.qcOpen('note');f.type('qc-text','Мой обычный черновик');f.w.qcClose();
+  f.w.NPMemes.open();assert.equal(f.w._qcMode,'meme');assert.equal(f.w.document.activeElement,f.$('qc-text'));f.type('qc-text','Подпись к мему');const paste=new f.w.Event('paste',{bubbles:true,cancelable:true});Object.defineProperty(paste,'clipboardData',{value:{items:[{type:'image/gif',getAsFile:()=>new File(['gif'],'cat.gif',{type:'image/gif'})}]}});f.$('qc-text').dispatchEvent(paste);assert.equal(paste.defaultPrevented,true);await f.W.persistFiles();f.w.qcClose();
+  f.w.qcOpen('note');assert.equal(f.$('qc-text').value,'Мой обычный черновик');assert.equal(f.w._qcNewDraft().files.length,0);assert.equal(f.$('qc-attach-input').accept,'');f.w.qcClose();
+  await f.W.openDraft('qc-overlay:meme:new');await delay(30);assert.equal(f.w.document.querySelector('.tab.active').dataset.tab,'memes');assert.equal(f.$('qc-text').value,'Подпись к мему');assert.equal(f.w._qcNewDraft().files[0].file.name,'cat.gif');assert.equal(f.$('qc-voice-btn').style.display,'none');assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('attachment-only meme creation uses the durable outbox and the meme collection',async()=>{
+ const f=await fixture({offline:true});try{
+  f.w.NPMemes.open();f.w._qcQueueFiles([new File(['png'],'meme.png',{type:'image/png'})]);await f.w.qcSave();
+  const op=(await f.W.operations())[0];assert.equal(op.path,'/api/records/with-attachments');assert.equal(op.body.type,'note');assert.equal(op.body.collection,'memes');assert.equal(op.body.text,'');assert.equal(op.files[0].name,'meme.png');assert.equal(f.W.drafts()['qc-overlay:meme:new'],undefined);await delay(40);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('text-only memes save to the collection and existing memes retain identity when edited',async()=>{
+ const server=state();server.id=10;server.notes=[{id:1,text:'Старый мем',collection:'memes',attachments:[{id:'a',name:'m.png',mime:'image/png'}]}];const f=await fixture({server});try{
+  await f.w.showTab('memes');f.w.NPMemes.open();f.type('qc-text','Новый текстовый мем');await f.w.qcSave();await delay(30);
+  assert.equal(server.notes.at(-1).collection,'memes');assert.equal(server.notes.at(-1).text,'Новый текстовый мем');assert.equal(f.w._qcMode,null);
+  f.w.editNote(1);assert.equal(f.w._qcMode,'meme');assert.equal(f.$('qc-tags-wrap').style.display,'none');assert.equal(f.w._qcAttachTarget().rec.id,1);f.type('qc-text','Исправленная подпись');await f.w.qcSave();await delay(30);
+  assert.equal(server.notes[0].collection,'memes');assert.equal(server.notes[0].text,'Исправленная подпись');assert.equal(server.notes[0].attachments.length,1);assert.match(f.$('meme-1').textContent,/Исправленная подпись/);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('meme deletion supports cancellation and restores the active gallery with undo',async()=>{
+ const server=state();server.notes=[{id:1,text:'Мем',collection:'memes'}];const f=await fixture({server});try{
+  await f.w.showTab('memes');let button=[...f.$('meme-1').querySelectorAll('button')].find(b=>b.textContent==='Удалить');f.w.confirm=()=>false;await button.onclick({currentTarget:button});assert.ok(f.$('meme-1'));assert.equal(server.deletedMeme,undefined);
+  f.w.confirm=()=>true;await button.onclick({currentTarget:button});assert.equal(f.$('meme-1'),null);assert.ok(f.$('undo-bar').classList.contains('show'));await f.w.doUndo();await delay(30);assert.ok(f.$('meme-1'));assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('cached meme gallery reopens offline and its records never appear in another account',async()=>{
+ const server=state();server.notes=[{id:1,text:'Мем в кэше',collection:'memes',attachments:[{id:'a',name:'m.gif',mime:'image/gif'}]}];const f=await fixture({server});await f.w.showTab('memes');const storage=f.saved(),db=f.db;f.close();
+ const offline=await fixture({server,storage,db,offline:true});try{await offline.w.showTab('memes');assert.ok(offline.$('meme-1'));assert.match(offline.$('memes-gallery').textContent,/Мем в кэше/);assert.deepEqual(offline.errors,[]);}finally{offline.close();}
+ const other=await fixture({uid:333,storage,db,offline:true});try{await other.w.showTab('memes');assert.equal(other.$('meme-1'),null);assert.deepEqual(other.errors,[]);}finally{other.close();}
+});
+test('late meme load cannot replace a newer gallery and foreground sync refreshes it',async()=>{
+ const server=state();let resolve;const f=await fixture({server});try{
+  server.memes=()=>new Promise(r=>{resolve=r;});const first=f.w.showTab('memes');server.memes=async()=>[{id:2,text:'Новый мем',collection:'memes'}];await f.w.loadMemes();resolve([{id:1,text:'Старый ответ',collection:'memes'}]);await first;assert.ok(f.$('meme-2'));assert.equal(f.$('meme-1'),null);
+  await f.W.sync();server.revision='new-memes';server.memes=async()=>[{id:3,text:'С другого устройства',collection:'memes'}];await f.W.sync();assert.ok(f.$('meme-3'));assert.equal(f.$('meme-2'),null);assert.deepEqual(f.errors,[]);
  }finally{f.close();}
 });

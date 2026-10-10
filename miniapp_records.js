@@ -43,6 +43,7 @@
   R.hasReminder=(type,id)=>summary[type+':'+id]?.reminder===true;
   R.summaryDrop=()=>{summaryAt=0;};
   R.taskForm=function(mode,item={}) {
+    window.NPMemes?.form(mode);
     const wrap=$('qc-planning');if(!wrap)return;wrap.hidden=mode!=='todo';
     $('qc-priority').value=PRIORITY[item.priority]?item.priority:'normal';
     $('qc-deadline').value=local(item.deadline_at);
@@ -71,6 +72,7 @@
     $('records-sheet')?.remove();
     const data=await request('/api/records/'+type+'/'+id).catch(e=>{notify(e.message);return null;});if(!data)return;
     window._srGotoActive=true;
+    if(type==='note' && data.record.collection==='memes'){await window.showTab('memes');window._srScrollTo?.('meme-'+id,0);return;}
     await window.showTab(TABS[type]);
     if(type==='note')window.revealLinkedNote(data.record);
     window._srScrollTo?.(({note:'note-',todo:'todo-',reminder:'rem-'})[type]+id,0);
@@ -166,4 +168,69 @@
     const modal=$('records-sheet');if(!modal)return;if(event.key==='Escape'){modal.remove();return;}
     if(event.key==='Tab'){const nodes=Array.from(modal.querySelectorAll('button,input,textarea,select')).filter(n=>!n.disabled&&!n.hidden);const index=nodes.indexOf(document.activeElement);if(nodes.length && (event.shiftKey&&index<=0 || !event.shiftKey&&index===nodes.length-1)){event.preventDefault();nodes[event.shiftKey?nodes.length-1:0].focus();}}
   });
+})();
+
+/* My memes: a separate collection using the existing durable record/file storage. */
+(function () {
+  'use strict';
+  const M = window.NPMemes = {items:[]};
+  const $ = id => document?.getElementById(id);
+  const uid = () => window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
+  let sequence = 0, account = uid();
+  window.addEventListener('pagehide',()=>{sequence++;});
+  function action(label, fn) { const button=document.createElement('button');button.type='button';button.textContent=label;button.onclick=fn;return button; }
+  M.form = function(mode) {
+    const meme=mode==='meme';
+    if($('qc-text')) $('qc-text').placeholder=meme?'Подпись к мему — если нужна':'Что записать?';
+    if($('qc-voice-btn')) $('qc-voice-btn').style.display=meme?'none':'';
+    if($('qc-attach-input')) $('qc-attach-input').accept=meme?'image/*,video/*':'';
+  };
+  M.open = () => window.qcOpen('meme');
+  M.render = function() {
+    const gallery=$('memes-gallery');if(!gallery)return;
+    gallery.replaceChildren();
+    const query=($('memes-search')?.value || '').trim().toLocaleLowerCase();
+    const rows=M.items.filter(item=>!query || [item.text,...(item.attachments || []).map(a=>a.name)].join(' ').toLocaleLowerCase().includes(query));
+    for(const item of rows){
+      const card=document.createElement('article');card.className='meme-card';card.id='meme-'+item.id;
+      for(const att of item.attachments || []){
+        const url=window._attachUrl('/api/notes',item.id,att.id),mime=att.mime || '';
+        if(mime.startsWith('image/')){
+          const image=document.createElement('img');image.src=url;image.loading='lazy';image.alt=item.text || 'Мем';image.tabIndex=0;image.setAttribute('role','button');image.setAttribute('aria-label','Открыть мем крупно');
+          image.onclick=()=>window.openAttachLightbox(url,att.name || 'Мем');
+          image.onkeydown=event=>{if(event.key==='Enter' || event.key===' '){event.preventDefault();image.click();}};
+          image.onerror=()=>{image.alt='Не удалось загрузить мем. Повторить при связи';};card.append(image);
+        }else if(mime.startsWith('video/')){
+          const video=document.createElement('video');video.src=url;video.controls=true;video.playsInline=true;video.preload='none';video.setAttribute('aria-label',item.text || 'Видео-мем');card.append(video);
+        }
+        const files=document.createElement('div');files.className='meme-actions';files.append(action('Скачать',()=>window.downloadAttach('/api/notes',item.id,att.id,att.name || 'Мем')));card.append(files);
+      }
+      if(item.text){const caption=document.createElement('p');caption.className='meme-caption';caption.textContent=item.text;card.append(caption);}
+      const buttons=document.createElement('div');buttons.className='meme-actions';
+      buttons.append(action('Изменить',()=>window.editNote(item.id)),action('Удалить',async event=>{
+        if(!confirm('Удалить этот мем?'))return;
+        const button=event.currentTarget;button.disabled=true;
+        try{
+          const response=await fetch('/api/note/'+item.id,{method:'DELETE'}),data=await response.json();
+          if(!response.ok || !data.ok)throw Error(data.error || data.detail || 'Не удалось удалить мем');
+          window.showUndoBar?.('мем');await window.loadMemes();
+        }catch(e){window.toast?.(e.message);}finally{button.disabled=false;}
+      }));card.append(buttons);gallery.append(card);
+    }
+    if(!rows.length){const empty=document.createElement('div');empty.className='empty';empty.textContent=query?'Мем не найден':'Сохранить первый мем';gallery.append(empty);}
+    $('memes-count').textContent=M.items.length || '';
+  };
+  window.loadMemes = async function() {
+    const ticket=++sequence, owner=uid();
+    if(account!==owner){account=owner;M.items=[];M.render();}
+    if(!$('memes-status'))return;
+    $('memes-status').textContent='Загрузка…';
+    try{
+      const data=await (window.NPWorkspace?.readJson ? window.NPWorkspace.readJson('/api/memes') : fetch('/api/memes').then(async r=>{if(!r.ok)throw Error('Не удалось загрузить мемы');return r.json();}));
+      if(ticket!==sequence || owner!==uid())return;
+      if(!Array.isArray(data))throw Error('Не удалось загрузить мемы');
+      if(window.NPWorkspace?.deferRender('memes'))return;
+      M.items=data.filter(item=>item.collection==='memes');M.render();$('memes-status').textContent='';
+    }catch(e){if(ticket===sequence && owner===uid() && $('memes-status'))$('memes-status').textContent=e.message || 'Нет связи. Повторить загрузку';}
+  };
 })();
