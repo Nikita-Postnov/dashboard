@@ -3,3 +3,6 @@
 *.p12
 *.keystore
 *.password
+/.gradle/
+/google-services.json
+/local.properties

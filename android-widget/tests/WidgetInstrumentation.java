@@ -26,6 +26,8 @@ import org.json.JSONObject;
 public final class WidgetInstrumentation extends Instrumentation {
     private final String origin = "https://127.0.0.1:8444";
     private Context context;
+    private String stage="";
+    private boolean preserve=false;
     private int id;
     private AppWidgetHost host;
     private AppWidgetHostView hostView;
@@ -50,7 +52,7 @@ public final class WidgetInstrumentation extends Instrumentation {
         }
         return null;
     }
-    @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); start(); }
+    @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); stage=arguments.getString("stage",""); start(); }
     @Override public void onStart() {
         Bundle summary = new Bundle();
         try {
@@ -62,6 +64,15 @@ public final class WidgetInstrumentation extends Instrumentation {
             TrustManagerFactory factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()); factory.init(trust);
             SSLContext ssl = SSLContext.getInstance("TLS"); ssl.init(null, factory.getTrustManagers(), null);
             HttpsURLConnection.setDefaultSSLSocketFactory(ssl.getSocketFactory());
+            if ("upgrade-check".equals(stage)) {
+                int[] ids=Widget.ids(context); check(ids.length==1,"upgrade lost widget binding");
+                JSONObject kept=Store.get(context,ids[0]); check(kept!=null,"upgrade lost encrypted configuration");
+                check(kept.getJSONObject("snapshot").getJSONArray("items").length()==2,"upgrade lost cached list");
+                check(Api.call(origin,kept.getString("token"),"/api/widget/list","GET",null).getLong("id")==kept.getLong("list_id"),"upgrade lost working access key");
+                host=new AppWidgetHost(context,19841); id=ids[0];
+                summary.putString("stream","PASS: APK upgrade preserved binding, encrypted list and working access key\n");
+                finish(Activity.RESULT_OK,summary); return;
+            }
             JSONObject fixture = Api.call(origin, null, "/fixture", "GET", null);
             long lid = fixture.getLong("list_id");
             host = new AppWidgetHost(context, 19841); host.startListening();
@@ -79,6 +90,11 @@ public final class WidgetInstrumentation extends Instrumentation {
             JSONObject config=Store.get(context,id); check(config.getJSONObject("snapshot").getJSONArray("items").length()==2,"initial items");
             String raw=context.getSharedPreferences("widgets",Context.MODE_PRIVATE).getString("w"+id,"");
             check(!raw.contains(config.getString("token"))&&!raw.contains("Молоко"),"unencrypted credentials/cache");
+            if ("upgrade-seed".equals(stage)) {
+                preserve=true;
+                summary.putString("stream","PASS: seeded old APK with encrypted widget configuration\n");
+                finish(Activity.RESULT_OK,summary); return;
+            }
             screen=startActivitySync(new Intent(context,Configure.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             runOnMainSync(() -> {
                 screen.getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
@@ -95,9 +111,16 @@ public final class WidgetInstrumentation extends Instrumentation {
                 list.performItemClick(list.getChildAt(position-list.getFirstVisiblePosition()),position,list.getAdapter().getItemId(position));
             });
             await(() -> Api.call(origin,null,"/fixture","GET",null).getJSONArray("items").toString().contains("\"done\":true"),"real row click did not mark item");
+            await(() -> Store.get(context,id).getJSONObject("snapshot").getJSONArray("items").toString().contains("\"done\":true"),"marked snapshot did not settle");
             Api.call(origin,null,"/fixture/add","POST",null);
-            runOnMainSync(() -> find(hostView,"↻").performClick());
-            await(() -> Store.get(context,id).getJSONObject("snapshot").getJSONArray("items").length()==3,"server change did not sync");
+            java.util.Map<String,String> event=new java.util.HashMap<>();
+            event.put("event","list_changed"); event.put("device",Store.get(context,id).getString("device_id"));
+            java.util.Map<String,String> wrong=new java.util.HashMap<>(event); wrong.put("device","unknown-device");
+            Push.changed(context,wrong); Thread.sleep(1000);
+            check(Store.get(context,id).getJSONObject("snapshot").getJSONArray("items").length()==2,"unknown push woke the widget");
+            Push.changed(context,event);
+
+            await(() -> Store.get(context,id).getJSONObject("snapshot").getJSONArray("items").length()==3,"push event did not sync without tapping refresh");
             await(() -> find(hostView,"Кофе")!=null,"collection did not refresh");
             android.graphics.Bitmap image=getUiAutomation().takeScreenshot();
             if(image!=null)try(java.io.FileOutputStream out=new java.io.FileOutputStream(
@@ -117,12 +140,12 @@ public final class WidgetInstrumentation extends Instrumentation {
             Api.call(origin,null,"/fixture/revoke","POST",null); Sync.refresh(context,id,null);
             check(Store.get(context,id)==null,"revocation did not erase cache");
             await(() -> find(hostView,"Подключить список")!=null,"revoked widget not redrawn");
-            summary.putString("stream","PASS: pairing UI, encrypted cache, real RemoteViews collection/row click, server sync, offline cache, stale generation, revocation\n");
+            summary.putString("stream","PASS: pairing UI, encrypted cache, real RemoteViews collection/row click, push event/job/server sync without tapping refresh, offline cache, stale generation, revocation\n");
             finish(Activity.RESULT_OK,summary);
         } catch(Throwable failure) {
             summary.putString("stream","FAIL: "+android.util.Log.getStackTraceString(failure)); finish(Activity.RESULT_CANCELED,summary);
         } finally {
-            if(host!=null){host.deleteAppWidgetId(id);host.stopListening();}
+            if(host!=null&&!preserve){host.deleteAppWidgetId(id);host.stopListening();}
         }
     }
     private static byte[] read(java.io.InputStream in)throws Exception{
