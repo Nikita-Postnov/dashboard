@@ -170,67 +170,147 @@
   });
 })();
 
-/* My memes: a separate collection using the existing durable record/file storage. */
+/* Internet memes: one online results page, no durable media or result storage. */
 (function () {
   'use strict';
-  const M = window.NPMemes = {items:[]};
+  const M = window.NPMemes = {items:[],page:1};
   const $ = id => document?.getElementById(id);
   const uid = () => window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
-  let sequence = 0, account = uid();
-  window.addEventListener('pagehide',()=>{sequence++;});
+  let sequence=0, account=uid(), controller, timer, active=false;
+  const notify = message => window.toast?.(message);
   function action(label, fn) { const button=document.createElement('button');button.type='button';button.textContent=label;button.onclick=fn;return button; }
+  function settings() { return {q:($('memes-search')?.value || '').trim(),kind:$('memes-kind')?.value || 'image'}; }
+  function authURL(path) {
+    const url=new URL(path,location.origin),auth=window._getInitData?.() || window.Telegram?.WebApp?.initData || '';
+    if(auth)url.searchParams.set('tgauth',auth);return url.pathname+url.search;
+  }
+  function mediaURL(item,options={}) {
+    const params=new URLSearchParams({token:item.token,...options});return authURL('/api/memes/online/media?'+params);
+  }
+  async function responseJSON(response) {
+    const data=await response.json();if(!response.ok || data.ok===false)throw Error(data.error || data.detail || 'Источник недоступен');return data;
+  }
+  function source(item) { const url=item.source || item.url;if(window.Telegram?.WebApp?.openLink)window.Telegram.WebApp.openLink(url);else window.open(url,'_blank','noopener,noreferrer'); }
   M.form = function(mode) {
     const meme=mode==='meme';
-    if($('qc-text')) $('qc-text').placeholder=meme?'Подпись к мему — если нужна':'Что записать?';
-    if($('qc-voice-btn')) $('qc-voice-btn').style.display=meme?'none':'';
-    if($('qc-attach-input')) $('qc-attach-input').accept=meme?'image/*,video/*':'';
+    if($('qc-text'))$('qc-text').placeholder=meme?'Подпись к мему — если нужна':'Что записать?';
+    if($('qc-voice-btn'))$('qc-voice-btn').style.display=meme?'none':'';
+    if($('qc-attach-input'))$('qc-attach-input').accept=meme?'image/*,video/*':'';
   };
+  // Kept only for recovering unfinished uploads made by the previous version.
   M.open = () => window.qcOpen('meme');
+  M.leave = function() {
+    active=false;sequence++;clearTimeout(timer);controller?.abort();M.items=[];
+    $('online-meme-view')?.remove();
+    $('memes-gallery')?.querySelectorAll('video').forEach(video=>{video.pause();video.removeAttribute('src');});
+    $('memes-gallery')?.replaceChildren();if($('memes-count'))$('memes-count').textContent='';
+  };
+  window.addEventListener('pagehide',M.leave);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)$('memes-gallery')?.querySelectorAll('video').forEach(video=>video.pause());});
+  M.changed = function() {sequence++;controller?.abort();clearTimeout(timer);M.items=[];M.render();timer=setTimeout(()=>M.search(1),450);};
+  M.browserSearch = function() {
+    const {q,kind}=settings(),query=(q || 'смешные мемы')+(kind==='gif'?' GIF':kind==='video'?' видео':' мем');
+    source({url:'https://www.google.com/search?'+new URLSearchParams({q:query,tbm:kind==='video'?'vid':'isch'})});
+  };
+  async function resolved(item) {
+    if(item.direct)return item;
+    if(item.resolving)return item.resolving;
+    item.resolving=(async()=>{
+      const data=await responseJSON(await fetch('/api/memes/online/resolve?'+new URLSearchParams({token:item.token}),{cache:'no-store'}));
+      item.token=data.token;item.url=data.url;item.direct=true;return item;
+    })().finally(()=>{delete item.resolving;});return item.resolving;
+  }
+  M.download = async function(item) {
+    try{
+      await resolved(item);const path=mediaURL(item,{download:'true'}),tg=window.Telegram?.WebApp;
+      const ext=item.kind==='video'?'mp4':item.kind==='gif'?'gif':(new URL(item.url).pathname.match(/\.(png|jpg|jpeg|webp|avif)$/i)?.[1] || 'jpg');
+      if(['android','ios'].includes(tg?.platform) && typeof tg.downloadFile==='function'){
+        tg.downloadFile({url:new URL(path,location.origin).href,file_name:'meme.'+ext},ok=>{if(ok===false)notify('Скачивание отменено');});return;
+      }
+      const response=await fetch(path,{cache:'no-store'});if(!response.ok){await responseJSON(response);return;}
+      const blob=await response.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');
+      a.href=url;a.download='meme.'+({'image/png':'png','image/jpeg':'jpg','image/gif':'gif','image/webp':'webp','image/avif':'avif','video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov'}[blob.type] || ext);
+      document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }catch(e){notify(e.message || 'Не удалось скачать. Открыть оригинал');}
+  };
+  M.copyLink = async function(item) {
+    try{if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(item.url);else window.copyNoteText?.(item.url);notify('Ссылка скопирована');}
+    catch(_){notify('Не удалось скопировать ссылку');}
+  };
+  M.copy = async function(item) {
+    try{
+      if(!navigator.clipboard?.write || !window.ClipboardItem)throw Error('Буфер изображений недоступен. Можно скачать или скопировать ссылку');
+      if(item.kind==='video'){
+        if(!window.ClipboardItem.supports?.('video/mp4'))throw Error('Этот браузер не копирует видеофайлы. Скачать видео или скопировать ссылку');
+      }
+      const mime=item.kind==='video'?'video/mp4':'image/png';
+      const pending=(async()=>{
+        await resolved(item);
+        const response=await fetch(mediaURL(item,item.kind==='video'?{}:{as_png:'true'}),{cache:'no-store'});
+        if(!response.ok){await responseJSON(response);throw Error('Источник недоступен');}
+        const blob=await response.blob();if(blob.type!==mime)throw Error('Формат не поддерживается буфером');return blob;
+      })();
+      // Start clipboard.write during the click gesture (Safari accepts promised Blobs).
+      pending.catch(()=>{});await navigator.clipboard.write([new ClipboardItem({[mime]:pending})]);
+      notify(item.kind==='gif'?'Кадр GIF скопирован. Анимацию можно скачать':item.kind==='video'?'Видео скопировано':'Картинка скопирована');
+    }catch(e){notify(e.message || 'Не удалось скопировать. Можно скачать файл');}
+  };
+  M.play = async function(item,card) {
+    try{await resolved(item);if(!card.isConnected || !active)return;
+      const video=document.createElement('video');video.controls=true;video.playsInline=true;video.preload='none';video.src=mediaURL(item);video.setAttribute('aria-label',item.title || 'Видео-мем');
+      card.querySelector('img')?.replaceWith(video);if(!card.querySelector('video'))card.prepend(video);video.play()?.catch(()=>{});
+    }catch(e){notify(e.message || 'Открыть видео у источника');}
+  };
+  M.view = function(item) {
+    const old=$('online-meme-view');old?.remove();const wrap=document.createElement('div');wrap.id='online-meme-view';wrap.className='workspace-sheet';
+    const box=document.createElement('div');box.className='workspace-sheet-box';box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-label','Мем');
+    const close=action('Закрыть',()=>{wrap.remove();});box.append(close);
+    const image=document.createElement('img');image.src=mediaURL(item);image.alt=item.title || 'Мем';image.style.cssText='width:100%;height:auto;display:block;margin-top:12px';box.append(image);
+    const buttons=document.createElement('div');buttons.className='meme-actions';buttons.append(action('Копировать картинку',()=>M.copy(item)),action('Ссылка',()=>M.copyLink(item)),action('Скачать',()=>M.download(item)));box.append(buttons);
+    wrap.append(box);wrap.onclick=e=>{if(e.target===wrap)wrap.remove();};document.body.append(wrap);close.focus();
+  };
   M.render = function() {
     const gallery=$('memes-gallery');if(!gallery)return;
-    gallery.replaceChildren();
-    const query=($('memes-search')?.value || '').trim().toLocaleLowerCase();
-    const rows=M.items.filter(item=>!query || [item.text,...(item.attachments || []).map(a=>a.name)].join(' ').toLocaleLowerCase().includes(query));
-    for(const item of rows){
+    gallery.querySelectorAll('video').forEach(video=>video.pause());gallery.replaceChildren();
+    for(const item of M.items){
       const card=document.createElement('article');card.className='meme-card';card.id='meme-'+item.id;
-      for(const att of item.attachments || []){
-        const url=window._attachUrl('/api/notes',item.id,att.id),mime=att.mime || '';
-        if(mime.startsWith('image/')){
-          const image=document.createElement('img');image.src=url;image.loading='lazy';image.alt=item.text || 'Мем';image.tabIndex=0;image.setAttribute('role','button');image.setAttribute('aria-label','Открыть мем крупно');
-          image.onclick=()=>window.openAttachLightbox(url,att.name || 'Мем');
-          image.onkeydown=event=>{if(event.key==='Enter' || event.key===' '){event.preventDefault();image.click();}};
-          image.onerror=()=>{image.alt='Не удалось загрузить мем. Повторить при связи';};card.append(image);
-        }else if(mime.startsWith('video/')){
-          const video=document.createElement('video');video.src=url;video.controls=true;video.playsInline=true;video.preload='none';video.setAttribute('aria-label',item.text || 'Видео-мем');card.append(video);
-        }
-        const files=document.createElement('div');files.className='meme-actions';files.append(action('Скачать',()=>window.downloadAttach('/api/notes',item.id,att.id,att.name || 'Мем')));card.append(files);
-      }
-      if(item.text){const caption=document.createElement('p');caption.className='meme-caption';caption.textContent=item.text;card.append(caption);}
+      if(item.preview_token){const image=document.createElement('img');image.src=mediaURL({token:item.preview_token});image.loading='lazy';image.decoding='async';image.alt=item.title || 'Мем';
+        image.referrerPolicy='no-referrer';image.tabIndex=0;image.setAttribute('role','button');image.setAttribute('aria-label',item.kind==='video'?'Открыть видео':'Открыть мем крупно');
+        image.onclick=()=>item.kind==='video'?M.play(item,card):M.view(item);image.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();image.click();}};
+        image.onerror=()=>{image.alt='Превью недоступно. Открыть оригинал';};card.append(image);}
+      const caption=document.createElement('p');caption.className='meme-caption';caption.textContent=item.title || 'Мем';card.append(caption);
       const buttons=document.createElement('div');buttons.className='meme-actions';
-      buttons.append(action('Изменить',()=>window.editNote(item.id)),action('Удалить',async event=>{
-        if(!confirm('Удалить этот мем?'))return;
-        const button=event.currentTarget;button.disabled=true;
-        try{
-          const response=await fetch('/api/note/'+item.id,{method:'DELETE'}),data=await response.json();
-          if(!response.ok || !data.ok)throw Error(data.error || data.detail || 'Не удалось удалить мем');
-          window.showUndoBar?.('мем');await window.loadMemes();
-        }catch(e){window.toast?.(e.message);}finally{button.disabled=false;}
-      }));card.append(buttons);gallery.append(card);
+      if(item.kind==='video')buttons.append(action('Смотреть',()=>M.play(item,card)));
+      if(item.kind!=='video' || navigator.clipboard?.write && window.ClipboardItem?.supports?.('video/mp4'))buttons.append(action(item.kind==='video'?'Копировать видео':item.kind==='gif'?'Копировать кадр':'Копировать картинку',()=>M.copy(item)));
+      buttons.append(action(item.kind==='video'?'Копировать ссылку':'Ссылка',()=>M.copyLink(item)),action('Скачать',()=>M.download(item)),action('Оригинал',()=>source(item)));
+      card.append(buttons);gallery.append(card);
     }
-    if(!rows.length){const empty=document.createElement('div');empty.className='empty';empty.textContent=query?'Мем не найден':'Сохранить первый мем';gallery.append(empty);}
-    $('memes-count').textContent=M.items.length || '';
+    if(!M.items.length){const empty=document.createElement('div');empty.className='empty';empty.textContent='Ввести, какой мем найти';gallery.append(empty);}
+    if($('memes-count'))$('memes-count').textContent=M.items.length || '';
+    if($('memes-page'))$('memes-page').textContent='Страница '+M.page;
+    if($('memes-prev'))$('memes-prev').disabled=M.page<=1;
+    if($('memes-next'))$('memes-next').disabled=!M.items.length || M.page>=10;
   };
-  window.loadMemes = async function() {
-    const ticket=++sequence, owner=uid();
+  M.search = async function(page=1) {
+    if(typeof currentTab!=='undefined' && currentTab!=='memes')return;
+    active=true;const ticket=++sequence,owner=uid(),selected=settings();clearTimeout(timer);controller?.abort();controller=new AbortController();const signal=controller.signal;
     if(account!==owner){account=owner;M.items=[];M.render();}
-    if(!$('memes-status'))return;
-    $('memes-status').textContent='Загрузка…';
+    if(!$('memes-status'))return;$('memes-status').textContent='Ищу…';
+    const timeout=setTimeout(()=>{if(ticket===sequence && active){controller.abort();$('memes-status').textContent='Поиск отвечает долго. Повторить или открыть поиск в браузере';}},35000);
     try{
-      const data=await (window.NPWorkspace?.readJson ? window.NPWorkspace.readJson('/api/memes') : fetch('/api/memes').then(async r=>{if(!r.ok)throw Error('Не удалось загрузить мемы');return r.json();}));
-      if(ticket!==sequence || owner!==uid())return;
-      if(!Array.isArray(data))throw Error('Не удалось загрузить мемы');
-      if(window.NPWorkspace?.deferRender('memes'))return;
-      M.items=data.filter(item=>item.collection==='memes');M.render();$('memes-status').textContent='';
-    }catch(e){if(ticket===sequence && owner===uid() && $('memes-status'))$('memes-status').textContent=e.message || 'Нет связи. Повторить загрузку';}
+      if(navigator.onLine===false)throw Error('Для поиска мемов нужна связь');
+      const response=await fetch('/api/memes/online/search?'+new URLSearchParams({...selected,page}),{cache:'no-store',signal});
+      const data=await responseJSON(response);if(ticket!==sequence || owner!==uid() || !active)return;
+      if(!Array.isArray(data.items))throw Error('Поиск вернул неверный ответ');
+      M.items=data.items;M.page=page;M.render();$('memes-status').textContent=M.items.length?'':'Мемы не найдены. Попробовать другой запрос';
+    }catch(e){if(ticket!==sequence || !active || owner!==uid() || e.name==='AbortError')return;M.items=[];M.render();$('memes-status').textContent=e.message || 'Нет связи. Повторить поиск';}
+    finally{clearTimeout(timeout);}
   };
+  window.loadMemes = () => M.search(1);
+  document.addEventListener('keydown',event=>{
+    const view=$('online-meme-view');if(!view)return;
+    if(event.key==='Escape'){view.remove();$('memes-search')?.focus();}
+    if(event.key==='Tab'){const nodes=Array.from(view.querySelectorAll('button'));const index=nodes.indexOf(document.activeElement);
+      if(event.shiftKey && index<=0 || !event.shiftKey && index===nodes.length-1){event.preventDefault();nodes[event.shiftKey?nodes.length-1:0]?.focus();}}
+  });
 })();

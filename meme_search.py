@@ -1,0 +1,285 @@
+"""Online meme search. No media, search results or downloads are written to disk."""
+import asyncio
+import base64
+import hashlib
+import hmac
+import http.client
+import ipaddress
+import json
+import re
+import secrets
+import socket
+import ssl
+import subprocess
+import sys
+import threading
+import time
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import quote, urljoin, urlsplit
+
+from fastapi import HTTPException, Query, Request
+from fastapi.responses import JSONResponse, Response
+
+SECRET = secrets.token_bytes(32)
+SLOTS = threading.BoundedSemaphore(3)
+NO_STORE = {'Cache-Control': 'no-store, private', 'X-Content-Type-Options': 'nosniff',
+            'Referrer-Policy': 'no-referrer'}
+IMAGE_LIMIT = 20 * 1024 * 1024
+VIDEO_LIMIT = 50 * 1024 * 1024
+
+
+def web_url(value):
+    if not isinstance(value, str) or len(value) > 4096 or re.search(r'[\x00-\x20\x7f\\]', value):
+        raise ValueError('Неверная ссылка на медиа')
+    parsed = urlsplit(value)
+    if parsed.scheme not in ('https', 'http') or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError('Неверная ссылка на медиа')
+    if parsed.port not in (None, 443 if parsed.scheme == 'https' else 80):
+        raise ValueError('Неверный порт медиа')
+    return value
+
+
+def public_address(host, port):
+    addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    if not addresses:
+        raise ValueError('Источник не найден')
+    for entry in addresses:
+        address = ipaddress.ip_address(entry[4][0])
+        address = getattr(address, 'ipv4_mapped', None) or address
+        if not address.is_global:
+            raise ValueError('Этот адрес недоступен')
+    return addresses[0][4][0]
+
+
+def fetch_remote(url, limit):
+    """Pin each connection to a checked IP, including every redirect."""
+    with SLOTS:
+        deadline = time.monotonic() + 35
+        for _ in range(4):
+            parsed = urlsplit(web_url(url))
+            host = parsed.hostname.encode('idna').decode('ascii')
+            port = 443 if parsed.scheme == 'https' else 80
+            address = public_address(host, port)
+            connection = http.client.HTTPConnection(host, port, timeout=8)
+            try:
+                connection.sock = socket.create_connection((address, port), timeout=8)
+                if parsed.scheme == 'https':
+                    connection.sock = ssl.create_default_context().wrap_socket(connection.sock, server_hostname=host)
+                target = quote(parsed.path or '/', safe='/%:@!$&\'()*+,;=-_~')
+                if parsed.query:
+                    target += '?' + quote(parsed.query, safe='/%?:@!$&\'()*+,;=-_~')
+                connection.request('GET', target, headers={'User-Agent': 'NPCore-MiniApp/1.0',
+                    'Accept': 'image/*,video/*,text/html;q=0.5', 'Accept-Encoding': 'identity'})
+                response = connection.getresponse()
+                if response.status in (301, 302, 303, 307, 308):
+                    location = response.getheader('Location')
+                    if not location:
+                        raise ValueError('Источник вернул пустую ссылку')
+                    url = urljoin(url, location)
+                    continue
+                if response.status != 200:
+                    raise ValueError('Источник не отдаёт файл. Открыть оригинал')
+                length = response.getheader('Content-Length', '')
+                if length.isdigit() and int(length) > limit:
+                    raise ValueError('Файл слишком большой. Скачать у источника')
+                chunks, total = [], 0
+                while True:
+                    if time.monotonic() > deadline:
+                        raise ValueError('Источник отвечает слишком долго')
+                    chunk = response.read(min(65536, limit - total + 1))
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > limit:
+                        raise ValueError('Файл слишком большой. Скачать у источника')
+                    chunks.append(chunk)
+                if not total:
+                    raise ValueError('Источник вернул пустой файл')
+                return b''.join(chunks), response.getheader('Content-Type', '').split(';')[0].lower(), url
+            finally:
+                connection.close()
+        raise ValueError('Слишком много перенаправлений у источника')
+
+
+def sign(uid, url, purpose):
+    web_url(url)
+    data = json.dumps({'uid': uid, 'url': url, 'purpose': purpose, 'until': int(time.time()) + 3600},
+                      separators=(',', ':')).encode()
+    encoded = base64.urlsafe_b64encode(data).rstrip(b'=').decode()
+    signature = hmac.new(SECRET, encoded.encode(), hashlib.sha256).hexdigest()
+    return encoded + '.' + signature
+
+
+def verify(token, uid):
+    try:
+        if not isinstance(token, str) or len(token) > 6500:
+            raise ValueError()
+        encoded, signature = token.rsplit('.', 1)
+        expected = hmac.new(SECRET, encoded.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(signature, expected):
+            raise ValueError()
+        data = json.loads(base64.urlsafe_b64decode(encoded + '=' * (-len(encoded) % 4)))
+        if data['uid'] != uid or data['until'] < time.time() or data['purpose'] not in ('image', 'video', 'preview', 'page'):
+            raise ValueError()
+        web_url(data['url'])
+        return data
+    except (ValueError, KeyError, TypeError, UnicodeError):
+        raise ValueError('Обновить поиск: ссылка устарела или недоступна') from None
+
+
+def direct_video(url):
+    return bool(re.search(r'\.(mp4|webm|mov)(?:$|\?)', url, re.IGNORECASE))
+
+
+def search_web(query, kind, page, proxy=None):
+    from ddgs import DDGS
+    words = query.strip() or 'смешные мемы'
+    if not re.search(r'мем|meme', words, re.IGNORECASE):
+        words += ' мем'
+    with SLOTS, DDGS(proxy=proxy, timeout=10) as search:
+        options = {'region': 'ru-ru', 'safesearch': 'off', 'page': page, 'max_results': 24}
+        if kind == 'video':
+            return list(search.videos(words, duration='short', **options))
+        return list(search.images(words, type_image='gif' if kind == 'gif' else None, **options))
+
+
+def normalize(rows, kind, uid):
+    items, seen = [], set()
+    for row in rows[:48]:
+        if not isinstance(row, dict):
+            continue
+        try:
+            original = web_url(row.get('content') if kind == 'video' else row.get('image'))
+            if original in seen:
+                continue
+            source = web_url(row.get('content') if kind == 'video' else row.get('url') or original)
+            thumb = (row.get('images') or {}).get('small') if kind == 'video' else row.get('thumbnail')
+            if not thumb:
+                thumb = (row.get('images') or {}).get('large') if kind == 'video' else original
+            ident = hashlib.sha256(original.encode()).hexdigest()[:16]
+            token = sign(uid, original, 'video' if kind == 'video' and direct_video(original) else 'page' if kind == 'video' else 'image')
+            item = {'id': ident, 'title': str(row.get('title') or 'Мем')[:300], 'kind': kind,
+                    'source': source, 'url': original, 'token': token, 'direct': kind != 'video' or direct_video(original)}
+            if thumb:
+                try:
+                    item['preview_token'] = sign(uid, web_url(thumb), 'preview')
+                except ValueError:
+                    pass
+            items.append(item)
+            seen.add(original)
+        except (ValueError, TypeError, AttributeError):
+            continue
+        if len(items) == 24:
+            break
+    return items
+
+
+class VideoMetadata(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.urls = []
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if tag == 'meta' and (values.get('property') or values.get('name')) in (
+                'og:video:secure_url', 'og:video:url', 'og:video', 'twitter:player:stream'):
+            self.urls.append(values.get('content', ''))
+        if tag in ('video', 'source') and values.get('src'):
+            self.urls.append(values['src'])
+
+
+def resolve_video(data, uid):
+    if data['purpose'] == 'video':
+        return {'ok': True, 'url': data['url'], 'token': sign(uid, data['url'], 'video')}
+    if data['purpose'] != 'page':
+        raise ValueError('Это не видео')
+    raw, mime, final = fetch_remote(data['url'], 2 * 1024 * 1024)
+    if mime.startswith('video/'):
+        return {'ok': True, 'url': final, 'token': sign(uid, final, 'video')}
+    if mime not in ('text/html', 'application/xhtml+xml'):
+        raise ValueError('Источник не отдаёт видеофайлом. Открыть оригинал')
+    metadata = VideoMetadata()
+    metadata.feed(raw.decode('utf-8', errors='replace'))
+    for candidate in metadata.urls:
+        url = urljoin(final, candidate)
+        if direct_video(url):
+            web_url(url)
+            return {'ok': True, 'url': url, 'token': sign(uid, url, 'video')}
+    raise ValueError('Источник не отдаёт видеофайлом. Открыть оригинал')
+
+
+def png(raw):
+    result = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--png'], input=raw,
+                            capture_output=True, timeout=15, check=False)
+    if result.returncode or not result.stdout or len(result.stdout) > IMAGE_LIMIT:
+        raise ValueError('Не удалось подготовить картинку для копирования')
+    return result.stdout
+
+
+def media(data, as_png=False):
+    if data['purpose'] == 'page' or as_png and data['purpose'] == 'video':
+        raise ValueError('Сначала открыть видео')
+    raw, mime, _ = fetch_remote(data['url'], VIDEO_LIMIT if data['purpose'] == 'video' else IMAGE_LIMIT)
+    allowed = ('image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif',
+               'video/mp4', 'video/webm', 'video/quicktime')
+    if mime not in allowed or data['purpose'] != 'video' and not mime.startswith('image/'):
+        raise ValueError('Источник вернул неподдерживаемый файл')
+    if as_png:
+        raw, mime = png(raw), 'image/png'
+    return raw, mime
+
+
+def register(app, env):
+    def uid(request):
+        return int(request.state.uid)
+
+    @app.get('/api/memes/online/search')
+    async def online_search(request: Request, q: str = Query('', max_length=160),
+                            kind: str = Query('image', pattern='^(image|gif|video)$'),
+                            page: int = Query(1, ge=1, le=10)):
+        try:
+            rows = await asyncio.to_thread(search_web, q, kind, page, env['_groq_proxy_url']())
+            return JSONResponse({'ok': True, 'items': normalize(rows, kind, uid(request)), 'page': page}, headers=NO_STORE)
+        except Exception:  # noqa: BLE001 -- search providers have different failures; never expose proxy credentials
+            return JSONResponse({'ok': False, 'error': 'Поиск сейчас недоступен. Повторить или открыть поиск в браузере'},
+                                status_code=503, headers=NO_STORE)
+
+    @app.get('/api/memes/online/resolve')
+    async def online_resolve(request: Request, token: str = Query(..., max_length=6500)):
+        try:
+            result = await asyncio.to_thread(resolve_video, verify(token, uid(request)), uid(request))
+            return JSONResponse(result, headers=NO_STORE)
+        except (ValueError, OSError, http.client.HTTPException):
+            return JSONResponse({'ok': False, 'error': 'Источник не отдаёт видеофайлом. Открыть оригинал'},
+                                status_code=422, headers=NO_STORE)
+
+    @app.get('/api/memes/online/media')
+    async def online_media(request: Request, token: str = Query(..., max_length=6500),
+                           as_png: bool = False, download: bool = False):
+        try:
+            data = verify(token, uid(request))
+            raw, mime = await asyncio.to_thread(media, data, as_png)
+            headers = dict(NO_STORE)
+            if download:
+                ext = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp',
+                       'image/avif': 'avif', 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov'}[mime]
+                headers['Content-Disposition'] = f'attachment; filename="meme.{ext}"'
+            return Response(raw, media_type=mime, headers=headers)
+        except (ValueError, OSError, http.client.HTTPException, subprocess.SubprocessError) as error:
+            raise HTTPException(422, str(error) if isinstance(error, ValueError) else 'Источник недоступен. Открыть оригинал', headers=NO_STORE) from None
+
+
+if __name__ == '__main__' and '--png' in sys.argv:
+    import io
+    import resource
+
+    from PIL import Image, ImageOps
+    resource.setrlimit(resource.RLIMIT_AS, (512 * 1024 * 1024, 512 * 1024 * 1024))
+    resource.setrlimit(resource.RLIMIT_CPU, (10, 10))
+    with Image.open(io.BytesIO(sys.stdin.buffer.read(IMAGE_LIMIT + 1))) as image:
+        if image.width * image.height > 20_000_000:
+            raise ValueError('Изображение слишком большое')
+        # GIF clipboard copy is a still frame; downloading preserves the animation.
+        image = ImageOps.exif_transpose(image).convert('RGBA')
+        image.save(sys.stdout.buffer, format='PNG')

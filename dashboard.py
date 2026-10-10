@@ -10363,3 +10363,5 @@ import record_features
 record_features.register(app, globals())
 import workspace_api
 workspace_api.register(app, globals())
+import meme_search
+meme_search.register(app, globals())
