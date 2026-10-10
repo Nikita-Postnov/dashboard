@@ -1431,14 +1431,17 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
     <button type="button" class="cd-add-btn" id="cd-add-btn" onclick="cdForm(0)">+ Событие</button>
     <div id="cd-form"></div></div>
 </details>
-<section id="shared-widget" class="rem-settings-details" style="display:none;">
+<details id="shared-widget" class="rem-settings-details" open style="display:none;" ontoggle="_todayDetailsSave(this)">
+  <summary>👥 Общий список</summary>
+  <div style="padding:10px;">
   <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
-    <strong>👥 Общий список</strong><button id="shared-widget-open" type="button" class="sys-btn" onclick="shWidgetOpen()">Открыть</button>
+    <button id="shared-widget-open" type="button" class="sys-btn" onclick="shWidgetOpen()">Открыть</button>
   </div>
   <select id="shared-widget-select" aria-label="Общий список для виджета" onchange="shWidgetSelect(this.value)" style="width:100%;margin-bottom:8px;padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--input-bg);color:var(--text);"></select>
   <div id="shared-widget-items" style="max-height:240px;overflow:auto;"></div>
   <button id="shared-widget-status" type="button" onclick="loadSharedWidget(true)" style="border:0;background:none;color:var(--hint);font-size:12px;text-align:left;padding:6px 0 0;">Загрузка…</button>
-</section>
+  </div>
+</details>
 <div id="today-list" style="padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <div class="vc-bar" id="vc-bar-reminder" style="display:none"><button class="vc-btn" id="vc-btn-reminder" onclick="toggleVoiceCreate('reminder')">🎤 Голос</button><button class="vc-btn" id="vc-tpl-reminder" onclick="if(typeof openRemTemplatePicker==='function')openRemTemplatePicker()" style="margin-left:8px;">⭐ Из шаблона</button></div>
 <div id="reminders-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
@@ -2226,48 +2229,8 @@ const tg = window.Telegram?.WebApp;
     var dl = mkBtn('\u2b07 \u0421\u043a\u0430\u0447\u0430\u0442\u044c');
     dl.onclick = function () { window._attachSaveBlob(url, name); };
     bar.appendChild(dl);
-    // На мобильном Telegram картинку в буфер положить нельзя
-    // (ClipboardItem объявлен, но write для image запрещён) — копируем
-    // ССЫЛКУ и честно пишем об этом в toast.
-    var _isMob = false;
-    try {
-      var _p = (tg && tg.platform) ? String(tg.platform).toLowerCase() : '';
-      _isMob = (_p === 'android' || _p === 'ios');
-    } catch (e) {}
-    if (_isMob) {
-      var cpl = mkBtn('\u29c9 \u0421\u0441\u044b\u043b\u043a\u0430');
-      cpl.onclick = async function () {
-        var abs = url.charAt(0) === '/' ? (location.origin + url) : url;
-        try {
-          await navigator.clipboard.writeText(abs);
-          if (typeof toast === 'function') toast('\u0421\u0441\u044b\u043b\u043a\u0430 \u0441\u043a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u043d\u0430');
-        } catch (e) {
-          if (typeof toast === 'function') toast('\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0441\u043a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u0442\u044c');
-        }
-      };
-      bar.appendChild(cpl);
-    } else if (navigator.clipboard && window.ClipboardItem) {
-      var cp = mkBtn('\u29c9 \u041a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u0442\u044c');
-      cp.onclick = async function () {
-        try {
-          var r = await fetch(url);
-          var b = await r.blob();
-          // Safari/Chrome принимают только image/png в буфер.
-          if (b.type !== 'image/png') {
-            var bmp = await createImageBitmap(b);
-            var cv = document.createElement('canvas');
-            cv.width = bmp.width; cv.height = bmp.height;
-            cv.getContext('2d').drawImage(bmp, 0, 0);
-            b = await new Promise(function (res) { cv.toBlob(res, 'image/png'); });
-          }
-          await navigator.clipboard.write([new ClipboardItem({ 'image/png': b })]);
-          if (typeof toast === 'function') toast('\u0421\u043a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u043d\u043e');
-        } catch (e) {
-          if (typeof toast === 'function') toast('\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0441\u043a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u0442\u044c');
-        }
-      };
-      bar.appendChild(cp);
-    }
+    cl.style.marginTop = '0';
+    bar.appendChild(cl);
     var zin = mkBtn('\u2795'), zout = mkBtn('\u2796');           // для ПК без тачпада
     zin.title = 'Приблизить'; zout.title = 'Отдалить';
     zin.onclick = function () { zoom.zoomIn(); };
@@ -2277,7 +2240,6 @@ const tg = window.Telegram?.WebApp;
     ov.appendChild(stage);
     ov.appendChild(hint);
     ov.appendChild(bar);
-    ov.appendChild(cl);
     document.body.appendChild(ov);
   };
   // Общее сохранение файла: blob → ссылка, с фолбэками Telegram.
@@ -4755,7 +4717,7 @@ function _shRenderList(box, d, people) {
       var kick = d.role === 'owner' && !m.me
         ? '<button onclick="shKick(' + d.id + ',' + m.uid + ')" aria-label="Убрать">✕</button>' : '';
       return '<span class="sh-chip' + (m.status === 'invited' ? ' pending' : '') + '">' +
-        (m.role === 'owner' ? '👑 ' : '') + escHtml(m.name) + (m.me ? ' (ты)' : '') +
+        (m.role === 'owner' ? '👨‍💻 ' : '') + escHtml(m.name) + (m.me ? ' (ты)' : '') +
         (m.status === 'invited' ? ' · ждём' : '') + kick + '</span>';
     }).join('') + '</div>';
   if (people) {
@@ -7225,6 +7187,7 @@ async function loadSystem() {
     var r = await fetch('/api/system');
     var d = await r.json();
     box.innerHTML = _renderSystem(d);
+    window.NPPersonal?.renderTabs();
     loadUsers();
     loadGuests();
     _loadMetricsChart();   // секция гостей: loadSystem перерисовывает контейнер целиком
@@ -7238,6 +7201,7 @@ function _renderSystem(d) {
   var svcs = d.services || [], sys = d.system || {}, hc = d.healthchecks || {}, errs = d.errors || [];
   var html = '';
 
+  html += '<div class="sys-sec"><div class="sys-hd">🗂 Мои вкладки</div><div id="personal-tabs"></div></div>';
   // Сервисы
   html += '<div class="sys-sec"><div class="sys-hd">⚙️ Сервисы</div>';
   html += svcs.map(function (s) {
@@ -8031,7 +7995,7 @@ function loadMap() {
       '<select id="map-prof" style="flex:1;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--input-bg);color:var(--text)">' +
       '<option value="driving-car">🚗 Авто</option>' +
       '<option value="foot-walking">🚶 Пешком</option>' +
-      '<option value="cycling-regular">🚲 Вело</option></select>' +
+      '<option value="public-transport">🚌 Общественный транспорт</option></select>' +
       '<button onclick="mapRoute()" style="padding:8px 14px;border:none;border-radius:8px;background:var(--btn);color:var(--btn-text);cursor:pointer">Маршрут</button>' +
       '<button onclick="mapHere()" style="padding:8px 14px;border:none;border-radius:8px;background:var(--btn);color:var(--btn-text);cursor:pointer">📍</button>' +
       '<button onclick="mapReverse()" style="padding:8px 14px;border-radius:8px;border:1px solid var(--border);background:transparent;color:var(--hint);cursor:pointer">⇔ Развернуть</button>' +
@@ -8282,8 +8246,8 @@ function _navUrls() {
   if (_mapPts.length < 2) return null;
   var a = _mapPts[0], b = _mapPts[_mapPts.length - 1];
   var p = (document.getElementById('map-prof') || {}).value || 'driving-car';
-  var rtt = p === 'foot-walking' ? 'pd' : 'auto';
-  var gm  = p === 'foot-walking' ? 'walking' : (p === 'cycling-regular' ? 'bicycling' : 'driving');
+  var rtt = p === 'foot-walking' ? 'pd' : (p === 'public-transport' ? 'mt' : 'auto');
+  var gm  = p === 'foot-walking' ? 'walking' : (p === 'public-transport' ? 'transit' : 'driving');
   var pa = a.lat + ',' + a.lon, pb = b.lat + ',' + b.lon;
   return {
     ya: 'https://yandex.ru/maps/?rtext=' + pa + '~' + pb + '&rtt=' + rtt,
@@ -8460,6 +8424,20 @@ window.mapRoute = async function () {
     return;
   }
   var info = document.getElementById('map-info');
+  var requestId = window._mapRouteRequest = (window._mapRouteRequest || 0) + 1;
+  var routeProfile = document.getElementById('map-prof').value;
+  if (routeProfile === 'public-transport') {
+    if (_mapPts.length !== 2) { info.textContent = 'Для транспорта оставляю две точки: откуда и куда'; return; }
+    // Расписания и пересадки строят транспортные карты, а не автомобильный ORS.
+    if (typeof mapNavStop === 'function') mapNavStop();
+    if (_mapAltLines) _mapAltLines.forEach(function (line) { try { _map.removeLayer(line); } catch (e) {} });
+    _mapAltLines = []; window._mapRoutes = []; _navLine = []; _navSteps = [];
+    if (_mapLine) { try { _map.removeLayer(_mapLine); } catch (e) {} _mapLine = null; }
+    info.innerHTML = '<div>Остановки и пересадки — в картах:</div><div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">'
+      + '<button class="sys-btn" onclick="mapOpenNav(\'ya\')">Яндекс Карты</button>'
+      + '<button class="sys-btn" onclick="mapOpenNav(\'gis\')">Google Maps</button></div>';
+    return;
+  }
   info.textContent = 'Строю маршрут…';
   try {
     var r = await fetch('/api/map/route', {
@@ -8468,6 +8446,7 @@ window.mapRoute = async function () {
                              profile: document.getElementById('map-prof').value })
     });
     var d = await r.json();
+    if (requestId !== window._mapRouteRequest || routeProfile !== document.getElementById('map-prof').value) return;
     if (!d.ok) { info.textContent = 'Ошибка: ' + (d.error || ''); return; }
     var _routes = (d.routes && d.routes.length) ? d.routes
                   : [{ line: d.line, steps: d.steps, distance: d.distance, duration: d.duration }];
@@ -8876,7 +8855,7 @@ window._todayDetailsSave = function (el) {
   fetch('/api/ui_prefs/details', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id: el.id, open: !!el.open }) }).catch(function () {});
 };
-window._TODAY_DETAILS = ['quiet-box', 'time-calc-box', 'fx-box', 'cd-box'];
+window._TODAY_DETAILS = ['quiet-box', 'time-calc-box', 'fx-box', 'cd-box', 'shared-widget'];
 window._detApply = function (map) {               // с сервера: {id: true/false}
   Object.keys(map || {}).forEach(function (id) {
     var el = document.getElementById(id);
@@ -8979,6 +8958,7 @@ function showTab(tab, focusId) {
   _clearCardFocus();
   try { window.dispatchEvent(new Event('scroll')); } catch (e) {}
   currentTab = tab;
+  window.NPPersonal?.tabChanged();
   document.querySelectorAll('.tab').forEach(t => {
     t.classList.toggle('active', t.dataset.tab === tab);
   });
@@ -9887,7 +9867,7 @@ function _pullRefresh() {
 function _switchTabBy(delta) {
   const cur = (typeof currentTab !== 'undefined' && currentTab) ? currentTab : 'reminders';
   // порядок — как вкладки стоят сейчас (их можно переставлять)
-  const order = Array.prototype.map.call(document.querySelectorAll('.tabs > .tab'), function (t) { return t.dataset.tab; })
+  const order = Array.prototype.filter.call(document.querySelectorAll('.tabs > .tab'), function (t) { return t.style.display !== 'none' && !t.classList.contains('np-tab-hidden'); }).map(function (t) { return t.dataset.tab; })
     .filter(function (t) { return _SWIPE_TABS.indexOf(t) >= 0; });
   let i = order.indexOf(cur);
   if (i === -1) return;                 // game или неизвестная — не свайпаем
@@ -14830,14 +14810,14 @@ window._TAB_HELP = [
   ['notes', '📝 Заметки', 'Мои заметки: мысли, ссылки и материалы. Добавляю теги и вложения, надиктовываю текст. Markdown: Ж — жирный, К — курсив, код; «- [ ]» — чекбокс. ✏️ правлю, ⧉ делаю копию вместе с файлами. Длинный текст раскрываю и сворачиваю сверху или снизу.'],
   ['memes', '😂 Мемы', 'Ищу мемы в интернете: картинки, GIF и видео. Открываю крупно, копирую картинку или ссылку, скачиваю файл. Копирование GIF берёт один кадр; скачивание сохраняет анимацию. Для видео нужен прямой файл у источника; если он недоступен, открываю оригинал. Поиск и медиа не сохраняются на устройстве.'],
   ['todos', '✅ Задачи', 'Мои задачи по спискам. Добавляю текст, вложения или голосовую запись. Нажатием открываю правку, ⎘ копирую текст. Выбираю важность и срок по МСК; просроченные задачи помечены. Могу сортировать по сроку и важности. Задачи со сроком вижу в календаре. 🔗 связываю с заметкой или напоминанием. Автоочистку выполненных включаю, когда хочу убирать старые задачи.'],
-  ['map', '🗺️ Карта', 'Мои адреса и маршруты. Ищу место, сохраняю его для себя. ▶ Вести — пошаговый маршрут, ⇔ — поменять начало и конец.'],
+  ['map', '🗺️ Карта', 'Мои адреса и маршруты. Авто и пешком — здесь, общественный транспорт — с выбранными точками в Яндекс Картах или Google Maps. Ищу место, сохраняю его для себя. ▶ Вести — пошаговый маршрут, ⇔ — поменять начало и конец.'],
   ['shop', '🛒 Купить', 'Мои покупки. Записываю, что купить; нажатием отмечаю купленное. ✏️ меняю текст, 🧹 убираю отмеченные покупки.'],
   ['subs', '💳 Подписки', 'Мои регулярные платежи. Сверху вижу ближайшее списание и сумму за 30 дней. Могу написать «яндекс плюс 399 каждый месяц 15-го». «Оплачено до» заполняю, если заплатил наперёд. Выбираю, за сколько дней бот должен напомнить.'],
   ['shared', '👥 Общие', 'Мои списки вместе с другими. Создаю список, приглашаю участников, отмечаю выполненное; вижу, кто добавил запись. Бот собирает чужие изменения в сводку после 5 секунд паузы; при непрерывных правках — за 30 секунд, плюс проверка очереди раз в 5 секунд и доставка Telegram. Нужный список вывожу на «Сегодня» или на рабочий стол Android: открываю список → «На рабочий стол Android», устанавливаю приложение и подключаю виджет по коду.'],
   ['watch', '👁 Слежение', 'Мои наблюдения за ценой или текстом страницы. Задаю условие, например «ниже 5000», и частоту проверки. Бот сообщает об изменении; 🔁 проверяю сразу. Ссылку могу взять из QR камерой или из галереи. Яндекс Маркет — только цена.'],
   ['words', '📚 Словарь', 'Мой словарь, общий с /word в боте. ＋ нахожу значение в Викисловаре: значения, пометы, пример, синонимы и источник 📚. Опечатки исправляются автоматически. Если слова нет в словаре, ответ ИИ помечен 🤖 — стоит проверить. 📖 сверяю старые слова; ✍️ записываю своё определение, 🎤 надиктовываю, ✏️ правлю. 🎯 проверяю себя.', 1],
   ['spell', '✍️ Правописание', 'Проверяю слово или короткую фразу, смотрю исправления и правило. Если написание зависит от смысла («в течение дня» / «в течении реки», «также» / «так же»), сравниваю варианты с примерами 📖. Мат тоже проверяется (🔞). Нажатием копирую вариант, в «Недавних» проверяю снова.'],
-  ['checks', '🏋️ Тренировка', 'Моя тренировка: чек-листы подходов, отметки и сброс. Таймером отслеживаю отдых, радио включаю для фона. У тренировки своё время таймера.'],
+  ['checks', '🏋️ Тренировка', 'Моя тренировка: чек-листы подходов, отметки и сброс. Отдельно задаю отдых между подходами: запускаю, ставлю на паузу и повторяю. Время сохраняется, сигнал звучит в открытом приложении. Секундомер и радио — рядом.'],
   ['checks2', '📋 Чек-лист', 'Мои чек-листы с подпунктами. Разбиваю дело на шаги и отмечаю выполненное.'],
   ['calendar', '📅 Календарь', 'Мой календарь: смотрю напоминания, задачи со сроком и дни рождения по дням месяца.'],
   ['birthdays', '🎂 Дни рождения', 'Мои дни рождения: сохраняю дату, вижу возраст, готовлю поздравление с помощью ИИ. 🎁 записываю идеи подарков, по одной на строку; «✨ Подсказать идеи» помогает выбрать. Бот присылает идеи в напоминании о дне рождения и за неделю до него.'],
@@ -14847,7 +14827,7 @@ window._TAB_HELP = [
   ['help', '📖 Команды', 'Моя памятка по командам бота. Ищу команду по разделу или названию; нажатием копирую её. Справку по вкладкам открываю в «Системе».'],
   ['qa', '🧪 Тестирование', 'Мои материалы по тестированию. Изучаю конспекты от ИИ, 📖 раскрываю подробности, 💼 готовлюсь к собеседованию. Pairwise, BVA, классы эквивалентности, злые значения и таблица решений помогают составить проверки.'],
   ['dev', '🛠 Разработка', 'Мои инструменты разработки. 🚀 смотрю результат выкатки, откат и лог; 🧪 запускаю тесты бота, MiniApp и VK отдельным процессом. 🌿 проверяю коммиты и состояние репозиториев. 🧰 работаю с JSON, Regex, Base64 / URL, JWT, Unix-временем, хешами, Cron и UUID прямо на устройстве; «📋 Показать на примере» напоминает, как пользоваться. 📚 сохраняю конспекты и заметки по Python, 1С, Git, SQL и Linux.', 1],
-  ['system', '🖥️ Система', 'Состояние моего сервера и бота: нагрузка, сервисы, пользователи и кэш. Здесь храню справку по вкладкам и настройку вставки на ПК. Черновики и ожидающие отправки записи открываю через «Мои черновики».', 1],
+  ['system', '🖥️ Система', 'Состояние моего сервера и бота: нагрузка, сервисы, пользователи и кэш. Здесь выбираю нужные вкладки (Система всегда остаётся), храню справку и настройку вставки на ПК. Черновики и ожидающие отправки записи открываю через «Мои черновики».', 1],
   ['vault', '🔐 Пароли', 'Мой сейф. Мастер-пароль остаётся на устройстве. Вход по отпечатку или лицу включаю внутри сейфа на телефоне. 🔢 храню коды 2FA: ключ добавляю через ✏️ → «Ключ 2FA», вручную или из QR; 👁 смотрю текущий код. «⤓ Из Google Authenticator» переносит ключи из QR экспорта из галереи. ⋯ открывает запись или убирает 2FA.', 1],
   ['gpt', '💬 GPT', 'Мой чат с ИИ для общих вопросов. Выбираю модель, создаю новый разговор или возвращаюсь к сохранённому через «Чаты». Вопросы по моим записям задаю во вкладке «Поиск» → «Спросить ИИ».'],
   ['translator', '🌐 Переводчик', 'Перевожу с любого языка на нужный мне. Могу оставить автоопределение или выбрать исходный язык; «Другой язык…» позволяет указать название. Мат и сленг переводятся без смягчения. ⇄ меняю направление, ⎘ копирую результат, Ctrl/⌘ + Enter запускает перевод. Пара языков запоминается; до 8000 символов за запрос. Текст отправляется в Groq, при сбое — в OpenRouter; история перевода не сохраняется. Пароли и секреты сюда не вставляю.'],
@@ -14873,7 +14853,7 @@ window._tabHelpHtml = function () {
   _TAB_HELP.forEach(function (h) { by[h[0]] = h; });
   // порядок — как сейчас стоят вкладки (после перетаскивания); скрытые не показываем
   var order = Array.prototype.map.call(document.querySelectorAll('.tabs > .tab[data-tab]'), function (t) {
-    return t.style.display === 'none' ? null : t.dataset.tab;
+    return t.style.display === 'none' || t.classList.contains('np-tab-hidden') ? null : t.dataset.tab;
   }).filter(Boolean);
   _TAB_HELP.forEach(function (h) { if (order.indexOf(h[0]) < 0 && document.querySelector('.tabs > .tab[data-tab="' + h[0] + '"]') === null) order.push(h[0]); });
   function item(t, b) { return '<details class="tab-help"><summary>' + t + '</summary><div class="tab-help-body">' + b + '</div></details>'; }
@@ -15919,6 +15899,170 @@ window.loadDev = async function _devLazy () {
 };
 </script>
 
+<script>
+// PERSONAL v1: preferences and a separate rest timer; never capture these as record drafts.
+(function () {
+  'use strict';
+  const P = window.NPPersonal = {};
+  const $ = id => document.getElementById(id);
+  let uid = 0, key = '', prefs = {hidden_tabs:[],rest_seconds:90}, pending = {}, busy = false;
+  let reading = false, revision = 0, lastError = false, run = null, audio = null, initAttempts = 0;
+  const tabs = () => Array.from(document.querySelectorAll('.tabs > .tab[data-tab]'));
+  const read = (k, fallback) => { try { return JSON.parse(localStorage.getItem(k)) || fallback; } catch (_) { return fallback; } };
+  const write = (k,v) => { try { localStorage.setItem(k,JSON.stringify(v)); } catch (_) {} };
+  function clean(v) {
+    const allowed = tabs().map(t => t.dataset.tab).filter(id => id !== 'system');
+    return {hidden_tabs:uid === 507121583 && Array.isArray(v?.hidden_tabs) ? [...new Set(v.hidden_tabs.filter(id => allowed.includes(id)))] : [],
+      rest_seconds:Number.isInteger(v?.rest_seconds) && v.rest_seconds >= 1 && v.rest_seconds <= 3600 ? v.rest_seconds : 90};
+  }
+  function remember() { write(key,{prefs,pending}); }
+  function apply() {
+    const current = typeof currentTab !== 'undefined' ? currentTab : '';
+    const wasHidden = tabs().find(t => t.dataset.tab === current)?.classList.contains('np-tab-hidden');
+    tabs().forEach(t => t.classList.toggle('np-tab-hidden',prefs.hidden_tabs.includes(t.dataset.tab)));
+    if (!wasHidden && prefs.hidden_tabs.includes(current)) showTab('system');
+    P.renderTabs(); durationFields();
+  }
+  function status() {
+    const el = $('personal-save-status');
+    if (el) el.textContent = Object.keys(pending).length ? (lastError ? 'Нет связи — настройки сохранены здесь' : 'Сохраняю…') : '';
+  }
+  P.renderTabs = function () {
+    const box = $('personal-tabs'); if (!box || uid !== 507121583) return;
+    const current = Array.from(box.querySelectorAll('[data-tab-setting]'));
+    if (current.length === tabs().length && current.every((input,i) => input.dataset.tabSetting === tabs()[i].dataset.tab)) {
+      current.forEach(input => { input.checked = !prefs.hidden_tabs.includes(input.dataset.tabSetting); }); status(); return;
+    }
+    box.replaceChildren();
+    const note = document.createElement('p'); note.textContent = 'Оставляю нужные. Система всегда доступна.'; note.style.fontSize = '13px'; box.append(note);
+    tabs().forEach(tab => {
+      const row = document.createElement('label'); row.className = 'sys-row';
+      const label = document.createElement('span'); label.className = 'sys-name';
+      const clone = tab.cloneNode(true); clone.querySelectorAll('.counter').forEach(el => el.remove()); label.textContent = clone.textContent.trim();
+      const input = document.createElement('input'); input.type = 'checkbox'; input.style.cssText = 'width:20px;height:20px;';
+      input.checked = !prefs.hidden_tabs.includes(tab.dataset.tab); input.disabled = tab.dataset.tab === 'system'; input.dataset.tabSetting = tab.dataset.tab;
+      input.addEventListener('change',() => {
+        const hidden = new Set(prefs.hidden_tabs);
+        if (input.checked) hidden.delete(tab.dataset.tab); else hidden.add(tab.dataset.tab);
+        P.change({hidden_tabs:[...hidden]});
+      });
+      row.append(label,input); box.append(row);
+    });
+    const all = document.createElement('button'); all.className = 'sys-btn'; all.textContent = 'Показать все'; all.onclick = () => P.change({hidden_tabs:[]}); box.append(all);
+    const save = document.createElement('div'); save.id = 'personal-save-status'; save.setAttribute('role','status'); save.style.cssText = 'font-size:12px;margin-top:8px;'; box.append(save); status();
+  };
+  P.change = function (patch) {
+    prefs = clean({...prefs,...patch});
+    Object.keys(patch).forEach(k => { if (k === 'hidden_tabs' || k === 'rest_seconds') pending[k] = prefs[k]; });
+    revision++; lastError = false; remember(); apply(); P.save();
+  };
+  P.save = async function () {
+    if (!uid || busy || !Object.keys(pending).length) return;
+    if (navigator.onLine === false) { lastError = true; status(); return; }
+    busy = true; const batch = {...pending}; status();
+    try {
+      const response = await fetch('/api/ui_prefs/personal',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(batch)});
+      const data = await response.json(); if (!response.ok || !data.ok) throw Error('save');
+      Object.keys(batch).forEach(k => { if (JSON.stringify(pending[k]) === JSON.stringify(batch[k])) delete pending[k]; });
+      prefs = clean({...data.personal,...pending}); lastError = false; remember(); apply();
+    } catch (_) { lastError = true; status(); }
+    finally { busy = false; status(); }
+    if (!lastError && Object.keys(pending).length) P.save();
+  };
+  P.sync = async function () {
+    if (!uid || reading || busy || document.hidden || navigator.onLine === false) return;
+    if (Object.keys(pending).length) { await P.save(); return; }
+    reading = true; const before = revision;
+    try {
+      const response = await fetch('/api/ui_prefs'); const data = await response.json();
+      if (response.ok && data.ok && before === revision && !Object.keys(pending).length) {
+        prefs = clean(data.personal); remember(); apply();
+        if (typeof _detApply === 'function') _detApply(data.details);
+      }
+    } catch (_) {} finally { reading = false; }
+  };
+  function durationFields() {
+    const fields = [$('rest-minutes'),$('rest-seconds')]; if (fields.some(el => el === document.activeElement)) return;
+    if (fields[0]) fields[0].value = Math.floor(prefs.rest_seconds / 60);
+    if (fields[1]) fields[1].value = prefs.rest_seconds % 60;
+  }
+  function durationFromFields() {
+    const minutes = Number($('rest-minutes').value), seconds = Number($('rest-seconds').value);
+    if (!Number.isInteger(minutes) || !Number.isInteger(seconds) || minutes < 0 || minutes > 60 || seconds < 0 || seconds > 59 || minutes * 60 + seconds < 1 || minutes * 60 + seconds > 3600) {
+      toast('Отдых: от 1 секунды до 60 минут'); return null;
+    }
+    const total = minutes * 60 + seconds;
+    if (total !== prefs.rest_seconds) P.change({rest_seconds:total});
+    return total;
+  }
+  function rememberRun() { write(key + ':timer',run); }
+  function unlockAudio() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) { audio ||= new AC(); audio.resume()?.catch(() => {}); }
+    } catch (_) {}
+  }
+  function signal() {
+    try { Telegram.WebApp.HapticFeedback.notificationOccurred('success'); } catch (_) {}
+    try {
+      if (audio && audio.state === 'running') {
+        const oscillator = audio.createOscillator(), gain = audio.createGain();
+        oscillator.frequency.value = 880; gain.gain.value = 0.12;
+        oscillator.connect(gain); gain.connect(audio.destination); oscillator.start(); oscillator.stop(audio.currentTime + 0.5);
+      }
+    } catch (_) {}
+    toast('Отдых закончен — следующий подход');
+  }
+  function left() { return run?.status === 'running' ? Math.max(0,run.end - Date.now()) : run?.remaining || 0; }
+  P.tick = function () {
+    if (run?.status === 'running' && left() === 0) { run = {...run,status:'done',remaining:0}; rememberRun(); signal(); }
+    const display = $('rest-countdown'); if (!display) return;
+    const seconds = Math.ceil(left()/1000);
+    const text = run?.status === 'done' ? 'Отдых закончен' : run ? String(Math.floor(seconds/60)).padStart(2,'0') + ':' + String(seconds%60).padStart(2,'0') : 'Готов к отдыху';
+    if (display.textContent !== text) display.textContent = text;
+    $('rest-start').textContent = run?.status === 'paused' ? 'Продолжить' : run?.status === 'running' ? 'Начать заново' : 'Начать отдых';
+    $('rest-pause').disabled = run?.status !== 'running'; $('rest-reset').disabled = !run;
+  };
+  P.start = function () {
+    unlockAudio();
+    const seconds = run?.status === 'paused' ? null : durationFromFields();
+    if (seconds === null && run?.status !== 'paused') return;
+    const remaining = run?.status === 'paused' ? run.remaining : seconds * 1000;
+    run = {status:'running',end:Date.now()+remaining,remaining}; rememberRun(); P.tick();
+  };
+  P.pause = function () {
+    P.tick(); if (run?.status !== 'running') return;
+    run = {...run,status:'paused',remaining:left()}; rememberRun(); P.tick();
+  };
+  P.reset = function () { run = null; rememberRun(); P.tick(); };
+  P.tabChanged = function () { const card = $('rest-timer'); if (card) card.style.display = typeof currentTab !== 'undefined' && currentTab === 'checks' ? '' : 'none'; P.tick(); };
+  function init() {
+    uid = Number(window.Telegram?.WebApp?.initDataUnsafe?.user?.id) || 0;
+    if (!uid) { if (++initAttempts < 40) setTimeout(init,250); return; }
+    key = 'np-personal-v1:' + uid;
+    const saved = read(key,{}); pending = saved.pending && typeof saved.pending === 'object' ? saved.pending : {};
+    prefs = clean({...saved.prefs,...pending});
+    pending = Object.fromEntries(Object.keys(pending).filter(k => k === 'rest_seconds' || k === 'hidden_tabs' && uid === 507121583).map(k => [k,prefs[k]]));
+    run = read(key + ':timer',null);
+    if (!['running','paused','done'].includes(run?.status) || !Number.isFinite(run?.remaining) || run.remaining < 0 || run.remaining > 3600000 || run.status === 'running' && (!Number.isFinite(run.end) || run.end > Date.now()+3600000)) run = null;
+    const style = document.createElement('style'); style.textContent = '.np-tab-hidden{display:none!important}#rest-timer{padding:14px;border:1px solid var(--border);border-radius:12px;background:var(--secondary);margin-bottom:12px}#rest-timer button{font:inherit;min-height:44px}#rest-timer input{width:65px;padding:8px;border:1px solid var(--border);border-radius:8px;color:var(--text);background:var(--bg);font:inherit}#rest-countdown{font-size:26px;font-variant-numeric:tabular-nums;margin:12px 0}'; document.head.append(style);
+    const card = document.createElement('section'); card.id = 'rest-timer'; card.style.display = 'none';
+    card.innerHTML = '<strong>⏳ Отдых между подходами</strong><div style="display:flex;gap:10px;margin-top:12px;align-items:center;flex-wrap:wrap"><label>Мин <input id="rest-minutes" type="number" min="0" max="60" step="1" inputmode="numeric"></label><label>Сек <input id="rest-seconds" type="number" min="0" max="59" step="1" inputmode="numeric"></label></div><div id="rest-countdown" aria-live="off"></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="sys-btn" id="rest-start">Начать отдых</button><button type="button" class="sys-btn" id="rest-pause">Пауза</button><button type="button" class="sys-btn" id="rest-reset">Сбросить</button></div>';
+    $('checks-list').before(card);
+    $('rest-start').onclick = P.start; $('rest-pause').onclick = P.pause; $('rest-reset').onclick = P.reset;
+    ['rest-minutes','rest-seconds'].forEach(id => $(id).addEventListener('change',durationFromFields));
+    apply(); P.tabChanged(); P.sync();
+    setInterval(P.tick,250); setInterval(P.sync,20000);
+    document.addEventListener('visibilitychange',() => { if (!document.hidden) { P.tick(); P.sync(); } });
+    window.addEventListener('online',P.sync);
+    window.addEventListener('storage',event => {
+      if (event.key === key + ':timer') { run = read(key + ':timer',null); P.tick(); }
+      if (event.key === key && !busy) { const data = read(key,{}); pending = data.pending || {}; prefs = clean({...data.prefs,...pending}); revision++; apply(); }
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded',init); else init();
+})();
+</script>
 </body>
 </html>
 

@@ -4796,7 +4796,8 @@ async def api_ui_prefs(request: Request = None):
     d = _read_json(_UI_PREFS_PATH)
     me = d.get(str(_req_uid(request)), {}) if isinstance(d, dict) else {}
     return {"ok": True, "tab_order": me.get("tab_order") or [],
-            "details": me.get("details") or {}, "fx": me.get("fx") or {}, "vault": me.get("vault") or {}}
+            "details": me.get("details") or {}, "fx": me.get("fx") or {}, "vault": me.get("vault") or {},
+            "personal": me.get("personal") or {"hidden_tabs": [], "rest_seconds": 90}}
 
 
 def _ui_prefs_update(uid, key, value):
@@ -4808,6 +4809,39 @@ def _ui_prefs_update(uid, key, value):
         d = {}
     d.setdefault(str(uid), {})[key] = value
     _write_json(_UI_PREFS_PATH, d)
+
+
+_HIDEABLE_TABS = frozenset(("today", "reminders", "notes", "memes", "todos", "map", "shop", "subs",
+                          "expenses", "meters", "shared", "watch", "words", "spell", "translator", "checks",
+                          "checks2", "calendar", "birthdays", "search", "help", "qa", "dev", "vault", "gpt",
+                          "storage", "game"))
+
+
+@app.patch("/api/ui_prefs/personal")
+async def api_ui_personal(body: dict, request: Request):
+    """Частичное обновление: длительность отдыха не затирает выбор вкладок."""
+    from fastapi import HTTPException
+    uid = _req_uid(request)
+    if not body or set(body) - {"hidden_tabs", "rest_seconds"}:
+        raise HTTPException(422, "Некорректные настройки")
+    if "hidden_tabs" in body:
+        if uid != _ADMIN_USER_ID:
+            raise HTTPException(403, "Настройка вкладок доступна владельцу")
+        tabs = body["hidden_tabs"]
+        if (not isinstance(tabs, list) or len(tabs) > len(_HIDEABLE_TABS)
+                or any(not isinstance(t, str) or t not in _HIDEABLE_TABS for t in tabs)):
+            raise HTTPException(422, "Систему скрыть нельзя")
+        body["hidden_tabs"] = list(dict.fromkeys(tabs))
+    if "rest_seconds" in body:
+        seconds = body["rest_seconds"]
+        if type(seconds) is not int or not 1 <= seconds <= 3600:
+            raise HTTPException(422, "Отдых: от 1 секунды до 60 минут")
+    data = _read_json(_UI_PREFS_PATH)
+    cur = ((data.get(str(uid)) or {}).get("personal") if isinstance(data, dict) else None) or {}
+    value = {"hidden_tabs": cur.get("hidden_tabs") or [], "rest_seconds": cur.get("rest_seconds", 90)}
+    value.update(body)
+    _ui_prefs_update(uid, "personal", value)
+    return {"ok": True, "personal": value}
 
 
 @app.post("/api/ui_prefs/details")
@@ -9600,6 +9634,8 @@ async def api_map_search(q: str = ""):
 async def api_map_route(body: dict):
     """Маршрут через OpenRouteService: геометрия + время и расстояние."""
     import httpx
+    if body.get("profile") == "public-transport":
+        return {"ok": False, "error": "Остановки и пересадки — в Яндекс Картах или Google Maps"}
     key = _ors_key()
     if not key:
         return {"ok": False, "error": "no ORS key"}
