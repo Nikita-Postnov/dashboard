@@ -1048,3 +1048,19 @@ test('Today restores from legacy local and server hidden settings without losing
   const cached=JSON.parse(f.saved()['np-personal-v1:507121583']);assert.deepEqual(cached.prefs.hidden_tabs,['map']);
  }finally{await delay(50);f.close();}
 });
+
+
+test('System tab settings collapse, remember state through refresh and restore on another device',async()=>{
+ const server=state(),f=await fixture({server});let second;try {
+  f.w.showTab('system');await delay(30);
+  let section=f.$('personal-tabs-section');assert.equal(section.tagName,'DETAILS');assert.equal(section.open,false);
+  assert.equal(f.$('personal-tabs').querySelector('p').textContent,'Система и Сегодня всегда доступны');
+  section.querySelector('summary').click();await delay(20);assert.equal(section.open,true);assert.equal(server.uiPrefs.details['personal-tabs-section'],true);
+  const checkbox=section.querySelector('[data-tab-setting="memes"]');checkbox.checked=false;checkbox.dispatchEvent(new f.w.Event('change'));await delay(20);assert.equal(section.open,true);
+  await f.w.loadSystem();section=f.$('personal-tabs-section');assert.equal(section.open,true);
+  second=await fixture({server});second.w.showTab('system');await delay(30);assert.equal(second.$('personal-tabs-section').open,true);
+  section.querySelector('summary').click();await delay(20);await f.w.loadSystem();assert.equal(f.$('personal-tabs-section').open,false);assert.equal(server.uiPrefs.details['personal-tabs-section'],false);
+  f.w.showTab('notes');f.w.showTab('system');await delay(30);assert.equal(f.$('personal-tabs-section').open,false);
+  f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);
+ }finally{await delay(50);f.close();second?.close();}
+});
