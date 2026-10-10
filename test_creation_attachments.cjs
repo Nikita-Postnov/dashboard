@@ -75,7 +75,7 @@ test('new note shows attachments and queues files without creating a server reco
   assert.equal(state.runtime._qcNewDraft().files.length, 2);
   assert.equal(state.calls.length, 0);
   assert.match(state.elements.get('qc-attach-list').innerHTML, /blob:fixture/);
-  assert.match(state.elements.get('qc-attach-hint').textContent, /после/);
+  assert.match(state.elements.get('qc-attach-hint').textContent, /10 файлов.*20 МБ.*50 МБ/);
 });
 
 test('attachment-only note is sent in one multipart request and draft clears after success', async () => {
@@ -314,3 +314,4 @@ test('voice before first save queues audio and transcribes without creating a re
   assert.equal(state.runtime._voiceBusy, false);
   assert.equal(stopped, true);
 });
+

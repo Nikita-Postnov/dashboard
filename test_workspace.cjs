@@ -49,6 +49,7 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
         const q=url.searchParams.get('q');
         return json(server.search ? await server.search(q,Object.fromEntries(url.searchParams)) : {q,notes:[],todos:[],checks:[],reminders:[]});
       }
+      if(path==='/api/translator/languages')return json({ok:true,max_length:8000,languages:[{code:'en',label:'Английский',name:'English'},{code:'ru',label:'Русский',name:'Russian'},{code:'ja',label:'Японский',name:'Japanese'}]});
       if(path==='/api/search/meaning') {const body=JSON.parse(opt.body);return json(server.meaning ? await server.meaning(body) : {q:body.q,notes:[],todos:[],checks:[],reminders:[],semantic:true});}
       if(path==='/api/records/link-summary')return json({ok:true,items:server.summary || {}});
       if(path==='/api/records/candidates')return json({ok:true,items:[...server.notes.map(x=>({...x,type:'note'})),...server.todos.map(x=>({...x,type:'todo'}))]});
@@ -374,5 +375,49 @@ test('opening an older linked note survives list loading and current tag filters
   const previous=f.w.fetch;f.w.fetch=async(input,opt)=>input==='/api/notes'?new Response(JSON.stringify([{id:10,text:'Последняя заметка',tags:['новое']}])):previous(input,opt);
   await f.w.showTab('notes');[...f.$('notes-chips').querySelectorAll('.note-chip')].find(x=>x.dataset.tag==='новое').click();
   await f.w.NPRecords.goto('note',9);await delay(100);assert.match(f.$('note-9').textContent,/Старая связанная заметка/);assert.ok(f.$('note-10'));assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+
+test('OCR image dialog shows an authenticated thumbnail instead of the filename',async()=>{
+ const server=state();server.notes=[{id:1,text:'',attachments:[{id:'abc',name:'image.png',mime:'image/png'}]}];const f=await fixture({server});try{
+  await f.w.showTab('notes');f.$('note-1').querySelector('.record-ocr-btn').click();await delay(30);const sheet=f.$('records-sheet'),preview=sheet.querySelector('img');
+  assert.ok(preview);const url=new URL(preview.src);assert.equal(url.pathname,'/api/notes/1/attach/abc');assert.equal(url.searchParams.get('tgauth'),'signed');assert.doesNotMatch(sheet.textContent,/image\.png/);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('OCR translation initializes the real input before insertion and survives tab reopening',async()=>{
+ const server=state();server.notes=[{id:1,text:'Источник'}];const f=await fixture({server});try{
+  assert.equal(f.$('translator-input'),null);f.w.NPRecords.ocr('note',1,'abc','image.png');
+  let sheet=f.$('records-sheet');await [...sheet.querySelectorAll('button')].find(b=>b.textContent==='Распознать').onclick();const text='github.com:Nikita-Postnov.';sheet.querySelector('textarea').value=text;
+  [...sheet.querySelectorAll('button')].find(b=>b.textContent==='Перевести').click();await delay(40);
+  assert.equal(f.$('translator-input').value,text);assert.equal(f.$('translator-count').textContent,Array.from(text).length+' / 8000');assert.equal(f.$('translator-go').disabled,false);assert.equal(f.$('records-sheet'),null);
+  assert.deepEqual(Object.keys(f.W.drafts()['translator-list'].fields),['translator-input']);assert.equal(f.W.drafts()['translator-list'].fields['translator-input'],text);
+  f.w.showTab('notes');f.w.showTab('translator');await delay(30);assert.equal(f.$('translator-input').value,text);assert.equal(server.requests.filter(([p,m])=>p==='/api/translator'&&m==='POST').length,0);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('changing translator languages with an empty input saves preferences without creating a draft',async()=>{
+ const f=await fixture();try{
+  f.w.showTab('translator');await f.w.loadTranslator();await delay(30);
+  for(const [id,value] of [['translator-from','en'],['translator-to','ja']]){f.$(id).value=value;f.$(id).dispatchEvent(new f.w.Event('change',{bubbles:true}));}
+  f.W.captureAll();assert.equal(f.W.drafts()['translator-list'],undefined);assert.deepEqual(JSON.parse(f.w.localStorage.getItem('translator_languages_v1:507121583')),{from:'English',to:'Japanese'});assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('legacy language-only drafts are removed while other drafts remain intact',async()=>{
+ const key='npcore_workspace_v1:507121583:drafts';const other={root:'qc-overlay',fields:{'qc-text':'Важная заметка'},updated:1};const storage={[key]:JSON.stringify({'translator-list':{root:'translator-list',fields:{'translator-from':'en','translator-to':'ja','translator-input':'','translator-to-custom':'English'},updated:2},'qc-overlay:note:new':other})};
+ const f=await fixture({storage});try{
+  assert.equal(f.W.drafts()['translator-list'],undefined);assert.equal(f.W.drafts()['qc-overlay:note:new'].fields['qc-text'],'Важная заметка');assert.equal(JSON.parse(f.w.localStorage.getItem(key))['translator-list'],undefined);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('legacy translator text is restored with correct counters and independent saved languages',async()=>{
+ const text='Мой незаконченный перевод';const storage={'npcore_workspace_v1:507121583:drafts':JSON.stringify({'translator-list':{root:'translator-list',fields:{'translator-input':text,'translator-from':'en','translator-to':'ja'},baseline:{'translator-input':''},updated:1}}),'translator_languages_v1:507121583':JSON.stringify({from:'English',to:'Russian'})};
+ const f=await fixture({storage});try{
+  f.w.showTab('translator');await f.w.loadTranslator();await delay(30);
+  assert.equal(f.$('translator-input').value,text);assert.equal(f.$('translator-count').textContent,Array.from(text).length+' / 8000');assert.equal(f.$('translator-from').value,'en');assert.equal(f.$('translator-to').value,'ru');assert.deepEqual(Object.keys(f.W.drafts()['translator-list'].fields),['translator-input']);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('OCR transfer keeps the result and existing translator draft when replacement is declined',async()=>{
+ const server=state();server.notes=[{id:1,text:'Источник'}];const f=await fixture({server});try{
+  f.w.showTab('translator');await f.w.loadTranslator();await delay(20);f.type('translator-input','Мой прежний текст');f.w.showTab('notes');f.w.NPRecords.ocr('note',1,'abc','image.png');const sheet=f.$('records-sheet');await [...sheet.querySelectorAll('button')].find(b=>b.textContent==='Распознать').onclick();sheet.querySelector('textarea').value='Проверенный результат';
+  const transfer=[...sheet.querySelectorAll('button')].find(b=>b.textContent==='Перевести');let asked=0;f.w.confirm=()=>{asked++;return false;};transfer.click();await delay(30);assert.equal(asked,1);assert.equal(f.$('translator-input').value,'Мой прежний текст');assert.ok(f.$('records-sheet'));assert.equal(f.W.drafts()['translator-list'].fields['translator-input'],'Мой прежний текст');
+  f.w.confirm=()=>true;transfer.click();await delay(30);assert.equal(f.$('translator-input').value,'Проверенный результат');assert.equal(f.$('records-sheet'),null);assert.equal(f.W.drafts()['translator-list'].fields['translator-input'],'Проверенный результат');assert.deepEqual(f.errors,[]);
  }finally{f.close();}
 });

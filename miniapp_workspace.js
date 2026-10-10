@@ -43,7 +43,18 @@
   const del = id => transaction('readwrite',s => s.delete(id));
   async function operations() { if (!owned()) return []; return (await transaction('readonly',s => s.getAll())).filter(x => x.uid === bootUID && x.kind === 'operation').sort((a,b) => a.created-b.created); }
   W.operations = operations; W.isWriting = () => writes > 0 || flushing || filePending > 0 || filesScheduled;
-  W.drafts = () => owned() ? read('drafts',{}) : {};
+  W.drafts = () => {
+    if (!owned()) return {};
+    const all = read('drafts',{}), previous = all['translator-list'];
+    if (previous) {
+      const text = previous.fields?.['translator-input'];
+      if (typeof text !== 'string' || !text.trim()) delete all['translator-list'];
+      else all['translator-list'] = Object.assign({},previous,{fields:{'translator-input':text},
+        baseline:{'translator-input':previous.baseline?.['translator-input'] || ''},title:'Переводчик'});
+      if (JSON.stringify(previous) !== JSON.stringify(all['translator-list'])) { try { write('drafts',all); } catch (_) {} }
+    }
+    return all;
+  };
   function context(root) {
     if (root.id === 'qc-overlay') return root.id + ':' + (window._qcMode || 'note') + ':' + (window._qcEditNoteId || window._qcEditTodoId || 'new');
     if (root.id === 'modal-overlay') return root.id + ':' + (typeof editingRemId !== 'undefined' && editingRemId || 'new');
@@ -67,6 +78,7 @@
   function fields(root) {
     const result = {};
     root.querySelectorAll('input[id],textarea[id],select[id]').forEach(el => {
+      if (root.id === 'translator-list' && el.id !== 'translator-input') return;
       if (root.id === 'qc-overlay' && ['qc-priority','qc-deadline'].includes(el.id) && window._qcMode !== 'todo') return;
       if (['password','file','hidden'].includes(el.type) && !/^(rem|rec)-link-(kind|id|key)$/.test(el.id) || el.readOnly || /^vault|^totp|^vlt|^pg-/i.test(el.id)) return;
       result[el.id] = el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value;
@@ -76,6 +88,7 @@
   function metadata() { return typeof _qaItems !== 'undefined' ? _qaItems.map(it => Object.fromEntries(Object.entries(it).filter(([k]) => !['files','targets','err','target_loading'].includes(k)))) : []; }
   function apply(root, data) {
     Object.entries(data.fields || {}).forEach(([id,value]) => {
+      if (root.id === 'translator-list' && id !== 'translator-input') return;
       const el = $(id); if (!el || !root.contains(el)) return;
       if (typeof value === 'boolean') el.checked = value; else el.value = value;
     });
@@ -89,6 +102,7 @@
     }
     if (root.id === 'modal-overlay') { if ($('rem-link-caption')) $('rem-link-caption').textContent = $('rem-link-kind')?.value ? 'Связано: ' + ({note:'Заметка',todo:'Задача'}[$('rem-link-kind').value] || 'Запись') + ' №' + $('rem-link-id').value : ''; if (typeof _syncCalFromInput === 'function') _syncCalFromInput(); if (typeof _updateRemDow === 'function') _updateRemDow(); }
     if (root.id === 'rec-overlay') { if (typeof onRecurringKindChange === 'function') onRecurringKindChange('rec'); const link=window.NPRecords?.reminderLink('rec'); if ($('rec-link-caption')) $('rec-link-caption').textContent=link ? 'Связано: запись №'+link.id : ''; }
+    if (root.id === 'translator-list') window.translatorChanged?.();
     if (root.id === 'recall-list' && typeof _rcGrow === 'function' && $('rc-in')) _rcGrow($('rc-in'));
     if (root.id === 'subs-overlay' && typeof subsSyncForm === 'function') subsSyncForm();
   }

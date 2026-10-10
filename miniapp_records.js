@@ -124,8 +124,15 @@
     return '<button type="button" class="record-ocr-btn" aria-label="Распознать текст из '+esc(att.name || 'вложения')+'" title="Распознать текст из '+esc(att.name || 'вложения')+'" onclick="event.stopPropagation();event.preventDefault();NPRecords.ocr(\''+type+'\','+Number(id)+',this.dataset.aid,this.dataset.name,this.dataset.pdf===\'true\')" data-aid="'+esc(att.id)+'" data-pdf="'+(att.mime==='application/pdf' || /\.pdf$/i.test(att.name || ''))+'" data-name="'+esc(att.name || 'Вложение')+'"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 3H4a1 1 0 0 0-1 1v4m13-5h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m13-5v4a1 1 0 0 1-1 1h-4M8 8h8M8 12h8M8 16h5"/></svg><span>Текст</span></button>';
   };
   R.ocr=function(type,id,aid,name,isPdf=false) {
-    const box=sheet('Текст из вложения'),title=document.createElement('p');title.textContent=name;box.append(title);
+    const box=sheet('Текст из вложения');
     const pdf=isPdf || /\.pdf$/i.test(name),range=document.createElement('div'),start=document.createElement('input'),end=document.createElement('input');
+    if(pdf){const title=document.createElement('p');title.textContent=name;box.append(title);}
+    else {
+      const preview=document.createElement('img'),base={note:'/api/notes',todo:'/api/todos',reminder:'/api/reminders'}[type];
+      preview.className='record-ocr-preview';preview.alt='Вложение для распознавания';
+      preview.src=window._attachUrl ? window._attachUrl(base,id,aid) : base+'/'+id+'/attach/'+encodeURIComponent(aid);
+      box.append(preview);
+    }
     [start,end].forEach(node=>{node.type='number';node.min='1';node.value='1';node.style.width='70px';});
     if(pdf){const label=document.createElement('label');label.textContent='Страницы с ';start.setAttribute('aria-label','Первая страница');end.setAttribute('aria-label','Последняя страница');label.append(start,document.createTextNode(' по '),end);range.append(label);const hint=document.createElement('p');hint.textContent='До 3 страниц за раз';range.append(hint);box.append(range);}
     const status=document.createElement('p');status.setAttribute('role','status');box.append(status);
@@ -146,8 +153,11 @@
           field.value=field.value.trim()?field.value+'\n\n'+value:value;field.dispatchEvent(new Event('input',{bubbles:true}));$('records-sheet')?.remove();
         };
         result.append(button('Скопировать',()=>window.copyNoteText(area.value)),button('В заметку',()=>toForm('note')),button('В задачу',()=>toForm('todo')),button('Перевести',()=>{
-          const field=$('translator-input');if(field?.value.trim() && !confirm('Заменить текущий текст переводчика?'))return;
-          $('records-sheet')?.remove();window.showTab('translator');if(field){field.value=area.value;field.dispatchEvent(new Event('input',{bubbles:true}));field.focus();}
+          const value=area.value;if(!value.trim()){notify('Нет распознанного текста');return;}
+          window.showTab('translator');window.NPWorkspace?.formOpened('translator-list');
+          const field=$('translator-input');if(!field){notify('Не удалось открыть переводчик');return;}
+          if(field.value.trim() && field.value!==value && !confirm('Заменить текущий текст переводчика?'))return;
+          field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));field.focus();$('records-sheet')?.remove();
         }));box.append(result);status.textContent=data.truncated?'Текст страницы обрезан: выбрать меньший фрагмент':data.text?'Проверить текст перед сохранением':'На выбранных страницах текст не найден';
       }catch(e){status.textContent=e.message;}finally{run.disabled=false;}
     });box.append(run);
