@@ -161,6 +161,17 @@ def test_public_apk_and_exact_native_whitelist(widget):
     expected = (Path(__file__).parent / 'android-widget/dist/SHA256SUMS').read_text().split()[0]
     assert hashlib.sha256(response.content).hexdigest() == expected
     assert response.headers["content-type"] == "application/vnd.android.package-archive"
+    proxied = client.get('/api/widget/android.apk', headers={'X-Telegram-Init-Data': 'invalid'})
+    assert proxied.status_code == 200 and proxied.content == response.content
+    assert 'npcore-widget.apk' in proxied.headers['content-disposition']
+    assert proxied.headers['access-control-allow-origin'] == 'https://web.telegram.org'
+    assert proxied.headers['x-content-type-options'] == 'nosniff'
+    head = client.head('/api/widget/android.apk', headers={'X-Telegram-Init-Data': 'invalid'})
+    assert head.status_code == 200 and head.content == b''
+    assert int(head.headers['content-length']) == len(proxied.content)
+    for path in ('/api/widget/android.apk/extra', '/api/widget/android.apk.bak'):
+        assert client.get(path).status_code == 403
+    assert client.post('/api/widget/android.apk').status_code == 403
     for path in ("/api/widget/redeem/extra", "/api/widget/list/extra", "/api/widget/items/1/extra", "/api/widget/items/0"):
         assert client.post(path).status_code == 403
     assert client.get("/api/widget/redeem").status_code == 403

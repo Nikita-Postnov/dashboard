@@ -69,7 +69,7 @@ bash android-widget/build.sh
 ```
 
 Готовый подписанный APK и SHA256SUMS находятся в `dist/`; dashboard отдаёт его
-по `/widget/android.apk`. `apksigner verify --verbose --print-certs` проверяет подпись.
+по `/api/widget/android.apk` (через существующий маршрут nginx `/api/`). `apksigner verify --verbose --print-certs` проверяет подпись.
 SHA256 сертификата первой версии:
 `13560ed5b0f10982302ddce69f30f961a266c8991d495ca11f340cf25c9d378c`.
 
