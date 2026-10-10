@@ -515,6 +515,8 @@ body {
 .today-list-label { font-size: 11px; opacity: 0.6; white-space: nowrap; }
 .today-empty { text-align: center; opacity: 0.7; padding: 40px 0; font-size: 15px; }
 .sys-sec { margin-bottom: 18px; }
+#system-list details.sys-sec > summary { margin-bottom: 0; }
+#system-list details.sys-sec[open] > summary { margin-bottom: 10px; }
 .translator-card { background:var(--secondary); border-radius:12px; padding:14px; margin-bottom:12px; }
 .translator-languages { display:grid; grid-template-columns:minmax(0,1fr) 44px minmax(0,1fr); gap:8px; align-items:start; }
 .translator-card label { display:block; color:var(--hint); font-size:13px; margin-bottom:6px; }
@@ -7016,15 +7018,14 @@ async function loadUsers() {
   if (!host) return;
   var box = document.getElementById('users-box');
   if (!box) {
-    box = document.createElement('div');
-    box.id = 'users-box';
-    box.className = 'sys-sec';
-    host.appendChild(box);
+    host.insertAdjacentHTML('beforeend', _systemFoldStart('system-users', '👤 Пользователи') + '<div id="users-box"></div></details>');
+    box = document.getElementById('users-box');
+    if (typeof _todayDetailsRestore === 'function') _todayDetailsRestore();
   }
   try {
     var d = await (await fetch('/api/users')).json();
     var items = (d && d.items) || [];
-    var h = '<div class="sys-title">\u{1F464} \u041f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u0435\u043b\u0438</div>';
+    var h = '';
     h += items.length
       ? items.map(function (u) {
           var roleLbl = u.role === 'owner' ? '👨‍💻 \u0432\u043b\u0430\u0434\u0435\u043b\u0435\u0446' : '\u0430\u0434\u043c\u0438\u043d';
@@ -7198,6 +7199,10 @@ async function loadSystem() {
   }
 }
 
+function _systemFoldStart(id, title) {
+  return '<details id="' + escHtml(id) + '" class="sys-sec rem-settings-details" ontoggle="_todayDetailsSave(this)"><summary class="sys-hd">' + escHtml(title) + '</summary>';
+}
+
 function _renderSystem(d) {
   var svcs = d.services || [], sys = d.system || {}, hc = d.healthchecks || {}, errs = d.errors || [];
   var html = '';
@@ -7263,17 +7268,17 @@ function _renderSystem(d) {
       '</div>';
   }).join('');
   html += '</div>';
-  html += '<div class="sys-sec"><div class="sys-hd">❓ Что значат метрики</div>'
-    + '<details class="tab-help"><summary>CPU — загрузка процессора</summary><div class="tab-help-body">Сколько процессора занято прямо сейчас, в процентах. Кратковременные всплески при задачах — норма. Постоянно высокое значение — стоит проверить, что грузит систему. Цвет: зелёный до 70%, жёлтый 70–90%, красный выше 90%.</div></details><details class="tab-help"><summary>RAM — оперативная память</summary><div class="tab-help-body">Занятая память в мегабайтах и процентах. У сервера около 2.9 ГБ. Основной едок — Telegram-бот (~650–690 МБ). Красный (выше 90%) — риск нехватки памяти.</div></details><details class="tab-help"><summary>Диск — место на диске</summary><div class="tab-help-body">Сколько занято на диске. Выше 90% (красный) — пора чистить: старые логи, бэкапы. Бэкапы и так ротируются автоматически, но ручная проверка не помешает.</div></details><details class="tab-help"><summary>Load — средняя нагрузка</summary><div class="tab-help-body">Средняя загрузка системы за последнюю минуту (очередь задач к процессору). Сервер одноядерный, поэтому: около 1.0 — процессор занят полностью, выше 1.0 — задачи ждут очереди, выше 4.0 — перегрузка (на этом пороге срабатывает алерт мониторинга).</div></details><details class="tab-help"><summary>Uptime — время работы</summary><div class="tab-help-body">Сколько сервер работает без перезагрузки. Сброс на ноль означает, что сервер недавно перезагружался.</div></details>' + '</div>';
+  html += _systemFoldStart('system-metrics-guide', '❓ Что значат метрики')
+    + '<details class="tab-help"><summary>CPU — загрузка процессора</summary><div class="tab-help-body">Сколько процессора занято прямо сейчас, в процентах. Кратковременные всплески при задачах — норма. Постоянно высокое значение — стоит проверить, что грузит систему. Цвет: зелёный до 70%, жёлтый 70–90%, красный выше 90%.</div></details><details class="tab-help"><summary>RAM — оперативная память</summary><div class="tab-help-body">Занятая память в мегабайтах и процентах. У сервера около 2.9 ГБ. Основной едок — Telegram-бот (~650–690 МБ). Красный (выше 90%) — риск нехватки памяти.</div></details><details class="tab-help"><summary>Диск — место на диске</summary><div class="tab-help-body">Сколько занято на диске. Выше 90% (красный) — пора чистить: старые логи, бэкапы. Бэкапы и так ротируются автоматически, но ручная проверка не помешает.</div></details><details class="tab-help"><summary>Load — средняя нагрузка</summary><div class="tab-help-body">Средняя загрузка системы за последнюю минуту (очередь задач к процессору). Сервер одноядерный, поэтому: около 1.0 — процессор занят полностью, выше 1.0 — задачи ждут очереди, выше 4.0 — перегрузка (на этом пороге срабатывает алерт мониторинга).</div></details><details class="tab-help"><summary>Uptime — время работы</summary><div class="tab-help-body">Сколько сервер работает без перезагрузки. Сброс на ноль означает, что сервер недавно перезагружался.</div></details>' + '</details>';
 
-  html += '<div class="sys-sec"><div class="sys-hd">🤖 AI-Ops</div><div id="aiops-box"><div class="loading" style="padding:8px">Загрузка…</div></div></div>';
+  html += _systemFoldStart('system-aiops', '🤖 AI-Ops') + '<div id="aiops-box"><div class="loading" style="padding:8px">Загрузка…</div></div></details>';
   setTimeout(function () { if (typeof _aiopsLoad === 'function') _aiopsLoad(); }, 60);
-  html += '<div class="sys-sec"><div class="sys-hd">🩺 Проверка ошибок</div>'
+  html += _systemFoldStart('system-errors', '🩺 Проверка ошибок')
     + '<div style="display:flex;gap:6px;flex-wrap:wrap;">'
     + '<button class="sys-btn" onclick="sysSelfCheck()">🔍 Проверить</button>'
     + '<button class="sys-btn" onclick="sysErrorsClear()">🧹 Очистить</button>'
     + '<button class="sys-btn" onclick="loadSystem()">↻ Обновить</button></div>'
-    + '<div id="selfcheck-result" style="font-size:12px;white-space:pre-wrap;margin-top:8px;"></div></div>';
+    + '<div id="selfcheck-result" style="font-size:12px;white-space:pre-wrap;margin-top:8px;"></div>';
   // Ошибки
   if (errs.length) {
     html += '<div class="sys-sec"><div class="sys-hd">⚠️ Последние ошибки (' + errs.length + ')</div>';
@@ -7291,25 +7296,27 @@ function _renderSystem(d) {
     html += '<div class="sys-sec"><div class="sys-hd">✅ Ошибок нет</div></div>';
   }
 
+  html += '</details>';
+
   html += (typeof _ctxNativeSettingsHtml === 'function' ? _ctxNativeSettingsHtml() : '');
-  html += '<div class="sys-sec"><div class="sys-hd">📦 Кэш</div>'
+  html += _systemFoldStart('system-cache', '📦 Кэш')
     + '<div class="sys-row"><span class="sys-name">Офлайн-данные</span>'
     + '<button class="sys-btn" onclick="cacheClearAll();loadSystem()">Очистить</button></div>'
-    + '<div class="sys-row"><span class="sys-name">Порядок вкладок</span>'
-    + '<button class="sys-btn" onclick="tabOrderReset()">Как было</button></div></div>';
-  html += '<div class="sys-sec"><div class="sys-hd">🩺 Проверка целостности</div>'
+    + '</details>';
+  html += _systemFoldStart('system-integrity', '🩺 Проверка целостности')
     + '<div class="sys-row"><span class="sys-name">Doctor</span>'
     + '<button class="sys-btn" onclick="doctorFix()">Проверить и починить</button></div>'
-    + '<div id="doctor-result" style="font-size:12px;white-space:pre-wrap;margin-top:8px;opacity:0.85;"></div></div>';
-  html += '<div class="sys-sec"><div class="sys-hd">\ud83d\udce8 \u041c\u043e\u043d\u0438\u0442\u043e\u0440\u0438\u043d\u0433 \u0432\u0445\u043e\u0434\u044f\u0449\u0438\u0445 \u041b\u0421</div>'
+    + '<div id="doctor-result" style="font-size:12px;white-space:pre-wrap;margin-top:8px;opacity:0.85;"></div></details>';
+  html += _systemFoldStart('system-monitor', '\ud83d\udce8 \u041c\u043e\u043d\u0438\u0442\u043e\u0440\u0438\u043d\u0433 \u0432\u0445\u043e\u0434\u044f\u0449\u0438\u0445 \u041b\u0421')
     + '<div class="sys-row"><span class="sys-name">\u041e\u043f\u043e\u0432\u0435\u0449\u0430\u0442\u044c \u043e \u043d\u043e\u0432\u044b\u0445 \u041b\u0421</span>'
     + '<input type="checkbox" id="monitor-toggle" onchange="_saveMonitor()" style="width:20px;height:20px;"></div>'
-    + '<div id="monitor-status" style="font-size:12px;margin-top:6px;opacity:0.75;"></div></div>';
-  html += '<div class="sys-sec"><div class="sys-hd">\ud83d\udcca \u041c\u0435\u0442\u0440\u0438\u043a\u0438 (24\u0447)</div>'
-    + '<div id="metrics-chart"><div class="loading" style="padding:8px">\u0417\u0430\u0433\u0440\u0443\u0437\u043a\u0430\u2026</div></div></div>';
+    + '<div id="monitor-status" style="font-size:12px;margin-top:6px;opacity:0.75;"></div></details>';
+  html += _systemFoldStart('system-metrics', '\ud83d\udcca \u041c\u0435\u0442\u0440\u0438\u043a\u0438 (24\u0447)')
+    + '<div id="metrics-chart"><div class="loading" style="padding:8px">\u0417\u0430\u0433\u0440\u0443\u0437\u043a\u0430\u2026</div></div></details>';
+  html += _systemFoldStart('system-users', '👤 Пользователи') + '<div id="users-box"></div></details>';
   html += '<details id="system-tab-help" class="sys-sec rem-settings-details" ontoggle="_todayDetailsSave(this)"><summary class="sys-hd">📖 Справка по вкладкам</summary>' + _tabHelpHtml() + '</details>';
-  html += '<div class="sys-ts">Обновлено: ' + escHtml(d.ts || '') +
-    ' · <a href="#" onclick="event.preventDefault();loadSystem()">Обновить</a></div>';
+  html += _systemFoldStart('system-update', '↻ Обновление') + '<div class="sys-ts">Обновлено: ' + escHtml(d.ts || '') +
+    ' · <a href="#" onclick="event.preventDefault();loadSystem()">Обновить</a></div></details>';
   return html;
 }
 function _aiopsHuman(line) {
@@ -8856,7 +8863,7 @@ window._todayDetailsSave = function (el) {
   fetch('/api/ui_prefs/details', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id: el.id, open: !!el.open }) }).catch(function () {});
 };
-window._TODAY_DETAILS = ['quiet-box', 'time-calc-box', 'fx-box', 'cd-box', 'shared-widget', 'personal-tabs-section', 'system-tab-help'];
+window._TODAY_DETAILS = ['quiet-box', 'time-calc-box', 'fx-box', 'cd-box', 'shared-widget', 'personal-tabs-section', 'system-tab-help', 'system-metrics-guide', 'system-aiops', 'system-errors', 'system-cache', 'system-integrity', 'system-monitor', 'system-metrics', 'system-users', 'system-update'];
 window._detApply = function (map) {               // с сервера: {id: true/false}
   Object.keys(map || {}).forEach(function (id) {
     var el = document.getElementById(id);
@@ -14843,7 +14850,7 @@ window._TAB_HELP_EXTRA = [
   ['📴 Сохранённые записи без связи', 'После загрузки заметки, задачи, напоминания, покупки, чек-листы и открытые месяцы календаря доступны на этом устройстве без связи. Время сохранённой копии видно над вкладками. Могу читать текст и искать в сохранённых записях; редактирование существующих записей и загрузка файлов требуют связи. Копии отделены по аккаунтам; очистка кэша удаляет их, а черновики и очередь остаются. Для первого открытия Mini App нужна связь.'],
   ['🔄 Обновление записей', 'Изменения с другого устройства или из бота появляются в открытом приложении при проверке данных примерно раз в 20 секунд и при возвращении. Пока набираю текст или держу форму открытой, обновление откладывается. Черновики остаются на устройстве, а записи и настройки «Мой экран» сохраняются на сервере.'],
   ['🔍 Картинки во вложениях', 'Нажатием открываю картинку. Два пальца или двойное нажатие приближают её; одним пальцем перемещаю. На ПК использую колесо мыши, двойной клик или ➕ / ➖.'],
-  ['↕ Порядок вкладок', 'На телефоне удерживаю вкладку и перетаскиваю, на ПК — тащу мышью. Порядок общий для всех устройств; справка и свайпы следуют ему. Сбросить порядок можно в «Системе» → «Кэш».', 1],
+  ['↕ Порядок вкладок', 'На телефоне удерживаю вкладку и перетаскиваю, на ПК — тащу мышью. Порядок общий для всех устройств; справка и свайпы следуют ему.', 1],
   ['↕ Порядок вкладок', 'На телефоне удерживаю вкладку и перетаскиваю, на ПК — тащу мышью. Порядок общий для всех устройств; справка и свайпы следуют ему.', 2],
   ['🖱 На ПК', 'Правым кликом копирую, вставляю или выделяю всё. Доступ к буферу настраиваю в «Системе».']
 ];
