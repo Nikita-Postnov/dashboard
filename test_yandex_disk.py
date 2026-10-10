@@ -18,6 +18,7 @@ import yandex_disk as Y
 class Remote:
     def __init__(self):
         self.files = {}
+        self.ids = {}
         self.dirs = {Y.ROOT, Y.ROOT + "/Files", Y.ROOT + "/.uploads"}
         self.requests = []
         self.bad_hash = False
@@ -31,7 +32,8 @@ class Remote:
 
     def meta(self, path):
         if path in self.dirs:
-            return {"type": "dir", "name": path.rsplit("/", 1)[-1]}
+            return {"type": "dir", "name": path.rsplit("/", 1)[-1],
+                    "resource_id": self.ids.setdefault(path, "id:" + path)}
         if path in self.files:
             content = self.files[path]
             return {"type": "file", "name": path.rsplit("/", 1)[-1], "size": len(content),
@@ -60,9 +62,19 @@ class Remote:
                     return httpx.Response(409, json={})
                 if path in self.files or path in self.dirs:
                     return httpx.Response(409, json={})
-                if params["from"] not in self.files:
+                source = params["from"]
+                if source in self.dirs:
+                    moving = [p for p in self.dirs if p == source or p.startswith(source + "/")]
+                    for old in moving:
+                        self.ids[path + old[len(source):]] = self.ids.pop(old, "id:" + old)
+                    self.dirs.difference_update(moving)
+                    self.dirs.update(path + old[len(source):] for old in moving)
+                    self.files = {path + old[len(source):] if old.startswith(source + "/") else old: content
+                                  for old, content in self.files.items()}
+                elif source not in self.files:
                     return httpx.Response(404, json={})
-                self.files[path] = self.files.pop(params["from"])
+                else:
+                    self.files[path] = self.files.pop(source)
                 if self.move_lost:
                     raise httpx.ReadTimeout("private-test-token", request=request)
                 if self.async_move:
