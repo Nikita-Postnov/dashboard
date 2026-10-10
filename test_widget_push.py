@@ -62,6 +62,25 @@ def test_registration_is_scoped_and_exact(widget):
     assert len(worker.sender.calls) == 1
 
 
+@pytest.mark.parametrize('configured', [False, True])
+def test_registration_reports_configuration_without_background_delivery(widget, tmp_path, monkeypatch, configured):
+    client, core, first, _ = widget
+    path = tmp_path / 'synthetic-firebase.json'
+    if configured:
+        path.write_text('{}')
+    sender = P.Sender(path)
+    monkeypatch.setattr(D.app.state.widget_push, 'sender', sender)
+    calls = []
+    monkeypatch.setattr(sender, 'send', lambda *args: calls.append(args))
+    auth, _, _ = connect(client, first)
+    reply = client.post('/api/widget/push', headers=auth, json={'token': TOKEN})
+    assert reply.status_code == 200
+    assert reply.json()['push_available'] is configured
+    assert D.app.state.widget_push.thread is None
+    assert len(queue(core)) == 1
+    assert calls == []
+
+
 def test_changes_from_api_and_independent_bot_transaction_coalesce(widget):
     client, core, first, second, auth, device, worker = setup(widget)
     worker.step()
