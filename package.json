@@ -1,0 +1,1 @@
+{"name":"npcore-miniapp-tests","private":true,"scripts":{"test":"node --test test_*.cjs"},"devDependencies":{"fake-indexeddb":"6.2.5","jsdom":"26.1.0"}}

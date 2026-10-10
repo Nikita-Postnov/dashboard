@@ -113,7 +113,7 @@ def test_totp_manage_menu():
     """⋯ у кода на экране 🔢: открыть запись / убрать 2FA (пустую запись — удалить целиком)."""
     h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
     for s in ("TOTPMANAGE v1", "window._totpMenu", "async function _totpRemove", "🗑 Убрать 2FA", "✏️ Открыть запись",
-              "Удалить запись целиком?", "⋯ у кода — открыть запись или убрать 2FA", "x.it.id);"):
+              "Удалить запись целиком?", "⋯ открывает запись или убирает 2FA", "x.it.id);"):
         assert s in h, s
 
 
@@ -147,3 +147,4 @@ def test_countdown_peek_full_title_and_no_emoji_caption():
     assert "CDPEEK v1" in h and "title.slice(0, 18)" not in h and 'class="cd-peek-t"' in h and 'class="cd-peek-d"' in h
     assert "Эмодзи (необязательно)" not in h and 'id="cd-emoji"' in h
     assert '<span class="cd-h">⏳ Обратный отсчёт</span>' in h
+

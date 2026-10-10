@@ -75,5 +75,6 @@ def test_version_follows_deploy(monkeypatch, tmp_path):
 def test_liveupdate_client():
     h = open(os.path.join(HERE, "miniapp.html"), encoding="utf-8").read()
     for s in ("LIVEUPDATE v1", "fetch('/miniapp/version'", "setInterval(_appVerCheck, 60000)", "visibilitychange",
-              "🔄 Обновление — нажми", "appUpdTried", "_appUpdRestore"):
+              "🔄 Обновление — открыть", "appUpdTried", "_appUpdRestore"):
         assert s in h, s
+

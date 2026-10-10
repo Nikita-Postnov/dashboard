@@ -48,4 +48,5 @@ def test_qadd_fab_draggable():
     h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
     assert "FABDRAG v1" in h and 'onclick="_qaddFabClick()"' in h and "qadd_fab_pos_v1" in h
     assert "touch-action:none" in h[h.index("#qadd-fab {"):h.index("#qadd-fab {") + 400]
-    assert "перетащи пальцем" in h
+    assert "перетаскиваю пальцем" in h
+

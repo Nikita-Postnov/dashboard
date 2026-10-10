@@ -1,0 +1,429 @@
+/* Personal drafts and durable foreground outbox. No favorite-tab navigation. */
+(function () {
+  'use strict';
+  const W = window.NPWorkspace = {};
+  const BLOCKS = ['reminders','todos','birthdays','weather','shared','quiet','countdown','fx','time','qr'];
+  const LABELS = ['Напоминания','Задачи','Дни рождения','Погода','Общий список','Тихие часы','Отсчёты','Валюты','Расчёт времени','QR'];
+  const ROOTS = ['qc-overlay','modal-overlay','rec-overlay','bday-overlay','subs-overlay','exp-overlay','mtr-add-overlay','mtr-overlay','shop-edit-overlay','wd-ed-ov','qadd-ov','notes-list','todos-list','shop-list','shared-list','cd-box','watch-list','expenses-list','subs-list','birthdays-list','checks-list','checks2-list','translator-list','gpt-list','recall-list','words-list','qa-list','dev-list'];
+  const CREATE = new Set(['/api/notes','/api/todos','/api/reminders','/api/shop','/api/expenses','/api/subs','/api/birthdays','/api/countdowns','/api/meters','/api/shared','/api/watch','/api/words','/api/reminders/recurring','/api/checks/create','/api/checks/add','/api/checks/sub_add','/api/checks/set_kind']);
+  let stopped = false;
+  let bootUID, prefix, nativeFetch, dbPromise, writes = 0, flushing = false, restoreTimer, filesTimer, filePending = 0, filesScheduled = false, filesReady = false;
+  let prefs = {today:{order:[],hidden:[],compact:false}}, prefsBusy = false, prefsDirty = false;
+  let revision = '', deferred = false, refreshing = false, refreshSkipped = false, syncing = false;
+  let lastQueued = 0, filesChain = Promise.resolve(), pendingPrefs;
+  const intents = new Map();
+  const $ = id => document?.getElementById(id);
+  function owner() { const n = Number(window.Telegram?.WebApp?.initDataUnsafe?.user?.id); return Number.isSafeInteger(n) && n > 0 ? n : null; }
+  function owned() { return !stopped && !!bootUID && owner() === bootUID; }
+  function notify(s) { if (typeof window.toast === 'function') window.toast(s); }
+  function key() { if (!window.crypto?.getRandomValues) throw Error('Для сохранения открыть Mini App по HTTPS'); const b = new Uint8Array(16); crypto.getRandomValues(b); return Array.from(b, n => n.toString(16).padStart(2,'0')).join(''); }
+  function read(name, fallback) { try { return JSON.parse(localStorage.getItem(prefix + name)) ?? fallback; } catch (_) { return fallback; } }
+  function write(name, value) { if (!owned()) throw Error('Открыть приложение заново для входа'); try { localStorage.setItem(prefix + name,JSON.stringify(value)); } catch (_) { status('Черновик не сохранён: хранилище недоступно'); throw Error('Хранилище недоступно. Текст остаётся в форме'); } }
+  function database() {
+    if (!owned()) return Promise.reject(Error('Нет подтверждённого пользователя'));
+    if (!dbPromise) dbPromise = new Promise((resolve,reject) => {
+      if (!window.indexedDB) { reject(Error('На этом устройстве недоступно сохранение без связи')); return; }
+      const request = indexedDB.open('npcore_workspace_v1',1);
+      request.onupgradeneeded = () => request.result.createObjectStore('entries',{keyPath:'id'});
+      request.onsuccess = () => { const db = request.result; db.onversionchange = () => { db.close(); dbPromise = null; }; resolve(db); };
+      request.onerror = () => { dbPromise = null; reject(request.error); };
+      request.onblocked = () => reject(Error('Закрыть другие окна приложения и повторить'));
+    });
+    return dbPromise;
+  }
+  async function transaction(mode, run) {
+    const db = await database(); writes++;
+    try { return await new Promise((resolve,reject) => {
+      const tx = db.transaction('entries',mode); let value;
+      tx.oncomplete = () => resolve(value); tx.onerror = tx.onabort = () => reject(tx.error || Error('Черновик не сохранён'));
+      try { const r = run(tx.objectStore('entries')); if (r) r.onsuccess = () => { value = r.result; }; } catch (e) { tx.abort(); reject(e); }
+    }); } finally { writes--; }
+  }
+  const put = entry => transaction('readwrite',s => s.put(entry));
+  const del = id => transaction('readwrite',s => s.delete(id));
+  async function operations() { if (!owned()) return []; return (await transaction('readonly',s => s.getAll())).filter(x => x.uid === bootUID && x.kind === 'operation').sort((a,b) => a.created-b.created); }
+  W.operations = operations; W.isWriting = () => writes > 0 || flushing || filePending > 0 || filesScheduled;
+  W.drafts = () => owned() ? read('drafts',{}) : {};
+  function context(root) {
+    if (root.id === 'qc-overlay') return root.id + ':' + (window._qcMode || 'note') + ':' + (window._qcEditNoteId || window._qcEditTodoId || 'new');
+    if (root.id === 'modal-overlay') return root.id + ':' + (typeof editingRemId !== 'undefined' && editingRemId || 'new');
+    if (root.id === 'bday-overlay') return root.id + ':' + (typeof _editingBdayIdx !== 'undefined' && _editingBdayIdx !== null ? _editingBdayIdx : 'new');
+    if (root.id === 'shop-edit-overlay') return root.id + ':' + (typeof _shopEditId !== 'undefined' && _shopEditId || 'new');
+    if (root.id === 'subs-overlay') return root.id + ':' + ($('subs-f-id')?.value || 'new');
+    if (root.id === 'exp-overlay') return root.id + ':' + (typeof _expEditId !== 'undefined' && _expEditId || 'new');
+    if (root.id === 'mtr-add-overlay') return root.id + ':' + (typeof _mtrEditId !== 'undefined' && _mtrEditId || 'new');
+    if (root.id === 'wd-ed-ov') return root.id + ':' + (typeof _wdEdMode !== 'undefined' && _wdEdMode || 'new');
+    if (root.id === 'cd-box') return root.id + ':' + ($('cd-form')?.dataset.open || 'new');
+    if (root.id === 'shared-list') return root.id + ':' + (typeof _shOpen !== 'undefined' && _shOpen || 'overview');
+    return root.id;
+  }
+  function visible(root) {
+    if (!root || root.style.display === 'none') return false;
+    if (root.id.endsWith('-list')) return typeof currentTab !== 'undefined' && root.id === currentTab + '-list';
+    if (root.id === 'cd-box') return typeof currentTab !== 'undefined' && currentTab === 'today';
+    return root.classList.contains('show') || root.style.display === 'flex';
+  }
+  function fields(root) {
+    const result = {};
+    root.querySelectorAll('input[id],textarea[id],select[id]').forEach(el => {
+      if (['password','file','hidden'].includes(el.type) || el.readOnly || /^vault|^totp|^vlt|^pg-/i.test(el.id)) return;
+      result[el.id] = el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value;
+    });
+    return result;
+  }
+  function metadata() { return typeof _qaItems !== 'undefined' ? _qaItems.map(it => Object.fromEntries(Object.entries(it).filter(([k]) => !['files','targets','err','target_loading'].includes(k)))) : []; }
+  function apply(root, data) {
+    Object.entries(data.fields || {}).forEach(([id,value]) => {
+      const el = $(id); if (!el || !root.contains(el)) return;
+      if (typeof value === 'boolean') el.checked = value; else el.value = value;
+    });
+    if (root.id === 'qadd-ov' && data.items && typeof _qaItems !== 'undefined') {
+      _qaItems = data.items.map((it,i) => Object.assign({},it,{files:_qaItems[i]?.files || []}));
+      window._qaNoAi = data.noAi || false; _qaRender();
+    }
+    if (root.id === 'qc-overlay') {
+      if ($('qc-list-custom')) $('qc-list-custom').style.display = $('qc-list')?.value === '__custom' ? '' : 'none';
+      window._qcCaptureDraft?.();
+    }
+    if (root.id === 'modal-overlay') { if (typeof _syncCalFromInput === 'function') _syncCalFromInput(); if (typeof _updateRemDow === 'function') _updateRemDow(); }
+    if (root.id === 'rec-overlay' && typeof onRecurringKindChange === 'function') onRecurringKindChange('rec');
+    if (root.id === 'subs-overlay' && typeof subsSyncForm === 'function') subsSyncForm();
+  }
+  W.snapshot = function (root, typed = false) {
+    if (!owned() || !visible(root)) return;
+    activate(root);
+    const id = root._workspaceContext, value = fields(root), all = W.drafts();
+    if (!id || !Object.keys(value).length) return;
+    const previous = all[id];
+    if (!Object.values(value).some(v => v !== '' && v !== false) && !(root.id === 'qc-overlay' && window._qcNewDraft?.()?.files?.length) && !(root.id === 'qadd-ov' && (metadata().length || typeof _qaFiles !== 'undefined' && _qaFiles.length))) { if (previous) { delete all[id]; try { write('drafts',all); } catch (_) {} badge(); } return; }
+    const hasFiles = root.id === 'qc-overlay' && window._qcNewDraft?.()?.files?.length || root.id === 'qadd-ov' && (metadata().length || typeof _qaFiles !== 'undefined' && _qaFiles.length);
+    if (!typed && !previous && !hasFiles && JSON.stringify(value) === JSON.stringify(root._workspaceBaseline)) return;
+    if (previous && JSON.stringify(value) === JSON.stringify(previous.fields) && (root.id !== 'qadd-ov' || JSON.stringify(metadata()) === JSON.stringify(previous.items))) return;
+    all[id] = {fields:value,baseline:previous?.baseline || root._workspaceBaseline,updated:Date.now(),root:root.id,title:root.querySelector('h2,h3')?.textContent || root.id,items:root.id === 'qadd-ov' ? metadata() : undefined,noAi:window._qaNoAi};
+    try { write('drafts',all); } catch (_) {} badge();
+  };
+  W.formOpened = function (id) { const root = $(id); if (root) { root._workspaceContext = null; root._workspaceField = null; activate(root); } };
+  W.captureAll = () => ROOTS.forEach(id => { const root = $(id); if (root) W.snapshot(root); });
+  function activate(root) {
+    if (!owned() || !visible(root)) return;
+    const id = context(root), node = root.querySelector('input[id],textarea[id],select[id]');
+    if (root._workspaceContext === id && root._workspaceField === node) return;
+    root._workspaceContext = id; root._workspaceField = node; root._workspaceBaseline = fields(root);
+    const draft = W.drafts()[id]; if (!draft) return;
+    const isEdit = /:(?!new$)[0-9]+$/.test(id) && root.id !== 'shared-list';
+    if (isEdit && JSON.stringify(draft.baseline) !== JSON.stringify(root._workspaceBaseline)) {
+      if (!root.querySelector('[data-restore-draft]')) {
+        const button = document.createElement('button'); button.type = 'button'; button.dataset.restoreDraft = '1'; button.textContent = 'Вернуть мой черновик';
+        button.onclick = () => { draft.baseline = root._workspaceBaseline; const all = W.drafts(); all[id] = draft; write('drafts',all); apply(root,draft); button.remove(); };
+        (root.querySelector('.modal') || root).appendChild(button);
+      }
+      return;
+    }
+    apply(root,draft);
+  }
+  async function clearDraft(id) { ROOTS.forEach(rootID => { const root = $(rootID); if (root?._workspaceContext === id) root._workspaceBaseline = fields(root); }); const all = W.drafts(); if (all[id]) { delete all[id]; write('drafts',all); } await badge(); }
+  W.clearContext = rootID => { const root = $(rootID); if (root?._workspaceContext) clearDraft(root._workspaceContext).catch(() => {}); };
+  function bundleFile(entry) { return {file:entry.file.slice(0,entry.file.size,entry.file.type),name:entry.file.name,type:entry.file.type,modified:entry.file.lastModified}; }
+  function unpack(entry) { const file = new File([entry.file],entry.name,{type:entry.type,lastModified:entry.modified}); return {key:typeof _draftFileSequence !== 'undefined' ? ++_draftFileSequence : Date.now(),file,url:entry.type.startsWith('image/') ? URL.createObjectURL(file) : ''}; }
+  W.persistFiles = function () {
+    if (!owned()) return Promise.resolve();
+    if (!filesReady) return W.ready ? W.ready.then(() => W.persistFiles()) : Promise.resolve();
+    W.captureAll();
+    const qc = Object.fromEntries(Object.entries(window._qcDrafts || {}).map(([mode,d]) => [mode,Object.assign({},d,{files:(d.files || []).map(bundleFile)})]));
+    const items = typeof _qaItems !== 'undefined' ? _qaItems.map(it => Object.assign({},it,{files:(it.files || []).map(bundleFile),targets:undefined})) : [];
+    const files = typeof _qaFiles !== 'undefined' ? _qaFiles.map(bundleFile) : [];
+    const value = {id:prefix+'files',uid:bootUID,kind:'draft-files',qc,items,files};
+    filePending++;
+    filesChain = filesChain.catch(() => {}).then(() => put(value)).finally(() => { filePending--; });
+    return filesChain.catch(e => { status('Файлы черновика не сохранены'); notify(e.message || 'Файлы остаются в форме'); throw e; });
+  };
+  W.scheduleFiles = () => { clearTimeout(filesTimer); filesScheduled = true; filesTimer = setTimeout(() => { filesScheduled = false; W.persistFiles().catch(() => {}); },0); };
+  async function restoreFiles() {
+    const saved = await transaction('readonly',s => s.get(prefix+'files')); if (!saved || !owned()) return;
+    Object.entries(saved.qc || {}).forEach(([mode,d]) => { const existing = window._qcDrafts[mode]; const restored = Object.assign({},d,{files:(d.files || []).map(unpack)}); if (existing) { existing.files = restored.files.concat(existing.files || []); } else window._qcDrafts[mode] = restored; });
+    if (typeof _qaItems !== 'undefined') { const restored = (saved.items || []).map(it => Object.assign({},it,{files:(it.files || []).map(unpack)})); if (!_qaItems.length) _qaItems = restored; else _qaItems.forEach((it,i) => { if (restored[i]?.type === it.type && restored[i]?.text === it.text) it.files = (restored[i].files || []).concat(it.files || []); }); }
+    if (typeof _qaFiles !== 'undefined') _qaFiles = (saved.files || []).map(unpack).concat(_qaFiles || []);
+  }
+  function status(message) { const e = $('workspace-status'); if (e && e.textContent !== message) e.textContent = message; }
+  async function badge() {
+    if (!owned()) return; let ops = []; try { ops = await operations(); } catch (_) {}
+    if (!owned()) return;
+    const button = $('workspace-drafts'); const n = Object.keys(W.drafts()).length;
+    if (button) button.textContent = 'Мои черновики' + (n ? ' · '+n : '') + (ops.length ? ' · очередь '+ops.length : '');
+    if (ops.length) status(ops.some(x => x.state === 'review') ? 'Проверить результат отправки' : ops.some(x => x.state === 'auth') ? 'Открыть заново для отправки' : ops.some(x => x.state === 'error') ? 'Исправить запись в очереди' : 'Ждут отправки: '+ops.length);
+    else status(navigator.onLine === false ? 'Нет связи · черновики на устройстве' : 'Черновики на устройстве · данные обновляются');
+  }
+  W.canQueue = (path,body) => (CREATE.has(path) || /^\/api\/shared\/\d+\/items$/.test(path)) && !(path === '/api/countdowns' && body.id) && !(path === '/api/reminders' && (body.kind && body.kind !== 'once' || Object.keys(body).some(k => k.startsWith('geo_') && body[k] != null)));
+  async function transmit(op) {
+    if (!owned()) throw Error('Пользователь изменился');
+    const controller = new AbortController(), timeout = setTimeout(() => controller.abort(),20000);
+    try {
+      let path = '/api/workspace/create', body;
+      if (op.files) { path = '/api/workspace/attachments'; body = new FormData(); body.append('record',JSON.stringify(op.body)); op.files.forEach(file => body.append('files',file.file,file.name)); }
+      else body = JSON.stringify({path:op.path,body:op.body,request_id:op.token});
+      const response = await nativeFetch(path,{method:'POST',headers:op.files ? {} : {'Content-Type':'application/json'},body,signal:controller.signal});
+      const value = await response.clone().json().catch(() => ({}));
+      if (response.ok && value.ok === true) { await del(op.id); return response; }
+      op.state = response.status === 401 || response.status === 403 && response.headers.get('X-NPCore-Auth') === 'reopen' ? 'auth' : value.review || response.status === 409 ? 'review' : value.processing || response.status >= 500 || response.ok && value.ok !== false ? 'waiting' : 'error';
+      op.error = value.error || value.detail || 'Проверить отправку'; op.attempts = (op.attempts || 0)+1; await put(op); return response;
+    } catch (e) { op.state = 'waiting'; op.error = 'Связь прервалась. Повторю тот же запрос'; await put(op); throw e; }
+    finally { clearTimeout(timeout); }
+  }
+  function queued(op) { lastQueued = Date.now(); return new Response(JSON.stringify({ok:true,queued:true,id:null,request_id:op.token,items:[]}),{status:202,headers:{'Content-Type':'application/json'}}); }
+  async function enqueueOnce(path,body,files) {
+    if (!owned()) throw Error('Открыть Mini App заново');
+    W.captureAll(); await W.persistFiles();
+    const contexts = {'/api/notes':['qadd-ov','qc-overlay','notes-list','qa-list','dev-list'],'/api/todos':['qadd-ov','qc-overlay','todos-list'],'/api/reminders':['qadd-ov','modal-overlay'],'/api/shop':['qadd-ov','shop-list'],'/api/expenses':['qadd-ov','exp-overlay','expenses-list'],'/api/subs':['subs-overlay','subs-list'],'/api/birthdays':['bday-overlay'],'/api/countdowns':['cd-box'],'/api/meters':['mtr-add-overlay'],'/api/watch':['watch-list'],'/api/words':['wd-ed-ov','words-list'],'/api/shared':['shared-list'],'/api/reminders/recurring':['rec-overlay']};
+    const allowed = path === '/api/records/with-attachments' ? ['qadd-ov','qc-overlay'] : contexts[path] || (/^\/api\/shared\/\d+\/items$/.test(path) ? ['qadd-ov','shared-list'] : ['checks-list','checks2-list']);
+    const source = allowed.map(id => $(id)).find(visible);
+    const sourceContext = source?._workspaceContext, sourceFields = source ? JSON.stringify(fields(source)) : '';
+    const token = files ? body.request_id : key();
+    const op = {id:prefix+'op:'+token,uid:bootUID,kind:'operation',token,path,body,files,state:'waiting',created:Date.now()};
+    await put(op); // A transaction commit, not request success, is the local acknowledgement.
+    let response;
+    if (navigator.onLine !== false) { try { response = await transmit(op); } catch (_) {} }
+    const uncertain = !response || op.state !== 'error' && !(response.ok && (await response.clone().json().catch(() => ({}))).ok === true);
+    if (uncertain) response = queued(op);
+    const value = await response.clone().json().catch(() => ({}));
+    if (value.ok === true) {
+      if (sourceContext && source && JSON.stringify(fields(source)) === sourceFields) await clearDraft(sourceContext);
+    }
+    await badge(); return response;
+  }
+  function enqueue(path,body,files) {
+    const signature = JSON.stringify([path,body,files?.map(f => [f.name,f.type,f.file.size])]);
+    const running = intents.get(signature); if (running) return running.then(r => r.clone());
+    const request = enqueueOnce(path,body,files); intents.set(signature,request);
+    return request.then(r => r.clone()).finally(() => { if (intents.get(signature) === request) intents.delete(signature); });
+  }
+  W.flush = async function () {
+    if (flushing || !owned() || navigator.onLine === false || document.hidden) return;
+    flushing = true;
+    try { for (const op of await operations()) {
+      if (!owned() || document.hidden || navigator.onLine === false) break;
+      if (op.state !== 'waiting') continue;
+      try { const response = await transmit(op); const result = await response.clone().json().catch(() => ({})); if (response.ok && result.ok === true) { deferred = true; } else break; } catch (_) { break; }
+    } } finally { flushing = false; await badge(); }
+  };
+  function busy() {
+    const a = document.activeElement;
+    return W.isWriting() || !!(a && (['INPUT','TEXTAREA','SELECT'].includes(a.tagName) || a.isContentEditable)) || !!document.querySelector('#workspace-sheet') || ROOTS.some(id => id.endsWith('-overlay') || id === 'qadd-ov' || id === 'wd-ed-ov' ? visible($(id)) : false) || window._qcSaving || window._voiceBusy || window._qcAttachBusy || window._mediaRec?.state === 'recording' || window._qaRec?.state === 'recording';
+  }
+  W.isRefreshing = () => refreshing;
+  W.refreshFailed = () => { if (refreshing) { deferred = true; refreshSkipped = true; } };
+  W.deferRender = function (tab) { if (!refreshing) return false; if (busy() || typeof currentTab !== 'undefined' && currentTab !== tab) { deferred = true; refreshSkipped = true; return true; } return false; };
+  const LOADERS = {today:'loadToday',notes:'loadNotes',todos:'loadTodos',reminders:'loadReminders',shop:'loadShop',birthdays:'loadBirthdays',shared:'loadShared',subs:'loadSubs',expenses:'loadExpenses',meters:'loadMeters',watch:'loadWatch',words:'loadWords',checks:'loadChecks',checks2:'loadChecks',calendar:'loadCalendar'};
+  async function sync() {
+    if (!owned() || document.hidden || navigator.onLine === false) return;
+    await W.flush(); if (!owned()) return; await loadPreferences(); if (!owned()) return;
+    try {
+      const r = await timedFetch('/api/workspace/revision',{cache:'no-store'}); if (!r.ok) return; const data = await r.json();
+      if (!data.ok || !data.revision || data.revision === revision && !deferred) return;
+      if (busy()) { deferred = true; return; }
+      const tab = typeof currentTab !== 'undefined' ? currentTab : 'today', loader = window[LOADERS[tab]];
+      if (typeof loader !== 'function') { revision = data.revision; deferred = false; return; }
+      W.captureAll(); const y = window.scrollY, oldFields = fields($(tab+'-list') || document.body);
+      const details = Array.from(document.querySelectorAll('details[id]')).map(e => [e.id,e.open]);
+      refreshing = true; refreshSkipped = false;
+      try { await (tab === 'checks2' ? loader('general','checks2-list') : loader()); }
+      finally { refreshing = false; }
+      if (!refreshSkipped) {
+        const root = $(tab+'-list'); if (root) apply(root,{fields:oldFields});
+        details.forEach(([id,open]) => { if ($(id)) $(id).open = open; }); window.scrollTo(0,y);
+        revision = data.revision; deferred = false; applyToday();
+      }
+    } catch (_) { /* Existing data and drafts stay visible. */ }
+  }
+  W.sync = async function () { if (syncing) return; syncing = true; try { await sync(); } finally { syncing = false; } };
+  W.preferences = () => prefs;
+  async function timedFetch(url,options = {}) {
+    const controller = new AbortController(), timer = setTimeout(() => controller.abort(),20000);
+    try { return await nativeFetch(url,Object.assign({},options,{signal:controller.signal})); }
+    finally { clearTimeout(timer); }
+  }
+  async function loadPreferences() {
+    if (!owned() || prefsBusy || prefsDirty) return;
+    try { const response = await timedFetch('/api/workspace/preferences',{cache:'no-store'}); const value = await response.json(); if (response.ok && value.ok && !prefsBusy && !prefsDirty) { prefs = value; write('preferences',value); applyToday(); } } catch (_) {}
+  }
+  W.saveToday = async function (today) {
+    if (!owned()) throw Error('Открыть приложение заново');
+    prefs.today = today; prefsDirty = true; pendingPrefs = today;
+    write('preferences',prefs); write('pending-today',today); applyToday();
+    return sendPreferences();
+  };
+  async function sendPreferences() {
+    if (prefsBusy || !pendingPrefs || navigator.onLine === false || !owned()) return;
+    prefsBusy = true; const submitted = pendingPrefs;
+    try {
+      if (!prefs.version) { const r = await timedFetch('/api/workspace/preferences'); if (!r.ok) throw Error('Нет связи'); prefs.version = (await r.json()).version; }
+      const r = await timedFetch('/api/workspace/preferences',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({today:submitted,version:prefs.version})});
+      const d = await r.json();
+      if (r.status === 409 && d.current) { prefs = d.current; pendingPrefs = null; prefsDirty = false; write('pending-today',null); write('preferences',prefs); applyToday(); notify('Настройки изменились на другом устройстве. Загружен последний вариант'); }
+      else if (r.ok && d.ok) { prefs.version = d.version; if (pendingPrefs === submitted) { prefs = d; pendingPrefs = null; prefsDirty = false; write('pending-today',null); } write('preferences',prefs); }
+      else throw Error(d.error || 'Настройки пока на этом устройстве');
+    } catch (_) { status('Мой экран сохранён на устройстве · синхронизирую при связи'); }
+    finally { prefsBusy = false; if (pendingPrefs && pendingPrefs !== submitted) sendPreferences(); }
+  }
+  function applyToday() {
+    const today = prefs.today, host = $('workspace-today'); if (!host) return;
+    const show = typeof currentTab === 'undefined' || currentTab === 'today';
+    if (host.hidden === show) host.hidden = !show;
+    host.classList.toggle('workspace-compact',today.compact);
+    const order = Array.from(new Set([...today.order,...BLOCKS]));
+    host.querySelectorAll('[data-workspace-block]').forEach(node => {
+      const id = node.dataset.workspaceBlock, hide = today.hidden.includes(id) || node.hasAttribute('data-today-rates-card') && !node.querySelector('[data-today-rates]')?.innerHTML;
+      if (node.hidden !== hide) node.hidden = hide;
+      const index = String(order.indexOf(id)); if (node.style.order !== index) node.style.order = index;
+    });
+  }
+  W.applyToday = applyToday;
+  function sheet(title) {
+    $('workspace-sheet')?.remove(); const wrap = document.createElement('div'); wrap.id = 'workspace-sheet'; wrap.className = 'workspace-sheet';
+    const box = document.createElement('section'); box.className = 'workspace-sheet-box'; box.setAttribute('role','dialog'); box.setAttribute('aria-modal','true'); box.setAttribute('aria-label',title);
+    const header = document.createElement('h2'); header.textContent = title; box.appendChild(header);
+    const close = document.createElement('button'); close.textContent = 'Закрыть'; close.onclick = () => { wrap.remove(); $('workspace-drafts')?.focus(); }; box.appendChild(close);
+    wrap.appendChild(box); document.body.appendChild(wrap); close.focus(); return box;
+  }
+  function button(label,fn) { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = fn; return b; }
+  W.showToday = function () {
+    const box = sheet('Мой экран «Сегодня»'), value = JSON.parse(JSON.stringify(prefs.today)); value.order = Array.from(new Set([...value.order,...BLOCKS]));
+    const rows = document.createElement('div'); box.appendChild(rows);
+    function draw() { rows.replaceChildren(); value.order.forEach((id,i) => {
+      const row = document.createElement('div'); row.className = 'workspace-row'; const label = document.createElement('label'), check = document.createElement('input'); check.type = 'checkbox'; check.checked = !value.hidden.includes(id);
+      check.onchange = () => { value.hidden = value.hidden.filter(x => x !== id); if (!check.checked) value.hidden.push(id); };
+      label.append(check,document.createTextNode(' '+LABELS[BLOCKS.indexOf(id)])); row.append(label);
+      row.append(button('↑',() => { if (i) { [value.order[i-1],value.order[i]] = [id,value.order[i-1]]; draw(); } }),button('↓',() => { if (i < value.order.length-1) { [value.order[i+1],value.order[i]] = [id,value.order[i+1]]; draw(); } })); rows.appendChild(row);
+    }); }
+    draw(); const compact = document.createElement('input'); compact.type = 'checkbox'; compact.checked = value.compact; const label = document.createElement('label'); label.append(compact,document.createTextNode(' Компактный вид')); box.appendChild(label);
+    box.append(button('Сохранить мой экран',async () => { value.compact = compact.checked; try { await W.saveToday(value); $('workspace-sheet')?.remove(); } catch (e) { notify(e.message); } }));
+  };
+  W.openDraft = async function (id) {
+    const draft = W.drafts()[id]; if (!draft) return; $('workspace-sheet')?.remove();
+    const parts = id.split(':'), rootID = parts[0], record = parts.at(-1), editing = /^[0-9]+$/.test(record);
+    try {
+      if (rootID === 'qc-overlay') { showTab(parts[1] === 'todo' ? 'todos' : 'notes'); if (editing) { await (parts[1] === 'todo' ? loadTodos() : loadNotes()); const records = parts[1] === 'todo' ? window._todosCache : window._notesCache; if (!records?.some(x => x.id === Number(record))) throw Error('Запись удалена. Черновик можно скопировать'); await (parts[1] === 'todo' ? editTodo(Number(record)) : editNote(Number(record))); } else await qcOpen(parts[1]); }
+      else if (rootID === 'qadd-ov') qaddOpen();
+      else if (rootID === 'modal-overlay') { showTab('reminders'); if (editing) { await loadReminders(); const item = (window._remsCache || []).find(x => x.id === Number(record)); if (!item) throw Error('Напоминание удалено. Черновик можно скопировать'); openEditModal(item); } else openCreateModal(); }
+      else if (rootID === 'bday-overlay') { showTab('birthdays'); await loadBirthdays(); if (editing) { if (!_bdayCache.some(x => x.idx === Number(record))) throw Error('Запись удалена'); editBirthday(Number(record)); } else openBdayModal(); }
+      else if (rootID === 'subs-overlay') { showTab('subs'); if (editing) { const response = await nativeFetch('/api/subs'); const data = await response.json(); if (!response.ok || !data.items?.some(x => x.id === Number(record))) throw Error('Подписка удалена. Черновик можно скопировать'); await subsEdit(Number(record)); } else subsOpenForm(); }
+      else if (rootID === 'shop-edit-overlay') { showTab('shop'); await loadShop(); if (!$('shop-'+record)) throw Error('Покупка удалена'); shopEdit(Number(record)); }
+      else if (rootID === 'exp-overlay') { showTab('expenses'); await loadExpenses(); if (editing && !(typeof _expData !== 'undefined' && _expData?.days?.some(d => d.items?.some(x => x.id === Number(record))))) throw Error('Трата удалена. Черновик можно скопировать'); expEdit(editing ? Number(record) : null); }
+      else if (rootID === 'mtr-add-overlay') { showTab('meters'); await loadMeters(); if (editing && !(typeof _mtrData !== 'undefined' && _mtrData?.meters?.some(x => x.id === Number(record)))) throw Error('Счётчик удалён. Черновик можно скопировать'); mtrAddOpen(editing ? Number(record) : null); }
+      else if (rootID === 'rec-overlay') openRecurringModal();
+      else if (rootID === 'mtr-overlay') { showTab('meters'); await loadMeters(); mtrEnter(); }
+      else if (rootID === 'wd-ed-ov') { showTab('words'); await loadWords(); const word = parts.slice(1).join(':'); if (word !== 'new' && !(typeof _wdItems !== 'undefined' && _wdItems.some(x => x.word === word))) throw Error('Слово удалено. Черновик можно скопировать'); wdOwnOpen(word === 'new' ? null : word); }
+      else if (rootID === 'cd-box') { showTab('today'); await cdLoad(); if (!document.querySelector('.cd-form')) { if (editing && !$('cd-list')?.querySelector('[onclick="cdForm('+Number(record)+')"]')) throw Error('Отсчёт удалён. Черновик можно скопировать'); if ($('cd-form')?.dataset.open !== (editing ? record : 'new')) cdForm(editing ? Number(record) : 0); } }
+      else { const tab = rootID === 'cd-box' ? 'today' : rootID.replace('-list',''); showTab(tab); if (rootID === 'shared-list') { if (editing) shOpen(Number(record)); else shBack(); await loadShared(); } }
+      const root = $(rootID); if (root) { root._workspaceContext = null; activate(root); } setTimeout(() => { if ($(rootID)) activate($(rootID)); },100);
+    } catch (e) { notify(e.message || 'Черновик сохранён. Скопировать текст из списка черновиков'); }
+  };
+  W.deleteDraft = async function (id) {
+    if (!confirm('Удалить этот черновик с устройства?')) return;
+    await clearDraft(id);
+    if (id.startsWith('qc-overlay:') && id.endsWith(':new')) { const d = window._qcDrafts?.[id.split(':')[1]]; if (d) { window._draftReleaseFiles?.(d.files); delete window._qcDrafts[id.split(':')[1]]; } }
+    if (id === 'qadd-ov') { if (typeof _qaItems !== 'undefined') { _qaItems.forEach(it => _draftReleaseFiles(it.files)); _qaItems = []; } if (typeof _qaFiles !== 'undefined') { _draftReleaseFiles(_qaFiles); _qaFiles = []; } if ($('qadd-in')) $('qadd-in').value = ''; }
+    await W.persistFiles(); W.showDrafts();
+  };
+  W.correctRejected = async function (id,changes) {
+    const token = key(); let next, rejected = false;
+    await transaction('readwrite',store => {
+      const request = store.get(id); request.onsuccess = () => {
+        const op = request.result;
+        if (!op || op.uid !== bootUID || op.state !== 'error') { rejected = true; store.transaction.abort(); return; }
+        const body = Object.assign({},op.body,changes);
+        if (changes.datetime !== undefined && changes.datetime !== op.body.datetime) delete body.at_ts;
+        if (op.files) body.request_id = token;
+        next = Object.assign({},op,{id:prefix+'op:'+token,token,body,state:'waiting',error:''});
+        store.delete(id); store.put(next);
+      };
+    }).catch(e => { if (rejected) throw Error('Сначала проверить отправку. Нельзя создать второй запрос с неизвестным результатом'); throw e; });
+    return next;
+  };
+  W.showDrafts = async function () {
+    W.captureAll(); const box = sheet('Мои черновики и очередь');
+    const intro = document.createElement('p'); intro.textContent = 'Черновики остаются на этом устройстве. Очередь отправляется при связи, пока приложение открыто. Секреты и пароли сюда не попадают.'; box.appendChild(intro);
+    for (const [id,draft] of Object.entries(W.drafts()).sort((a,b) => b[1].updated-a[1].updated)) {
+      const row = document.createElement('div'); row.className = 'workspace-card'; const p = document.createElement('p'); p.textContent = Object.values(draft.fields).filter(x => typeof x === 'string' && x).join(' · ').slice(0,240) || draft.title; row.appendChild(p);
+      row.append(button('Продолжить',() => W.openDraft(id)),button('Скопировать',() => window.copyNoteText?.(Object.values(draft.fields).filter(x => typeof x === 'string').join('\n'))),button('Удалить',() => W.deleteDraft(id).catch(e => notify(e.message)))); box.appendChild(row);
+    }
+    let ops; try { ops = await operations(); } catch (e) { notify(e.message); return; }
+    for (const op of ops) {
+      const row = document.createElement('div'); row.className = 'workspace-card'; const p = document.createElement('p');
+      p.textContent = (op.body.text || op.body.name || op.body.title || op.body.note || op.path) + ' · ' + ({waiting:'Ждёт отправки',auth:'Открыть приложение заново',review:'Сначала проверить отправку',error:'Исправить запись'}[op.state]) + (op.error ? ': '+op.error : ''); row.appendChild(p);
+      if (op.state === 'review') {
+        const help = document.createElement('p'); help.textContent = 'Итог отправки пока неизвестен. Сначала проверяю список записей, затем решаю, нужен ли новый запрос.'; row.appendChild(help);
+        row.append(button('Открыть список',() => { const tabs = {'/api/notes':'notes','/api/todos':'todos','/api/reminders':'reminders','/api/shop':'shop','/api/expenses':'expenses','/api/subs':'subs','/api/birthdays':'birthdays','/api/countdowns':'today','/api/meters':'meters','/api/watch':'watch','/api/words':'words','/api/shared':'shared','/api/reminders/recurring':'reminders'}; const tab = op.files ? {note:'notes',todo:'todos',reminder:'reminders'}[op.body.type] : tabs[op.path] || (op.path.startsWith('/api/shared/') ? 'shared' : 'checks'); $('workspace-sheet')?.remove(); showTab(tab); }));
+      }
+      row.append(button('Проверить отправку',async () => { op.state = 'waiting'; await put(op); await W.flush(); W.showDrafts(); }));
+      if (op.state === 'error') row.append(button('Исправить',() => {
+        const controls = {}, form = document.createElement('div');
+        const labels = {text:'Текст',name:'Название',title:'Название',note:'Заметка',amount:'Сумма',datetime:'Дата и время',day:'День',month:'Месяц',birth_year:'Год рождения',next_charge:'Следующее списание',period:'Период',anchor_day:'День оплаты',anchor_month:'Месяц оплаты',remind_before:'За сколько дней напомнить',kind:'Тип'};
+        Object.entries(labels).forEach(([field,label]) => {
+          if (!Object.hasOwn(op.body,field) || !['string','number'].includes(typeof op.body[field])) return;
+          const item = document.createElement('label'); item.style.display = 'block'; item.textContent = label+' ';
+          const input = document.createElement(field === 'text' || field === 'note' ? 'textarea' : 'input');
+          if (field === 'datetime') input.type = 'datetime-local'; else if (typeof op.body[field] === 'number') input.type = 'number';
+          input.value = op.body[field]; controls[field] = input; item.appendChild(input); form.appendChild(item);
+        });
+        if (!Object.keys(controls).length) { notify('Создать запись с исправленными полями и удалить отвергнутый запрос'); return; }
+        form.append(button('Сохранить исправление',async () => {
+          try { const changes = Object.fromEntries(Object.entries(controls).map(([field,input]) => [field,typeof op.body[field] === 'number' ? Number(input.value) : input.value])); await W.correctRejected(op.id,changes); await W.flush(); W.showDrafts(); }
+          catch (e) { notify(e.message || 'Проверить состояние очереди'); }
+        })); row.appendChild(form);
+      }));
+      row.append(button('Удалить из очереди',async () => { if (!confirm('Убрать запрос с устройства? Уже отправленная запись на сервере останется.')) return; await del(op.id); await badge(); W.showDrafts(); })); box.appendChild(row);
+    }
+    if (!ops.length && !Object.keys(W.drafts()).length) { const p = document.createElement('p'); p.textContent = 'Черновиков и ожидающих записей нет'; box.appendChild(p); }
+  };
+  function init() {
+    bootUID = owner(); if (!bootUID) return; prefix = 'npcore_workspace_v1:'+bootUID+':'; nativeFetch = window.fetch.bind(window);
+    const cached = read('preferences',prefs);
+    function safeToday(value) { return {order:Array.isArray(value?.order) ? Array.from(new Set(value.order.filter(x => BLOCKS.includes(x)))) : [],hidden:Array.isArray(value?.hidden) ? Array.from(new Set(value.hidden.filter(x => BLOCKS.includes(x)))) : [],compact:value?.compact === true}; }
+    prefs = {today:safeToday(cached?.today),version:typeof cached?.version === 'string' ? cached.version : undefined}; pendingPrefs = read('pending-today',null); if (pendingPrefs) { pendingPrefs = safeToday(pendingPrefs); prefs.today = pendingPrefs; prefsDirty = true; }
+    const originalToast = window.toast;
+    window.toast = function (s) { if (Date.now()-lastQueued < 2500 && /Сохранено|Создано|Добавлено/.test(s)) s = 'Сохранено на устройстве · ждёт отправки'; return originalToast?.(s); };
+    window.fetch = async function (input,options) {
+      const url = new URL(typeof input === 'string' ? input : input.url,location.href), method = (options?.method || (typeof input !== 'string' && input.method) || 'GET').toUpperCase();
+      if (url.origin !== location.origin || !owned()) return nativeFetch(input,options);
+      if (method === 'POST' && typeof options?.body === 'string') { let body; try { body = JSON.parse(options.body); } catch (_) {} if (body && W.canQueue(url.pathname,body)) return enqueue(url.pathname,body); }
+      if (method === 'POST' && url.pathname === '/api/records/with-attachments' && options?.body instanceof FormData) {
+        const body = JSON.parse(options.body.get('record')); const files = options.body.getAll('files').map(file => ({file:file.slice(0,file.size,file.type),name:file.name,type:file.type})); return enqueue(url.pathname,body,files);
+      }
+      let body, root;
+      if (['PUT','PATCH'].includes(method) && typeof options?.body === 'string') {
+        try { body = JSON.parse(options.body); } catch (_) {}
+        if (/^\/api\/(notes|todos)\/\d+$/.test(url.pathname)) root = $('qc-overlay'); else if (/^\/api\/reminders\/\d+$/.test(url.pathname)) root = $('modal-overlay');
+        if (body && visible(root)) {
+          const baseline = root._workspaceBaseline || {}, field = root.id === 'qc-overlay' ? 'qc-text' : 'rem-text';
+          if (typeof baseline[field] === 'string') body.expected_text = baseline[field];
+          if (url.pathname.startsWith('/api/notes/') && typeof baseline['qc-tags'] === 'string') body.expected_tags = baseline['qc-tags'].split(',').map(x => x.trim()).filter(Boolean);
+          if (url.pathname.startsWith('/api/todos/')) body.expected_list = baseline['qc-list'] === '__custom' ? baseline['qc-list-custom'] : baseline['qc-list'];
+          options = Object.assign({},options,{body:JSON.stringify(body)});
+        }
+      }
+      const response = await nativeFetch(input,options);
+      if (root && response.ok && (await response.clone().json().catch(() => ({}))).ok === true) W.clearContext(root.id);
+      return response;
+    };
+    const bar = document.createElement('div'); bar.id = 'workspace-bar';
+    const drafts = button('Мои черновики',W.showDrafts); drafts.id = 'workspace-drafts'; const state = document.createElement('span'); state.id = 'workspace-status'; state.setAttribute('role','status'); bar.append(drafts,state);
+    const tabs = document.querySelector('.tabs'); if (tabs) tabs.after(bar); else document.body.prepend(bar);
+    const host = document.createElement('section'); host.id = 'workspace-today'; const today = $('today-list');
+    if (today) { today.before(host); const settings = button('⚙ Мой экран',W.showToday); settings.id = 'workspace-today-settings'; host.append(settings); host.append(today); ['shared-widget','quiet-box','cd-box','fx-box','time-calc-box','today-qr'].forEach((id,i) => { const node = $(id); if (node) { node.dataset.workspaceBlock = ['shared','quiet','countdown','fx','time','qr'][i]; host.appendChild(node); } }); }
+    const style = document.createElement('style'); style.textContent = '#workspace-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 12px;font-size:12px;color:var(--hint)}#workspace-bar button,#workspace-today-settings,.workspace-sheet button{padding:8px 12px;border-radius:9px;border:1px solid var(--border);background:var(--secondary);color:var(--text);cursor:pointer}#workspace-today{display:flex;flex-direction:column}#workspace-today[hidden],[data-workspace-block][hidden]{display:none!important}#workspace-today #today-list:not([style*="display: none"]){display:contents}#workspace-today-settings{align-self:flex-end;margin-bottom:8px;order:-2}#workspace-today .today-head,#workspace-today .today-sum,#workspace-today .today-empty{order:-1}.workspace-compact .today-item{padding:7px 9px}.workspace-compact .today-sec{margin-bottom:6px}.workspace-sheet{position:fixed;inset:0;z-index:99990;background:#0009;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}.workspace-sheet-box{max-width:540px;width:100%;max-height:85dvh;overflow:auto;background:var(--bg);color:var(--text);border-radius:16px;padding:18px;box-sizing:border-box}.workspace-sheet-box h2{font-size:18px}.workspace-sheet-box p{overflow-wrap:anywhere}.workspace-sheet-box button{margin:4px}.workspace-sheet-box textarea{width:95%;min-height:90px}.workspace-card{padding:10px 0;border-bottom:1px solid var(--border)}.workspace-row{display:flex;align-items:center;gap:4px}.workspace-row label{flex:1}.workspace-row input{width:auto}'; document.head.appendChild(style);
+    document.addEventListener('input',event => { const root = event.target.closest(ROOTS.map(x=>'#'+x).join(',')); if (root) { W.snapshot(root,true); if (root.id === 'qadd-ov') W.scheduleFiles(); } });
+    document.addEventListener('change',event => { const root = event.target.closest(ROOTS.map(x=>'#'+x).join(',')); if (root) { W.snapshot(root,true); W.scheduleFiles(); } });
+    new MutationObserver(() => { clearTimeout(restoreTimer); restoreTimer = setTimeout(() => { ROOTS.forEach(id => { const root = $(id); if (!root) return; if (visible(root)) activate(root); else { root._workspaceContext = null; root._workspaceField = null; } }); applyToday(); },0); }).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style']});
+    window.addEventListener('pagehide',() => { W.captureAll(); stopped = true; }); window.addEventListener('pageshow',() => { stopped = false; W.sync(); }); document.addEventListener('visibilitychange',() => { W.captureAll(); W.scheduleFiles(); if (!document.hidden) { sendPreferences(); W.sync(); } });
+    const resume = () => { sendPreferences(); W.sync(); }; window.addEventListener('online',resume); window.addEventListener('focus',resume);
+    document.addEventListener('focusout',() => { if (deferred) setTimeout(W.sync,150); }); document.addEventListener('keydown',e => { const modal = $('workspace-sheet'); if (!modal) return; if (e.key === 'Escape') { modal.remove(); $('workspace-drafts')?.focus(); } if (e.key === 'Tab') { const nodes = Array.from(modal.querySelectorAll('button,input,textarea,select')).filter(node => !node.disabled && !node.hidden); const index = nodes.indexOf(document.activeElement); if (nodes.length && (e.shiftKey && index <= 0 || !e.shiftKey && index === nodes.length-1)) { e.preventDefault(); nodes[e.shiftKey ? nodes.length-1 : 0].focus(); } } });
+    try { Telegram.WebApp.onEvent('activated',resume); } catch (_) {}
+    W.ready = restoreFiles().catch(() => status('Файлы черновиков недоступны')).finally(async () => {
+      filesReady = true;
+      try { for (const op of await operations()) if (op.state === 'auth') { op.state = 'waiting'; await put(op); } } catch (_) {}
+      ROOTS.forEach(id => { if ($(id)) activate($(id)); }); applyToday(); badge(); resume();
+    });
+    setInterval(resume,20000);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded',init); else init();
+})();

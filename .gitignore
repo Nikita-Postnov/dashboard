@@ -11,3 +11,7 @@ telegram-web-app.js
 tmp*.html
 tmp*.py
 *.tmp
+
+node_modules/
+.pytest_cache/
+.ruff_cache/
