@@ -267,6 +267,27 @@ test('storage gives a readable error when the reverse proxy rejects a large uplo
  }finally{f.close();}
 });
 
+test('My Today screen saves from a separate full-width final button below the compact option',async()=>{
+ const f=await fixture();
+ try{
+  f.W.showToday();const box=f.$('workspace-sheet').querySelector('.workspace-sheet-box');
+  const compact=box.querySelector('.workspace-compact-toggle'),save=box.querySelector('.workspace-today-save');
+  assert.equal(save.previousElementSibling,compact);assert.equal(box.lastElementChild,save);
+  assert.equal(f.w.getComputedStyle(save).display,'block');assert.equal(f.w.getComputedStyle(save).width,'100%');
+  assert.equal(f.w.getComputedStyle(compact).display,'flex');
+  const rows=box.querySelectorAll('.workspace-row');const first=rows[0].textContent;
+  rows[0].querySelector('input').click();rows[0].querySelectorAll('button')[1].click();
+  compact.querySelector('input').click();await save.onclick();
+  assert.equal(f.$('workspace-sheet'),null);assert.equal(f.W.preferences().today.compact,true);
+  assert.equal(f.W.preferences().today.hidden.length,1);
+  f.W.showToday();const updated=f.$('workspace-sheet');
+  assert.equal(updated.querySelectorAll('.workspace-row')[1].textContent,first);
+  assert.equal(updated.querySelectorAll('.workspace-row')[1].querySelector('input').checked,false);
+  assert.equal(updated.querySelector('.workspace-compact-toggle input').checked,true);
+  assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+
 test('shared help is available to owners and guests only on Shared, with its reading position preserved',async()=>{
  for(const uid of [507121583,333]) {
   const f=await fixture({uid});
