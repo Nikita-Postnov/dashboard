@@ -1,8 +1,8 @@
 """📖 Справка по вкладкам: у каждой вкладки есть строка, лишних нет; справка находится в «Системе»."""
-import os
 import re
+from pathlib import Path
 
-HTML = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+HTML = Path(__file__).with_name("miniapp.html").read_text(encoding="utf-8")
 
 
 def _tabs():
@@ -11,7 +11,7 @@ def _tabs():
 
 def _help_ids():
     block = HTML[HTML.index("window._TAB_HELP = ["):HTML.index("window._TAB_HELP_EXTRA")]
-    return re.findall(r"^\s*\['([a-z0-9]+)', '", block, re.M)
+    return re.findall(r"^\s*\['([a-z0-9]+)', '", block, re.MULTILINE)
 
 
 def test_every_tab_has_help_and_no_stale():
@@ -29,11 +29,27 @@ def test_owner_only_tabs_marked():
         assert line.endswith(", 1]"), f"{tab} — только владельцу, гостям в справке не показываем"
 
 
+def test_help_headings_match_current_tab_labels():
+    block = HTML[HTML.index("window._TAB_HELP = ["):HTML.index("window._TAB_HELP_EXTRA")]
+    headings = dict(re.findall(r"^\s*\['([a-z0-9]+)', '([^']+)'", block, re.MULTILINE))
+    for tab, body in re.findall(r'<button class="tab[^"]*" data-tab="([a-z0-9]+)"[^>]*>(.*?)</button>', HTML, re.DOTALL):
+        label = re.sub(r"<[^>]+>", "", body).strip()
+        assert headings[tab] == label, f"{tab}: заголовок справки не соответствует вкладке"
+
+
 def test_fresh_features_described():
     block = HTML[HTML.index("window._TAB_HELP = ["):HTML.index("window._tabHelpHtml")]
     for must in ("Конвертер валют", "Галерея", "Мат тоже проверяется", "Два пальца или двойное нажатие",
                  "запоминается на всех устройствах", "Яндекс Маркет — только цена"):
         assert must in block, must
+
+
+def test_unified_search_and_current_workspace_help():
+    block = HTML[HTML.index("window._TAB_HELP = ["):HTML.index("window._tabHelpHtml")]
+    assert "['recall'," not in block
+    for text in ("Найти записи", "Спросить ИИ", "Очистить ответы", "✨ Быстро распознать",
+                 "при восстановлении сети", "примерно раз в 20 секунд", "изменение"):
+        assert text.lower() in block.lower()
 
 
 def test_help_shown_only_in_system():
@@ -44,8 +60,7 @@ def test_help_shown_only_in_system():
 
 def test_qadd_fab_draggable():
     """FABDRAG v1: ✨ перетаскивается, место запоминается, короткое нажатие открывает."""
-    import os
-    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    h = HTML
     assert "FABDRAG v1" in h and 'onclick="_qaddFabClick()"' in h and "qadd_fab_pos_v1" in h
     assert "touch-action:none" in h[h.index("#qadd-fab {"):h.index("#qadd-fab {") + 400]
     assert "перетаскиваю пальцем" in h

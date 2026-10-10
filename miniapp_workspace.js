@@ -59,6 +59,7 @@
   }
   function visible(root) {
     if (!root || root.style.display === 'none') return false;
+    if (root.id === 'recall-list') return typeof currentTab !== 'undefined' && currentTab === 'search';
     if (root.id.endsWith('-list')) return typeof currentTab !== 'undefined' && root.id === currentTab + '-list';
     if (root.id === 'cd-box') return typeof currentTab !== 'undefined' && currentTab === 'today';
     return root.classList.contains('show') || root.style.display === 'flex';
@@ -87,6 +88,7 @@
     }
     if (root.id === 'modal-overlay') { if (typeof _syncCalFromInput === 'function') _syncCalFromInput(); if (typeof _updateRemDow === 'function') _updateRemDow(); }
     if (root.id === 'rec-overlay' && typeof onRecurringKindChange === 'function') onRecurringKindChange('rec');
+    if (root.id === 'recall-list' && typeof _rcGrow === 'function' && $('rc-in')) _rcGrow($('rc-in'));
     if (root.id === 'subs-overlay' && typeof subsSyncForm === 'function') subsSyncForm();
   }
   W.snapshot = function (root, typed = false) {

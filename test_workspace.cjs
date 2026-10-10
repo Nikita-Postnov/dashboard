@@ -43,6 +43,14 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
       }
       if(path==='/api/workspace/revision')return json({ok:true,revision:server.revision});
       if(path==='/api/notes')return json(server.notes);
+      if(path==='/api/search') {
+        const q=url.searchParams.get('q');
+        return json(server.search ? await server.search(q) : {q,notes:[],todos:[],checks:[],reminders:[]});
+      }
+      if(path==='/api/recall') {
+        const q=JSON.parse(opt.body).q;
+        return json(server.recall ? await server.recall(q) : {ok:true,ai:true,answer:'Ответ [1]',sources:[{n:1,id:'note:7',label:'Моя заметка',snippet:'Источник ответа'}]});
+      }
       if(path==='/api/todos')return json(server.todos);
       if(path==='/api/todos/lists')return json(['default']);
       if(path==='/api/shop') { if(server.waitShop) await server.waitShop; return json({ok:true,items:server.shop}); }
@@ -70,6 +78,94 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
   return {w,W:w.NPWorkspace,$,type,saved,errors,toasts,server,db,close};
 }
 const post=(f,path,body)=>f.w.fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+
+test('unified search has one query, legacy navigation and one entry in saved tab order',async()=>{
+ const f=await fixture({storage:{tab_order_v1:JSON.stringify(['notes','recall','shop','search','today'])}});
+ try {
+  f.w.showTab('recall');await delay(20);
+  assert.equal(f.w.document.querySelector('.tab[data-tab="recall"]'),null);
+  assert.equal(f.w.document.querySelectorAll('.tab[data-tab="search"]').length,1);
+  assert.equal(f.w.document.querySelector('.tab.active').dataset.tab,'search');
+  assert.equal(f.w.document.querySelectorAll('#search-list input,#search-list textarea').length,1);
+  assert.equal(f.$('search-btn').textContent,'Найти записи');assert.equal(f.$('rc-btn').textContent,'Спросить ИИ');
+  const tabs=Array.from(f.w.document.querySelectorAll('.tabs .tab'),el=>el.dataset.tab);
+  assert.ok(tabs.indexOf('search')<tabs.indexOf('shop'));
+  assert.equal(f.w._TAB_HELP.some(row=>row[0]==='recall'),false);
+  assert.match(f.w._tabHelpHtml(),/Спросить ИИ/);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('one query runs text search and AI answer with safe highlights and clickable sources',async()=>{
+ const server=state();let asked;
+ server.search=async q=>({q,notes:[{id:7,text:'VPS <img src=x onerror=alert(1)> & amp;',tags:[]}],todos:[],checks:[],reminders:[]});
+ server.recall=async q=>{asked=q;return {ok:true,ai:true,answer:'О сервере [1]',sources:[{n:1,id:'note:7',label:'VPS',snippet:'Моя запись'}]};};
+ const f=await fixture({server});try{
+  f.w.showTab('search');f.type('rc-in','VPS');await f.w.doSearch();
+  assert.equal(f.$('search-results').querySelector('mark').textContent,'VPS');
+  assert.equal(f.$('search-results').querySelector('img'),null);
+  assert.match(f.$('search-results').textContent,/<img src=x onerror=alert\(1\)>/);
+  assert.equal(f.w._hl('& amp;','amp'),'&amp; <mark>amp</mark>;');
+  await f.w.rcAsk();assert.equal(asked,'VPS');assert.equal(f.$('rc-in').value,'VPS');
+  assert.equal(f.$('search-results').style.display,'none');assert.equal(f.$('search-ai-results').style.display,'');
+  let opened;f.w.gotoSrCard=(tab,id)=>{opened=[tab,id];};
+  f.$('rc-feed').querySelector('.rc-s').click();assert.deepEqual(opened,['notes','7']);
+  f.w.rcRef(0,1);assert.ok(f.$('rc-s-0-1').classList.contains('hl'));
+  f.w.rcClear();assert.equal(f.$('rc-feed').textContent,'');assert.equal(f.$('rc-in').value,'VPS');
+ }finally{f.close();}
+});
+test('a late search reply cannot overwrite a newer query',async()=>{
+ const server=state();let release;
+ server.search=q=>q==='старое'?new Promise(resolve=>{release=()=>resolve({q,notes:[{id:1,text:'старый результат'}],todos:[],checks:[],reminders:[]});}):Promise.resolve({q,notes:[{id:2,text:'новый результат'}],todos:[],checks:[],reminders:[]});
+ const f=await fixture({server});try{
+  f.w.showTab('search');f.type('rc-in','старое');const pending=f.w.doSearch();await delay(10);
+  f.type('rc-in','новое');await f.w.doSearch();release();await pending;
+  assert.match(f.$('search-results').textContent,/новый результат/);assert.doesNotMatch(f.$('search-results').textContent,/старый результат/);
+ }finally{f.close();}
+});
+test('switching to AI hides late search replies and retains input typed during AI request',async()=>{
+ const server=state();let releaseSearch,releaseAI;
+ server.search=q=>new Promise(resolve=>{releaseSearch=()=>resolve({q,notes:[{id:1,text:'старый поиск'}],todos:[],checks:[],reminders:[]});});
+ server.recall=q=>new Promise(resolve=>{releaseAI=()=>resolve({ok:true,ai:true,answer:'Ответ на '+q,sources:[]});});
+ const f=await fixture({server});try{
+  f.w.showTab('search');f.type('rc-in','первый запрос');const searching=f.w.doSearch();await delay(10);
+  const answering=f.w.rcAsk();await delay(10);f.type('rc-in','новый вопрос');
+  f.w.showTab('today');f.w.showTab('search');releaseSearch();await searching;releaseAI();await answering;
+  assert.equal(f.$('rc-in').value,'новый вопрос');assert.equal(f.$('search-results').style.display,'none');
+  assert.match(f.$('rc-feed').textContent,/Ответ на первый запрос/);assert.equal(f.$('rc-btn').disabled,false);
+  assert.doesNotMatch(f.$('search-results').textContent,/старый поиск/);
+ }finally{f.close();}
+});
+test('AI fallback and failures preserve query and allow retry',async()=>{
+ const server=state();server.recall=async()=>({ok:false,error:'Бот недоступен'});
+ const f=await fixture({server});try{
+  f.w.showTab('search');f.type('rc-in','подписки');await f.w.rcAsk();
+  assert.match(f.$('rc-feed').textContent,/Бот недоступен/);assert.equal(f.$('rc-in').value,'подписки');assert.equal(f.$('rc-btn').disabled,false);
+  server.recall=async()=>({ok:true,ai:false,answer:'Найдено\nДлинный список',sources:[{n:1,id:'sub:1',label:'Подписка',snippet:'Истекает завтра'}]});
+  await f.w.rcAsk();assert.match(f.$('rc-feed').textContent,/Истекает завтра/);assert.ok(f.$('rc-feed').querySelector('.rc-a.noai'));
+ }finally{f.close();}
+});
+test('legacy question drafts restore in unified search, reopen from drawer and stay account-isolated',async()=>{
+ const storage={'npcore_workspace_v1:507121583:drafts':JSON.stringify({'recall-list':{root:'recall-list',fields:{'rc-in':'Мой старый вопрос'},baseline:{'rc-in':''},updated:1}})};
+ const f=await fixture({storage});f.w.showTab('search');await delay(30);assert.equal(f.$('rc-in').value,'Мой старый вопрос');
+ f.type('rc-in','Продолжить вопрос');const saved=f.saved();f.close();
+ const other=await fixture({uid:333,storage:saved});other.w.showTab('search');await delay(20);assert.equal(other.$('rc-in').value,'');other.close();
+ const reopened=await fixture({storage:saved});try{
+  await reopened.W.openDraft('recall-list');await delay(20);assert.equal(reopened.$('rc-in').value,'Продолжить вопрос');assert.equal(reopened.w.document.querySelector('.tab.active').dataset.tab,'search');
+  reopened.type('rc-in','');assert.equal(reopened.W.drafts()['recall-list'],undefined);
+ }finally{reopened.close();}
+});
+test('keyboard, sample question and AI mode never send an automatic AI request while typing',async()=>{
+ const f=await fixture();try{
+  f.w.showTab('search');f.type('rc-in','VPS');
+  f.$('rc-in').dispatchEvent(new f.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await delay(20);
+  assert.ok(f.server.requests.some(([path])=>path==='/api/search'));
+  assert.equal(f.server.requests.filter(([path])=>path==='/api/recall').length,0);
+  f.$('rc-in').dispatchEvent(new f.w.KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true}));await delay(20);
+  const calls=f.server.requests.filter(([path])=>path==='/api/recall').length;assert.equal(calls,1);
+  f.type('rc-in','Дополнить вопрос');await delay(400);assert.equal(f.server.requests.filter(([path])=>path==='/api/recall').length,calls);
+  f.w.rcChip(0);await delay(20);assert.equal(f.server.requests.filter(([path])=>path==='/api/recall').length,calls+1);
+  assert.equal(f.$('rc-in').value,'Что я писал про VPS?');
+ }finally{f.close();}
+});
 
 test('full application boots with original tabs and no favorite-tab settings',async()=>{
  const f=await fixture();try {assert.deepEqual(f.errors,[]);assert.ok(f.w.document.querySelectorAll('.tabs .tab').length>20);assert.ok(f.$('workspace-drafts'));assert.ok(f.$('workspace-today-settings'));assert.equal(f.w.document.querySelector('[data-favorite-tab]'),null);assert.equal(f.W.preferences().favorites,undefined);}finally{f.close();}
