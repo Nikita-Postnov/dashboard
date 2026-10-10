@@ -7188,6 +7188,7 @@ async function loadSystem() {
     var d = await r.json();
     box.innerHTML = _renderSystem(d);
     window.NPPersonal?.renderTabs();
+    if (typeof _todayDetailsRestore === 'function') _todayDetailsRestore();
     loadUsers();
     loadGuests();
     _loadMetricsChart();   // секция гостей: loadSystem перерисовывает контейнер целиком
@@ -7201,7 +7202,7 @@ function _renderSystem(d) {
   var svcs = d.services || [], sys = d.system || {}, hc = d.healthchecks || {}, errs = d.errors || [];
   var html = '';
 
-  html += '<div class="sys-sec"><div class="sys-hd">🗂 Мои вкладки</div><div id="personal-tabs"></div></div>';
+  html += '<details id="personal-tabs-section" class="sys-sec rem-settings-details" ontoggle="_todayDetailsSave(this)"><summary class="sys-hd">🗂 Мои вкладки</summary><div id="personal-tabs"></div></details>';
   // Сервисы
   html += '<div class="sys-sec"><div class="sys-hd">⚙️ Сервисы</div>';
   html += svcs.map(function (s) {
@@ -8855,13 +8856,13 @@ window._todayDetailsSave = function (el) {
   fetch('/api/ui_prefs/details', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id: el.id, open: !!el.open }) }).catch(function () {});
 };
-window._TODAY_DETAILS = ['quiet-box', 'time-calc-box', 'fx-box', 'cd-box', 'shared-widget'];
+window._TODAY_DETAILS = ['quiet-box', 'time-calc-box', 'fx-box', 'cd-box', 'shared-widget', 'personal-tabs-section'];
 window._detApply = function (map) {               // с сервера: {id: true/false}
   Object.keys(map || {}).forEach(function (id) {
     var el = document.getElementById(id);
-    if (!el || typeof map[id] !== 'boolean' || _TODAY_DETAILS.indexOf(id) < 0) return;
+    if (typeof map[id] !== 'boolean' || _TODAY_DETAILS.indexOf(id) < 0) return;
     try { localStorage.setItem('det_' + id, map[id] ? '1' : '0'); } catch (e) {}
-    if (el.open !== map[id]) el.open = map[id];
+    if (el && el.open !== map[id]) el.open = map[id];
   });
 };
 window._todayDetailsRestore = function () {
@@ -15934,7 +15935,7 @@ window.loadDev = async function _devLazy () {
       current.forEach(input => { input.checked = !prefs.hidden_tabs.includes(input.dataset.tabSetting); }); status(); return;
     }
     box.replaceChildren();
-    const note = document.createElement('p'); note.textContent = 'Оставляю нужные. Сегодня и Система всегда доступны.'; note.style.fontSize = '13px'; box.append(note);
+    const note = document.createElement('p'); note.textContent = 'Система и Сегодня всегда доступны'; note.style.fontSize = '13px'; box.append(note);
     tabs().forEach(tab => {
       const row = document.createElement('label'); row.className = 'sys-row';
       const label = document.createElement('span'); label.className = 'sys-name';
