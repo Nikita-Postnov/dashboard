@@ -21,7 +21,8 @@
     'qadd-ov': /^qadd-in$/,
     'translator-list': /^translator-input$/
   };
-  const SETTINGS = /^(ec-type|td-cat|dr-f|.*-(sort|filter))$/;
+  // Static identifiers also classify old drafts before their controls are in the DOM.
+  const SETTINGS = /^(ec-type|td-cat|dr-f|.*-(sort|filter)|todos-autoclean-(on|days)|subs-f-(id|cur|period|day|month|n|next|rb)|wt-int|gpt-model|sh-new-kind|remind-(dt|daily)-[0-9]+)$/;
   const CREATE = new Set(['/api/notes','/api/todos','/api/reminders','/api/shop','/api/expenses','/api/subs','/api/birthdays','/api/countdowns','/api/meters','/api/shared','/api/watch','/api/words','/api/reminders/recurring','/api/checks/create','/api/checks/add','/api/checks/sub_add','/api/checks/set_kind']);
   let stopped = false;
   let bootUID, prefix, nativeFetch, dbPromise, writes = 0, flushing = false, restoreTimer, filesTimer, filePending = 0, filesScheduled = false, filesReady = false, filesRestored = false;
@@ -89,7 +90,20 @@
     let cleaned = previous && JSON.stringify(previous) !== JSON.stringify(all['translator-list']);
     for (const [id,draft] of Object.entries(all)) {
       const rootID = draft.root || id.split(':')[0];
-      if (editContext(id) || !CONTENT[rootID] && rootID !== 'qa-list' && rootID !== 'dev-list') continue;
+      if (!ROOTS.includes(rootID)) continue;
+      if (editContext(id)) {
+        const value = draft.fields || {}, baseline = draft.baseline;
+        // Preserve deletions and changed companion fields, but not a saved copy of
+        // an untouched record or legacy settings with no record content.
+        const contentField = Object.keys(value).some(field => CONTENT[rootID] ? CONTENT[rootID].test(field) : !SETTINGS.test(field));
+        const changed = baseline && Object.entries(value).some(([field,v]) => v !== baseline[field]);
+        const changedKnown = baseline && Object.entries(value).some(([field,v]) =>
+          Object.hasOwn(baseline,field) && v !== baseline[field]);
+        if ((baseline && !changed || !contentField && !changedKnown) && !draft.items?.length && !hasDraftFiles(id)) {
+          delete all[id]; cleaned = true;
+        }
+        continue;
+      }
       // Wait for IndexedDB before deciding whether an old empty text draft has files.
       if ((rootID === 'qc-overlay' || rootID === 'qadd-ov') && !filesRestored) continue;
       if (!hasContent(rootID,id,draft.fields || {}) && !draft.items?.length && !hasDraftFiles(id)) { delete all[id]; cleaned = true; }
