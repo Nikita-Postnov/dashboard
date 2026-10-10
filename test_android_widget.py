@@ -172,6 +172,137 @@ def test_public_apk_and_exact_native_whitelist(widget):
     for path in ('/api/widget/android.apk/extra', '/api/widget/android.apk.bak'):
         assert client.get(path).status_code == 403
     assert client.post('/api/widget/android.apk').status_code == 403
-    for path in ("/api/widget/redeem/extra", "/api/widget/list/extra", "/api/widget/items/1/extra", "/api/widget/items/0"):
+    for path in ("/api/widget/redeem/extra", "/api/widget/list/extra", "/api/widget/items/1/extra", "/api/widget/items/0", "/api/widget/items/0/delete", "/api/widget/items/1/delete/extra"):
         assert client.post(path).status_code == 403
     assert client.get("/api/widget/redeem").status_code == 403
+
+
+def test_add_retry_is_atomic_scoped_and_survives_item_deletion(widget):
+    client, core, first, second = widget
+    auth, device, _ = connect(client, first)
+    with core._connect() as db:
+        db.execute("INSERT INTO widget_push_tokens VALUES(?,?,?)", (device["device_id"], "fixture-token-for-widget-push", W.time.time()))
+    payload = {"text": "  Позвонить   папе  ", "request_id": "a" * 32, "list_id": second}
+    before = core.list_detail(first, 111)["rev"]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        replies = list(pool.map(lambda _: client.post("/api/widget/items", headers=auth, json=payload), range(4)))
+    assert all(r.status_code == 200 for r in replies)
+    assert sum(r.json()["changed"] for r in replies) == 1
+    item_id = replies[0].json()["item_id"]
+    assert {r.json()["item_id"] for r in replies} == {item_id}
+    detail = core.list_detail(first, 111)
+    added = next(i for i in detail["items"] if i["id"] == item_id)
+    assert added["text"] == "Позвонить папе" and added["added_by"] == "Owner"
+    assert detail["rev"] == before + 1
+    assert [i["text"] for i in core.list_detail(second, 111)["items"]] == ["Чужой пункт"]
+    with core._connect() as db:
+        assert db.execute("SELECT count(*) FROM shared_events WHERE list_id=? AND action='add' AND text=?", (first, "Позвонить папе")).fetchone()[0] == 1
+        # Push is queued by the same revision trigger, including for another widget.
+        assert db.execute("SELECT revision FROM widget_push_outbox WHERE device=?", (device["device_id"],)).fetchone()[0] == detail["rev"]
+    assert client.post("/api/widget/items", headers=auth, json={**payload, "text": "Другой текст"}).status_code == 409
+    core.delete_item(item_id, 111)
+    assert client.post("/api/widget/items", headers=auth, json=payload).json() == {"ok": True, "changed": False, "item_id": item_id}
+    assert not any(i["id"] == item_id for i in core.list_detail(first, 111)["items"])
+
+
+@pytest.mark.parametrize("payload", [{}, {"text": "", "request_id": "a"*32}, {"text": " "*10, "request_id": "a"*32},
+    {"text": "a"*201, "request_id": "a"*32}, {"text": [], "request_id": "a"*32},
+    {"text": "Текст", "request_id": "short"}, {"text": "Текст", "request_id": None}])
+def test_add_validation(widget, payload):
+    client, core, first, _ = widget
+    auth, _, _ = connect(client, first)
+    before = core.list_detail(first, 111)
+    assert client.post("/api/widget/items", headers=auth, json=payload).status_code == 422
+    assert core.list_detail(first, 111) == before
+
+
+def test_add_limit_rollback_and_request_keys_are_device_scoped(widget, monkeypatch):
+    client, core, first, second = widget
+    auth, _, _ = connect(client, first)
+    other, _, _ = connect(client, second)
+    payload = {"text": "Новый пункт", "request_id": "b"*32}
+    monkeypatch.setattr(core, "MAX_ITEMS_PER_LIST", 2)
+    assert client.post("/api/widget/items", headers=auth, json=payload).status_code == 422
+    monkeypatch.setattr(core, "MAX_ITEMS_PER_LIST", 300)
+    bump = core._bump
+    monkeypatch.setattr(core, "_bump", lambda *_: (_ for _ in ()).throw(RuntimeError("fixture rollback")))
+    with pytest.raises(RuntimeError, match="fixture rollback"):
+        client.post("/api/widget/items", headers=auth, json=payload)
+    assert len(core.list_detail(first, 111)["items"]) == 2
+    with core._connect() as db: assert db.execute("SELECT count(*) FROM widget_add_requests").fetchone()[0] == 0
+    monkeypatch.setattr(core, "_bump", bump)
+    assert client.post("/api/widget/items", headers=auth, json=payload).json()["changed"]
+    assert client.post("/api/widget/items", headers=other, json=payload).json()["changed"]
+
+
+def test_delete_version_retry_scope_and_events(widget):
+    client, core, first, second = widget
+    auth, _, _ = connect(client, first)
+    item = core.list_detail(first, 111)["items"][0]
+    wrong = core.list_detail(second, 111)["items"][0]
+    def delete(value, version=None):
+        return client.post(f"/api/widget/items/{value['id']}/delete", headers=auth,
+                           json={"version": value["version"] if version is None else version})
+    assert delete(wrong).status_code == 404
+    assert delete(item, True).status_code == 422
+    assert delete(item, 0).status_code == 422
+    core.edit_item(item["id"], 111, "Теперь другой пункт", item["version"])
+    assert delete(item).status_code == 409
+    updated = next(i for i in core.list_detail(first, 111)["items"] if i["id"] == item["id"])
+    before = core.list_detail(first, 111)["rev"]
+    assert delete(updated).json() == {"ok": True, "changed": True}
+    assert delete(updated).json() == {"ok": True, "changed": False}
+    assert core.list_detail(first, 111)["rev"] == before + 1
+    assert len(core.list_detail(second, 111)["items"]) == 1
+    with core._connect() as db:
+        assert db.execute("SELECT count(*) FROM shared_events WHERE list_id=? AND action='del' AND text=?", (first, "Теперь другой пункт")).fetchone()[0] == 1
+
+
+def test_widget_writes_require_live_access_for_members_and_revoked_devices(widget):
+    client, core, first, _ = widget
+    core.invite(first, 111, 222); core.respond_invite(first, 222, True)
+    auth, device, _ = connect(client, first, 222)
+    payload = {"text": "От участника", "request_id": "c"*32}
+    add = client.post("/api/widget/items", headers=auth, json=payload)
+    assert add.status_code == 200
+    item = next(i for i in core.list_detail(first, 111)["items"] if i["id"] == add.json()["item_id"])
+    assert item["added_by"] == "Member"
+    core.remove_member(first, 111, 222)
+    assert client.post("/api/widget/items", headers=auth, json=payload).status_code == 403
+    assert client.post(f"/api/widget/items/{item['id']}/delete", headers=auth, json={"version": item["version"]}).status_code == 403
+    owner, value, _ = connect(client, first)
+    client.delete(f"/api/widget/devices/{value['device_id']}", headers=tg())
+    assert client.post("/api/widget/items", headers=owner, json=payload).status_code == 401
+    assert client.post(f"/api/widget/items/{item['id']}/delete", headers=owner, json={"version": item["version"]}).status_code == 401
+    assert client.post("/api/widget/items", json=payload).status_code == 401
+
+
+@pytest.mark.parametrize("restriction", ["archived", "expired", "disabled"])
+def test_all_new_writes_check_access_again(widget, monkeypatch, restriction):
+    client, core, first, _ = widget
+    auth, _, _ = connect(client, first)
+    item = core.list_detail(first, 111)["items"][0]
+    if restriction == "archived": core.archive_list(first, 111)
+    elif restriction == "expired":
+        now = W.time.time(); monkeypatch.setattr(W.time, "time", lambda: now + W.DEVICE_TTL + 1)
+    else: monkeypatch.setattr(D, "_gate_uid_ok", lambda _uid: False)
+    expected = 401 if restriction == "expired" else 403
+    assert client.post("/api/widget/items", headers=auth, json={"text": "Нельзя добавить", "request_id": "d"*32}).status_code == expected
+    assert client.post(f"/api/widget/items/{item['id']}/delete", headers=auth, json={"version": item["version"]}).status_code == expected
+    with core._connect() as db:
+        assert db.execute("SELECT count(*) FROM shared_items WHERE list_id=?", (first,)).fetchone()[0] == 2
+
+
+def test_delete_rolls_back_with_event_and_revision(widget, monkeypatch):
+    client, core, first, _ = widget
+    auth, _, _ = connect(client, first)
+    item = core.list_detail(first, 111)["items"][0]
+    before = core.list_detail(first, 111)["rev"]
+    def broken(*_): raise RuntimeError("fixture delete rollback")
+    monkeypatch.setattr(core, "_bump", broken)
+    with pytest.raises(RuntimeError, match="fixture delete rollback"):
+        client.post(f"/api/widget/items/{item['id']}/delete", headers=auth, json={"version": item["version"]})
+    assert core.list_detail(first, 111)["rev"] == before
+    with core._connect() as db:
+        assert db.execute("SELECT count(*) FROM shared_items WHERE id=?", (item["id"],)).fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM shared_events WHERE list_id=? AND action='del'", (first,)).fetchone()[0] == 0

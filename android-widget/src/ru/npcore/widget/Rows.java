@@ -31,7 +31,10 @@ public final class Rows extends RemoteViewsService {
                 row.setTextColor(R.id.text, done ? 0xff9eacbe : 0xffffffff);
                 row.setContentDescription(R.id.row, (done ? "Вернуть: " : "Отметить: ") + item.optString("text"));
                 row.setOnClickFillInIntent(R.id.row, new Intent().putExtra("item", item.optLong("id"))
-                        .putExtra("done", !done).putExtra("version", item.optInt("version")));
+                        .putExtra("operation", "mark").putExtra("done", !done).putExtra("version", item.optInt("version")));
+                row.setContentDescription(R.id.delete, "Удалить: " + item.optString("text"));
+                row.setOnClickFillInIntent(R.id.delete, new Intent().putExtra("item", item.optLong("id"))
+                        .putExtra("operation", "delete").putExtra("version", item.optInt("version")));
                 return row;
             }
             public RemoteViews getLoadingView() { return null; }

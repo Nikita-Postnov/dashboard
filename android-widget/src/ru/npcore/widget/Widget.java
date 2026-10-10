@@ -13,6 +13,7 @@ import org.json.JSONObject;
 
 public final class Widget extends AppWidgetProvider {
     static final String REFRESH = "ru.npcore.widget.REFRESH", MARK = "ru.npcore.widget.MARK";
+    static final String ADD = "ru.npcore.widget.ADD", ITEM = "ru.npcore.widget.ITEM";
     static int[] ids(Context context) { return AppWidgetManager.getInstance(context).getAppWidgetIds(new ComponentName(context, Widget.class)); }
     static Intent target(Context context, Class<?> type, int id, String generation) {
         return new Intent(context, type).setData(Uri.parse("npcore://widget/" + id + "/" + generation))
@@ -29,11 +30,14 @@ public final class Widget extends AppWidgetProvider {
                 target(context, Configure.class, id, generation), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
         views.setOnClickPendingIntent(R.id.refresh, PendingIntent.getBroadcast(context, id,
                 target(context, Widget.class, id, generation).setAction(REFRESH), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+        views.setOnClickPendingIntent(R.id.add, PendingIntent.getActivity(context, id,
+                target(context, EditItem.class, id, generation).setAction(ADD), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+        views.setViewVisibility(R.id.add, config == null ? android.view.View.GONE : android.view.View.VISIBLE);
         views.setRemoteAdapter(R.id.list, target(context, Rows.class, id, generation));
         views.setEmptyView(R.id.list, R.id.empty);
         int mutable = Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0;
-        views.setPendingIntentTemplate(R.id.list, PendingIntent.getBroadcast(context, id,
-                target(context, Widget.class, id, generation).setAction(MARK), PendingIntent.FLAG_UPDATE_CURRENT | mutable));
+        views.setPendingIntentTemplate(R.id.list, PendingIntent.getActivity(context, id,
+                target(context, EditItem.class, id, generation).setAction(ITEM), PendingIntent.FLAG_UPDATE_CURRENT | mutable));
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         manager.updateAppWidget(id, views); manager.notifyAppWidgetViewDataChanged(id, R.id.list);
     }

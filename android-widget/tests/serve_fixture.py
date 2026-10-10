@@ -19,6 +19,18 @@ s = D._shared()
 s.USERS_PATH = data / 'users.json'; s.USERS_PATH.write_text(json.dumps({'111': {'name': 'Fixture'}}))
 lid = s.create_list(111, 'Купить вместе')
 s.add_items(lid, 111, ['Молоко', 'Хлеб'])
+lose_add_reply = False
+
+
+@D.app.middleware('http')
+async def lost_reply(request, call_next):
+    global lose_add_reply
+    response = await call_next(request)
+    if lose_add_reply and request.method == 'POST' and request.url.path == '/api/widget/items' and response.status_code == 200:
+        lose_add_reply = False
+        from fastapi.responses import JSONResponse
+        return JSONResponse({'ok': False}, status_code=503)
+    return response
 
 
 @D.app.get('/fixture')
@@ -28,7 +40,9 @@ def state():
 
 @D.app.post('/fixture/{action}')
 def change(action: str):
+    global lose_add_reply
     if action == 'add': s.add_items(lid, 111, ['Кофе'])
+    elif action == 'lose-add-reply': lose_add_reply = True
     elif action == 'revoke':
         with s._connect() as db: db.execute('UPDATE widget_devices SET revoked=1')
     else: raise ValueError('unknown fixture action')

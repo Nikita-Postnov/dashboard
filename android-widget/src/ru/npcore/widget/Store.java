@@ -42,6 +42,9 @@ final class Store {
     static synchronized boolean saveCurrent(Context context, int id, String generation, JSONObject value) throws Exception {
         JSONObject now = get(context, id);
         if (now == null || !Protocol.current(now.optString("generation"), generation)) return false;
+        // Background sync may have read the config before an add attempt started or completed.
+        if (now.has("pending_add")) value.put("pending_add", now.getJSONObject("pending_add"));
+        else value.remove("pending_add");
         put(context, id, value); return true;
     }
     static synchronized void remove(Context context, int id) {
@@ -50,5 +53,24 @@ final class Store {
     static synchronized void removeCurrent(Context context, int id, String generation) {
         JSONObject now = get(context, id);
         if (now != null && Protocol.current(now.optString("generation"), generation)) remove(context, id);
+    }
+    static synchronized JSONObject prepareAdd(Context context, int id, String generation, String text) throws Exception {
+        JSONObject now = get(context, id);
+        if (now == null || !Protocol.current(now.optString("generation"), generation))
+            throw new IllegalStateException("Подключение изменилось");
+        JSONObject pending = now.optJSONObject("pending_add");
+        if (pending == null) {
+            pending = new JSONObject().put("text", text).put("request_id", java.util.UUID.randomUUID().toString().replace("-", ""));
+            now.put("pending_add", pending); put(context, id, now);
+        }
+        return pending;
+    }
+    static synchronized void clearAdd(Context context, int id, String generation, String requestId) throws Exception {
+        JSONObject now = get(context, id);
+        if (now == null || !Protocol.current(now.optString("generation"), generation)) return;
+        JSONObject pending = now.optJSONObject("pending_add");
+        if (pending != null && requestId.equals(pending.optString("request_id"))) {
+            now.remove("pending_add"); put(context, id, now);
+        }
     }
 }
