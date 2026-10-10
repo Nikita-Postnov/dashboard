@@ -86,7 +86,7 @@ test('empty, deleted and revoked lists cannot leave stale clickable items', asyn
   assert.equal(f.el('items').innerHTML, ''); assert.equal(f.el('open').disabled, true);
   const empty = fixture(() => response({ok: true, lists: []})); await empty.runtime.loadSharedWidget(false);
   assert.equal(empty.calls.length, 1); assert.equal(empty.el('select').disabled, true);
-  assert.match(empty.el('status').textContent, /Создай список/);
+  assert.match(empty.el('status').textContent, /Создать список/);
 });
 test('network failure keeps the last data with a visible stale-data message and recovers', async () => {
   let offline = false; const f = fixture(url => {
@@ -110,7 +110,7 @@ test('expired session keeps the selected list and cached items instead of revoki
   expired = true; await f.runtime.loadSharedWidget(false);
   assert.equal(f.el('items').innerHTML, items);
   assert.deepEqual(Array.from(f.storage.entries()), saved);
-  assert.match(f.el('status').textContent, /Обнови вход/);
+  assert.match(f.el('status').textContent, /Обновить вход/);
   expired = false; await f.runtime.loadSharedWidget(true);
   assert.match(f.el('status').textContent, /Осталось/);
 });
@@ -134,3 +134,4 @@ test('Today integration starts loading and hides widget on other tabs', () => {
   assert.match(html, /_sw\.style\.display = tab === 'today' \? '' : 'none'/);
   assert.match(html, /id="shared-widget"/);
 });
+

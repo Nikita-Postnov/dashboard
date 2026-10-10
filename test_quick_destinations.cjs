@@ -67,7 +67,7 @@ test('shared destination requires explicit available list selection', async () =
   state.runtime._qaItems = [{ type: 'shared', text: 'Хлеб' }];
   await state.runtime.qaddGo();
   assert.equal(state.calls.length, 0);
-  assert.match(state.runtime._qaItems[0].err, /Выбери/);
+  assert.match(state.runtime._qaItems[0].err, /Выбрать/);
   state.runtime._qaSet(0, 'shared_id', '99');
   await state.runtime.qaddGo();
   assert.equal(state.calls.length, 0);
@@ -137,7 +137,7 @@ test('tag results never select a note automatically even for one candidate', asy
   state.runtime._qaItems = [appendItem({ note_id: undefined, tag: 'Соня', targets: [target], confirmed: true })];
   await state.runtime.qaddGo();
   assert.equal(state.calls.length, 0);
-  assert.match(state.elements.get('qadd-items').innerHTML, /Выбери заметку/);
+  assert.match(state.elements.get('qadd-items').innerHTML, /Выбрать заметку/);
   state.runtime._qaSet(0, 'note_id', '7');
   assert.equal(state.runtime._qaItems[0].confirmed, false);
 });
@@ -243,3 +243,4 @@ test('pending save blocks repeat actions and changes', async () => {
   await saving;
   assert.equal(state.elements.get('qadd-in').disabled, false);
 });
+

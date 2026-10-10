@@ -115,7 +115,7 @@ test('failed fallback retains and selects the password for manual copying', asyn
   assert.equal(state.fields.get('vf-pass').value.length, 20);
   assert.equal(state.fields.get('vf-pass').focused, true);
   assert.equal(state.writes.length, 0);
-  assert.deepEqual(state.toasts, ['Сгенерирован. Скопируй пароль из поля вручную']);
+  assert.deepEqual(state.toasts, ['Сгенерирован. Скопировать пароль из поля вручную']);
 });
 
 test('throwing fallback does not claim success or discard the generated password', async () => {
@@ -123,7 +123,7 @@ test('throwing fallback does not claim success or discard the generated password
   await state.runtime.vfGenPass();
   assert.equal(state.fields.get('vf-pass').value.length, 20);
   assert.equal(state.writes.length, 0);
-  assert.deepEqual(state.toasts, ['Сгенерирован. Скопируй пароль из поля вручную']);
+  assert.deepEqual(state.toasts, ['Сгенерирован. Скопировать пароль из поля вручную']);
 });
 
 test('stale clipboard rejection cannot copy a subsequently edited value', async () => {
@@ -200,7 +200,7 @@ test('blank shop text keeps the editor open without sending a mutation', async (
   await state.runtime.shopEditSave();
   assert.equal(state.shown(), true);
   assert.equal(state.requests.length, 0);
-  assert.equal(state.fields.get('shop-edit-error').textContent, 'Напиши, что купить');
+  assert.equal(state.fields.get('shop-edit-error').textContent, 'Написать, что купить');
 });
 
 test('server rejection preserves the edited shop draft and allows retry', async () => {
@@ -226,7 +226,7 @@ test('network failure preserves the draft and reports a retryable error', async 
   await state.runtime.shopEditSave();
   assert.equal(state.shown(), true);
   assert.equal(state.fields.get('shop-edit-text').value, 'Не потерять');
-  assert.match(state.fields.get('shop-edit-error').textContent, /Текст не потерян/);
+  assert.match(state.fields.get('shop-edit-error').textContent, /Текст сохранён в форме/);
   assert.equal(state.fields.get('shop-edit-save').disabled, false);
   assert.equal(state.fields.get('shop-edit-text').disabled, false);
 });
@@ -259,3 +259,4 @@ test('shop editor backdrop has no click-to-dismiss handler', () => {
   const markup = html.match(/<div id="shop-edit-overlay"[^>]*>/)[0];
   assert.equal(/\bonclick=/.test(markup), false);
 });
+

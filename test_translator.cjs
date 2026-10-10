@@ -370,7 +370,7 @@ test('swap accepts detected rare language and requires explicit language for mix
   await state.translate('Hi, привет', 'Hello', 'mixed');
   state.runtime.translatorSwap();
   assert.equal(state.field('input').value, 'Hi, привет');
-  assert.match(state.toasts.at(-1), /укажи исходный язык/);
+  assert.match(state.toasts.at(-1), /указать исходный язык/);
 });
 
 test('swap before autodetection does not destroy draft', async () => {
@@ -440,3 +440,4 @@ test('automatic app reload is blocked by draft even when panel is hidden or sour
   state.runtime._translatorState.busy = true;
   assert.equal(state.runtime._appBusy(), true);
 });
+

@@ -2102,7 +2102,8 @@ async def api_record_with_attachments(request: Request):
     uid = _shared_uid(request)
     try:
         async with request.form(max_files=record_attachments.MAX_FILES, max_fields=5, max_part_size=131072) as form:
-            record = record_attachments.normalize(_json.loads(form.get("record") or "{}"))
+            original_record = _json.loads(form.get("record") or "{}")
+            record = record_attachments.normalize(original_record)
             uploads = form.getlist("files")
             if not uploads or len(uploads) > record_attachments.MAX_FILES:
                 raise ValueError("Выбери от 1 до 10 файлов")
@@ -2120,7 +2121,7 @@ async def api_record_with_attachments(request: Request):
                 files.append({"name": _safe_filename(upload.filename), "mime": upload.content_type or "application/octet-stream", "raw": raw})
         created_at = datetime.now(MSK).strftime("%Y-%m-%d %H:%M")
         if record["type"] == "reminder":
-            next_ts = int(record["at_ts"]) if record["at_ts"] is not None else _rem_local_to_utc_ts(record["datetime"])
+            next_ts = int(record["at_ts"]) if record["at_ts"] is not None else (int(datetime.strptime(record["datetime"], "%Y-%m-%dT%H:%M").replace(tzinfo=_quick_user_tz(uid)).timestamp()) if original_record.get("quick_time") is True else _rem_local_to_utc_ts(record["datetime"]))
             chat_id, thread_id = _user_chat_thread(uid)
             result = await asyncio.to_thread(record_attachments.create_reminder, DB_PATH, _ATTACH_DIR, uid,
                                              record, files, created_at, chat_id, thread_id, next_ts)
@@ -6827,6 +6828,8 @@ async def api_todo_update(todo_id: int, payload: dict, request: Request = None):
         return {"ok": False, "error": "not found"}
     if not text and not found_todo.get("attachments"):
         return {"ok": False, "error": "empty text"}
+    if ("expected_text" in payload and payload["expected_text"] != found_todo.get("text", "")) or ("expected_list" in payload and payload["expected_list"] != found_list):
+        return JSONResponse({"ok": False, "conflict": True, "error": "Задача изменена на другом устройстве. Черновик сохранён"}, status_code=409)
     found_todo["text"] = text
     found_todo["edited_at"] = _dt.now().strftime("%Y-%m-%dT%H:%M:%S")
     if new_list == found_list:
@@ -7019,6 +7022,8 @@ async def api_note_update(note_id: int, payload: dict, request: Request = None):
         return {"ok": False, "error": "not found"}
     if not text and not note.get("attachments"):
         return {"ok": False, "error": "empty text"}
+    if ("expected_text" in payload and payload["expected_text"] != note.get("text", "")) or ("expected_tags" in payload and payload["expected_tags"] != note.get("tags", [])):
+        return JSONResponse({"ok": False, "conflict": True, "error": "Заметка изменена на другом устройстве. Черновик сохранён"}, status_code=409)
     note["text"] = text
     note["tags"] = tags
     note["edited_at"] = _dt.now().strftime("%Y-%m-%dT%H:%M:%S")
@@ -7722,6 +7727,7 @@ class _RemCreateBody(_RemBaseModel):
 
 
 class _RemPatchBody(_RemBaseModel):
+    expected_text: _RemOptional[str] = None
     text: _RemOptional[str] = None
     datetime: _RemOptional[str] = None  # "YYYY-MM-DDTHH:MM" local
     geo_lat: _RemOptional[float] = None
@@ -8257,17 +8263,23 @@ async def api_reminders_patch(rid: int, body: _RemPatchBody, request: Request = 
     if not sets:
         return {"ok": False, "error": "nothing to update"}
     params.extend([rid, _uid])
+    condition = ""
+    if body.expected_text is not None:
+        condition = " AND text = ?"
+        params.append(body.expected_text)
     conn = sqlite3.connect(DB_PATH)
     try:
         cur = conn.execute(
             f"UPDATE reminders SET {', '.join(sets)} "
-            f"WHERE id = ? AND user_id = ?",
+            f"WHERE id = ? AND user_id = ?{condition}",
             tuple(params),
         )
         conn.commit()
         affected = cur.rowcount
     finally:
         conn.close()
+    if not affected and body.expected_text is not None:
+        return JSONResponse({"ok": False, "conflict": True, "error": "Напоминание изменено или удалено. Черновик сохранён"}, status_code=409)
     return {"ok": affected > 0}
 
 
@@ -10335,3 +10347,8 @@ async def api_storage_delete(path: str, request: Request = None):
         p.unlink()
     return {"ok": True}
 
+
+
+# Personal workspace routes use the existing authentication and storage context.
+import workspace_api
+workspace_api.register(app, globals())

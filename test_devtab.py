@@ -188,7 +188,7 @@ def test_dev_conspect_modes_cached_separately(env, monkeypatch, tmp_path):
 
 
 def test_dev_prompt_is_about_development():
-    src = open(D.__file__, encoding="utf-8").read()
+    src = open(D.__file__, encoding="utf-8").read() + open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp_devtools.js"), encoding="utf-8").read()
     i = src.index('elif mode in ("dev", "devint")')
     body = src[i:i + 2500]
     assert "разработ" in body and "QA" not in body.split("elif mode ==")[0]
@@ -244,7 +244,7 @@ def test_forget_one_and_all_keeps_running(env, monkeypatch):
 
 
 def test_banner_wording():
-    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read() + open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp_devtools.js"), encoding="utf-8").read()
     assert "DEVBANNER v1" in h and "Идёт выкатка " in h and "в очереди " in h
     # только что идёт — без указаний к действию
     assert "DEVBANNER v3" in h and "файлы на сервере пока не трогаю" not in h and "не меняй файлы" not in h and "ничего не правь руками" not in h
@@ -254,14 +254,14 @@ def test_banner_wording():
 def test_header_buttons_do_not_float():
     """Кнопки в заголовках («🧹 Убрать завершённые», «⟳ Сверить с GitHub») — в потоке, а не float: на узком экране
     с крупным шрифтом float уезжал на первую карточку."""
-    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read() + open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp_devtools.js"), encoding="utf-8").read()
     assert "DEVHD v1" in h and ".sys-hd .dev-fetch { float:right" not in h and "#dev-ops .sys-hd { display:flex" in h
 
 
 def test_devpolish_tools_explained_and_refresh_always():
     """Каждый инструмент — с описанием и примером; «↻ обновить» у любого конспекта (и в «Тестировании»);
     без подписей у «Тесты» и под пустыми заметками; у счётчиков своя иконка (🔢 — коды 2FA)."""
-    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read() + open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp_devtools.js"), encoding="utf-8").read()
     i = h.index("var ABOUT = {")
     about = h[i:h.index("};", i)]
     for k in ("json", "re", "enc", "jwt", "ts", "hash", "cron", "uuid"):
@@ -295,3 +295,4 @@ def test_live_log_after_offset_and_running(env, monkeypatch):
     (env.logs / "dev_tests_dashboard.log").write_text("__START=1\n")
     st, d4 = env(O, "GET", "/api/dev/log?name=dev_tests_dashboard")
     assert d4["running"] is True
+
