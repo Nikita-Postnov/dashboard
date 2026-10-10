@@ -23,6 +23,7 @@ function fixture(handler) {
   const runtime = {
     document: { readyState: 'loading', getElementById(id) { return elements.get(id); }, addEventListener() {} },
     crypto: crypto.webcrypto,
+    _focusField() {},
     setTimeout() {}, currentTab: 'system', _qrAny() { return false; }, toast() {},
     escHtml(value) { return String(value).replace(/[&<>"']/g, symbol => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[symbol]); },
     fetch: async (url, options) => {

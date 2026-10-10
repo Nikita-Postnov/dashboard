@@ -1301,7 +1301,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 <script src="/miniapp/records.js" defer></script>
 <style>.record-planning{display:flex;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--hint);margin:4px 0}.record-overdue{color:#ff6b6b}.record-link-btn{background:var(--secondary);color:var(--link);border:1px solid var(--border);border-radius:8px;padding:6px 9px;cursor:pointer;font-size:12px}.note-att-row{flex-wrap:wrap;align-items:center}.note-att-item{display:inline-flex;align-items:center;gap:8px;max-width:100%;margin-right:6px}.note-att-item .note-att-thumb{display:block}.record-ocr-btn{display:inline-flex;align-items:center;justify-content:center;align-self:center;gap:6px;flex:0 0 auto;width:auto;min-height:36px;box-sizing:border-box;margin:0;padding:8px 10px;border:0;border-radius:8px;background:var(--overlay);color:var(--link);font-family:inherit;font-size:12px;font-weight:500;line-height:1.2;cursor:pointer;white-space:nowrap}.record-ocr-btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}.record-ocr-btn:hover{background:var(--overlay-strong)}.record-ocr-btn:focus-visible{outline:2px solid var(--link);outline-offset:2px}.record-ocr-btn:active{opacity:0.75}.record-ocr-preview{display:block;width:auto;max-width:min(180px,100%);max-height:120px;object-fit:contain;border-radius:8px;margin:12px 0}#qc-planning[hidden]{display:none!important}#records-sheet input{max-width:100%}#records-sheet .workspace-card button{min-height:40px}</style>
 <style>.search-filter-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}.search-filter-grid input,.search-filter-grid select{width:100%;box-sizing:border-box}#search-options[hidden]{display:none!important}.search-actions{flex-wrap:wrap}</style>
-<!-- WORKSPACE-ASSETS:a284b6e118ec8485e6ecaf9ad89cd48dab333847dc6a0d3cd225683f9047299a -->
+<!-- WORKSPACE-ASSETS:b8a26dc04765320368d1fb25864d0704a7e82900437c57bf999381426fa872cd -->
 </head>
 <body>
 
@@ -1910,9 +1910,9 @@ const tg = window.Telegram?.WebApp;
     window.visualViewport.addEventListener('resize', function () {
       var h = window.visualViewport.height;
       var kbOpen = (_vvBase - h) > 120;
-      // Только ДОБАВЛЯЕМ: снятие класса — забота focusout, иначе три
-      // источника спорят и модалка прыгает.
-      if (kbOpen) setKb(true);
+      // Фокус сам по себе не означает открытую экранную клавиатуру:
+      // на ПК он не должен менять положение модалки под указателем.
+      setKb(kbOpen);
       if (kbOpen === false) _vvBase = Math.max(_vvBase, h);
     });
   }
@@ -1920,11 +1920,12 @@ const tg = window.Telegram?.WebApp;
   document.addEventListener('focusin', function (e) {
     var t = e.target;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) {
-      setKb(true);
+      if (window.visualViewport) setKb((_vvBase - window.visualViewport.height) > 120);
       setTimeout(function () {
         try {
           // Скроллим САМО поле по центру: раньше уезжала вся модалка
           // (block:'start') и поле пряталось под клавиатурой.
+          if (!t.isConnected || document.activeElement !== t) return;
           var _r = t.getBoundingClientRect();
           var _vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
           if (_r.top < 8 || _r.bottom > _vh - 8) {
@@ -4125,7 +4126,7 @@ window.shopEdit = function (id) {
   input.value = text.textContent;
   document.getElementById('shop-edit-error').textContent = '';
   document.getElementById('shop-edit-overlay').classList.add('show'); window.NPWorkspace?.formOpened("shop-edit-overlay");
-  setTimeout(function () { input.focus(); }, 50);
+  _focusField(input);
 };
 window.shopEditClose = function () {
   if (document.getElementById('shop-edit-save').disabled) return;
@@ -5840,10 +5841,7 @@ function renderVaultLock(errMsg) {
     + '<div class="vault-warn" style="margin-top:20px;">Пароль не отправляется на сервер: '
     + 'записи расшифровываются здесь, на устройстве.</div></div>';
   if (typeof _bioLockScreen === 'function' && _bioLockScreen(el, errMsg)) return;   // по отпечатку — без клавиатуры
-  setTimeout(function () {
-    const i = document.getElementById('vault-pw');
-    if (i) i.focus();
-  }, 100);
+  _focusField('vault-pw');
 }
 
 function vaultRecoverLogin(errMsg) {
@@ -5863,10 +5861,7 @@ function vaultRecoverLogin(errMsg) {
         + escHtml(errMsg) + '</div>' : '')
     + '<div class="vault-warn" style="margin-top:20px;">\u041f\u043e\u0441\u043b\u0435 \u0432\u0445\u043e\u0434\u0430 \u0441\u0440\u0430\u0437\u0443 '
     + '\u0437\u0430\u0434\u0430\u0439 \u043d\u043e\u0432\u044b\u0439 \u043c\u0430\u0441\u0442\u0435\u0440-\u043f\u0430\u0440\u043e\u043b\u044c.</div></div>';
-  setTimeout(function () {
-    const i = document.getElementById('vault-rk');
-    if (i) i.focus();
-  }, 100);
+  _focusField('vault-rk');
 }
 
 async function vaultRecoverRun() {
@@ -6250,10 +6245,7 @@ function vaultRekeyPrompt() {
     + '<div id="vault-rk-err" style="color:#e74c3c;font-size:13px;margin-top:10px;"></div>'
     + '<div class="vault-warn" style="margin-top:20px;">Восстановить пароль нельзя. '
     + 'Записи перешифровываются на устройстве.</div></div>';
-  setTimeout(function () {
-    const i = document.getElementById('vault-np1');
-    if (i) i.focus();
-  }, 100);
+  _focusField('vault-np1');
 }
 
 async function vaultRekeyRun() {
@@ -6787,17 +6779,11 @@ function vaultForm(id) {
           }
           if (box) box.insertAdjacentHTML('beforeend', _vfRow(rest[i]));
         }
-        // Фокус ЗДЕСЬ: выше insertAdjacentHTML дорисовывает поля и
-        // сбивает фокус, поставленный по таймеру при редактировании.
-        const _t = document.getElementById('vf-title');
-        if (_t) { try { _t.focus(); } catch (e) {} }
+        // Заполнение расшифрованных полей не перехватывает фокус.
       })
       .catch(function () { toast('Не удалось расшифровать'); renderVault(); });
   }
-  setTimeout(function () {
-    const t = document.getElementById('vf-title');
-    if (t && !id) t.focus();
-  }, 100);
+  _focusField('vf-title');
 }
 
 async function vfSave(id) {
@@ -10406,19 +10392,24 @@ function openEditModal(r) {
   _focusField('rem-text');
 }
 
-function _focusField(id, delay) {
-  // WebView не отдаёт фокус сразу после показа модалки — нужен тик.
-  setTimeout(function () {
-    var el = document.getElementById(id);
-    if (!el) return;
-    try {
-      el.focus();
-      if (el.setSelectionRange && typeof el.value === 'string') {
-        var n = el.value.length;
-        el.setSelectionRange(n, n);
-      }
-    } catch (e) {}
-  }, delay || 120);
+function _focusField(target) {
+  // Фокус в том же обработчике нажатия сохраняет разрешение WebView
+  // открыть клавиатуру. Таймер может опоздать и перехватить другое поле.
+  var el = typeof target === 'string' ? document.getElementById(target) : target;
+  if (!el || !el.isConnected || el.disabled) return;
+  for (var node = el; node && node !== document.body; node = node.parentElement) {
+    if (node.hidden || getComputedStyle(node).display === 'none' || getComputedStyle(node).visibility === 'hidden') return;
+  }
+  var sheet = document.getElementById('records-sheet') || document.getElementById('workspace-sheet');
+  if (sheet && !sheet.contains(el)) return;
+  if (document.activeElement === el) return;
+  try {
+    el.focus({ preventScroll: true });
+    if (el.setSelectionRange && typeof el.value === 'string') {
+      var n = el.value.length;
+      el.setSelectionRange(n, n);
+    }
+  } catch (e) {}
 }
 function _kbReset() {
   // Снимаем kb-open принудительно: focusout мог не сработать, если
@@ -11668,7 +11659,7 @@ window._qcResetFs = function () {
   if (btn) { btn.textContent = '\u2922'; btn.title = '\u041d\u0430 \u0432\u0435\u0441\u044c \u044d\u043a\u0440\u0430\u043d'; }
 };
 
-async function editTodo(id) {
+function editTodo(id) {
   if (window._qcSaving || window._qcAttachBusy || window._voiceBusy || (window._mediaRec && window._mediaRec.state === 'recording')) return;
   if (window._qcCaptureDraft) window._qcCaptureDraft();
   const todos = window._todosCache || [];
@@ -11685,23 +11676,7 @@ async function editTodo(id) {
   document.getElementById('qc-tags-wrap').style.display = 'none';
   document.getElementById('qc-list-wrap').style.display = '';
   document.getElementById('qc-list-custom').style.display = 'none';
-  if (typeof loadTodoListsIntoSelect === 'function') {
-    await loadTodoListsIntoSelect();
-  }
-  // выбрать текущий список
-  const sel = document.getElementById('qc-list');
-  const cur = todo.list || 'default';
-  let found = false;
-  for (let i = 0; i < sel.options.length; i++) {
-    if (sel.options[i].value === cur) { sel.selectedIndex = i; found = true; break; }
-  }
-  if (!found) {
-    // добавить option если нет в списке
-    const opt = document.createElement('option');
-    opt.value = cur; opt.textContent = listLabel(cur);
-    sel.insertBefore(opt, sel.firstChild);
-    sel.selectedIndex = 0;
-  }
+  loadTodoListsIntoSelect(todo.list || 'default');
   document.getElementById('qc-overlay').classList.add('show'); window.NPWorkspace?.formOpened("qc-overlay");
   _kbReset();
   _focusField('qc-text');
@@ -12373,10 +12348,7 @@ function escCal(s) {
     const dt = document.getElementById('rem-datetime');
     if (dt) dt.value = dtFn();
     if (typeof _syncCalFromInput === 'function') _syncCalFromInput();
-    setTimeout(() => {
-      const txt = document.getElementById('rem-text');
-      if (txt) txt.focus();
-    }, 120);
+    _focusField('rem-text');
   }
 
   // === Long-press handlers ===
@@ -12495,48 +12467,37 @@ window._qcSetBusy = function (busy) {
 // === FAB context-aware click + quick-create modal ===
 (function() {
   window.loadTodoListsIntoSelect = loadTodoListsIntoSelect;
-  async function loadTodoListsIntoSelect() {
+  var cachedFormLists = [];
+  async function loadTodoListsIntoSelect(selectedValue) {
     const sel = document.getElementById('qc-list');
     if (!sel) return;
-    try {
-      const r = await fetch('/api/todos/lists');
-      const lists = await r.json();
+    const ticket = {}; sel._listsRequest = ticket;
+    function draw(names, value) {
+      const unique = Array.from(new Set(['default', ...names, value].filter(name => name && name !== '__custom')));
       sel.innerHTML = '';
-      for (const name of (lists || ['default'])) {
+      for (const name of unique) {
         const opt = document.createElement('option');
-        opt.value = name;
-        opt.textContent = listLabel(name);
-        sel.appendChild(opt);
+        opt.value = name; opt.textContent = listLabel(name); sel.appendChild(opt);
       }
       const custom = document.createElement('option');
-      custom.value = '__custom';
-      custom.textContent = 'Свой…';
-      sel.appendChild(custom);
-      sel.value = 'default';
+      custom.value = '__custom'; custom.textContent = 'Свой…'; sel.appendChild(custom);
+      sel.value = value || 'default';
+    }
+    draw([...cachedFormLists, ...(window._todosCache || []).map(t => t.list || 'default')], selectedValue || 'default');
+    try {
+      const r = await fetch('/api/todos/lists');
+      if (!r.ok) return;
+      const lists = await r.json();
+      if (!Array.isArray(lists) || sel._listsRequest !== ticket) return;
+      cachedFormLists = lists.filter(name => typeof name === 'string');
+      if (window._qcMode !== 'todo' || !document.getElementById('qc-overlay').classList.contains('show')) return;
+      // Пользователь уже мог выбрать другой список или ввести свой.
+      draw(cachedFormLists, sel.value);
     } catch (e) {
       if (typeof _dbg === 'function') _dbg('lists load error: ' + e);
-      // Сеть не ответила — собираем имена из уже загруженных задач,
-      // иначе в select остаются устаревшие статические пункты.
-      try {
-        const names = [];
-        (window._todosCache || []).forEach(function (t) {
-          const n = t.list || 'default';
-          if (names.indexOf(n) < 0) names.push(n);
-        });
-        if (names.indexOf('default') < 0) names.unshift('default');
-        sel.innerHTML = '';
-        names.forEach(function (n) {
-          const o = document.createElement('option');
-          o.value = n; o.textContent = listLabel(n);
-          sel.appendChild(o);
-        });
-        const c2 = document.createElement('option');
-        c2.value = '__custom'; c2.textContent = 'Свой…';
-        sel.appendChild(c2);
-      } catch (e2) {}
     }
   }
-  async function qcOpen(mode) {
+  function qcOpen(mode, options) {
     if (window._qcSaving || window._qcAttachBusy || window._voiceBusy || (window._mediaRec && window._mediaRec.state === 'recording')) return;
     window._qcCaptureDraft();
     window._qcMode = mode;
@@ -12557,22 +12518,18 @@ window._qcSetBusy = function (busy) {
     document.getElementById('qc-list-custom').style.display = 'none';
     document.getElementById('qc-list-custom').value = draft.custom;
     if (mode === 'todo') {
-      await loadTodoListsIntoSelect();
-      var selected = document.getElementById('qc-list');
-      if (!Array.from(selected.options).some(function (option) { return option.value === draft.list; })) {
-        var option = document.createElement('option'); option.value = draft.list; option.textContent = draft.list; selected.appendChild(option);
-      }
-      selected.value = draft.list;
+      loadTodoListsIntoSelect(draft.list);
       document.getElementById('qc-list-custom').style.display = draft.list === '__custom' ? '' : 'none';
     }
     renderAttachList();
     document.getElementById('qc-overlay').classList.add('show'); window.NPWorkspace?.formOpened("qc-overlay");
     _kbReset();
-    setTimeout(() => document.getElementById('qc-text').focus(), 100);
+    if (!options || options.focus !== false) _focusField('qc-text');
   }
   window.qcOpen = qcOpen;
   window.qcClose = function() {
     if (window._qcSaving || window._qcAttachBusy || window._voiceBusy || (window._mediaRec && window._mediaRec.state === 'recording')) return;
+    document.getElementById('qc-list')._listsRequest = null;
     window._qcCaptureDraft();
     if(window._qcResetFs)window._qcResetFs(); document.getElementById('qc-overlay').classList.remove('show');
     if (window._stShow) window._stShow();
@@ -12998,7 +12955,7 @@ window._qcSetBusy = function (busy) {
     sel.addEventListener('change', () => {
       if (sel.value === '__custom') {
         custom.style.display = 'block';
-        setTimeout(() => custom.focus(), 50);
+        _focusField(custom);
       } else {
         custom.style.display = 'none';
       }
@@ -13808,7 +13765,7 @@ window.qaddOpen = function () {
   ov.classList.add('show'); window.NPWorkspace?.formOpened('qadd-ov');
   if (!document.getElementById('qadd-go').disabled) _qaRender();
   var input = document.getElementById('qadd-in');
-  setTimeout(function () { input.focus(); }, 50);
+  _focusField(input);
 };
 window.qaddClose = function () {
   if (window._qaRec && window._qaRec.state === 'recording') { window._qaCancel = true; window._qaRec.stop(); }
@@ -14371,7 +14328,7 @@ window.wdOwnOpen = function (word) {
   document.getElementById('wd-ed-s').value = it ? (it.synonyms || []).join(', ') : '';
   document.getElementById('wd-ed-err').textContent = '';
   document.getElementById('wd-ed-ov').classList.add('show'); window.NPWorkspace?.formOpened('wd-ed-ov');
-  setTimeout(function () { (w.value ? document.getElementById('wd-ed-d') : w).focus(); }, 50);
+  _focusField(w.value ? 'wd-ed-d' : w);
 };
 window.wdOwnClose = function () {
   document.querySelectorAll('#wd-ed-ov .mic').forEach(function (b) { if (b._rec && b._rec.state === 'recording') { b._cancel = true; b._rec.stop(); } });
@@ -15085,7 +15042,7 @@ function _totpAddKey() {      // сайт показывает QR на этом 
     }
   });
   document.body.appendChild(ov);
-  setTimeout(function () { var i = document.getElementById('totp-key-in'); if (i) i.focus(); }, 80);
+  _focusField('totp-key-in');
 }
 function _totpAddText(t) {
   t = String(t || '').trim();
@@ -15363,7 +15320,7 @@ window.vaultImportMigration = function (url) {
       + (id ? '<button style="background:var(--secondary);color:#e74c3c;" onclick="cdDel(' + id + ')">Удалить</button>' : '')
       + '<button style="background:var(--secondary);color:var(--text);" onclick="cdForm(' + (id || 0) + ')">Отмена</button></div></div>';
     window.NPWorkspace?.formOpened('cd-box');
-    if (!id) setTimeout(function () { var t = $('cd-title'); if (t) t.focus(); }, 50);
+    if (!id) _focusField('cd-title');
   };
   window.cdSave = async function (id) {
     var body = { title: $('cd-title').value, date: $('cd-date').value, time: $('cd-time').value,
@@ -15513,7 +15470,7 @@ window.expEdit = function (id) {
   dt.value = it ? it.day : today; dt.max = today;
   document.getElementById('exp-f-del').style.display = it ? '' : 'none';
   document.getElementById('exp-overlay').classList.add('show'); window.NPWorkspace?.formOpened("exp-overlay");
-  if (!it) setTimeout(function () { document.getElementById('exp-f-amount').focus(); }, 60);
+  if (!it) _focusField('exp-f-amount');
 };
 window.expClose = function () { document.getElementById('exp-overlay').classList.remove('show'); };
 window.expSave = async function () {
@@ -15694,7 +15651,7 @@ window.mtrEnter = function () {
         (m.last ? escHtml(m.last.value_label) : '0') + '">';
   }).join('');
   document.getElementById('mtr-overlay').classList.add('show'); window.NPWorkspace?.formOpened("mtr-overlay");
-  setTimeout(function () { var f = document.querySelector('#mtr-r-rows input'); if (f) f.focus(); }, 60);
+  _focusField(document.querySelector('#mtr-r-rows input'));
 };
 window.mtrEnterClose = function () { document.getElementById('mtr-overlay').classList.remove('show'); };
 window.mtrEnterSave = async function (force) {

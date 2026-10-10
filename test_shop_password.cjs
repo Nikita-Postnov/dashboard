@@ -151,7 +151,7 @@ function editorFixture(fetchHandler) {
   const runtime = {
     document: { getElementById(id) { return fields.get(id) || null; } },
     setTimeout(callback) { callback(); },
-    toast() {},
+    toast() {}, _focusField(target) { target.focus(); },
     loadShop() { reloadCount++; },
     async fetch(url, options) {
       requests.push({ url, method: options.method, body: JSON.parse(options.body) });
