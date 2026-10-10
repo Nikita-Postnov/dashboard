@@ -8,7 +8,7 @@ const recordsSource = fs.readFileSync(__dirname+'/miniapp_records.js','utf8');
 const htmlSource = fs.readFileSync(__dirname+'/miniapp.html','utf8');
 const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
 const defaults = () => ({today:{order:[],hidden:[],compact:false},version:'one',ok:true});
-function state() { return {notes:[],todos:[],shop:[],revision:'one',prefs:defaults(),receipts:new Map(),id:0,requests:[],loseReply:false,status:0,waitShop:null}; }
+function state() { return {notes:[],todos:[],shop:[],revision:'one',prefs:defaults(),uiPrefs:{personal:{hidden_tabs:[],rest_seconds:90},details:{}},receipts:new Map(),id:0,requests:[],loseReply:false,status:0,waitShop:null}; }
 async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=state(),offline=false,viewport=false}={}) {
   const errors = [], toasts=[];
   const vc = new VirtualConsole(); vc.on('jsdomError',e => errors.push(e.message));
@@ -46,6 +46,13 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
         if(opt.method==='PUT') { const value=JSON.parse(opt.body);if(value.version!==server.prefs.version)return json({ok:false,current:server.prefs},409); server.prefs={ok:true,today:value.today,version:server.prefs.version+'!'}; }
         return json(server.prefs);
       }
+      if(path==='/api/ui_prefs')return json({ok:true,...(server.uiPrefsRead ? await server.uiPrefsRead() : server.uiPrefs)});
+      if(path==='/api/ui_prefs/personal') {
+        const patch=JSON.parse(opt.body);server.personalWrites ||= [];server.personalWrites.push(patch);
+        if(server.personalWrite)await server.personalWrite(patch);
+        server.uiPrefs.personal={...server.uiPrefs.personal,...patch};return json({ok:true,personal:server.uiPrefs.personal});
+      }
+      if(path==='/api/ui_prefs/details') {const patch=JSON.parse(opt.body);server.uiPrefs.details[patch.id]=patch.open;return json({ok:true});}
       if(path==='/api/workspace/revision')return json({ok:true,revision:server.revision});
       if(path==='/api/notes')return json(server.notes.filter(n=>n.collection!=='memes'));
       if(path==='/api/memes')return json(server.memes ? await server.memes() : server.notes.filter(n=>n.collection==='memes'));
@@ -967,4 +974,64 @@ test('queue drawer updates correction controls after an automatic server rejecti
   const input=row.querySelector('textarea');assert.ok(input);input.value='Исправлено';const save=Array.from(row.querySelectorAll('button')).find(x=>x.textContent==='Сохранить исправление');await save.onclick();
   assert.equal((await f.W.operations()).length,0);assert.equal(f.server.shop[0].text,'Исправлено');assert.deepEqual(f.errors,[]);
  }finally{f.close();}
+});
+
+test('personal tabs hide only requested buttons, skip swipes and keep System accessible',async()=>{
+ const f=await fixture();try {
+  f.w.showTab('system');await delay(20);const system=f.$('personal-tabs').querySelector('[data-tab-setting="system"]');assert.equal(system.checked,true);assert.equal(system.disabled,true);
+  f.w.showTab('notes');f.w.NPPersonal.change({hidden_tabs:['notes','memes','system']});await delay(20);
+  assert.equal(f.w.eval('currentTab'),'system');assert.equal(f.w.document.querySelector('[data-tab="notes"]').classList.contains('np-tab-hidden'),true);assert.equal(f.w.document.querySelector('[data-tab="system"]').classList.contains('np-tab-hidden'),false);
+  assert.deepEqual(f.server.uiPrefs.personal.hidden_tabs,['notes','memes']);f.w.showTab('reminders');f.w._switchTabBy(1);assert.equal(f.w.eval('currentTab'),'todos');
+  f.w.showTab('system');await delay(20);f.$('personal-tabs').querySelector('button').click();await delay(20);assert.equal(f.w.document.querySelectorAll('.np-tab-hidden').length,0);assert.equal(f.errors.length,0);
+ }finally{await delay(50);f.close();}
+});
+test('personal settings merge fields, restore on another device and retain guest permissions',async()=>{
+ const server=state(),f=await fixture({server});let second,guest;try {
+  f.w.NPPersonal.change({hidden_tabs:['game','map']});f.w.NPPersonal.change({rest_seconds:45});await delay(30);assert.deepEqual(server.uiPrefs.personal,{hidden_tabs:['game','map'],rest_seconds:45});
+  second=await fixture({server});assert.equal(second.w.document.querySelector('[data-tab="map"]').classList.contains('np-tab-hidden'),true);assert.equal(second.$('rest-seconds').value,'45');
+  guest=await fixture({uid:333,server,storage:f.saved()});assert.equal(guest.w.document.querySelectorAll('.np-tab-hidden').length,0);assert.equal(guest.w.document.querySelector('[data-tab="system"]').style.display,'none');
+  guest.w._switchTabBy(1);assert.equal(guest.w.eval('currentTab'),'reminders');guest.W.captureAll();assert.equal(Object.keys(guest.W.drafts()).length,0);
+ }finally{await delay(50);f.close();second?.close();guest?.close();}
+});
+test('personal offline preferences survive reopening and stale reads cannot revert local edits',async()=>{
+ const server=state(),f=await fixture({server});let reopened;try {
+  f.w.navigator.onLine=false;f.w.NPPersonal.change({hidden_tabs:['memes']});const saved=f.saved();f.close();reopened=await fixture({server,storage:saved,offline:true});assert.equal(reopened.w.document.querySelector('[data-tab="memes"]').classList.contains('np-tab-hidden'),true);
+  reopened.w.navigator.onLine=true;await reopened.w.NPPersonal.sync();assert.deepEqual(server.uiPrefs.personal.hidden_tabs,['memes']);
+  let resolve;server.uiPrefsRead=()=>new Promise(r=>{resolve=r;});const reading=reopened.w.NPPersonal.sync();await delay(10);reopened.w.NPPersonal.change({hidden_tabs:['map']});await delay(10);resolve({personal:{hidden_tabs:['memes'],rest_seconds:90},details:{}});await reading;
+  assert.equal(reopened.w.document.querySelector('[data-tab="map"]').classList.contains('np-tab-hidden'),true);assert.equal(reopened.w.document.querySelector('[data-tab="memes"]').classList.contains('np-tab-hidden'),false);
+ }finally{await delay(50);f.close();reopened?.close();}
+});
+test('rest timer pauses exactly, uses a deadline, signals once and creates no drafts or reminders',async()=>{
+ const f=await fixture();try {
+  let now=100000;f.w.Date.now=()=>now;f.w.showTab('checks');await delay(20);assert.equal(f.$('rest-timer').style.display,'');f.$('rest-minutes').value='0';f.$('rest-seconds').value='10';f.$('rest-start').click();assert.equal(f.$('rest-countdown').textContent,'00:10');
+  now+=3250;f.$('rest-pause').click();assert.equal(f.$('rest-countdown').textContent,'00:07');now+=60000;f.w.NPPersonal.tick();assert.equal(f.$('rest-countdown').textContent,'00:07');f.w.showTab('notes');assert.equal(f.$('rest-timer').style.display,'none');f.w.showTab('checks');assert.equal(f.$('rest-countdown').textContent,'00:07');
+  f.$('rest-start').click();now+=6750;f.w.NPPersonal.tick();f.w.NPPersonal.tick();assert.equal(f.$('rest-countdown').textContent,'Отдых закончен');assert.equal(f.toasts.filter(x=>x.includes('Отдых закончен')).length,1);f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);
+  f.$('rest-start').click();now+=10000;f.w.NPPersonal.tick();assert.equal(f.toasts.filter(x=>x.includes('Отдых закончен')).length,2);f.$('rest-reset').click();assert.equal(f.$('rest-countdown').textContent,'Готов к отдыху');assert.equal(f.$('rest-pause').disabled,true);assert.equal(f.server.requests.some(([url,m])=>url==='/api/reminders'&&m==='POST'),false);
+ }finally{await delay(50);f.close();}
+});
+test('rest pause restores after reopening and invalid durations do not start a timer',async()=>{
+ const server=state(),f=await fixture({server});let reopened;try {
+  f.$('rest-minutes').value='0';f.$('rest-seconds').value='0';f.$('rest-start').click();assert.equal(f.$('rest-countdown').textContent,'Готов к отдыху');f.$('rest-seconds').value='60';f.$('rest-start').click();assert.equal(f.$('rest-countdown').textContent,'Готов к отдыху');
+  f.$('rest-seconds').value='35';f.$('rest-start').click();f.$('rest-pause').click();await delay(20);reopened=await fixture({server,storage:f.saved()});assert.equal(reopened.$('rest-start').textContent,'Продолжить');assert.equal(reopened.$('rest-countdown').textContent,'00:35');assert.equal(reopened.$('rest-seconds').value,'35');
+ }finally{await delay(50);f.close();reopened?.close();}
+});
+test('Today shared list collapses and remembers state through refresh and another device',async()=>{
+ const server=state(),f=await fixture({server});let second;try {
+  const box=f.$('shared-widget');assert.equal(box.tagName,'DETAILS');assert.equal(box.open,true);box.open=false;await delay(20);await f.w.loadToday();assert.equal(f.$('shared-widget'),box);assert.equal(box.open,false);assert.equal(server.uiPrefs.details['shared-widget'],false);
+  second=await fixture({server});assert.equal(second.$('shared-widget').open,false);second.w.showTab('notes');second.w.showTab('today');assert.equal(second.$('shared-widget').open,false);
+ }finally{await delay(50);f.close();second?.close();}
+});
+test('public transport sends selected coordinates to transit maps and never requests car routing',async()=>{
+ const f=await fixture();try {
+  f.w.loadMap();assert.deepEqual(Array.from(f.$('map-prof').options,o=>o.value),['driving-car','foot-walking','public-transport']);f.$('map-prof').value='public-transport';f.w.eval('_mapPts=[{lat:55.75,lon:37.61},{lat:55.8,lon:37.7}];');await f.w.mapRoute();assert.match(f.$('map-info').textContent,/Остановки и пересадки/);
+  const links=[];f.w.Telegram.WebApp.openLink=url=>links.push(new URL(url));f.$('map-info').querySelectorAll('button').forEach(b=>b.click());assert.equal(links[0].searchParams.get('rtt'),'mt');assert.equal(links[0].searchParams.get('rtext'),'55.75,37.61~55.8,37.7');assert.equal(links[1].searchParams.get('travelmode'),'transit');assert.equal(f.server.requests.some(([url])=>url==='/api/map/route'),false);
+  f.w.eval('_mapPts.push({lat:56,lon:38});');await f.w.mapRoute();assert.match(f.$('map-info').textContent,/две точки/);
+ }finally{await delay(50);f.close();}
+});
+test('image viewer puts Close after Download and removes copy on Desktop and Android',async()=>{
+ for(const platform of ['tdesktop','android']) {const f=await fixture();try {
+  f.w.Telegram.WebApp.platform=platform;f.w.ClipboardItem=class{};Object.defineProperty(f.w.navigator,'clipboard',{value:{write(){},writeText(){}}});f.w.openAttachLightbox('/api/attachments/test.png','test.png');const viewer=f.$('attach-lightbox'),buttons=Array.from(viewer.querySelectorAll('button'));
+  assert.equal(buttons.length,4);assert.match(buttons[2].textContent,/Скачать/);assert.match(buttons[3].textContent,/Закрыть/);assert.equal(buttons[2].parentNode,buttons[3].parentNode);assert.doesNotMatch(viewer.textContent,/Копировать|Ссылка/);
+  let download;f.w._attachSaveBlob=(...args)=>{download=args;};buttons[2].click();assert.deepEqual(download,['/api/attachments/test.png','test.png']);buttons[3].click();assert.equal(f.$('attach-lightbox'),null);
+ }finally{await delay(50);f.close();}}
 });
