@@ -108,7 +108,7 @@
   };
   async function pick(type,id) {
     const box=sheet('Выбрать связанную запись'),input=document.createElement('input');input.type='search';input.placeholder='Найти по тексту';input.setAttribute('aria-label','Найти связанную запись');box.append(input);
-    const rows=document.createElement('div');box.append(rows);
+    const rows=document.createElement('div');box.append(rows);window._focusField(input);
     try{
       const data=await request('/api/records/candidates');if(!box.isConnected)return;
       function draw(){rows.replaceChildren();const query=input.value.trim().toLocaleLowerCase();const matches=data.items.filter(x=>!(x.type===type&&x.id===id)&&(x.text || '').toLocaleLowerCase().includes(query));
@@ -116,7 +116,7 @@
           try{await request('/api/records/'+type+'/'+id+'/links',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:item.type,id:item.id})});R.open(type,id);}catch(e){notify(e.message);}
         })));
         if(!matches.length)rows.textContent='Записей не найдено';else if(matches.length>100){const text=document.createElement('p');text.textContent='Уточнить запрос, чтобы найти остальные записи';rows.append(text);}
-      }input.oninput=draw;draw();input.focus();
+      }input.oninput=draw;draw();
     }catch(e){rows.textContent=e.message;}
   }
   R.canRead=function(att){return !!att && ((att.mime || '').startsWith('image/') || att.mime==='application/pdf' || /\.pdf$/i.test(att.name || ''));};
@@ -145,19 +145,19 @@
         if(!box.isConnected)return;
         box.querySelector('[data-ocr-result]')?.remove();const result=document.createElement('div');result.dataset.ocrResult='';
         const area=document.createElement('textarea');area.value=data.text || '';area.setAttribute('aria-label','Распознанный текст');area.rows=12;result.append(area);
-        const toForm=async mode=>{
+        const toForm=mode=>{
           if(!area.value.trim()){notify('Нет распознанного текста');return;}
           const value=area.value;
-          if(window._qcSaving || window._qcAttachBusy || window._voiceBusy){notify('Дождаться завершения сохранения');return;}
-          await window.qcOpen(mode);const field=$('qc-text');if(field.value.trim() && !confirm('Добавить распознанный текст к текущему черновику?'))return;
-          field.value=field.value.trim()?field.value+'\n\n'+value:value;field.dispatchEvent(new Event('input',{bubbles:true}));$('records-sheet')?.remove();
+          if(window._qcSaving || window._qcAttachBusy || window._voiceBusy || window._mediaRec?.state==='recording'){notify('Дождаться завершения сохранения');return;}
+          window.qcOpen(mode,{focus:false});const field=$('qc-text');if(field.value.trim() && !confirm('Добавить распознанный текст к текущему черновику?'))return;
+          field.value=field.value.trim()?field.value+'\n\n'+value:value;field.dispatchEvent(new Event('input',{bubbles:true}));$('records-sheet')?.remove();window._focusField(field);
         };
         result.append(button('Скопировать',()=>window.copyNoteText(area.value)),button('В заметку',()=>toForm('note')),button('В задачу',()=>toForm('todo')),button('Перевести',()=>{
           const value=area.value;if(!value.trim()){notify('Нет распознанного текста');return;}
           window.showTab('translator');window.NPWorkspace?.formOpened('translator-list');
           const field=$('translator-input');if(!field){notify('Не удалось открыть переводчик');return;}
           if(field.value.trim() && field.value!==value && !confirm('Заменить текущий текст переводчика?'))return;
-          field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));field.focus();$('records-sheet')?.remove();
+          field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));$('records-sheet')?.remove();window._focusField(field);
         }));box.append(result);status.textContent=data.truncated?'Текст страницы обрезан: выбрать меньший фрагмент':data.text?'Проверить текст перед сохранением':'На выбранных страницах текст не найден';
       }catch(e){status.textContent=e.message;}finally{run.disabled=false;}
     });box.append(run);

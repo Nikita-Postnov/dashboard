@@ -44,7 +44,7 @@ function fixture(handler) {
     },
     File, Blob, FormData, crypto: crypto.webcrypto,
     URL: { createObjectURL() { return 'blob:fixture/' + crypto.randomUUID(); }, revokeObjectURL(url) { revoked.push(url); } },
-    _kbReset() {}, loadNotes() {}, loadTodos() {}, listLabel(value) { return value; }, _qrAny() { return false; },
+    _kbReset() {}, _focusField() {}, loadNotes() {}, loadTodos() {}, listLabel(value) { return value; }, _qrAny() { return false; },
     setTimeout() {}, setInterval() { return 1; }, clearInterval() {}, currentTab: 'system',
     toast(text) { toasts.push(text); },
     escHtml(value) { return String(value).replace(/[&<>"']/g, symbol => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[symbol]); },

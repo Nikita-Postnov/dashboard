@@ -43,6 +43,7 @@ function fixture(fetchHandler) {
         listeners.get(name).push(callback);
       },
     },
+    _focusField() {},
     setTimeout() { return 1; },
     clearTimeout() {},
     currentTab: 'system',
@@ -213,3 +214,4 @@ test('QR from Today starts a new parse instead of saving the existing draft', as
   assert.equal(state.calls[0].body.text, 'Новый QR');
   assert.equal(state.runtime._qaItems[0].text, 'Новый QR');
 });
+

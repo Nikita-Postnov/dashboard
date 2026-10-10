@@ -51,7 +51,7 @@ function fixture(handler) {
     },
     File, Blob, FormData, crypto: crypto.webcrypto,
     URL: { createObjectURL() { return 'blob:fixture/' + crypto.randomUUID(); }, revokeObjectURL(url) { revoked.push(url); } },
-    _kbReset() {}, loadNotes() {}, loadTodos() {}, listLabel(value) { return value; }, _qrAny() { return false; },
+    _kbReset() {}, _focusField() {}, loadNotes() {}, loadTodos() {}, listLabel(value) { return value; }, _qrAny() { return false; },
     location: { reload() { flags.reloads++; } },
     sessionStorage: { getItem(key) { return storage.get(key) || null; }, setItem(key, value) { storage.set(key, value); } },
     confirm() { flags.confirmations++; return flags.confirmed; },
@@ -312,3 +312,4 @@ test('failed storage access does not bypass draft protection or block an idle re
   await state.runtime._appVerCheck();
   assert.equal(state.flags.reloads, 1);
 });
+

@@ -9,7 +9,7 @@ const htmlSource = fs.readFileSync(__dirname+'/miniapp.html','utf8');
 const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
 const defaults = () => ({today:{order:[],hidden:[],compact:false},version:'one',ok:true});
 function state() { return {notes:[],todos:[],shop:[],revision:'one',prefs:defaults(),receipts:new Map(),id:0,requests:[],loseReply:false,status:0,waitShop:null}; }
-async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=state(),offline=false}={}) {
+async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=state(),offline=false,viewport=false}={}) {
   const errors = [], toasts=[];
   const vc = new VirtualConsole(); vc.on('jsdomError',e => errors.push(e.message));
   const html = htmlSource.replace(/<script\b[^>]*\bsrc=[^>]*>\s*<\/script>/g,'').replace('</body>','<script>'+recordsSource+'</script><script>'+moduleSource+'</script></body>');
@@ -20,6 +20,7 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
     w.HTMLCanvasElement.prototype.getContext=()=>({measureText:()=>({width:5}),fillRect(){},clearRect(){},fillText(){},drawImage(){}});
     w.scrollTo=()=>{};w.matchMedia=()=>({matches:false,addListener(){},addEventListener(){}});w.confirm=()=>true;
     w.setInterval=()=>1; w.clearInterval=()=>{};
+    if(viewport){const vv=new w.EventTarget();vv.height=800;Object.defineProperty(w,'visualViewport',{value:vv});}
     w.Telegram={WebApp:{initData:'signed',initDataUnsafe:{user:{id:uid}},platform:'tdesktop',themeParams:{},colorScheme:'dark',ready(){},expand(){},onEvent(){},offEvent(){},isVersionAtLeast:()=>false,HapticFeedback:{impactOccurred(){},notificationOccurred(){}},BackButton:{show(){},hide(){},onClick(){}}}};
     Object.defineProperty(w.navigator,'onLine',{value:!offline,writable:true});
     w.fetch=async (input,opt={})=>{
@@ -66,7 +67,7 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
         return json(server.recall ? await server.recall(q) : {ok:true,ai:true,answer:'Ответ [1]',sources:[{n:1,id:'note:7',label:'Моя заметка',snippet:'Источник ответа'}]});
       }
       if(path==='/api/todos')return json(server.todos);
-      if(path==='/api/todos/lists')return json(['default']);
+      if(path==='/api/todos/lists')return json(server.todoLists ? await server.todoLists() : ['default']);
       if(path==='/api/shop') { if(server.waitShop) await server.waitShop; return json({ok:true,items:server.shop}); }
       if(path==='/api/reminders')return json({ok:true,items:[]});
       if(path==='/api/birthdays')return json([{idx:0,name:'Человек',day:10,month:10}]);
@@ -419,5 +420,93 @@ test('OCR transfer keeps the result and existing translator draft when replaceme
   f.w.showTab('translator');await f.w.loadTranslator();await delay(20);f.type('translator-input','Мой прежний текст');f.w.showTab('notes');f.w.NPRecords.ocr('note',1,'abc','image.png');const sheet=f.$('records-sheet');await [...sheet.querySelectorAll('button')].find(b=>b.textContent==='Распознать').onclick();sheet.querySelector('textarea').value='Проверенный результат';
   const transfer=[...sheet.querySelectorAll('button')].find(b=>b.textContent==='Перевести');let asked=0;f.w.confirm=()=>{asked++;return false;};transfer.click();await delay(30);assert.equal(asked,1);assert.equal(f.$('translator-input').value,'Мой прежний текст');assert.ok(f.$('records-sheet'));assert.equal(f.W.drafts()['translator-list'].fields['translator-input'],'Мой прежний текст');
   f.w.confirm=()=>true;transfer.click();await delay(30);assert.equal(f.$('translator-input').value,'Проверенный результат');assert.equal(f.$('records-sheet'),null);assert.equal(f.W.drafts()['translator-list'].fields['translator-input'],'Проверенный результат');assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+
+test('new and existing tasks open and focus synchronously while list loading is stalled',async()=>{
+ const server=state();server.todos=[{id:4,text:'Старая задача',list:'Работа'}];server.todoLists=()=>new Promise(()=>{});
+ const f=await fixture({server});try{
+  f.w._todosCache=server.todos;f.w.editTodo(4);
+  assert.ok(f.$('qc-overlay').classList.contains('show'));assert.equal(f.w.document.activeElement,f.$('qc-text'));assert.equal(f.$('qc-text').value,'Старая задача');assert.equal(f.$('qc-list').value,'Работа');
+  f.w.qcClose();f.w.qcOpen('todo');assert.equal(f.w.document.activeElement,f.$('qc-text'));assert.equal(f.$('qc-text').value,'');assert.equal(f.$('qc-list').value,'default');assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('list refresh preserves a changed selection, custom text and input focus',async()=>{
+ const server=state();let resolve;server.todos=[{id:4,text:'Задача',list:'Работа'}];server.todoLists=()=>new Promise(r=>{resolve=r;});
+ const f=await fixture({server});try{
+  f.w._todosCache=server.todos;f.w.qcOpen('todo');f.$('qc-list').value='__custom';f.$('qc-list').dispatchEvent(new f.w.Event('change',{bubbles:true}));
+  assert.equal(f.w.document.activeElement,f.$('qc-list-custom'));f.type('qc-list-custom','Новый список');
+  resolve(['default','Работа','Дом']);await delay(180);
+  assert.equal(f.$('qc-list').value,'__custom');assert.equal(f.$('qc-list-custom').value,'Новый список');assert.equal(f.w.document.activeElement,f.$('qc-list-custom'));assert.ok([...f.$('qc-list').options].some(o=>o.value==='Дом'));assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('late list requests cannot overwrite a reopened task or a note form',async()=>{
+ const server=state(),pending=[];server.todos=[{id:4,text:'Задача',list:'Работа'}];server.todoLists=()=>new Promise(r=>pending.push(r));
+ const f=await fixture({server});try{
+  f.w._todosCache=server.todos;f.w.qcOpen('todo');f.w.qcClose();f.w.editTodo(4);
+  pending[1](['default','Работа','Новый']);await delay(20);pending[0](['default','Устаревший']);await delay(20);
+  assert.equal(f.$('qc-list').value,'Работа');assert.ok([...f.$('qc-list').options].some(o=>o.value==='Новый'));assert.ok(![...f.$('qc-list').options].some(o=>o.value==='Устаревший'));
+  f.w.qcClose();f.w.qcOpen('todo');f.w.qcOpen('note');f.$('qc-tags').focus();pending[2](['default','Поздний']);await delay(180);
+  assert.equal(f.w._qcMode,'note');assert.equal(f.w.document.activeElement,f.$('qc-tags'));assert.ok(![...f.$('qc-list').options].some(o=>o.value==='Поздний'));assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('opening forms never steals focus later or resets the user selection',async()=>{
+ const f=await fixture();try{
+  f.w.qcOpen('note');assert.equal(f.w.document.activeElement,f.$('qc-text'));f.type('qc-text','Мой текст');f.$('qc-text').setSelectionRange(1,4);f.w._focusField('qc-text');assert.equal(f.$('qc-text').selectionStart,1);assert.equal(f.$('qc-text').selectionEnd,4);
+  f.$('qc-tags').focus();await delay(300);assert.equal(f.w.document.activeElement,f.$('qc-tags'));
+  f.w.qcClose();f.w.openCreateModal();assert.equal(f.w.document.activeElement,f.$('rem-text'));f.$('rem-time').focus();await delay(180);assert.equal(f.w.document.activeElement,f.$('rem-time'));
+  f.w.closeModal();f.w.qaddOpen();assert.equal(f.w.document.activeElement,f.$('qadd-in'));f.w.qaddClose();f.w.openCreateModal();await delay(180);assert.equal(f.w.document.activeElement,f.$('rem-text'));assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('existing notes and purchases receive focus before their click handler returns',async()=>{
+ const server=state();server.notes=[{id:1,text:'Заметка',tags:[]}];server.shop=[{id:2,text:'Хлеб',done:false}];const f=await fixture({server});try{
+  f.w._notesCache=server.notes;f.w.editNote(1);assert.equal(f.w.document.activeElement,f.$('qc-text'));f.w.qcClose();
+  await f.w.showTab('shop');await delay(30);f.w.shopEdit(2);assert.equal(f.w.document.activeElement,f.$('shop-edit-text'));f.w.shopEditClose();
+  f.w.openCreateModal();await delay(180);assert.equal(f.w.document.activeElement,f.$('rem-text'));assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('OCR to note and task removes the covering sheet and focuses before returning',async()=>{
+ const server=state();server.notes=[{id:1,text:'Источник'}];server.todoLists=()=>new Promise(()=>{});const f=await fixture({server});try{
+  for(const [action,mode] of [['В заметку','note'],['В задачу','todo']]){
+   f.w.NPRecords.ocr('note',1,'abc','image.png');const sheet=f.$('records-sheet');await [...sheet.querySelectorAll('button')].find(b=>b.textContent==='Распознать').onclick();sheet.querySelector('textarea').value='Проверенный текст '+mode;
+   [...sheet.querySelectorAll('button')].find(b=>b.textContent===action).click();assert.equal(f.$('records-sheet'),null);assert.equal(f.w._qcMode,mode);assert.equal(f.w.document.activeElement,f.$('qc-text'));assert.equal(f.$('qc-text').value,'Проверенный текст '+mode);
+   f.w.qcClose();
+  }assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('declining OCR insertion retains text and focus in the covering dialog',async()=>{
+ const server=state();server.notes=[{id:1,text:'Источник'}];const f=await fixture({server});try{
+  f.w.qcOpen('note');f.type('qc-text','Свой черновик');f.w.qcClose();f.w.NPRecords.ocr('note',1,'abc','image.png');const sheet=f.$('records-sheet');await [...sheet.querySelectorAll('button')].find(b=>b.textContent==='Распознать').onclick();const area=sheet.querySelector('textarea');area.focus();f.w.confirm=()=>false;
+  [...sheet.querySelectorAll('button')].find(b=>b.textContent==='В заметку').click();assert.equal(f.w.document.activeElement,area);assert.equal(f.$('qc-text').value,'Свой черновик');assert.ok(f.$('records-sheet'));await delay(180);assert.equal(f.w.document.activeElement,area);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('ordinary desktop focus keeps modal geometry stable and stale scrolling is ignored',async()=>{
+ const f=await fixture();try{
+  f.w.qcOpen('note');assert.equal(f.$('qc-overlay').classList.contains('kb-open'),false);
+  let scrolled=0;const field=f.$('qc-text');field.getBoundingClientRect=()=>({top:-50,bottom:1000});field.scrollIntoView=()=>{scrolled++;};f.$('qc-tags').focus();await delay(300);assert.equal(scrolled,0);assert.equal(f.$('qc-overlay').classList.contains('kb-open'),false);
+  f.w.qcClose();f.w.openCreateModal();f.w._focusField('qc-text');assert.equal(f.w.document.activeElement,f.$('rem-text'));assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+
+test('visible viewport changes still adapt the modal to the screen keyboard',async()=>{
+ const f=await fixture({viewport:true});try{
+  f.w.qcOpen('note');assert.equal(f.$('qc-overlay').classList.contains('kb-open'),false);
+  f.w.visualViewport.height=500;f.w.visualViewport.dispatchEvent(new f.w.Event('resize'));assert.equal(f.$('qc-overlay').classList.contains('kb-open'),true);
+  f.w.qcClose();f.w.openCreateModal();assert.equal(f.$('modal-overlay').classList.contains('kb-open'),true);
+  f.w.visualViewport.height=800;f.w.visualViewport.dispatchEvent(new f.w.Event('resize'));assert.equal(f.$('modal-overlay').classList.contains('kb-open'),false);assert.equal(f.w.document.activeElement,f.$('rem-text'));assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+
+test('dictionary, expense and meter forms focus immediately without delayed overrides',async()=>{
+ const f=await fixture();try{
+  f.w.wdOwnOpen();assert.equal(f.w.document.activeElement,f.$('wd-ed-w'));f.$('wd-ed-d').focus();await delay(160);assert.equal(f.w.document.activeElement,f.$('wd-ed-d'));f.w.wdOwnClose();
+  f.w.expEdit();assert.equal(f.w.document.activeElement,f.$('exp-f-amount'));f.$('exp-f-note').focus();await delay(160);assert.equal(f.w.document.activeElement,f.$('exp-f-note'));f.w.expClose();
+  f.w._mtrData={today:'2026-10-10',meters:[{id:1,name:'Вода',emoji:'💧'}]};f.w.mtrEnter();assert.equal(f.w.document.activeElement,f.$('mtr-r-1'));f.w.mtrEnterClose();f.w.openCreateModal();await delay(160);assert.equal(f.w.document.activeElement,f.$('rem-text'));assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('vault decryption does not steal focus from the selected field',async()=>{
+ const f=await fixture();try{
+  await f.w.showTab('vault');await delay(30);let resolve;f.w._vaultDecrypt=()=>new Promise(r=>{resolve=r;});f.w.eval("_vaultKey={};_vaultItems=[{id:1,title:'Аккаунт',nonce:'AA==',blob:'AA=='}]");
+  f.w.vaultForm(1);assert.equal(f.w.document.activeElement,f.$('vf-title'));f.$('vf-login').focus();resolve('login|password');await delay(160);assert.equal(f.w.document.activeElement,f.$('vf-login'));assert.equal(f.$('vf-login').value,'login');assert.deepEqual(f.errors,[]);
  }finally{f.close();}
 });
