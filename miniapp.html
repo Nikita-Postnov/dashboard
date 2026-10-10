@@ -7132,8 +7132,12 @@ window.delGuest = async function (gid) {
   } catch (e) { toast('\u0421\u0431\u043e\u0439 \u0441\u0435\u0442\u0438'); }
 };
 window.doctorFix = doctorFix;
+function _monitorOwner() {
+  return window.Telegram?.WebApp?.initDataUnsafe?.user?.id === 507121583;
+}
 window._loadMonitor = _loadMonitor;
 async function _loadMonitor() {
+  if (!_monitorOwner()) return;
   try {
     var r = await fetch('/api/monitor');
     var d = await r.json();
@@ -7147,6 +7151,7 @@ async function _loadMonitor() {
 }
 window._saveMonitor = _saveMonitor;
 async function _saveMonitor() {
+  if (!_monitorOwner()) return;
   var t = document.getElementById('monitor-toggle');
   if (!t) return;
   try {
@@ -7311,7 +7316,7 @@ function _renderSystem(d) {
     + '<div class="sys-row"><span class="sys-name">Doctor</span>'
     + '<button class="sys-btn" onclick="doctorFix()">Проверить и починить</button></div>'
     + '<div id="doctor-result" style="font-size:12px;white-space:pre-wrap;margin-top:8px;opacity:0.85;"></div></details>';
-  html += _systemFoldStart('system-monitor', '\ud83d\udce8 \u041c\u043e\u043d\u0438\u0442\u043e\u0440\u0438\u043d\u0433 \u0432\u0445\u043e\u0434\u044f\u0449\u0438\u0445 \u041b\u0421')
+  if (_monitorOwner()) html += _systemFoldStart('system-monitor', '\ud83d\udce8 \u041c\u043e\u043d\u0438\u0442\u043e\u0440\u0438\u043d\u0433 \u0432\u0445\u043e\u0434\u044f\u0449\u0438\u0445 \u041b\u0421')
     + '<div class="sys-row"><span class="sys-name">\u041e\u043f\u043e\u0432\u0435\u0449\u0430\u0442\u044c \u043e \u043d\u043e\u0432\u044b\u0445 \u041b\u0421</span>'
     + '<input type="checkbox" id="monitor-toggle" onchange="_saveMonitor()" style="width:20px;height:20px;"></div>'
     + '<div id="monitor-status" style="font-size:12px;margin-top:6px;opacity:0.75;"></div></details>';
