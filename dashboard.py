@@ -7985,13 +7985,21 @@ def _monitor_enabled() -> bool:
     return not _MONITOR_FLAG.exists()
 
 
+def _monitor_require_owner(request):
+    from fastapi import HTTPException
+    if getattr(getattr(request, "state", None), "uid", None) != _ADMIN_USER_ID:
+        raise HTTPException(status_code=403, detail="Только для владельца")
+
+
 @app.get("/api/monitor")
 async def api_monitor_get(request: Request = None):
+    _monitor_require_owner(request)
     return {"ok": True, "enabled": _monitor_enabled()}
 
 
 @app.post("/api/monitor")
 async def api_monitor_set(body: dict, request: Request = None):
+    _monitor_require_owner(request)
     enabled = bool(body.get("enabled", True))
     try:
         _MONITOR_FLAG.parent.mkdir(parents=True, exist_ok=True)

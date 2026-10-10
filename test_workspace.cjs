@@ -1245,6 +1245,24 @@ test('System help folds independently from tab settings and restores after refre
 });
 
 
+test('incoming private message monitoring is rendered and requested only for the creator',async()=>{
+ for(const uid of [333,0,null,507121583]) {
+  const f=await fixture({uid});
+  try{
+   f.$('system-list').innerHTML=f.w._renderSystem({});
+   assert.equal(!!f.$('system-monitor'),uid===507121583);
+   // Even a manually inserted switch or direct function call cannot issue a member request.
+   if(!f.$('monitor-toggle'))f.$('system-list').insertAdjacentHTML('beforeend','<input id="monitor-toggle" type="checkbox" checked>');
+   const before=f.server.requests.length;
+   await f.w._loadMonitor();await f.w._saveMonitor();
+   const requests=f.server.requests.slice(before).filter(([path])=>path==='/api/monitor');
+   assert.equal(requests.length,uid===507121583?3:0);
+   assert.equal((f.server.monitorWrites||[]).length,uid===507121583?1:0);
+   assert.deepEqual(f.errors,[]);
+  }finally{f.close();}
+ }
+});
+
 const systemSections=['system-metrics-guide','system-aiops','system-errors','system-cache','system-integrity','system-monitor','system-metrics','system-users','system-update'];
 test('System requested sections contain their content in independent collapsible blocks',async()=>{
  const server=state();server.users=[{id:507121583,name:'Никита',role:'owner',active:true}];server.system={errors:[{src:'TG',text:'Ошибка теста',detail:'<не HTML>',count:3}],ts:'2026-10-10 17:55'};
