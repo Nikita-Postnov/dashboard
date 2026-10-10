@@ -67,7 +67,38 @@
       return bp-ap || (Number.isFinite(ad)?ad:Infinity)-(Number.isFinite(bd)?bd:Infinity) || b.id-a.id;
     });
   };
+  R.taskOrderMode=function(items) {
+    const saved=localStorage.getItem('todos_plan_sort');
+    return ['created','plan','manual'].includes(saved)?saved:items.some(t=>Number.isInteger(t.position))?'manual':'created';
+  };
+  R.manualTasks=items=>items.slice().sort((a,b)=>Number(!!a.done)-Number(!!b.done) ||
+    (Number.isInteger(a.position)?a.position:-1)-(Number.isInteger(b.position)?b.position:-1) || b.id-a.id);
+  R.orderSnapshot=items=>items.map(t=>({id:t.id,done:!!t.done,list:t.list || 'default',position:t.position ?? null})).sort((a,b)=>a.id-b.id);
   R.sortChange=function(value){try{localStorage.setItem('todos_plan_sort',value);}catch(_){}window.loadTodos();};
+  let movingTask=false;
+  R.moveTask=async function(id,direction) {
+    if(movingTask || window._selMode)return;
+    const items=window._todosDisplayed || [],index=items.findIndex(t=>t.id===id),target=index+direction;
+    if(![-1,1].includes(direction) || index<0 || target<0 || target>=items.length || !!items[index].done!==!!items[target].done)return;
+    const next=items.slice();[next[index],next[target]]=[next[target],next[index]];
+    movingTask=true;
+    const controls=[...$('todos-list').querySelectorAll('.todo-move')];controls.forEach(node=>{node.disabled=true;});
+    try {
+      await request('/api/todos/order',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:next.map(t=>t.id),expected:R.orderSnapshot(items)})});
+      try {localStorage.setItem('todos_plan_sort','manual');} catch(_) {}
+      await window.loadTodos();
+      // A slow save must not pull focus or scroll away from newly opened content.
+      if ((typeof currentTab!=='undefined' && currentTab!=='todos') || document.activeElement?.matches('input,textarea,[contenteditable="true"]')) return;
+      const card=$('todo-'+id);
+      const preferred=card?.querySelector('.todo-move[data-direction="'+direction+'"]');
+      const focus=preferred && !preferred.disabled?preferred:card?.querySelector('.todo-move:not(:disabled)');
+      if(focus)focus.focus({preventScroll:true});
+      else if(card){card.tabIndex=-1;card.focus({preventScroll:true});}
+      card?.scrollIntoView?.({block:'nearest',behavior:'smooth'});
+    } catch(error) {notify(error.message);await window.loadTodos();}
+    finally {movingTask=false;}
+  };
+
   R.goto=async function(type,id) {
     $('records-sheet')?.remove();
     const data=await request('/api/records/'+type+'/'+id).catch(e=>{notify(e.message);return null;});if(!data)return;

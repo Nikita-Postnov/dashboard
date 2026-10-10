@@ -82,6 +82,11 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
       if(/^\/api\/notes\/\d+$/.test(path) && opt.method==='PUT'){const note=server.notes.find(n=>n.id===Number(path.split('/').at(-1)));if(!note)return json({ok:false},404);Object.assign(note,JSON.parse(opt.body));server.revision='edit';return json({ok:true});}
       if(path==='/api/undo' && server.deletedMeme){server.notes.push(server.deletedMeme);server.deletedMeme=null;return json({ok:true,restored:'note'});}
       if(/^\/api\/note\/\d+$/.test(path) && opt.method==='DELETE'){server.deletedMeme=server.notes.find(n=>n.id===Number(path.split('/').at(-1)));server.notes=server.notes.filter(n=>n.id!==Number(path.split('/').at(-1)));server.revision='delete';return json({ok:true});}
+      if(path==='/api/todos/order') {
+        const body=JSON.parse(opt.body);server.orderWrites ||= [];server.orderWrites.push(body);
+        if(server.orderWrite){const failure=await server.orderWrite(body);if(failure)return json({ok:false,error:failure},409);}
+        body.ids.forEach((id,index)=>{server.todos.find(t=>t.id===id).position=index;});server.revision='ordered';return json({ok:true});
+      }
       if(path==='/api/todos')return json(server.todos);
       if(path==='/api/todos/lists')return json(server.todoLists ? await server.todoLists() : ['default']);
       if(path==='/api/shop') { if(server.waitShop) await server.waitShop; return json({ok:true,items:server.shop}); }
@@ -1131,4 +1136,65 @@ test('System controls and timestamp refresh stay functional inside collapsed sec
   f.$('system-cache').querySelector('summary').click();await delay(20);f.$('system-cache').querySelector('button').click();await delay(40);assert.equal(actions.at(-1),'cache');assert.equal(f.$('system-cache').open,true);
   f.$('system-update').querySelector('summary').click();await delay(20);server.system={ts:'2026-10-10 18:00',errors:[]};f.$('system-update').querySelector('a').click();await delay(40);assert.match(f.$('system-update').textContent,/Обновлено: 2026-10-10 18:00/);assert.equal(f.$('system-update').open,true);assert.equal(f.errors.length,0);
  }finally{await delay(50);f.close();}
+});
+
+const taskCards=f=>[...f.$('todos-list').querySelectorAll('.card')].map(card=>Number(card.id.slice(5)));
+test('completed tasks are below ALL open lists in both created directions and planning sort',async()=>{
+ const server=state();server.todos=[{id:9,text:'Готовая дома',done:true,list:'default'},{id:1,text:'Дома',list:'default'},{id:2,text:'Работа',list:'Работа'},{id:10,text:'Готовая работа',done:true,list:'Работа'}];
+ const f=await fixture({server});try{
+  for(const mode of ['created','plan','manual'])for(const dir of ['asc','desc']){
+   f.w.localStorage.setItem('todos_plan_sort',mode);f.w._todosSortDir=dir;await f.w.loadTodos();
+   const cards=taskCards(f);assert.ok(cards.indexOf(1)<cards.indexOf(9));assert.ok(cards.indexOf(2)<cards.indexOf(9));assert.ok(cards.indexOf(1)<cards.indexOf(10));assert.ok(cards.indexOf(2)<cards.indexOf(10));
+   assert.equal(f.$('todo-'+cards[0]).querySelector('[data-direction="-1"]').disabled,true);
+   assert.equal(f.$('todo-'+cards[1]).querySelector('[data-direction="1"]').disabled,true);
+   assert.equal(f.$('todo-'+cards[2]).querySelector('[data-direction="-1"]').disabled,true);
+   assert.equal(f.$('todo-'+cards[3]).querySelector('[data-direction="1"]').disabled,true);
+  }
+  assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+
+test('vertical movement switches to saved manual order and survives fresh session/device, completion and new records',async()=>{
+ const server=state();server.todos=[{id:1,text:'Дом',list:'default'},{id:2,text:'Работа',list:'Работа'},{id:3,text:'Выполненная',done:true,list:'default'},{id:4,text:'Выполненная работа',done:true,list:'Работа'}];
+ const f=await fixture({server});let saved;
+ try{
+  await f.w.showTab('todos');await f.w.loadTodos();assert.deepEqual(taskCards(f),[1,2,3,4]);
+  await f.w.NPRecords.moveTask(2,-1);assert.deepEqual(taskCards(f),[2,1,3,4]);
+  assert.equal(f.w.localStorage.getItem('todos_plan_sort'),'manual');assert.deepEqual(server.orderWrites[0].ids,[2,1,3,4]);
+  assert.equal(f.w.document.activeElement.closest('.card').id,'todo-2');
+  await f.w.NPRecords.moveTask(3,1);assert.deepEqual(taskCards(f),[2,1,4,3]);
+  await f.w.NPRecords.moveTask(1,1);assert.equal(server.orderWrites.length,2); // completion boundary
+  const event=new f.w.Event('touchstart',{bubbles:true});Object.defineProperty(event,'touches',{value:[{clientX:50,clientY:50}]});f.$('todo-1').querySelector('.todo-move').dispatchEvent(event);await delay(520);assert.equal(!!f.w._selMode,false);
+  saved=f.saved();assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+ for(const storage of [saved,{}]){
+  const fresh=await fixture({server,storage});try{await fresh.w.loadTodos();assert.deepEqual(taskCards(fresh),[2,1,4,3]);assert.equal(fresh.w.NPRecords.taskOrderMode(server.todos),'manual');}finally{fresh.close();}
+ }
+ server.todos.find(t=>t.id===2).done=true;server.todos.push({id:5,text:'Новая',list:'default'});
+ const fresh=await fixture({server,storage:saved});try{await fresh.w.loadTodos();assert.deepEqual(taskCards(fresh),[5,1,2,4,3]);}finally{fresh.close();}
+});
+
+test('failed, offline and overlapping moves never claim a saved order or create a draft',async()=>{
+ const server=state();server.todos=[{id:1,text:'Один'},{id:2,text:'Два'}];const f=await fixture({server});
+ try{
+  await f.w.showTab('todos');await f.w.loadTodos();const before=taskCards(f);
+  server.orderWrite=()=> 'Задачи изменились';await f.w.NPRecords.moveTask(before[0],1);
+  assert.deepEqual(taskCards(f),before);assert.equal(f.w.localStorage.getItem('todos_plan_sort'),null);assert.match(f.toasts.at(-1),/Задачи изменились/);
+  f.w.navigator.onLine=false;await f.w.NPRecords.moveTask(before[0],1);assert.match(f.toasts.at(-1),/нужна связь/);assert.equal(server.orderWrites.length,1);
+  f.w.navigator.onLine=true;let release;server.orderWrite=()=>new Promise(r=>release=r);
+  const moving=f.w.NPRecords.moveTask(before[0],1);await delay(10);assert.ok([...f.$('todos-list').querySelectorAll('.todo-move')].every(b=>b.disabled));
+  await f.w.NPRecords.moveTask(before[1],-1);assert.equal(server.orderWrites.length,2);release();await moving;
+  assert.deepEqual(taskCards(f),before.slice().reverse());f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+
+test('late task order save never takes focus from a newly opened editor or another tab',async()=>{
+ for(const otherTab of [false,true]){
+  const server=state();server.todos=[{id:1,text:'Один'},{id:2,text:'Два'}];let release;server.orderWrite=()=>new Promise(r=>release=r);
+  const f=await fixture({server});try{
+   await f.w.showTab('todos');await f.w.loadTodos();const moving=f.w.NPRecords.moveTask(2,1);await delay(10);
+   if(otherTab)await f.w.showTab('notes');await f.w.qcOpen('note');f.type('qc-text','Моя новая заметка');f.$('qc-text').focus();
+   release();await moving;assert.equal(f.w.document.activeElement,f.$('qc-text'));assert.equal(f.$('qc-text').value,'Моя новая заметка');assert.deepEqual(server.orderWrites[0].ids,[1,2]);assert.deepEqual(f.errors,[]);
+  }finally{f.close();}
+ }
 });
