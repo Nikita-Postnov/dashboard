@@ -4,6 +4,7 @@ const test = require('node:test');
 const {JSDOM,VirtualConsole} = require('jsdom');
 const {IDBFactory} = require('fake-indexeddb');
 const moduleSource = fs.readFileSync(__dirname+'/miniapp_workspace.js','utf8');
+const recordsSource = fs.readFileSync(__dirname+'/miniapp_records.js','utf8');
 const htmlSource = fs.readFileSync(__dirname+'/miniapp.html','utf8');
 const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
 const defaults = () => ({today:{order:[],hidden:[],compact:false},version:'one',ok:true});
@@ -11,7 +12,7 @@ function state() { return {notes:[],todos:[],shop:[],revision:'one',prefs:defaul
 async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=state(),offline=false}={}) {
   const errors = [], toasts=[];
   const vc = new VirtualConsole(); vc.on('jsdomError',e => errors.push(e.message));
-  const html = htmlSource.replace(/<script\b[^>]*\bsrc=[^>]*>\s*<\/script>/g,'').replace('</body>','<script>'+moduleSource+'</script></body>');
+  const html = htmlSource.replace(/<script\b[^>]*\bsrc=[^>]*>\s*<\/script>/g,'').replace('</body>','<script>'+recordsSource+'</script><script>'+moduleSource+'</script></body>');
   const dom = new JSDOM(html,{url:'https://miniapp.test/miniapp',runScripts:'dangerously',pretendToBeVisual:true,virtualConsole:vc,beforeParse(w) {
     Object.entries(storage).forEach(([k,v]) => w.localStorage.setItem(k,v));
     w.indexedDB=db; w.structuredClone=structuredClone; w.Response=Response; w.Headers=Headers; w.AbortController=AbortController; w.Blob=Blob; w.File=File; w.FormData=FormData;
@@ -31,9 +32,10 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
         let envelope;
         if (path.endsWith('attachments')) { const record=JSON.parse(opt.body.get('record')); envelope={path:'/api/records/with-attachments',body:record,request_id:record.request_id}; }
         else envelope=JSON.parse(opt.body);
+        server.envelopes ||= [];server.envelopes.push(envelope);
         const token=uid+':'+envelope.request_id;
         if (envelope.body.text==='INVALID') return json({ok:false,error:'Invalid text'},422);
-        if (!server.receipts.has(token)) { const result={ok:true,id:++server.id};server.receipts.set(token,result);const item={id:result.id,text:envelope.body.text,tags:[],user_id:uid}; if (envelope.path.includes('/shop')) server.shop.push(item); else if(envelope.path.includes('/todos')) server.todos.push(item);else server.notes.push(item); server.revision='r'+server.id; }
+        if (!server.receipts.has(token)) { const result={ok:true,id:++server.id};server.receipts.set(token,result);const item={...envelope.body,id:result.id,text:envelope.body.text,tags:[],user_id:uid}; if (envelope.path.includes('/shop')) server.shop.push(item); else if(envelope.path.includes('/todos')) server.todos.push(item);else server.notes.push(item); server.revision='r'+server.id; }
         if (server.loseReply) { server.loseReply=false;throw Error('reply lost after commit'); }
         return json(server.receipts.get(token));
       }
@@ -45,7 +47,18 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
       if(path==='/api/notes')return json(server.notes);
       if(path==='/api/search') {
         const q=url.searchParams.get('q');
-        return json(server.search ? await server.search(q) : {q,notes:[],todos:[],checks:[],reminders:[]});
+        return json(server.search ? await server.search(q,Object.fromEntries(url.searchParams)) : {q,notes:[],todos:[],checks:[],reminders:[]});
+      }
+      if(path==='/api/search/meaning') {const body=JSON.parse(opt.body);return json(server.meaning ? await server.meaning(body) : {q:body.q,notes:[],todos:[],checks:[],reminders:[],semantic:true});}
+      if(path==='/api/records/link-summary')return json({ok:true,items:server.summary || {}});
+      if(path==='/api/records/candidates')return json({ok:true,items:[...server.notes.map(x=>({...x,type:'note'})),...server.todos.map(x=>({...x,type:'todo'}))]});
+      if(/^\/api\/records\/(note|todo|reminder)\/\d+/.test(path)) {
+        const parts=path.split('/'),type=parts[3],id=Number(parts[4]),items=type==='note'?server.notes:type==='todo'?server.todos:server.reminders || [],item=items.find(x=>x.id===id);
+        if(!item)return json({ok:false,detail:'Запись недоступна'},404);
+        if(path.endsWith('/prepare-link'))return json({ok:true,key:type+':'+id+':stable'});
+        if(path.endsWith('/text'))return json(server.ocr ? await server.ocr(JSON.parse(opt.body)) : {ok:true,text:'Распознанный текст',total_pages:1});
+        if(path.endsWith('/links')) {server.linkActions ||= [];if(opt.method && opt.method!=='GET')server.linkActions.push([type,id,opt.method,JSON.parse(opt.body)]);return json({ok:true,items:server.linked || []});}
+        return json({ok:true,record:{...item,type}});
       }
       if(path==='/api/recall') {
         const q=JSON.parse(opt.body).q;
@@ -86,7 +99,7 @@ test('unified search has one query, legacy navigation and one entry in saved tab
   assert.equal(f.w.document.querySelector('.tab[data-tab="recall"]'),null);
   assert.equal(f.w.document.querySelectorAll('.tab[data-tab="search"]').length,1);
   assert.equal(f.w.document.querySelector('.tab.active').dataset.tab,'search');
-  assert.equal(f.w.document.querySelectorAll('#search-list input,#search-list textarea').length,1);
+  assert.equal(f.w.document.querySelectorAll('#search-list textarea#rc-in').length,1);
   assert.equal(f.$('search-btn').textContent,'Найти записи');assert.equal(f.$('rc-btn').textContent,'Спросить ИИ');
   const tabs=Array.from(f.w.document.querySelectorAll('.tabs .tab'),el=>el.dataset.tab);
   assert.ok(tabs.indexOf('search')<tabs.indexOf('shop'));
@@ -281,4 +294,85 @@ test('recurring draft restores its fields and selected recurrence mode',async()=
 });
 test('countdown draft can resume from the drafts drawer and queue a new countdown',async()=>{
  const f=await fixture();try{f.w.showTab('today');await f.w.cdLoad();f.w.cdForm(0);await delay(10);f.type('cd-title','Отпуск');f.$('cd-date').value='2027-01-01';f.W.captureAll();f.w.cdForm(0);await f.W.openDraft('cd-box:new');await delay(10);assert.equal(f.$('cd-title').value,'Отпуск');f.w.navigator.onLine=false;await f.w.cdSave(0);assert.equal((await f.W.operations()).length,1);assert.equal(f.$('cd-title'),null);assert.equal(f.W.drafts()['cd-box:new'],undefined);}finally{f.close();}
+});
+
+test('task deadline and importance survive form close, switch to note and durable offline creation',async()=>{
+ const f=await fixture({offline:true});try{
+  await f.w.qcOpen('todo');f.type('qc-text','Оплатить');f.type('qc-deadline','2026-10-20T12:30');f.$('qc-priority').value='high';f.$('qc-priority').dispatchEvent(new f.w.Event('change',{bubbles:true}));
+  f.w.qcClose();await f.w.qcOpen('note');assert.equal(f.$('qc-planning').hidden,true);f.w.qcClose();await f.w.qcOpen('todo');
+  assert.equal(f.$('qc-priority').value,'high');assert.equal(f.$('qc-deadline').value,'2026-10-20T12:30');await f.w.qcSave();
+  const operations=await f.W.operations();assert.equal(operations.length,1);assert.equal(operations[0].body.priority,'high');assert.equal(operations[0].body.deadline_at,'2026-10-20T12:30');assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('planning sort, overdue marker, completed tasks and malicious text render safely',async()=>{
+ const server=state();server.todos=[{id:1,text:'<img src=x onerror=alert(1)>',done:false,list:'default',priority:'high',deadline_at:Math.floor(Date.now()/1000)-60},{id:2,text:'Позже',done:false,list:'default',priority:'normal',deadline_at:Math.floor(Date.now()/1000)+3600},{id:3,text:'Готово',done:true,list:'default',priority:'high'}];
+ const f=await fixture({server});try{f.w.localStorage.setItem('todos_plan_sort','plan');f.w.showTab('todos');await f.w.loadTodos();assert.ok(f.$('todos-list').querySelector('.card'),f.$('todos-list').textContent);assert.equal(f.$('todos-list').querySelector('.card').id,'todo-1');assert.ok(f.$('todo-1').querySelector('.record-overdue'));assert.equal(f.$('todo-3').querySelector('.record-overdue'),null);assert.equal(f.$('todos-list').querySelector('img'),null);await f.w.editTodo(1);assert.equal(f.$('qc-priority').value,'high');assert.ok(f.$('qc-deadline').value);assert.deepEqual(f.errors,[]);}finally{f.close();}
+});
+test('semantic search submits filters explicitly, never while typing, and ignores outdated replies',async()=>{
+ const server=state();let requests=[],release;server.meaning=async body=>{requests.push(body);if(body.q==='Первый')await new Promise(r=>release=r);return {q:body.q,notes:[{id:1,text:body.q}],todos:[],checks:[],reminders:[],semantic:true};};
+ const f=await fixture({server});try{f.w.showTab('search');f.type('rc-in','Первый');f.$('search-kind').value='note';f.$('search-files').value='yes';const pending=f.w.doSearch('meaning');await delay(10);assert.equal(requests[0].kind,'note');assert.equal(requests[0].attachments,'yes');f.type('rc-in','Второй');await delay(400);assert.equal(requests.length,1);await f.w.doSearch('meaning');release();await pending;assert.match(f.$('search-results').textContent,/Второй/);assert.doesNotMatch(f.$('search-results').textContent,/Первый/);assert.equal(f.$('search-meaning-btn').getAttribute('aria-pressed'),'true');assert.deepEqual(f.errors,[]);}finally{f.close();}
+});
+test('ordinary search supports filter-only queries and rejects inverted dates before HTTP',async()=>{
+ const server=state();let captured;server.search=async(q,options)=>{captured=options;return{q,notes:[],todos:[],checks:[],reminders:[]};};
+ const f=await fixture({server});try{f.w.showTab('search');f.$('search-kind').value='todo';f.$('search-status').value='active';await f.w.doSearch();assert.equal(captured.kind,'todo');assert.equal(captured.status,'active');assert.equal(captured.q,'');captured=null;f.$('search-after').value='2026-10-20';f.$('search-before').value='2026-10-01';await f.w.doSearch();assert.equal(captured,null);assert.match(f.$('search-results').textContent,/позже/);}finally{f.close();}
+});
+test('persistent read cache survives reopening, filters offline records and is isolated by account',async()=>{
+ const server=state();server.notes=[{id:1,text:'Моя подписка',tags:['дом'],user_id:507121583,created_at:'2026-10-01 09:00'}];server.todos=[{id:1,text:'Купить лампу',list:'Дом',done:false,attachments:[{id:'x',name:'фото.png',mime:'image/png'}]}];
+ const first=await fixture({server});await first.w._cachedJson('/api/notes');await first.w._cachedJson('/api/todos');const saved=first.saved(),db=first.db;first.close();
+ const next=await fixture({server,db,storage:saved,offline:true});try{next.w.showTab('notes');await next.w.loadNotes();assert.match(next.$('notes-list').textContent,/Моя подписка/);assert.match(next.$('offline-bar').textContent,/Сохранённая копия/);assert.ok(/\d{2}\.\d{2}\.\d{4}/.test(next.$('offline-bar').textContent));next.w.showTab('search');next.type('rc-in','лампу');next.$('search-files').value='yes';await next.w.doSearch();assert.match(next.$('search-results').textContent,/Купить лампу/);await next.w.doSearch('meaning');assert.match(next.$('search-results').textContent,/нужна связь/);assert.deepEqual(next.errors,[]);}finally{next.close();}
+ const other=await fixture({uid:333,server,db,storage:saved,offline:true});try{await assert.rejects(other.W.readJson('/api/notes'));await assert.rejects(other.W.searchOffline('подписка'));}finally{other.close();}
+});
+test('rejected authentication clears read snapshots and never falls back after a later network loss',async()=>{
+ const server=state();server.notes=[{id:1,text:'Закрытые данные',user_id:507121583}];const f=await fixture({server});try{await f.W.readJson('/api/notes');const previous=f.w.fetch;f.w.fetch=async()=>new Response('{}',{status:403});await assert.rejects(f.W.readJson('/api/notes'),/входа/);f.w.fetch=previous;f.w.navigator.onLine=false;await assert.rejects(f.W.readJson('/api/notes'));await assert.rejects(f.W.searchOffline('данные'));}finally{f.close();}
+});
+test('clearing offline record cache preserves unsent creation and drafts',async()=>{
+ const f=await fixture({offline:true});try{await f.w.qcOpen('todo');f.type('qc-text','Новая задача');await f.w.qcSave();await f.w.qcOpen('note');f.type('qc-text','Мой черновик');await f.W.clearReadCache();assert.equal((await f.W.operations()).length,1);assert.ok(Object.values(f.W.drafts()).some(x=>x.fields['qc-text']==='Мой черновик'));}finally{f.close();}
+});
+test('link sheet can open exact source, add and remove relationships',async()=>{
+ const server=state();server.notes=[{id:1,text:'Моя заметка',user_id:507121583}];server.todos=[{id:2,text:'Моя задача'}];server.linked=[{type:'todo',id:2,text:'Моя задача'}];const f=await fixture({server});try{await f.w.NPRecords.open('note',1);assert.match(f.$('records-sheet').textContent,/Моя задача/);const remove=[...f.$('records-sheet').querySelectorAll('button')].find(x=>x.textContent==='Убрать связь');await remove.onclick();assert.deepEqual(server.linkActions[0],['note',1,'DELETE',{type:'todo',id:2}]);await f.w.NPRecords.open('note',1);[...f.$('records-sheet').querySelectorAll('button')].find(x=>x.textContent==='Связать с записью').click();await delay(20);const select=[...f.$('records-sheet').querySelectorAll('button')].find(x=>x.textContent.includes('Моя задача'));await select.onclick();assert.deepEqual(server.linkActions[1],['note',1,'POST',{type:'todo',id:2}]);assert.deepEqual(f.errors,[]);}finally{f.close();}
+});
+test('reminder source identity survives close and reopen without leaking its key into draft preview',async()=>{
+ const server=state();server.todos=[{id:4,text:'Сделать отчет'}];const f=await fixture({server});try{await f.w.NPRecords.remind('todo',4,'Сделать отчет');f.type('rem-text','Вернуться к отчету');assert.equal(f.$('rem-link-kind').value,'todo');f.w.closeModal();f.w.openCreateModal();assert.equal(f.$('rem-link-id').value,'4');assert.equal(f.$('rem-link-key').value,'todo:4:stable');f.w.closeModal();await f.W.showDrafts();assert.doesNotMatch(f.$('workspace-sheet').textContent,/todo:4:stable/);f.$('workspace-sheet').remove();f.w.openCreateModal();f.w.navigator.onLine=false;await f.w.saveReminder();const op=(await f.W.operations())[0];assert.equal(op.body.link_to.key,'todo:4:stable');assert.deepEqual(f.errors,[]);}finally{f.close();}
+});
+test('OCR preview preserves source and creates an editable task only after choosing that action',async()=>{
+ const server=state();server.notes=[{id:1,text:'Оригинал',user_id:507121583,attachments:[{id:'abc',name:'чек.png',mime:'image/png'}]}];const f=await fixture({server});try{f.w.NPRecords.ocr('note',1,'abc','чек.png');const run=[...f.$('records-sheet').querySelectorAll('button')].find(x=>x.textContent==='Распознать');await run.onclick();const area=f.$('records-sheet').querySelector('textarea');assert.equal(area.value,'Распознанный текст');assert.equal(server.notes[0].text,'Оригинал');assert.equal(server.envelopes,undefined);area.value='Проверенный текст';await [...f.$('records-sheet').querySelectorAll('button')].find(x=>x.textContent==='В задачу').onclick();assert.equal(f.$('qc-text').value,'Проверенный текст');assert.equal(f.w._qcMode,'todo');assert.equal(server.envelopes,undefined);assert.deepEqual(f.errors,[]);}finally{f.close();}
+});
+test('OCR page-range validation prevents oversized request and errors preserve the sheet',async()=>{
+ const server=state();server.notes=[{id:1,text:'PDF',user_id:507121583}];let calls=0;server.ocr=body=>{calls++;return{ok:true,text:'Текст',total_pages:10,pages:[],truncated:true};};const f=await fixture({server});try{f.w.NPRecords.ocr('note',1,'abc','документ.pdf');const sheet=f.$('records-sheet'),run=[...sheet.querySelectorAll('button')].find(x=>x.textContent==='Распознать');const range=sheet.querySelectorAll('input');range[1].value='4';await run.onclick();assert.equal(calls,0);range[1].value='3';await run.onclick();assert.equal(calls,1);assert.match(sheet.textContent,/обрезан/);assert.deepEqual(f.errors,[]);}finally{f.close();}
+});
+
+test('linked reminder retains its source through recurring conversion and offline reopening',async()=>{
+ const server=state();server.todos=[{id:4,text:'Сделать отчет'}];const f=await fixture({server});try{
+  await f.w.NPRecords.remind('todo',4,'Сделать отчет');f.type('rem-text','Вернуться к отчету');
+  f.w.closeRemModalToRecurring();assert.equal(f.$('rec-link-key').value,'todo:4:stable');assert.equal(f.$('rec-text').value,'Вернуться к отчету');
+  f.w.closeRecurringModal();f.w.openRecurringModal();assert.equal(f.$('rec-link-key').value,'todo:4:stable');
+  f.w.closeRecurringModalToOnce();assert.equal(f.$('rem-link-key').value,'todo:4:stable');
+  f.w.closeRemModalToRecurring();f.w.navigator.onLine=false;await f.w.saveRecurring();
+  const op=(await f.W.operations())[0];assert.equal(op.path,'/api/reminders/recurring');assert.equal(op.body.link_to.key,'todo:4:stable');assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+
+test('OCR controls handle quoted attachment names and MIME-only PDFs without executing metadata',async()=>{
+ const f=await fixture();try{
+  const holder=f.w.document.createElement('div');holder.innerHTML=f.w.NPRecords.ocrButton('/api/notes',1,{id:"x');window.pwned=true;//",name:'<img src=x onerror="window.pwned=true">',mime:'application/pdf'});f.w.document.body.append(holder);
+  holder.querySelector('button').click();assert.equal(f.w.pwned,undefined);assert.equal(f.$('records-sheet').querySelectorAll('input').length,2);assert.equal(f.$('records-sheet').querySelector('p').textContent,'<img src=x onerror="window.pwned=true">');assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('server deletion cannot be replaced by an older cached record detail',async()=>{
+ const server=state();server.notes=[{id:1,text:'Удалённая запись'}];const f=await fixture({server});try{
+  await f.W.readJson('/api/records/note/1');server.notes=[];await assert.rejects(f.W.readJson('/api/records/note/1'),/недоступна/);
+ }finally{f.close();}
+});
+
+test('ordinary search falls back after network failure even while navigator reports online',async()=>{
+ const server=state();server.notes=[{id:1,text:'Найти сохранённый чек'}];const f=await fixture({server});try{
+  await f.W.readJson('/api/notes');server.search=()=>{throw Error('network lost');};f.w.showTab('search');f.type('rc-in','чек');await f.w.doSearch();assert.match(f.$('search-results').textContent,/сохранённый чек/);assert.match(f.$('search-results').textContent,/сохранённых на устройстве/);assert.equal(f.w.navigator.onLine,true);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('opening an older linked note survives list loading and current tag filters',async()=>{
+ const server=state();server.notes=[{id:9,text:'Старая связанная заметка',tags:['старое']}];const f=await fixture({server});try{
+  const previous=f.w.fetch;f.w.fetch=async(input,opt)=>input==='/api/notes'?new Response(JSON.stringify([{id:10,text:'Последняя заметка',tags:['новое']}])):previous(input,opt);
+  await f.w.showTab('notes');[...f.$('notes-chips').querySelectorAll('.note-chip')].find(x=>x.dataset.tag==='новое').click();
+  await f.w.NPRecords.goto('note',9);await delay(100);assert.match(f.$('note-9').textContent,/Старая связанная заметка/);assert.ok(f.$('note-10'));assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
 });

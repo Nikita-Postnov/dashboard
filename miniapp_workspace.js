@@ -67,7 +67,8 @@
   function fields(root) {
     const result = {};
     root.querySelectorAll('input[id],textarea[id],select[id]').forEach(el => {
-      if (['password','file','hidden'].includes(el.type) || el.readOnly || /^vault|^totp|^vlt|^pg-/i.test(el.id)) return;
+      if (root.id === 'qc-overlay' && ['qc-priority','qc-deadline'].includes(el.id) && window._qcMode !== 'todo') return;
+      if (['password','file','hidden'].includes(el.type) && !/^(rem|rec)-link-(kind|id|key)$/.test(el.id) || el.readOnly || /^vault|^totp|^vlt|^pg-/i.test(el.id)) return;
       result[el.id] = el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value;
     });
     return result;
@@ -86,8 +87,8 @@
       if ($('qc-list-custom')) $('qc-list-custom').style.display = $('qc-list')?.value === '__custom' ? '' : 'none';
       window._qcCaptureDraft?.();
     }
-    if (root.id === 'modal-overlay') { if (typeof _syncCalFromInput === 'function') _syncCalFromInput(); if (typeof _updateRemDow === 'function') _updateRemDow(); }
-    if (root.id === 'rec-overlay' && typeof onRecurringKindChange === 'function') onRecurringKindChange('rec');
+    if (root.id === 'modal-overlay') { if ($('rem-link-caption')) $('rem-link-caption').textContent = $('rem-link-kind')?.value ? 'Связано: ' + ({note:'Заметка',todo:'Задача'}[$('rem-link-kind').value] || 'Запись') + ' №' + $('rem-link-id').value : ''; if (typeof _syncCalFromInput === 'function') _syncCalFromInput(); if (typeof _updateRemDow === 'function') _updateRemDow(); }
+    if (root.id === 'rec-overlay') { if (typeof onRecurringKindChange === 'function') onRecurringKindChange('rec'); const link=window.NPRecords?.reminderLink('rec'); if ($('rec-link-caption')) $('rec-link-caption').textContent=link ? 'Связано: запись №'+link.id : ''; }
     if (root.id === 'recall-list' && typeof _rcGrow === 'function' && $('rc-in')) _rcGrow($('rc-in'));
     if (root.id === 'subs-overlay' && typeof subsSyncForm === 'function') subsSyncForm();
   }
@@ -165,7 +166,7 @@
       else body = JSON.stringify({path:op.path,body:op.body,request_id:op.token});
       const response = await nativeFetch(path,{method:'POST',headers:op.files ? {} : {'Content-Type':'application/json'},body,signal:controller.signal});
       const value = await response.clone().json().catch(() => ({}));
-      if (response.ok && value.ok === true) { await del(op.id); return response; }
+      if (response.ok && value.ok === true) { window.NPRecords?.summaryDrop(); await del(op.id); W.refreshReadCache?.(op.path,op.body.type); return response; }
       op.state = response.status === 401 || response.status === 403 && response.headers.get('X-NPCore-Auth') === 'reopen' ? 'auth' : value.review || response.status === 409 ? 'review' : value.processing || response.status >= 500 || response.ok && value.ok !== false ? 'waiting' : 'error';
       op.error = value.error || value.detail || 'Проверить отправку'; op.attempts = (op.attempts || 0)+1; await put(op); return response;
     } catch (e) { op.state = 'waiting'; op.error = 'Связь прервалась. Повторю тот же запрос'; await put(op); throw e; }
@@ -209,7 +210,7 @@
   };
   function busy() {
     const a = document.activeElement;
-    return W.isWriting() || !!(a && (['INPUT','TEXTAREA','SELECT'].includes(a.tagName) || a.isContentEditable)) || !!document.querySelector('#workspace-sheet') || ROOTS.some(id => id.endsWith('-overlay') || id === 'qadd-ov' || id === 'wd-ed-ov' ? visible($(id)) : false) || window._qcSaving || window._voiceBusy || window._qcAttachBusy || window._mediaRec?.state === 'recording' || window._qaRec?.state === 'recording';
+    return W.isWriting() || !!(a && (['INPUT','TEXTAREA','SELECT'].includes(a.tagName) || a.isContentEditable)) || !!document.querySelector('#workspace-sheet,#records-sheet') || ROOTS.some(id => id.endsWith('-overlay') || id === 'qadd-ov' || id === 'wd-ed-ov' ? visible($(id)) : false) || window._qcSaving || window._voiceBusy || window._qcAttachBusy || window._mediaRec?.state === 'recording' || window._qaRec?.state === 'recording';
   }
   W.isRefreshing = () => refreshing;
   W.refreshFailed = () => { if (refreshing) { deferred = true; refreshSkipped = true; } };
@@ -341,11 +342,12 @@
     }).catch(e => { if (rejected) throw Error('Сначала проверить отправку. Нельзя создать второй запрос с неизвестным результатом'); throw e; });
     return next;
   };
+  function draftValues(draft) { return Object.entries(draft.fields).filter(([id])=>!/^(rem|rec)-link-/.test(id)).map(([,value])=>value); }
   W.showDrafts = async function () {
     W.captureAll(); const box = sheet('Мои черновики и очередь');
     for (const [id,draft] of Object.entries(W.drafts()).sort((a,b) => b[1].updated-a[1].updated)) {
-      const row = document.createElement('div'); row.className = 'workspace-card'; const p = document.createElement('p'); p.textContent = Object.values(draft.fields).filter(x => typeof x === 'string' && x).join(' · ').slice(0,240) || draft.title; row.appendChild(p);
-      row.append(button('Продолжить',() => W.openDraft(id)),button('Скопировать',() => window.copyNoteText?.(Object.values(draft.fields).filter(x => typeof x === 'string').join('\n'))),button('Удалить',() => W.deleteDraft(id).catch(e => notify(e.message)))); box.appendChild(row);
+      const row = document.createElement('div'); row.className = 'workspace-card'; const p = document.createElement('p'); p.textContent = draftValues(draft).filter(x => typeof x === 'string' && x).join(' · ').slice(0,240) || draft.title; row.appendChild(p);
+      row.append(button('Продолжить',() => W.openDraft(id)),button('Скопировать',() => window.copyNoteText?.(draftValues(draft).filter(x => typeof x === 'string').join('\n'))),button('Удалить',() => W.deleteDraft(id).catch(e => notify(e.message)))); box.appendChild(row);
     }
     let ops; try { ops = await operations(); } catch (e) { notify(e.message); return; }
     for (const op of ops) {
@@ -366,6 +368,7 @@
           if (field === 'datetime') input.type = 'datetime-local'; else if (typeof op.body[field] === 'number') input.type = 'number';
           input.value = op.body[field]; controls[field] = input; item.appendChild(input); form.appendChild(item);
         });
+        if (op.body.link_to) { const detach=button('Убрать связь с удалённой записью',async()=>{try{await W.correctRejected(op.id,{link_to:null});await W.flush();W.showDrafts();}catch(e){notify(e.message);}}); form.appendChild(detach); }
         if (!Object.keys(controls).length) { notify('Создать запись с исправленными полями и удалить отвергнутый запрос'); return; }
         form.append(button('Сохранить исправление',async () => {
           try { const changes = Object.fromEntries(Object.entries(controls).map(([field,input]) => [field,typeof op.body[field] === 'number' ? Number(input.value) : input.value])); await W.correctRejected(op.id,changes); await W.flush(); W.showDrafts(); }
@@ -374,6 +377,62 @@
       }));
       row.append(button('Удалить из очереди',async () => { if (!confirm('Убрать запрос с устройства? Уже отправленная запись на сервере останется.')) return; await del(op.id); await badge(); W.showDrafts(); })); box.appendChild(row);
     }
+  };
+  const READ_PATHS = new Set(['/api/notes','/api/todos','/api/todos/lists','/api/reminders','/api/shop','/api/checks','/api/today','/api/counts','/api/records/candidates','/api/records/link-summary']);
+  let readAuthBlocked = false;
+  function cacheable(url) {
+    return url.origin === location.origin && (READ_PATHS.has(url.pathname) || /^\/api\/calendar\/\d{4}\/\d{1,2}$/.test(url.pathname) || /^\/api\/records\/(note|todo|reminder)\/\d+(?:\/links)?$/.test(url.pathname));
+  }
+  function cacheKey(url) { const params=new URLSearchParams(url.search);params.sort();return url.pathname+(params.size?'?'+params.toString():''); }
+  W.clearReadCache = async function () {
+    const entries=await transaction('readonly',store=>store.getAll());
+    await transaction('readwrite',store=>entries.filter(e=>e.uid===bootUID&&e.kind==='read-cache').forEach(e=>store.delete(e.id)));
+  };
+  async function saveRead(url,data) {
+    if(!owned() || readAuthBlocked || JSON.stringify(data).length>5000000)return;
+    await put({id:prefix+'cache:'+cacheKey(url),uid:bootUID,kind:'read-cache',data,updated:Date.now()});
+    const entries=(await transaction('readonly',store=>store.getAll())).filter(e=>e.uid===bootUID&&e.kind==='read-cache').sort((a,b)=>b.updated-a.updated);
+    if(entries.length>80)await transaction('readwrite',store=>entries.slice(80).forEach(e=>store.delete(e.id)));
+  }
+  W.readJson = async function (input) {
+    const url=new URL(input,location.href);
+    if(!owned() || !cacheable(url)) { const r=await fetch(input);if(!r.ok)throw Error('Данные недоступны');return r.json(); }
+    try {
+      const response=await window.fetch(input);
+      if(!owned())throw Error('Пользователь изменился');
+      if(response.status===401 || response.status===403) {readAuthBlocked=true;await W.clearReadCache().catch(()=>{});const failure=Error('Открыть приложение заново для входа');failure.noCache=true;throw failure;}
+      const data=await response.json();
+      if(!response.ok || data?.ok===false){const failure=Error(data?.error || data?.detail || 'Данные недоступны');failure.noCache=response.status<500;throw failure;}
+      if(!readAuthBlocked)await saveRead(url,data).catch(()=>{});
+      window._offlineBar?.(null);return data;
+    } catch(error) {
+      if(error.noCache || !owned() || readAuthBlocked)throw error;
+      const saved=await transaction('readonly',store=>store.get(prefix+'cache:'+cacheKey(url))).catch(()=>null);
+      if(!owned() || !saved || saved.uid!==bootUID || saved.kind!=='read-cache')throw error;
+      window._offlineBar?.(saved.updated);return saved.data;
+    }
+  };
+  W.searchOffline = async function (query,options={}) {
+    if(!owned() || readAuthBlocked)throw Error('Открыть приложение заново');
+    const result={q:query,notes:[],todos:[],checks:[],reminders:[],offline:true}, map={note:'notes',todo:'todos',reminder:'reminders',check:'checks'};
+    let found=false,updated=Infinity;
+    const normalize=value=>String(value || '').toLocaleLowerCase().replace(/ё/g,'е');
+    for(const type of Object.keys(map)) {
+      if(options.kind && options.kind!=='all' && options.kind!==type)continue;
+      const path='/api/'+map[type],cached=await transaction('readonly',store=>store.get(prefix+'cache:'+path));
+      if(!owned())throw Error('Пользователь изменился');if(!cached)continue;found=true;updated=Math.min(updated,cached.updated);
+      let items=Array.isArray(cached.data)?cached.data:cached.data.items || [];
+      if(type==='check')items=items.flatMap(list=>(list.items || []).map(item=>({list:list.name,text:item.t,done:!!item.d})));
+      result[map[type]]=items.filter(item=>{
+        const date=String(type==='reminder'?item.datetime_local || '':item.created_at || '').slice(0,10);
+        return (!query || normalize((item.text || '')+' '+(type==='check'?item.list:'')+' '+(item.tags || []).join(' ')+' '+(item.attachments || []).map(a=>a.name).join(' ')).includes(normalize(query))) &&
+          (!options.list || item.list===options.list) && (!options.after || date && date>=options.after) && (!options.before || date && date<=options.before) &&
+          (!options.attachments || options.attachments==='any' || (options.attachments==='yes')===!!item.attachments?.length) &&
+          (!['todo','check'].includes(type) || !options.status || options.status==='any' || (options.status==='done')===!!item.done);
+      }).slice(0,50);
+    }
+    if(!found)throw Error('Для просмотра сначала открыть этот раздел при связи');
+    window._offlineBar?.(updated);return result;
   };
   function init() {
     bootUID = owner(); if (!bootUID) return; prefix = 'npcore_workspace_v1:'+bootUID+':'; nativeFetch = window.fetch.bind(window);
@@ -398,11 +457,14 @@
           if (typeof baseline[field] === 'string') body.expected_text = baseline[field];
           if (url.pathname.startsWith('/api/notes/') && typeof baseline['qc-tags'] === 'string') body.expected_tags = baseline['qc-tags'].split(',').map(x => x.trim()).filter(Boolean);
           if (url.pathname.startsWith('/api/todos/')) body.expected_list = baseline['qc-list'] === '__custom' ? baseline['qc-list-custom'] : baseline['qc-list'];
+          if (url.pathname.startsWith('/api/todos/') && root._recordPlanning) body.expected_planning = root._recordPlanning;
           options = Object.assign({},options,{body:JSON.stringify(body)});
         }
       }
       const response = await nativeFetch(input,options);
       if (root && response.ok && (await response.clone().json().catch(() => ({}))).ok === true) W.clearContext(root.id);
+      if (method !== 'GET') window.NPRecords?.summaryDrop();
+      if (method !== 'GET' && response.ok && (await response.clone().json().catch(() => ({}))).ok === true) W.refreshReadCache(url.pathname);
       return response;
     };
     const bar = document.createElement('div'); bar.id = 'workspace-bar';
@@ -418,10 +480,16 @@
     const resume = () => { sendPreferences(); W.sync(); }; window.addEventListener('online',resume); window.addEventListener('focus',resume);
     document.addEventListener('focusout',() => { if (deferred) setTimeout(W.sync,150); }); document.addEventListener('keydown',e => { const modal = $('workspace-sheet'); if (!modal) return; if (e.key === 'Escape') { modal.remove(); $('workspace-drafts')?.focus(); } if (e.key === 'Tab') { const nodes = Array.from(modal.querySelectorAll('button,input,textarea,select')).filter(node => !node.disabled && !node.hidden); const index = nodes.indexOf(document.activeElement); if (nodes.length && (e.shiftKey && index <= 0 || !e.shiftKey && index === nodes.length-1)) { e.preventDefault(); nodes[e.shiftKey ? nodes.length-1 : 0].focus(); } } });
     try { Telegram.WebApp.onEvent('activated',resume); } catch (_) {}
+    W.refreshReadCache = function (path,type) {
+      if(!owned() || readAuthBlocked || navigator.onLine===false)return;
+      const target=type ? {note:'/api/notes',todo:'/api/todos',reminder:'/api/reminders'}[type] : /(?:todos|todo_done|todo\/)/.test(path)?'/api/todos':/notes|note\//.test(path)?'/api/notes':/reminders/.test(path)?'/api/reminders':/shop/.test(path)?'/api/shop':null;
+      if(target) Promise.all([W.readJson(target),W.readJson('/api/today')]).catch(()=>{});
+    };
     W.ready = restoreFiles().catch(() => status('Файлы черновиков недоступны')).finally(async () => {
       filesReady = true;
       try { for (const op of await operations()) if (op.state === 'auth') { op.state = 'waiting'; await put(op); } } catch (_) {}
       ROOTS.forEach(id => { if ($(id)) activate($(id)); }); applyToday(); badge(); resume();
+      setTimeout(() => { if(owned() && navigator.onLine!==false) Promise.all(['/api/notes','/api/todos','/api/reminders','/api/shop','/api/checks','/api/todos/lists'].map(path=>W.readJson(path))).catch(()=>{}); },800);
     });
     setInterval(resume,20000);
   }

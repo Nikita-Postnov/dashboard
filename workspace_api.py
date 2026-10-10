@@ -118,6 +118,7 @@ def register(app, env):
         if not record['text']:
             raise ValueError('Нужен текст записи')
         uid = request.state.uid
+        link_to = await asyncio.to_thread(env['_record_features'].validate_source, uid, body.get('link_to'))
         created_at = datetime.now(env['MSK']).strftime('%Y-%m-%d %H:%M')
         if kind == 'reminder':
             next_ts = record['at_ts']
@@ -132,14 +133,19 @@ def register(app, env):
                 env['_ATTACH_DIR'], uid, record, [], created_at, chat, thread, next_ts)
             if not result.get('duplicate'):
                 env['_wake_bot']()
+            if link_to:
+                await asyncio.to_thread(env['_record_features'].link, uid, link_to, {'type': kind, 'id': result['id']})
             return result
         def container(data, owner):
             if any(isinstance(value, list) for value in data.values()):
                 env['_todos_container'](data, env['_ADMIN_USER_ID'])
             return env['_todos_container'](data, owner)
-        return await asyncio.to_thread(record_attachments.create_json,
+        result = await asyncio.to_thread(record_attachments.create_json,
             env['_NOTES_PATH'] if kind == 'note' else env['_TODOS_PATH'], env['_ATTACH_DIR'],
             uid, record, [], created_at, env['_note_owned'], env['_next_note_id'], container)
+        if link_to:
+            await asyncio.to_thread(env['_record_features'].link, uid, link_to, {'type': kind, 'id': result['id']})
+        return result
 
     async def receipt(path, body, token, request, creator):
         if not isinstance(token, str) or not re.fullmatch(r'[a-zA-Z0-9-]{16,64}', token):
@@ -245,7 +251,7 @@ def register(app, env):
         except ValueError as error:
             return JSONResponse({'ok': False, 'error': str(error)}, status_code=422)
 
-    for name in ('workspace', 'devtools', 'qa-tools'):
+    for name in ('workspace', 'records', 'devtools', 'qa-tools'):
         def asset_handler(module):
             async def asset(request: Request):
                 return env['_app_html_response'](request, Path(__file__).with_name('miniapp_' + module.replace('-', '_') + '.js'),

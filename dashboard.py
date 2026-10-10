@@ -14,6 +14,7 @@ import shutil
 import threading
 import httpx
 import json_storage
+import task_fields
 log = logging.getLogger("dashboard")
 
 from fastapi import FastAPI
@@ -985,6 +986,8 @@ def _todos_container(data, uid=None):
     if not isinstance(data, dict):
         return {}
 
+    if owner != str(_ADMIN_USER_ID) and any(isinstance(value, list) for value in data.values()):
+        _todos_container(data, _ADMIN_USER_ID)
     cont = data.get(owner)
     if not isinstance(cont, dict):
         cont = {}
@@ -1546,6 +1549,10 @@ def _groq_fb_body(request):
         body = _mjson.loads(request.content or b"{}")
     except Exception:
         return None
+    if any(isinstance(message.get("content"), list) and any(
+            part.get("type") == "image_url" for part in message["content"] if isinstance(part, dict))
+            for message in body.get("messages", []) if isinstance(message, dict)):
+        return None  # Vision has its own fallback to a model that accepts images.
     for k in ("reasoning_effort", "reasoning_format", "service_tier", "include_reasoning"):
         body.pop(k, None)
     body["model"] = _OR_MODEL
@@ -1984,7 +1991,7 @@ async def api_todos(request: Request = None):
         owner = str(_uid)
         user_data = data.get(owner)
         if not isinstance(user_data, dict):
-            user_data = data
+            user_data = _todos_container(data, _uid) if _uid == _ADMIN_USER_ID else {}
         for list_name, items in user_data.items():
             if not isinstance(items, list):
                 continue
@@ -6254,80 +6261,15 @@ async def api_checks(request: Request = None):
 
 
 @app.get("/api/search")
-async def api_search(q: str = "", request: Request = None):
-    """Единый поиск."""
-    _uid = getattr(request.state, "uid", ADMIN_USER_ID_FOR_REMINDERS) if request is not None else ADMIN_USER_ID_FOR_REMINDERS
-    q = (q or "").strip().lower().replace("ё", "е")
-    res = {"q": q, "notes": [], "todos": [], "checks": [], "reminders": []}
-    if len(q) < 2:
-        return res
-    notes = _read_json(_NOTES_PATH)
-    if isinstance(notes, list):
-        for n in notes:
-            if not _note_owned(n, _uid):
-                continue
-            if not isinstance(n, dict):
-                continue
-            hay = (str(n.get("text", "")) + " " + " ".join(n.get("tags") or [])).lower().replace("ё", "е")
-            if q in hay:
-                res["notes"].append({
-                    "id": n.get("id"),
-                    "text": n.get("text", ""),
-                    "tags": n.get("tags") or [],
-                })
-    todos = _read_json(_TODOS_PATH)
-    if isinstance(todos, dict):
-        owner = todos.get(str(_uid))
-        lists = owner if isinstance(owner, dict) else {}
-        for lname, items in lists.items():
-            if not isinstance(items, list):
-                continue
-            for it in items:
-                if isinstance(it, dict) and q in str(it.get("text", "")).lower().replace("ё", "е"):
-                    res["todos"].append({
-                        "id": it.get("id"),
-                        "text": it.get("text", ""),
-                        "done": bool(it.get("done")),
-                        "list": lname,
-                    })
+async def api_search(q: str = "", request: Request = None, kind: str = "", list: str = "",
+                     after: str = "", before: str = "", attachments: str = "", status: str = ""):
+    uid = getattr(request.state, "uid", _ADMIN_USER_ID) if request is not None else _ADMIN_USER_ID
     try:
-        _, u = _read_checks(_uid)
-        for name, items in u.items():
-            if not isinstance(items, list):
-                continue
-            nmatch = q in str(name).lower().replace("ё", "е")
-            for it in items:
-                if isinstance(it, dict) and (q in str(it.get("t", "")).lower().replace("ё", "е") or nmatch):
-                    res["checks"].append({
-                        "list": name,
-                        "text": it.get("t", ""),
-                        "done": bool(it.get("d")),
-                    })
-    except Exception:
-        pass
-    try:
-        conn = sqlite3.connect(DB_PATH)
-        conn.row_factory = sqlite3.Row
-        rows = conn.execute(
-            "SELECT * FROM reminders WHERE user_id = ? AND enabled IN (?, ?) "
-            "ORDER BY next_run_utc_ts ASC",
-            (_uid, ENABLED_ACTIVE, ENABLED_PAUSED),
-        ).fetchall()
-        conn.close()
-        for r in rows:
-            d = _rem_row_to_dict(r)
-            if q in str(d.get("text", "")).lower().replace("ё", "е"):
-                res["reminders"].append({
-                    "id": d.get("id"),
-                    "text": d.get("text", ""),
-                    "status": d.get("status"),
-                    "datetime_local": d.get("datetime_local"),
-                })
-    except Exception:
-        pass
-    for k in ("notes", "todos", "checks", "reminders"):
-        res[k] = res[k][:25]
-    return res
+        return await asyncio.to_thread(_record_features.search, uid, q, {
+            "kind": kind, "list": list, "after": after, "before": before,
+            "attachments": attachments, "status": status})
+    except ValueError as error:
+        return JSONResponse({"ok": False, "error": str(error)}, status_code=422)
 
 
 @app.post("/api/checks/copy")
@@ -6808,6 +6750,10 @@ async def api_todos_lists(request: Request = None):
 async def api_todo_update(todo_id: int, payload: dict, request: Request = None):
     _uid = getattr(request.state, "uid", _ADMIN_USER_ID) if request is not None else _ADMIN_USER_ID
     from datetime import datetime as _dt
+    try:
+        planning = task_fields.normalize(payload, partial=True)
+    except ValueError as error:
+        return JSONResponse({"ok": False, "error": str(error)}, status_code=422)
     text = (payload.get("text") or "").strip()
     new_list = (payload.get("list") or "").strip() or "default"
     data = _read_json(_TODOS_PATH)
@@ -6830,6 +6776,10 @@ async def api_todo_update(todo_id: int, payload: dict, request: Request = None):
         return {"ok": False, "error": "empty text"}
     if ("expected_text" in payload and payload["expected_text"] != found_todo.get("text", "")) or ("expected_list" in payload and payload["expected_list"] != found_list):
         return JSONResponse({"ok": False, "conflict": True, "error": "Задача изменена на другом устройстве. Черновик сохранён"}, status_code=409)
+    if "expected_planning" in payload and payload["expected_planning"] != {
+            "priority": found_todo.get("priority", "normal"), "deadline_at": found_todo.get("deadline_at")} :
+        return JSONResponse({"ok": False, "conflict": True, "error": "Срок или важность изменены на другом устройстве. Черновик сохранён"}, status_code=409)
+    found_todo.update(planning)
     found_todo["text"] = text
     found_todo["edited_at"] = _dt.now().strftime("%Y-%m-%dT%H:%M:%S")
     if new_list == found_list:
@@ -6846,6 +6796,10 @@ async def api_todo_update(todo_id: int, payload: dict, request: Request = None):
 @app.post("/api/todos")
 async def api_todos_create(body: dict, request: Request = None):
     _uid = getattr(request.state, "uid", _ADMIN_USER_ID) if request is not None else _ADMIN_USER_ID
+    try:
+        planning = task_fields.normalize(body)
+    except ValueError as error:
+        return JSONResponse({"ok": False, "error": str(error)}, status_code=422)
     text = (body.get("text") or "").strip()
     if not text:
         return {"ok": False, "error": "empty text"}
@@ -6871,6 +6825,8 @@ async def api_todos_create(body: dict, request: Request = None):
         "done": False,
         "created_at": datetime.now(MSK).strftime("%Y-%m-%d %H:%M"),
     }
+    item.update(planning)
+    item["record_uid"] = __import__("uuid").uuid4().hex
     cont[list_name].append(item)
     _write_json(_TODOS_PATH, data)
     return {"ok": True, "id": next_id, "list": list_name}
@@ -7723,6 +7679,7 @@ class _RemCreateBody(_RemBaseModel):
     text: str
     datetime: str  # "YYYY-MM-DDTHH:MM" local Europe/Moscow
     kind: str = "once"
+    link_to: _RemOptional[dict] = None
     at_ts: _RemOptional[int] = None  # точный момент (unix, с секундами) — таймер MiniApp; важнее datetime
 
 
@@ -8137,6 +8094,10 @@ def _user_chat_thread(uid):
 async def api_reminders_create(body: _RemCreateBody, request: Request = None):
     """Create a one-off reminder."""
     _uid = getattr(request.state, "uid", ADMIN_USER_ID_FOR_REMINDERS) if request is not None else ADMIN_USER_ID_FOR_REMINDERS
+    try:
+        link_to = _record_features.validate_source(_uid, body.link_to)
+    except ValueError as error:
+        return {"ok": False, "error": str(error)}
     _rem_chat, _rem_thread = _user_chat_thread(_uid)
     text = (body.text or "").strip()
     if not text:
@@ -8178,6 +8139,8 @@ async def api_reminders_create(body: _RemCreateBody, request: Request = None):
         conn.commit()
     finally:
         conn.close()
+    if link_to:
+        _record_features.link(_uid, link_to, {"type": "reminder", "id": new_id})
     _wake_bot()
     return {"ok": True, "id": new_id}
 
@@ -8574,6 +8537,23 @@ async def api_calendar(year: int, month: int, request: Request = None):
         except Exception:
             pass
 
+    todo_data = _read_json(_TODOS_PATH)
+    lists = todo_data.get(str(_uid), {}) if isinstance(todo_data, dict) else {}
+    if not isinstance(lists, dict):
+        lists = {}
+    for list_name, items in lists.items():
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict) or item.get("done"):
+                continue
+            deadline = task_fields.timestamp(item.get("deadline_at"))
+            if deadline is not None and start_ts <= deadline <= end_ts:
+                local = datetime.fromtimestamp(deadline, tz=MSK)
+                days.setdefault(str(local.day), []).append({"type": "todo", "id": item.get("id"),
+                    "text": item.get("text", ""), "time": local.strftime("%H:%M"),
+                    "list": list_name, "priority": item.get("priority", "normal")})
+
     return {"year": year, "month": month, "days": days}
 
 @app.get("/api/places")
@@ -8864,6 +8844,10 @@ def _create_recurring_reminder(text: str, kind: str, params: dict):
 
 @app.post("/api/reminders/recurring")
 async def api_reminder_recurring(body: dict):
+    try:
+        link_to = _record_features.validate_source(_cur_uid(), body.get("link_to"))
+    except ValueError as error:
+        return {"ok": False, "error": str(error)}
     kind = body.get("kind")
     params = {"hhmm": body.get("hhmm", "09:00")}
     for key in ("month", "day", "weekday", "weekdays"):
@@ -8872,6 +8856,8 @@ async def api_reminder_recurring(body: dict):
     ok, res = _create_recurring_reminder(body.get("text", ""), kind, params)
     if not ok:
         return {"ok": False, "error": res}
+    if link_to:
+        _record_features.link(_cur_uid(), link_to, {"type": "reminder", "id": res})
     _wake_bot()
     return {"ok": True, "id": res}
 
@@ -8922,6 +8908,12 @@ async def api_convert(body: _ConvertBody):
                     path.unlink(missing_ok=True)
             return {"ok": False, "error": "Не удалось перенести вложения. Исходная запись и её файлы сохранены",
                     "id": res, "warning": None if rolled_back else "Целевая запись могла сохраниться; проверь список"}
+
+    # Keep related records reachable after a conversion. The old edges remain usable by undo.
+    try:
+        await asyncio.to_thread(_record_features.copy_links, _cur_uid(), body.from_type, source, body.to_type, res)
+    except (OSError, sqlite3.Error, HTTPException, json_storage.StorageError):
+        return {"ok": True, "id": res, "warning": "Целевая запись сохранена. Исходная оставлена: связи не перенеслись; проверить записи"}
 
     # 2) удаляем исходную только после сохранения текста и файлов в цели.
     if not _delete_source(body.from_type, body.id, version):
@@ -10350,5 +10342,7 @@ async def api_storage_delete(path: str, request: Request = None):
 
 
 # Personal workspace routes use the existing authentication and storage context.
+import record_features
+record_features.register(app, globals())
 import workspace_api
 workspace_api.register(app, globals())

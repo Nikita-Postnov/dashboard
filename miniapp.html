@@ -1298,7 +1298,10 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<!-- WORKSPACE-ASSETS:1415ad659c293d9304b5b0c4b2de922a306fcedb40c39a5990d5862bf9b61fdc -->
+<script src="/miniapp/records.js" defer></script>
+<style>.record-planning{display:flex;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--hint);margin:4px 0}.record-overdue{color:#ff6b6b}.record-ocr-btn,.record-link-btn{background:var(--secondary);color:var(--link);border:1px solid var(--border);border-radius:8px;padding:6px 9px;cursor:pointer;font-size:12px}.note-att-row{flex-wrap:wrap}#qc-planning[hidden]{display:none!important}#records-sheet input{max-width:100%}#records-sheet .workspace-card button{min-height:40px}</style>
+<style>.search-filter-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}.search-filter-grid input,.search-filter-grid select{width:100%;box-sizing:border-box}#search-options[hidden]{display:none!important}.search-actions{flex-wrap:wrap}</style>
+<!-- WORKSPACE-ASSETS:15f55f1d4272a4ac0c5dfb9c1477d8c3869acb489df5ba4e45de15af2c2e9312 -->
 </head>
 <body>
 
@@ -1610,9 +1613,22 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
       <textarea id="rc-in" rows="1" maxlength="500" aria-label="Поиск и вопрос по моим записям" placeholder="Найти запись или спросить о моих данных…" oninput="onSearchInput()" onkeydown="searchKeyDown(event)"></textarea>
       <div class="search-actions">
         <button id="search-btn" aria-pressed="true" onclick="doSearch()">Найти записи</button>
+        <button id="search-meaning-btn" aria-pressed="false" onclick="doSearch('meaning')">По смыслу</button>
         <button id="rc-btn" aria-pressed="false" onclick="rcAsk()">Спросить ИИ</button>
       </div>
     </div>
+    <details id="search-options"><summary>Фильтры поиска</summary>
+      <div class="search-filter-grid">
+        <label>Раздел<select id="search-kind" onchange="onSearchFilters()"><option value="">Все</option><option value="note">Заметки</option><option value="todo">Задачи</option><option value="reminder">Напоминания</option><option value="check">Чек-листы</option></select></label>
+        <label>Список<input id="search-list-name" placeholder="Название списка" onchange="onSearchFilters()"></label>
+        <label>С даты<input id="search-after" type="date" onchange="onSearchFilters()"></label>
+        <label>По дату<input id="search-before" type="date" onchange="onSearchFilters()"></label>
+        <label>Вложения<select id="search-files" onchange="onSearchFilters()"><option value="">Любые</option><option value="yes">Есть</option><option value="no">Нет</option></select></label>
+        <label>Состояние<select id="search-status" onchange="onSearchFilters()"><option value="">Любое</option><option value="active">Невыполненные</option><option value="done">Выполненные</option></select></label>
+      </div>
+      <div class="meta">Даты — создание записи или время напоминания. Состояние — задачи и пункты чек-листов.</div>
+      <button type="button" onclick="resetSearchFilters()">Сбросить фильтры</button>
+    </details>
     <div id="search-ai-chips" class="rc-chips"></div>
     <div id="search-results" aria-live="polite"></div>
     <div id="search-ai-results" style="display:none" aria-live="polite">
@@ -1701,6 +1717,11 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
         <option value="default">Обычный</option>
       </select>
       <input id="qc-list-custom" type="text" placeholder="Имя нового списка" style="display:none; margin-top:6px; width:100%;">
+    </div>
+    <div id="qc-planning" hidden>
+      <label for="qc-priority">Важность</label>
+      <select id="qc-priority"><option value="normal">Обычная</option><option value="high">Высокая</option><option value="low">Низкая</option></select>
+      <label for="qc-deadline">Срок (МСК)</label><input id="qc-deadline" type="datetime-local">
     </div>
     <div style="display:flex; gap:8px; margin-top:12px; justify-content:flex-end">
       <button onclick="qcCancel()">Отмена</button>
@@ -1792,6 +1813,8 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 <div id="modal-overlay" class="modal-overlay">
   <div class="modal">
     <h3 id="modal-title">Новое напоминание</h3>
+    <input id="rem-link-kind" type="hidden"><input id="rem-link-id" type="hidden"><input id="rem-link-key" type="hidden">
+    <div id="rem-link-caption" class="meta"></div>
     <label for="rem-text">Текст</label>
     <textarea id="rem-text" rows="8" placeholder="Напомнить себе о…" spellcheck="true" lang="ru" autocorrect="on" autocapitalize="sentences"></textarea>
     <label>Когда (Москва)</label>
@@ -2530,6 +2553,7 @@ function _cachePurge() {
 }
 
 function cacheClearAll() {
+  window.NPWorkspace?.clearReadCache().catch(()=>{});
   let n = 0;
   try {
     const kill = [];
@@ -2546,8 +2570,8 @@ function cacheClearAll() {
 function _offlineBar(ts) {
   let bar = document.getElementById('offline-bar');
   if (!ts) { if (bar) bar.remove(); return; }
-  const hhmm = new Date(ts).toLocaleTimeString('ru-RU',
-    { hour: '2-digit', minute: '2-digit' });
+  const hhmm = new Date(ts).toLocaleString('ru-RU',
+    { day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit' });
   if (!bar) {
     bar = document.createElement('div');
     bar.id = 'offline-bar';
@@ -2557,10 +2581,11 @@ function _offlineBar(ts) {
     const host = document.querySelector('.tabs') || document.body;
     host.parentNode.insertBefore(bar, host.nextSibling);
   }
-  bar.textContent = 'Нет связи — данные от ' + hhmm;
+  bar.textContent = 'Сохранённая копия от ' + hhmm + ' · изменения требуют связи';
 }
 
 async function _cachedJson(url) {
+  if (window.NPWorkspace?.readJson && /^(?:\/api\/(?:notes|todos(?:\/lists)?|reminders|shop|checks|today|counts)|\/api\/calendar\/\d{4}\/\d{1,2})(?:\?|$)/.test(url)) return window.NPWorkspace.readJson(url);
   if (url.indexOf('/api/vault') === 0) {
     const r = await fetch(url);
     return await r.json();
@@ -8497,15 +8522,16 @@ window.todayDoneTodo = async function (id) {
   catch (e) {}
   loadToday();
 };
-function _todayCardBody(txt, extra) {
+function _todayCardBody(txt, extra, metadata) {
   var long = txt.length > 100 || txt.split('\n').length > 2;
   return '<div style="flex:1;min-width:0;">' +
     '<div class="text' + (long ? ' clamp' : '') + '">' + (extra || '') + _todayText(txt) + '</div>' +
     (long ? '<button class="today-more" onclick="event.stopPropagation();todayMore(this)">ещё</button>' : '') +
-    '</div>';
+    (metadata || '') + '</div>';
 }
 function _renderToday(d) {
   var rems = d.reminders || [], todos = d.todos || [], bdays = d.birthdays || [];
+  if (window.NPRecords) todos = NPRecords.sortTasks(todos);
   // Сработавшие и погашенные не показываем: вкладка про то, что ещё впереди.
   var _nowMs = Date.now();
   rems = rems.filter(function (r) {
@@ -8605,7 +8631,7 @@ function _wxForecastHtml(w) {
     html += todos.map(function(t) {
       var pr = t.priority === 'high' ? '\ud83d\udd34 ' : (t.priority === 'low' ? '\ud83d\udfe2 ' : '');
       return '<div class="today-card" onclick="showTab(\'todos\',' + t.id + ')">' +
-        _todayCardBody(String(t.text || ''), pr) +
+        _todayCardBody(String(t.text || ''), pr, window.NPRecords?.taskMeta(t) || '') +
         '<button class="today-act" title="Сделано" ' +
           'onclick="event.stopPropagation();todayDoneTodo(' + t.id + ')">\u2705</button>' +
         '<span class="today-list-label">' + escHtml(String(t.list || '')) + '</span></div>';
@@ -8778,6 +8804,7 @@ function _tcCountdown(){
   document.getElementById("tc-result").textContent = txt;
 }
 function showTab(tab, focusId) {
+  var recordLoad;
   if (tab === 'recall') tab = 'search';
   window.NPWorkspace?.captureAll();
   _clearCardFocus();
@@ -8859,9 +8886,9 @@ function showTab(tab, focusId) {
   else if (tab === 'meters') loadMeters();
   else if (tab === 'vault') loadVault();
   else if (tab === 'today') loadToday();
-  else if (tab === 'reminders') loadReminders();
-  else if (tab === 'notes') loadNotes();
-  else if (tab === 'todos') loadTodos();
+  else if (tab === 'reminders') recordLoad = loadReminders();
+  else if (tab === 'notes') recordLoad = loadNotes();
+  else if (tab === 'todos') recordLoad = loadTodos();
   else if (tab === 'checks') loadChecks();
   else if (tab === 'checks2') loadChecks('general', 'checks2-list');
   else if (tab === 'search') loadSearch();
@@ -8875,6 +8902,7 @@ function showTab(tab, focusId) {
   if (focusId != null && (tab === 'reminders' || tab === 'todos')) {
     _scrollToCard(tab === 'reminders' ? ('rem-' + focusId) : ('todo-' + focusId));
   }
+  return recordLoad;
 }
 
 var _translatorState = { languages: [], maxLength: 8000, sequence: 0, busy: false, result: null, configPromise: null, settingsLoaded: false, settingsValue: null };
@@ -9805,6 +9833,7 @@ function _srToast(btn) {
   var old = btn.textContent; btn.textContent = '\u2705'; setTimeout(function() { btn.textContent = old; }, 1200);
 }
 function gotoSrCard(type, rid) {
+  if (type === 'notes' && window.NPRecords) { window.NPRecords.goto('note', Number(rid)).catch(function(e){toast(e.message);}); return; }
   var tabMap = { notes: 'notes', todos: 'todos', checks: 'checks', reminders: 'reminders' };
   var idMap = { notes: 'note-', todos: 'todo-', reminders: 'rem-' };
   var tab = tabMap[type];
@@ -9874,7 +9903,9 @@ function _searchSetMode(mode) {
     _searchSequence++;
   }
   _searchMode = mode;
-  document.getElementById('search-results').style.display = mode === 'records' ? '' : 'none';
+  document.getElementById('search-results').style.display = mode !== 'ai' ? '' : 'none';
+  document.getElementById('search-options').hidden = mode === 'ai';
+  document.getElementById('search-meaning-btn').setAttribute('aria-pressed', String(mode === 'meaning'));
   document.getElementById('search-ai-results').style.display = mode === 'ai' ? '' : 'none';
   document.getElementById('search-btn').setAttribute('aria-pressed', String(mode === 'records'));
   document.getElementById('rc-btn').setAttribute('aria-pressed', String(mode === 'ai'));
@@ -9883,7 +9914,7 @@ function searchKeyDown(event) {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
   event.preventDefault();
   if (event.ctrlKey || event.metaKey || _searchMode === 'ai') rcAsk();
-  else doSearch();
+  else doSearch(_searchMode);
 }
 function loadSearch() {
   document.getElementById('recall-list').style.display = '';
@@ -9892,24 +9923,38 @@ function loadSearch() {
   const inp = document.getElementById('rc-in');
   if (inp) inp.focus();
 }
-async function doSearch() {
+function searchOptions() { return {kind:document.getElementById('search-kind').value,list:document.getElementById('search-list-name').value.trim(),after:document.getElementById('search-after').value,before:document.getElementById('search-before').value,attachments:document.getElementById('search-files').value,status:document.getElementById('search-status').value}; }
+function onSearchFilters() { _searchSequence++; clearTimeout(_searchTimer); window._searchData=null; document.getElementById('search-results').innerHTML=''; if (_searchMode === 'records') doSearch(); }
+function resetSearchFilters() { ['search-kind','search-list-name','search-after','search-before','search-files','search-status'].forEach(function(id){document.getElementById(id).value='';}); onSearchFilters(); }
+async function doSearch(mode) {
   clearTimeout(_searchTimer);
-  _searchSetMode('records');
+  mode = mode === 'meaning' ? 'meaning' : 'records';
+  _searchSetMode(mode);
   const sequence = ++_searchSequence;
   const q = (document.getElementById('rc-in').value || '').trim();
   const box = document.getElementById('search-results');
-  if (q.length < 2) { box.innerHTML = '<div class="empty">Минимум 2 символа</div>'; return; }
+  const options = searchOptions();
+  if (options.after && options.before && options.after > options.before) { box.textContent='Начальная дата позже конечной'; return; }
+  if (q.length < 2 && (mode === 'meaning' || !Object.values(options).some(Boolean))) { box.innerHTML = '<div class="empty">Минимум 2 символа или выбрать фильтр</div>'; return; }
   box.innerHTML = '<div class="loading">Поиск...</div>';
   try {
-    const r = await fetch('/api/search?q=' + encodeURIComponent(q));
-    if (!r.ok) throw new Error('Поиск недоступен');
-    const d = await r.json();
+    let d;
+    if (navigator.onLine === false && window.NPWorkspace?.searchOffline) {
+      if (mode === 'meaning') throw new Error('Для поиска по смыслу нужна связь. Можно искать текст в сохранённых записях');
+      d = await window.NPWorkspace.searchOffline(q, options);
+    } else {
+      const params = new URLSearchParams(Object.assign({q:q},options));
+      let r;
+      try { r = await fetch(mode === 'meaning' ? '/api/search/meaning' : '/api/search?' + params.toString(), mode === 'meaning' ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({q:q},options))} : undefined); }
+      catch (error) { if (mode !== 'records' || !window.NPWorkspace?.searchOffline) throw error; d = await window.NPWorkspace.searchOffline(q, options); }
+      if (r) { if (!r.ok) throw new Error((await r.json().catch(()=>({}))).error || 'Поиск недоступен'); d = await r.json(); }
+    }
     if (sequence !== _searchSequence) return;
     if (!d || ['notes', 'todos', 'checks', 'reminders'].some(key => !Array.isArray(d[key]))) throw new Error('Некорректный ответ поиска');
     renderSearch(d);
   } catch (e) {
     if (sequence !== _searchSequence) return;
-    box.innerHTML = '<div class="empty">Ошибка поиска</div>';
+    box.textContent = e.message || 'Ошибка поиска';
   }
 }
 function _hl(text, q) {
@@ -9951,8 +9996,9 @@ function renderSearch(d) {
   window._searchData = d;
   const f = window._searchFilter || 'all';
   const total = d.notes.length + d.todos.length + d.checks.length + d.reminders.length;
-  if (!total) { box.innerHTML = '<div class="empty">Ничего не найдено</div>'; return; }
-  let html = _srChips(d);
+  const notice = d.warning ? '<div class="meta">' + escHtml(d.warning) + '</div>' : d.offline ? '<div class="meta">Поиск в сохранённых на устройстве записях</div>' : '';
+  if (!total) { box.innerHTML = notice + '<div class="empty">Ничего не найдено</div>'; return; }
+  let html = notice + _srChips(d);
   if (d.notes.length && (f === 'all' || f === 'notes')) {
     html += _grp('📝 Заметки (' + d.notes.length + ')');
     html += d.notes.map(n => '<div class="card" onclick="toggleSrCard(this)"><div class="text">' + _hl(n.text, q) + '</div><div class="meta">#' + (n.id != null ? n.id : '') + '</div>' + _srActions('notes', n.id) + '</div>').join('');
@@ -10181,6 +10227,7 @@ async function loadReminders() {
           <button class="icon-btn del" title="Удалить" onclick="delRem(${r.id})">${_icon('trash')}</button>
         </div>
         <div class="text" style="cursor:pointer" onclick='openEditModal(${JSON.stringify({id: r.id, text: r.text, datetime_local: r.datetime_local}).replace(/'/g, "&#39;")})'>${escHtml(r.text)}</div>
+        <button class="record-link-btn" onclick="NPRecords.open('reminder',${r.id})">🔗 Связанные записи</button>
         ${_noteAttachPreview(r, '/api/reminders')}
         <div class="meta">
           <span class="rem-status ${r.status}">${statusLabel}</span>
@@ -10321,6 +10368,7 @@ function _calRender(){
   host.innerHTML = h;
 }
 function openCreateModal() {
+  window.NPRecords?.clearReminderLink();
   editingRemId = null;
   var _ras = document.getElementById('rem-attach-sec');
   if (_ras) _ras.style.display = 'none';
@@ -10342,6 +10390,7 @@ function openCreateModal() {
 }
 
 function openEditModal(r) {
+  window.NPRecords?.clearReminderLink();
   editingRemId = r.id;
   document.getElementById('modal-title').textContent = 'Изменить';
   if (window._stHide) window._stHide();
@@ -10403,6 +10452,7 @@ window.remRenderAttach = function() {
     return '<div class="attach-row">' + thumb +
       '<a href="#" class="attach-name" onclick="event.preventDefault();downloadAttach(\'/api/reminders\',' + editingRemId + ',\'' + a.id + '\',\'' + escHtml(_nm) + '\')">' + escHtml(a.name || 'file') + '</a>' +
       '<span class="attach-size">' + window._fmtSize(a.size || 0) + '</span>' +
+        (window.NPRecords?.ocrButton('/api/reminders',editingRemId,a) || '') +
       '<button type="button" class="attach-del" onclick="remDeleteAttach(\'' + a.id + '\')">\u2715</button></div>';
   }).join('');
 };
@@ -10572,6 +10622,7 @@ async function saveReminder() {
         body: JSON.stringify((() => {
         const cb = document.getElementById('rem-geo-enabled');
         const payload = { text, datetime: dt };
+        if (!editingRemId && window.NPRecords?.reminderLink()) payload.link_to = window.NPRecords.reminderLink();
         if (cb && cb.checked) {
           const coords = (document.getElementById('rem-geo-coords').value || '').split(',');
           if (coords.length === 2) {
@@ -10596,6 +10647,7 @@ async function saveReminder() {
         body: JSON.stringify((() => {
         const cb = document.getElementById('rem-geo-enabled');
         const payload = { text, datetime: dt };
+        if (!editingRemId && window.NPRecords?.reminderLink()) payload.link_to = window.NPRecords.reminderLink();
         if (cb && cb.checked) {
           const coords = (document.getElementById('rem-geo-coords').value || '').split(',');
           if (coords.length === 2) {
@@ -10625,7 +10677,7 @@ async function saveReminder() {
           var _r2 = await fetch('/api/reminders', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text: text, datetime: _dt2 })
+            body: JSON.stringify(Object.assign({ text: text, datetime: _dt2 }, window.NPRecords?.reminderLink() ? {link_to:window.NPRecords.reminderLink()} : {}))
           });
           var _j2 = await _r2.json();
           if (_j2.ok || _j2.id) { _created2 = true; }
@@ -11059,6 +11111,7 @@ let _remTextCache = null;
 let _remTextCacheTs = 0;
 
 async function _activeRemTexts() {
+  await window.NPRecords?.loadSummary();
   const now = Date.now();
   if (_remTextCache && (now - _remTextCacheTs) < 30000) return _remTextCache;
   try {
@@ -11079,7 +11132,8 @@ async function _activeRemTexts() {
 
 function _remTextCacheDrop() { _remTextCache = null; }
 
-function remindAbout(text) {
+function remindAbout(text, type, id) {
+  if (type && id && window.NPRecords) { window.NPRecords.remind(type, id, String(text || "Вернуться к записи №" + id)); return; }
   var t = String(text || '').trim();
   if (!t) return;
   if (t.length > 200) t = t.slice(0, 200);
@@ -11154,6 +11208,7 @@ async function loadNotes() {
   if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.card')) el.innerHTML = '<div class="loading">Загрузка...</div>';
   try {
     const data = await _cachedJson('/api/notes');
+    await window.NPRecords?.loadSummary();
     if (window.NPWorkspace?.deferRender('notes')) return;
     const notes = Array.isArray(data) ? data : (data.notes || []);
     document.getElementById('notes-count').textContent =
@@ -11297,6 +11352,13 @@ function renderNoteChips() {
   });
 }
 
+function revealLinkedNote(note) {
+  _noteFilter = null;
+  window._notesCache ||= [];
+  if (!window._notesCache.some(function(item){return item.id === note.id;})) window._notesCache.push(note);
+  renderNoteChips(); renderNotes();
+}
+
 function _noteFiltered() {
   let arr = (window._notesCache || []).slice();
   if (_noteFilter === '__none__') arr = arr.filter(n => !(n.tags || []).length);
@@ -11349,11 +11411,11 @@ function _noteAttachPreview(n, apiBase) {
     var _dl = 'event.stopPropagation();event.preventDefault();downloadAttach(\'' + base + '\',' + n.id + ',\'' + a.id + '\',\'' + escHtml(_nm2) + '\')';
     if (isImg) {
       return '<a href="#" onclick="' + _dl + '">' +
-        '<img src="' + _u + '" class="note-att-thumb" alt=""></a>';
+        '<img src="' + _u + '" class="note-att-thumb" alt=""></a>' + (window.NPRecords?.ocrButton(base,n.id,a) || '');
     }
     var ic = (typeof window._attachIcon === 'function') ? window._attachIcon(a.mime, a.name) : '📎';
     return '<a href="#" class="note-att-chip" onclick="' + _dl + '">' +
-      ic + ' ' + escHtml((a.name || 'file').slice(0, 24)) + '</a>';
+      ic + ' ' + escHtml((a.name || 'file').slice(0, 24)) + '</a>' + (window.NPRecords?.ocrButton(base,n.id,a) || '');
   }).join('');
   return '<div class="note-att-row">' + chips + '</div>';
 }
@@ -11448,7 +11510,7 @@ function _noteCard(n) {
     _pinMoveBtns(n) +
     '<button class="icon-btn" onclick="editNote(' + n.id + ')" title="\u0418\u0437\u043c\u0435\u043d\u0438\u0442\u044c">' + _icon('edit') + '</button>' +
     '<button class="icon-btn" onclick="dupNote(' + n.id + ')" title="\u0414\u0443\u0431\u043b\u0438\u0440\u043e\u0432\u0430\u0442\u044c">\u29c9</button>' +
-    '<button class="icon-btn' + (_remTextsSync.has(String(n.text || '').trim()) ? ' bell-on' : '') + '" data-t="' + escHtml(String(n.text || '')) + '" onclick="remindAbout(this.dataset.t)" title="\u041d\u0430\u043f\u043e\u043c\u043d\u0438\u0442\u044c">' + _icon('bell') + '</button>' +
+    '<button class="icon-btn' + ((window.NPRecords ? NPRecords.hasReminder('note',n.id) : _remTextsSync.has(String(n.text || '').trim())) ? ' bell-on' : '') + '" data-t="' + escHtml(String(n.text || '')) + '" onclick="remindAbout(this.dataset.t,\'note\',' + n.id + ')" title="\u041d\u0430\u043f\u043e\u043c\u043d\u0438\u0442\u044c">' + _icon('bell') + '</button>' +
     '<button class="icon-btn" data-t="' + escHtml(String(n.text || '')) + '" onclick="copyNoteText(this.dataset.t)" title="\u041a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u0442\u044c">\u2398</button>' +
     '<button class="icon-btn" onclick="convertRecord(\'note\',' + n.id + ')" title="\u041f\u0435\u0440\u0435\u043d\u0435\u0441\u0442\u0438">' + _icon('convert') + '</button>' +
     '<button class="icon-btn del" onclick="delNote(' + n.id + ')" title="\u0423\u0434\u0430\u043b\u0438\u0442\u044c">' + _icon('trash') + '</button>' +
@@ -11458,6 +11520,7 @@ function _noteCard(n) {
   return '<div class="card" id="note-' + n.id + '">' +
     _collapsibleText(_nInner, _nt.length, 'onclick="editNote(' + n.id + ')"') +
     (tags ? '<div class="tags">' + tags + '</div>' : '') +
+    (window.NPRecords ? '<button class="record-link-btn" onclick="NPRecords.open(\'note\',' + n.id + ')">🔗 Связанные записи</button>' : '') +
     _noteAttachPreview(n) +
     '<div class="meta">' + escHtml(src) + ' \u00b7 #' + n.id + ' \u00b7 ' + escHtml(date) + ed + '</div>' +
     actions +
@@ -11475,6 +11538,7 @@ function renderNotes() {
       _renderNotesInner();
     } else {
       _remTextsSync = set || _remTextsSync;
+      if (window.NPRecords) _renderNotesInner();
     }
   });
   _renderNotesInner();
@@ -11572,6 +11636,7 @@ function editNote(id) {
   document.getElementById('qc-text').value = note.text || '';
   document.getElementById('qc-tags').value = (note.tags || []).join(', ');
   document.getElementById('qc-title').textContent = '✏️ Редактирование #' + id;
+  window.NPRecords?.taskForm('note');
   document.getElementById('qc-tags-wrap').style.display = '';
   document.getElementById('qc-list-wrap').style.display = 'none';
   document.getElementById('qc-list-custom').style.display = 'none';
@@ -11611,6 +11676,7 @@ async function editTodo(id) {
   if (!todo) { if (typeof toast === 'function') toast('Нет задачи'); return; }
   window._qcMode = 'todo';
   window._qcEditTodoId = id;
+  window.NPRecords?.taskForm('todo', todo);
   window._qcEditNoteId = null;
   var _asecT = document.getElementById('qc-attach-sec');
   if (_asecT) { _asecT.style.display = ''; if (typeof renderAttachList === 'function') renderAttachList(); }
@@ -11646,8 +11712,7 @@ window.editTodo = editTodo;
 
 async function openListsManager() {
   try {
-    const r = await fetch('/api/todos/lists');
-    const lists = await r.json();
+    const lists = await _cachedJson('/api/todos/lists');
     const data = window._todosCache || [];
     // подсчёт задач по спискам
     const counts = {};
@@ -11764,6 +11829,7 @@ async function loadTodos() {
   if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.card')) el.innerHTML = '<div class="loading">Загрузка...</div>';
   try {
     const data = await _cachedJson('/api/todos');
+    await window.NPRecords?.loadSummary();
     if (window.NPWorkspace?.deferRender('todos')) return;
     const todos = Array.isArray(data) ? data : (data.todos || []);
     document.getElementById('todos-count').textContent =
@@ -11771,7 +11837,7 @@ async function loadTodos() {
     setTimeout(function(){ if(window.loadTodosAutoclean) loadTodosAutoclean(); }, 0);
     window._todosCache = todos;
     const _sortLbl = window._todosSortDir === 'asc' ? '\u2191 \u0441\u0442\u0430\u0440\u044b\u0435' : '\u2193 \u043d\u043e\u0432\u044b\u0435';
-    const toolbar = `<div class="rem-toolbar"><button onclick="todosToggleSort()" style="background:rgba(98,163,255,0.15);color:var(--link);border:none;padding:6px 12px;border-radius:6px;cursor:pointer;margin-right:6px;">${_sortLbl}</button><button onclick="openListsManager()" style="background:rgba(98,163,255,0.15);color:var(--link);border:none;padding:6px 12px;border-radius:6px;cursor:pointer;">📋 Списки</button><button onclick="clearDoneTodos()" style="background:rgba(255,107,107,0.15);color:#ff6b6b;border:none;padding:6px 12px;border-radius:6px;cursor:pointer;margin-left:6px;">🧹 Выполненные</button></div><div class="rem-toolbar" style="margin-top:6px;font-size:13px;align-items:center;gap:6px;"><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="todos-autoclean-on" onchange="saveTodosAutoclean()" style="width:16px;height:16px;accent-color:var(--btn);">🗑️ Авто-очистка выполненных старше</label><input type="number" id="todos-autoclean-days" min="1" max="3650" value="30" onchange="saveTodosAutoclean()" style="width:56px;text-align:center;padding:4px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--text);"><span style="opacity:0.6;">дней (безвозвратно)</span></div>`;
+    const toolbar = `<div class="rem-toolbar"><select aria-label="Порядок задач" onchange="NPRecords.sortChange(this.value)"><option value="created" ${localStorage.getItem('todos_plan_sort')!=='plan'?'selected':''}>По созданию</option><option value="plan" ${localStorage.getItem('todos_plan_sort')==='plan'?'selected':''}>По сроку и важности</option></select><button onclick="todosToggleSort()" style="background:rgba(98,163,255,0.15);color:var(--link);border:none;padding:6px 12px;border-radius:6px;cursor:pointer;margin-right:6px;">${_sortLbl}</button><button onclick="openListsManager()" style="background:rgba(98,163,255,0.15);color:var(--link);border:none;padding:6px 12px;border-radius:6px;cursor:pointer;">📋 Списки</button><button onclick="clearDoneTodos()" style="background:rgba(255,107,107,0.15);color:#ff6b6b;border:none;padding:6px 12px;border-radius:6px;cursor:pointer;margin-left:6px;">🧹 Выполненные</button></div><div class="rem-toolbar" style="margin-top:6px;font-size:13px;align-items:center;gap:6px;"><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="todos-autoclean-on" onchange="saveTodosAutoclean()" style="width:16px;height:16px;accent-color:var(--btn);">🗑️ Авто-очистка выполненных старше</label><input type="number" id="todos-autoclean-days" min="1" max="3650" value="30" onchange="saveTodosAutoclean()" style="width:56px;text-align:center;padding:4px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--text);"><span style="opacity:0.6;">дней (безвозвратно)</span></div>`;
     if (!todos.length) {
       el.innerHTML = toolbar + '<div class="empty">Задач нет</div>';
       return;
@@ -11783,6 +11849,7 @@ async function loadTodos() {
     todos.sort(function (a, b) {
       return window._todosSortDir === 'asc' ? (a.id - b.id) : (b.id - a.id);
     });
+    if (localStorage.getItem('todos_plan_sort') === 'plan' && window.NPRecords) todos.splice(0,todos.length,...NPRecords.sortTasks(todos));
     const _renderTodoCard = t => {
       const text = t.text || '';
       const isDone = !!t.done;
@@ -11792,15 +11859,17 @@ async function loadTodos() {
       return `<div class="card ${pr}" id="todo-${t.id}">
         <div class="actions">
           <button class="icon-btn" title="Изменить" onclick="editTodo(${t.id})">${_icon('edit')}</button>
-          <button class="icon-btn${_remTextsSync.has(String(t.text || "").trim()) ? ' bell-on' : ''}" title="Напомнить" onclick='remindAbout(${JSON.stringify(String(t.text || "")).replace(/'/g, "&#39;")})'>${_icon('bell')}</button>
+          <button class="icon-btn${(window.NPRecords ? NPRecords.hasReminder('todo',t.id) : _remTextsSync.has(String(t.text || "").trim())) ? ' bell-on' : ''}" title="Напомнить" onclick='remindAbout(${JSON.stringify(String(t.text || "")).replace(/'/g, "&#39;")},"todo",${t.id})'>${_icon('bell')}</button>
           <button class="icon-btn" title="Перенести" onclick="convertRecord('todo',${t.id})">${_icon('convert')}</button>
           <button class="icon-btn" title="\u041a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u0442\u044c" onclick="copyNoteText(this.dataset.t)" data-t="${escHtml(text)}">\u2398</button>
+          <button class="icon-btn" title="Связанные записи" onclick="NPRecords.open('todo',${t.id})">🔗</button>
           <button class="icon-btn del" title="Удалить" onclick="delTodo(${t.id})">${_icon('trash')}</button>
         </div>
         <div class="todo-item ${isDone ? 'done' : ''}">
           <div class="check ${isDone ? 'done' : ''}" onclick="doneTodo(${t.id})"></div>
           <div style="flex:1">
             ${_collapsibleText(escHtml(text), text.length, 'onclick="editTodo(' + t.id + ')"')}
+            ${window.NPRecords?.taskMeta(t) || ''}
             ${_noteAttachPreview(t, '/api/todos')}
             <div class="meta"><span class="list-label">${escHtml(listLabel(t.list))}</span> · #${t.id}${cr ? ' · ' + cr : ''}${ed}</div>
           </div>
@@ -11873,7 +11942,8 @@ function _appHasDrafts() {
     var draft = drafts[mode];
     return draft && ((draft.files && draft.files.length) ||
       String(draft.text || '').trim() || String(draft.tags || '').trim() ||
-      String(draft.custom || '').trim() || (draft.list && draft.list !== 'default'));
+      String(draft.custom || '').trim() || (draft.list && draft.list !== 'default') ||
+      draft.deadline_at || (draft.priority && draft.priority !== 'normal'));
   });
 }
 function _appUpdateInFlight() {
@@ -12129,6 +12199,8 @@ function showDayEvents(day, events) {
     if (e.type === 'reminder') {
       icon = '🔔';
       txt = (e.time ? '<b>' + e.time + '</b> — ' : '') + escCal(e.text);
+    } else if (e.type === 'todo') {
+      icon = '✅'; txt = (e.time ? '<b>' + escCal(e.time) + '</b> — ' : '') + escCal(e.text);
     } else if (e.type === 'birthday') {
       icon = '🎂';
       txt = escCal(e.text);
@@ -12143,6 +12215,7 @@ function showDayEvents(day, events) {
         + '<button class="icon-btn del" title="Удалить" onclick="delCalRem(' + e.id + ',' + day + ')">' + _icon('trash') + '</button>'
         + '</span>';
     }
+    if (e.type === 'todo' && e.id != null) actions = '<button type="button" onclick="gotoSrCard(\'todos\',\'' + Number(e.id) + '\')">Открыть задачу</button>';
     const rowId = (e.id != null && e.type === 'reminder') ? ('calrow-' + e.id) : ('calrow-x' + Math.random().toString(36).slice(2));
     out += '<div id="' + rowId + '" class="cal-event-item" style="display:flex;align-items:flex-start;gap:8px;">' +
       '<span style="flex-shrink:0;">' + icon + '</span>' +
@@ -12397,6 +12470,7 @@ window._qcCaptureDraft = function () {
   draft.tags = document.getElementById('qc-tags').value;
   draft.list = document.getElementById('qc-list').value;
   draft.custom = document.getElementById('qc-list-custom').value;
+  window.NPRecords?.captureTask(draft);
 };
 window._qcDiscardDraft = function () {
   var draft = window._qcNewDraft(); if (!draft) return;
@@ -12469,6 +12543,7 @@ window._qcSetBusy = function (busy) {
     window._qcEditNoteId = null;
     window._qcEditTodoId = null;
     var draft = window._qcDrafts[mode] || (window._qcDrafts[mode] = { files: [], text: '', tags: '', list: 'default', custom: '', request_id: null });
+    window.NPRecords?.taskForm(mode, draft);
     document.getElementById('qc-text').value = draft.text;
     document.getElementById('qc-tags').value = draft.tags;
     var _asecNew = document.getElementById('qc-attach-sec');
@@ -12573,6 +12648,7 @@ window._qcSetBusy = function (busy) {
       return '<div class="attach-row">' + thumb +
         '<a href="#" class="attach-name" onclick="event.preventDefault();downloadAttach(\'' + t.base + '\',' + id + ',\'' + a.id + '\',\'' + escHtml(_nm) + '\')">' + escHtml(a.name || 'file') + '</a>' +
         '<span class="attach-size">' + window._fmtSize(a.size || 0) + '</span>' +
+        (window.NPRecords?.ocrButton(t.base,id,a) || '') +
         '<button type="button" class="attach-del" onclick="deleteAttach(\'' + a.id + '\')">\u2715</button></div>';
     }).join('');
   };
@@ -12827,6 +12903,7 @@ window._qcSetBusy = function (busy) {
     if (draft && (draft.files.length || draft.request_id)) {
       window._qcCaptureDraft();
       var record = { type: window._qcMode, text: text, tags: draft.tags.split(',').map(function (tag) { return tag.trim(); }).filter(Boolean), list: draft.list };
+      if (record.type === 'todo') Object.assign(record, window.NPRecords?.taskFields());
       if (record.type === 'todo' && record.list === '__custom') {
         record.list = draft.custom.trim(); if (!record.list) { toast('Нужно имя списка'); return; }
       }
@@ -12876,7 +12953,7 @@ window._qcSetBusy = function (busy) {
           try {
             const r = await fetch('/api/todos/' + window._qcEditTodoId, {
               method: 'PUT', headers: {'Content-Type': 'application/json'},
-              body: JSON.stringify({ text, list })
+              body: JSON.stringify(Object.assign({ text, list }, window.NPRecords?.taskFields()))
             });
             const d = await r.json();
             if (d.ok) { if (typeof toast === 'function') toast('Сохранено'); window._qcSetBusy(false); qcClose(); loadTodos(); }
@@ -12884,7 +12961,7 @@ window._qcSetBusy = function (busy) {
           } catch (e) { if (typeof toast === 'function') toast('Ошибка: ' + e.message); }
           return;
         }
-        url = '/api/todos'; body = { text, list };
+        url = '/api/todos'; body = Object.assign({ text, list }, window.NPRecords?.taskFields());
       }
       try {
         const r = await fetch(url, {
@@ -13146,7 +13223,8 @@ function openRecurringModal() {
   inner.innerHTML = `
     <h3>🔁 Повторяющееся напоминание</h3>
     <label for="rec-text">Текст</label>
-    <textarea id="rec-text" rows="4" placeholder="Напомнить себе о…"></textarea>
+    <input id="rec-link-kind" type="hidden"><input id="rec-link-id" type="hidden"><input id="rec-link-key" type="hidden"><div id="rec-link-caption" class="meta"></div>
+  <textarea id="rec-text" rows="4" placeholder="Напомнить себе о…"></textarea>
     ${recurringFieldsHTML('rec')}
     <button type="button" onclick="closeRecurringModalToOnce()" style="margin-top:8px;background:var(--overlay);color:var(--text);border:none;padding:8px 12px;border-radius:8px;cursor:pointer;font-size:14px;">⏰ Сделать разовым…</button>
     <div style="display:flex; gap:8px; margin-top:12px; justify-content:flex-end">
@@ -13166,7 +13244,7 @@ async function saveRecurring() {
   try {
     const res = await fetch('/api/reminders/recurring', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({text, ...rec}),
+      body: JSON.stringify(Object.assign({text, ...rec}, window.NPRecords?.reminderLink('rec') ? {link_to:window.NPRecords.reminderLink('rec')} : {})),
     });
     const j = await res.json();
     if (j.ok) { closeRecurringModal(); (typeof toast==='function'?toast('🔁 Создано'):0); loadReminders(); }
@@ -13240,25 +13318,29 @@ async function _postConvertRecurring(fromType, id, rec) {
 
 // мост: из модалки Напоминания открыть повторяющееся
 function closeRemModalToRecurring() {
+  var _link = window.NPRecords?.reminderLink();
   var _t = '';
   try { _t = (document.getElementById('rem-text').value || '').trim(); } catch (e) {}
   // модалка управляется классом .show, а не inline-стилем — иначе не закроется
   closeModal();
   openRecurringModal();
+  window.NPRecords?.setReminderLink('rec', _link);
   // перенесём уже введённый текст, чтобы не набирать заново
   if (_t) {
-    try { document.getElementById('rec-text').value = _t; } catch (e) {}
+    try { document.getElementById('rec-text').value = _t; document.getElementById('rec-text').dispatchEvent(new Event('input',{bubbles:true})); } catch (e) {}
   }
 }
 
 // мост обратно: из повторяющегося → в разовое
 function closeRecurringModalToOnce() {
+  var _link = window.NPRecords?.reminderLink('rec');
   var _t = '';
   try { _t = (document.getElementById('rec-text').value || '').trim(); } catch (e) {}
   closeRecurringModal();
   openCreateModal();
+  window.NPRecords?.setReminderLink('rem', _link);
   if (_t) {
-    try { document.getElementById('rem-text').value = _t; } catch (e) {}
+    try { document.getElementById('rem-text').value = _t; document.getElementById('rem-text').dispatchEvent(new Event('input',{bubbles:true})); } catch (e) {}
   }
 }
 
@@ -14597,7 +14679,7 @@ window._TAB_HELP = [
   ['today', '☀️ Сегодня', 'Мой день: напоминания, задачи и дни рождения. В «Мой экран» выбираю блоки, порядок и компактный вид. Настройки запоминаются на всех устройствах. Погоду и курс смотрю здесь; в Конвертер валют ввожу сумму, валюту пересчитываю по курсу ЦБ, ⇅ меняю направление. QR беру камерой или из галереи («Галерея») — текст попадёт в ✨. Отсчёт помогает помнить об отпуске и праздниках, таймер и секундомер — следить за временем. Раскрыт блок или свёрнут — запоминается на всех устройствах.'],
   ['reminders', '🔔 Напоминания', 'Мои напоминания: записываю, что сделать, выбираю дату, время и повтор. Могу добавить второе время, вложение или надиктовать текст. ⭐ сохраняю шаблон, ✏️ правлю запись, ⧉ делаю копию, ⎘ копирую текст. +1ч, +3ч и «Завтра» переносят напоминание.'],
   ['notes', '📝 Заметки', 'Мои заметки: мысли, ссылки и материалы. Добавляю теги и вложения, надиктовываю текст. Markdown: Ж — жирный, К — курсив, код; «- [ ]» — чекбокс. ✏️ правлю, ⧉ делаю копию вместе с файлами. Длинный текст раскрываю и сворачиваю сверху или снизу.'],
-  ['todos', '✅ Задачи', 'Мои задачи по спискам. Добавляю текст, вложения или голосовую запись. Нажатием открываю правку, ⎘ копирую текст. Автоочистку выполненных включаю, когда хочу убирать старые задачи.'],
+  ['todos', '✅ Задачи', 'Мои задачи по спискам. Добавляю текст, вложения или голосовую запись. Нажатием открываю правку, ⎘ копирую текст. Выбираю важность и срок по МСК; просроченные задачи помечены. Могу сортировать по сроку и важности. Задачи со сроком вижу в календаре. 🔗 связываю с заметкой или напоминанием. Автоочистку выполненных включаю, когда хочу убирать старые задачи.'],
   ['map', '🗺️ Карта', 'Мои адреса и маршруты. Ищу место, сохраняю его для себя. ▶ Вести — пошаговый маршрут, ⇔ — поменять начало и конец.'],
   ['shop', '🛒 Купить', 'Мои покупки. Записываю, что купить; нажатием отмечаю купленное. ✏️ меняю текст, 🧹 убираю отмеченные покупки.'],
   ['subs', '💳 Подписки', 'Мои регулярные платежи. Сверху вижу ближайшее списание и сумму за 30 дней. Могу написать «яндекс плюс 399 каждый месяц 15-го». «Оплачено до» заполняю, если заплатил наперёд. Выбираю, за сколько дней бот должен напомнить.'],
@@ -14607,11 +14689,11 @@ window._TAB_HELP = [
   ['spell', '✍️ Правописание', 'Проверяю слово или короткую фразу, смотрю исправления и правило. Если написание зависит от смысла («в течение дня» / «в течении реки», «также» / «так же»), сравниваю варианты с примерами 📖. Мат тоже проверяется (🔞). Нажатием копирую вариант, в «Недавних» проверяю снова.'],
   ['checks', '🏋️ Тренировка', 'Моя тренировка: чек-листы подходов, отметки и сброс. Таймером отслеживаю отдых, радио включаю для фона. У тренировки своё время таймера.'],
   ['checks2', '📋 Чек-лист', 'Мои чек-листы с подпунктами. Разбиваю дело на шаги и отмечаю выполненное.'],
-  ['calendar', '📅 Календарь', 'Мой календарь: смотрю напоминания и дни рождения по дням месяца.'],
+  ['calendar', '📅 Календарь', 'Мой календарь: смотрю напоминания, задачи со сроком и дни рождения по дням месяца.'],
   ['birthdays', '🎂 Дни рождения', 'Мои дни рождения: сохраняю дату, вижу возраст, готовлю поздравление с помощью ИИ. 🎁 записываю идеи подарков, по одной на строку; «✨ Подсказать идеи» помогает выбрать. Бот присылает идеи в напоминании о дне рождения и за неделю до него.'],
   ['expenses', '💸 Расходы', 'Мои расходы по месяцам. Сравниваю сумму с прошлым месяцем к тому же числу; нажатием на категорию оставляю только её. Записываю «такси 450», «вчера кофе 220» или «такси 450, кофе 200». Могу добавить трату через ✨, нажатием изменить или удалить.'],
   ['meters', '🧮 Счётчики', 'Мои показания воды, света и газа. «📝 Внести показания» заполняет все счётчики разом. Смотрю расход за период, стоимость по тарифу и сравнение с прошлым разом. Повторная запись в тот же день заменяет показание. «📋 Для УК» копирует последние значения для отправки. День ежемесячного напоминания выбираю сам.'],
-  ['search', '🔍 Поиск', 'Одно поле для поиска и вопросов о моих записях. «Найти записи» ищет совпадения текста в заметках, задачах, чек-листах и напоминаниях; «Перейти» открывает запись. «Спросить ИИ» формирует ответ по найденным источникам: нажимаю ссылку [1] или карточку, чтобы проверить оригинал. Подсказки под полем сразу задают вопрос ИИ. Enter запускает текущий режим, Ctrl/⌘ + Enter — вопрос ИИ, Shift + Enter — новую строку. «Очистить ответы» убирает текущий диалог; текст запроса остаётся в моих черновиках на этом устройстве.'],
+  ['search', '🔍 Поиск', 'Одно поле для поиска и вопросов о моих записях. «По смыслу» расширяет запрос близкими понятиями и ищет подходящие записи; запускаю кнопкой. В фильтрах выбираю раздел, список, даты, вложения и состояние задачи. Без связи «Найти записи» ищет в сохранённых на устройстве данных. «Найти записи» ищет совпадения текста в заметках, задачах, чек-листах и напоминаниях; «Перейти» открывает запись. «Спросить ИИ» формирует ответ по найденным источникам: нажимаю ссылку [1] или карточку, чтобы проверить оригинал. Подсказки под полем сразу задают вопрос ИИ. Enter запускает текущий режим, Ctrl/⌘ + Enter — вопрос ИИ, Shift + Enter — новую строку. Фильтры относятся к поиску записей; в режиме ответа ИИ они скрыты. «Очистить ответы» убирает текущий диалог; текст запроса остаётся в моих черновиках на этом устройстве.'],
   ['help', '📖 Команды', 'Моя памятка по командам бота. Ищу команду по разделу или названию; нажатием копирую её. Справку по вкладкам открываю в «Системе».'],
   ['qa', '🧪 Тестирование', 'Мои материалы по тестированию. Изучаю конспекты от ИИ, 📖 раскрываю подробности, 💼 готовлюсь к собеседованию. Pairwise, BVA, классы эквивалентности, злые значения и таблица решений помогают составить проверки.'],
   ['dev', '🛠 Разработка', 'Мои инструменты разработки. 🚀 смотрю результат выкатки, откат и лог; 🧪 запускаю тесты бота, MiniApp и VK отдельным процессом. 🌿 проверяю коммиты и состояние репозиториев. 🧰 работаю с JSON, Regex, Base64 / URL, JWT, Unix-временем, хешами, Cron и UUID прямо на устройстве; «📋 Показать на примере» напоминает, как пользоваться. 📚 сохраняю конспекты и заметки по Python, 1С, Git, SQL и Linux.', 1],
@@ -14625,6 +14707,9 @@ window._TAB_HELP = [
 window._TAB_HELP_EXTRA = [
   ['✨ Быстро распознать', 'Кнопку ✨ перетаскиваю пальцем туда, где мне удобно; место запомнится. Пишу или говорю как есть, нажимаю «Разобрать»: ИИ предлагает заметку, задачу, покупку, расход или напоминание с датой и временем. Проверяю и исправляю результат перед сохранением; нужный общий список выбираю сам. Добавляю вложения, в том числе картинку из буфера; запись может состоять только из файла. Если ИИ не ответил или нет связи, выбираю раздел вручную. QR беру камерой или из галереи.'],
   ['📝 Мои черновики', 'Незаконченный текст и вложения сохраняются на этом устройстве отдельно для каждого аккаунта. В «Мои черновики» продолжаю запись, копирую текст или удаляю черновик. Новые записи без связи ждут отправки; очередь продолжается при восстановлении сети в открытом приложении или после следующего входа. Изменение существующих записей и распознавание ИИ требуют связи. Сомнительный результат сначала проверяю в очереди.'],
+  ['🔗 Связанные записи', 'В карточке заметки, задачи или напоминания нажимаю 🔗, выбираю другую запись и открываю её из списка связей. Связь двусторонняя и сохраняется после правки текста или переноса задачи в другой список. «Убрать связь» оставляет обе записи. Напоминание через колокольчик привязывается к исходной заметке или задаче; выбор времени остаётся за мной.'],
+  ['📄 Текст из вложения', 'У сохранённого изображения или PDF нажимаю «Распознать текст», проверяю результат, копирую, перевожу или переношу в черновик заметки либо задачи. Исходная запись остаётся прежней. В PDF выбираю до 3 страниц за раз; остальные распознаю следующим запросом. Для изображений и сканов нужна связь с ИИ.'],
+  ['📴 Сохранённые записи без связи', 'После загрузки заметки, задачи, напоминания, покупки, чек-листы и открытые месяцы календаря доступны на этом устройстве без связи. Время сохранённой копии видно над вкладками. Могу читать текст и искать в сохранённых записях; редактирование существующих записей и загрузка файлов требуют связи. Копии отделены по аккаунтам; очистка кэша удаляет их, а черновики и очередь остаются. Для первого открытия Mini App нужна связь.'],
   ['🔄 Обновление записей', 'Изменения с другого устройства или из бота появляются в открытом приложении при проверке данных примерно раз в 20 секунд и при возвращении. Пока набираю текст или держу форму открытой, обновление откладывается. Черновики остаются на устройстве, а записи и настройки «Мой экран» сохраняются на сервере.'],
   ['🔍 Картинки во вложениях', 'Нажатием открываю картинку. Два пальца или двойное нажатие приближают её; одним пальцем перемещаю. На ПК использую колесо мыши, двойной клик или ➕ / ➖.'],
   ['↕ Порядок вкладок', 'На телефоне удерживаю вкладку и перетаскиваю, на ПК — тащу мышью. Порядок общий для всех устройств; справка и свайпы следуют ему. Сбросить порядок можно в «Системе» → «Кэш».', 1],
