@@ -56,3 +56,35 @@ test('code expiry clears its field and clipboard denial selects the real code',a
     expire();assert.equal(input.value,'');assert.equal(f.w.document.querySelector('[data-code]').hidden,true);
   } finally {f.close();}
 });
+test('Android installer uses the proxied API route and native Telegram download from one click',async()=>{
+  const f=fixture(()=>response({devices:[]}));
+  try {
+    let download;
+    f.w.Telegram={WebApp:{platform:'android',isVersionAtLeast:()=>true,downloadFile:args=>{download=args;}}};
+    f.w.shAndroidWidget(1);
+    const link=f.w.document.querySelector('[data-apk]');
+    assert.equal(link.getAttribute('href'),'/api/widget/android.apk');
+    assert.equal(f.w.document.activeElement,link);
+    assert.ok(link.classList.contains('btn-primary'));
+    assert.equal(f.w.document.querySelector('.android-widget-dialog').getAttribute('role'),'dialog');
+    const click=new f.w.MouseEvent('click',{bubbles:true,cancelable:true});link.dispatchEvent(click);
+    assert.equal(click.defaultPrevented,true);
+    assert.deepEqual(JSON.parse(JSON.stringify(download)),{url:'https://npcore.example/api/widget/android.apk',file_name:'npcore-widget.apk'});
+    f.w.document.dispatchEvent(new f.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    assert.equal(f.w.document.getElementById('android-widget-panel'),null);
+  }finally{f.close();}
+});
+test('the installer dialog has touch-sized styled controls and older clients keep a working URL',async()=>{
+  const f=fixture(()=>response({devices:[]}));
+  try {
+    const styles=new JSDOM(html).window.document.querySelectorAll('style');
+    for(const style of styles){const node=f.w.document.createElement('style');node.textContent=style.textContent;f.w.document.head.append(node);}
+    f.w.Telegram={WebApp:{platform:'android',isVersionAtLeast:()=>false,downloadFile:()=>{throw Error('unsupported');}}};
+    f.w.shAndroidWidget(1);const link=f.w.document.querySelector('[data-apk]');
+    const style=f.w.getComputedStyle(f.w.document.querySelector('[data-pair]'));
+    assert.equal(style.minHeight,'44px');assert.equal(style.borderRadius,'9px');assert.equal(f.w.getComputedStyle(link).textDecoration,'none');
+    let prevented=false;link.onclick({preventDefault:()=>{prevented=true;}});assert.equal(prevented,false);
+    assert.equal(link.href,'https://npcore.example/api/widget/android.apk');
+    f.w.document.querySelector('[data-close]').focus();f.w.document.dispatchEvent(new f.w.KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true}));assert.equal(f.w.document.activeElement,link);
+  }finally{f.close();}
+});

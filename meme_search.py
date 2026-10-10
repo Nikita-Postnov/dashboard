@@ -16,7 +16,7 @@ import threading
 import time
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import parse_qs, quote, urljoin, urlsplit
 
 from fastapi import HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
@@ -132,6 +132,32 @@ def direct_video(url):
     return bool(re.search(r'\.(mp4|webm|mov)(?:$|\?)', url, re.IGNORECASE))
 
 
+def embed_video(url):
+    """Construct only official player URLs; never embed arbitrary result HTML."""
+    parsed = urlsplit(web_url(url))
+    host, path = parsed.hostname.lower(), parsed.path
+    ident = None
+    if host in ('youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtube-nocookie.com', 'www.youtube-nocookie.com'):
+        if path == '/watch':
+            ident = parse_qs(parsed.query).get('v', [''])[0]
+        else:
+            match = re.fullmatch(r'/(?:shorts|embed|live)/([A-Za-z0-9_-]{11})/?', path)
+            ident = match[1] if match else None
+    elif host == 'youtu.be':
+        ident = path.strip('/')
+    if ident and re.fullmatch(r'[A-Za-z0-9_-]{11}', ident):
+        return f'https://www.youtube-nocookie.com/embed/{ident}?playsinline=1'
+    if host in ('rutube.ru', 'www.rutube.ru'):
+        match = re.fullmatch(r'/(?:video|shorts|play/embed)/([a-fA-F0-9]{32})/?', path)
+        if match:
+            return f'https://rutube.ru/play/embed/{match[1]}/'
+    if host in ('vimeo.com', 'www.vimeo.com', 'player.vimeo.com'):
+        match = re.fullmatch(r'/(?:video/)?([0-9]{1,12})/?', path)
+        if match:
+            return f'https://player.vimeo.com/video/{match[1]}?playsinline=1'
+    return None
+
+
 def search_web(query, kind, page, proxy=None):
     from ddgs import DDGS
     words = query.strip() or 'смешные мемы'
@@ -161,6 +187,8 @@ def normalize(rows, kind, uid):
             token = sign(uid, original, 'video' if kind == 'video' and direct_video(original) else 'page' if kind == 'video' else 'image')
             item = {'id': ident, 'title': str(row.get('title') or 'Мем')[:300], 'kind': kind,
                     'source': source, 'url': original, 'token': token, 'direct': kind != 'video' or direct_video(original)}
+            if kind == 'video' and (embed := embed_video(original)):
+                item['embed_url'] = embed
             if thumb:
                 try:
                     item['preview_token'] = sign(uid, web_url(thumb), 'preview')
@@ -179,6 +207,7 @@ class VideoMetadata(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.urls = []
+        self.frames = []
 
     def handle_starttag(self, tag, attrs):
         values = dict(attrs)
@@ -187,6 +216,8 @@ class VideoMetadata(HTMLParser):
             self.urls.append(values.get('content', ''))
         if tag in ('video', 'source') and values.get('src'):
             self.urls.append(values['src'])
+        if tag == 'iframe' and values.get('src'):
+            self.frames.append(values['src'])
 
 
 def resolve_video(data, uid):
@@ -194,6 +225,8 @@ def resolve_video(data, uid):
         return {'ok': True, 'url': data['url'], 'token': sign(uid, data['url'], 'video')}
     if data['purpose'] != 'page':
         raise ValueError('Это не видео')
+    if embed := embed_video(data['url']):
+        return {'ok': True, 'embed_url': embed}
     raw, mime, final = fetch_remote(data['url'], 2 * 1024 * 1024)
     if mime.startswith('video/'):
         return {'ok': True, 'url': final, 'token': sign(uid, final, 'video')}
@@ -206,6 +239,12 @@ def resolve_video(data, uid):
         if direct_video(url):
             web_url(url)
             return {'ok': True, 'url': url, 'token': sign(uid, url, 'video')}
+    for candidate in metadata.urls + metadata.frames:
+        try:
+            if embed := embed_video(urljoin(final, candidate)):
+                return {'ok': True, 'embed_url': embed}
+        except ValueError:
+            continue
     raise ValueError('Источник не отдаёт видеофайлом. Открыть оригинал')
 
 

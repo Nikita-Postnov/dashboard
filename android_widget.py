@@ -34,6 +34,7 @@ CREATE INDEX IF NOT EXISTS widget_devices_user ON widget_devices(uid, list_id);
 def native_route(method, path):
     return (method == "POST" and path in ("/api/widget/redeem", "/api/widget/disconnect")
             or method == "GET" and path == "/api/widget/list"
+            or method in ("GET", "HEAD") and path == "/api/widget/android.apk"
             or method == "POST" and re.fullmatch(r"/api/widget/items/[1-9][0-9]*", path) is not None)
 
 
@@ -186,10 +187,13 @@ def register(app, env):
             return {"ok": True, "changed": True}
         return await run(update)
 
-    @app.get("/widget/android.apk")
+    @app.api_route("/api/widget/android.apk", methods=["GET", "HEAD"])
+    @app.api_route("/widget/android.apk", methods=["GET", "HEAD"])
     async def apk():
         path = Path(__file__).parent / "android-widget" / "dist" / "npcore-widget.apk"
         if not path.is_file():
             raise HTTPException(503, "Установщик пока недоступен")
         return FileResponse(path, media_type="application/vnd.android.package-archive",
-                            filename="npcore-widget.apk", headers={"Cache-Control": "no-cache"})
+                            filename="npcore-widget.apk", headers={"Cache-Control": "no-cache",
+                            "Access-Control-Allow-Origin": "https://web.telegram.org",
+                            "X-Content-Type-Options": "nosniff"})

@@ -1303,8 +1303,10 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 <style>.search-filter-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}.search-filter-grid input,.search-filter-grid select{width:100%;box-sizing:border-box}#search-options[hidden]{display:none!important}.search-actions{flex-wrap:wrap}</style>
 <style>
 .memes-toolbar{display:flex;gap:8px;align-items:center;margin-bottom:12px}.meme-actions select{font:inherit;padding:7px 10px;border-radius:7px;border:1px solid var(--border);background:var(--secondary);color:var(--text)}.memes-toolbar .btn-primary{border:0;border-radius:9px;padding:10px 14px;white-space:nowrap;font:inherit;cursor:pointer}.memes-toolbar input{flex:1;min-width:0;padding:10px;border:1px solid var(--border);border-radius:9px;background:var(--bg);color:var(--text);font:inherit}.memes-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr));gap:12px}.meme-card{min-width:0;border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--secondary)}.meme-card img,.meme-card video{display:block;width:100%;max-height:340px;object-fit:contain;background:var(--bg)}.meme-card img{cursor:zoom-in}.meme-caption{white-space:pre-wrap;overflow-wrap:anywhere;margin:12px}.meme-actions{display:flex;flex-wrap:wrap;gap:8px;padding:10px}.meme-actions button{font:inherit;cursor:pointer;padding:7px 10px;border:0;border-radius:7px;color:var(--text);background:var(--overlay)}
+.meme-player{display:block;width:100%;min-height:200px;aspect-ratio:16/9;border:0;background:var(--bg)}.meme-status{font-size:13px;color:var(--hint);padding:0 12px;overflow-wrap:anywhere}.meme-actions button:disabled{opacity:.65;cursor:wait}
+#android-widget-panel{position:fixed;inset:0;z-index:99990;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;background:rgba(0,0,0,.65)}.android-widget-dialog{background:var(--secondary);color:var(--text);border-radius:16px;padding:20px;box-sizing:border-box;width:100%;max-width:430px;max-height:85dvh;overflow:auto;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}.android-widget-dialog h3{font-size:18px;margin:0 0 12px}.android-widget-dialog p{margin:12px 0}.android-widget-dialog .widget-hint{font-size:13px;color:var(--hint)}.android-widget-dialog button,.android-widget-dialog a{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:44px;border:1px solid var(--border);border-radius:9px;padding:10px 12px;font:inherit;cursor:pointer;background:var(--overlay);color:var(--text);text-decoration:none}.android-widget-dialog .btn-primary{background:var(--btn);color:var(--btn-text);border-color:transparent}.android-widget-dialog input{width:100%;box-sizing:border-box;margin:0 0 8px;min-height:44px;padding:10px;border-radius:9px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:inherit;overflow-wrap:anywhere}.android-widget-dialog [hidden]{display:none!important}.android-widget-dialog button:disabled{opacity:.6;cursor:wait}.android-widget-dialog [data-devices]{margin:16px 0}.android-widget-dialog [data-close]{margin-top:16px}.android-widget-dialog :focus-visible{outline:2px solid var(--link);outline-offset:2px}
 </style>
-<!-- WORKSPACE-ASSETS:c93809f2288a797d824480dc1c072385262cff61eef520b32da6d9a85c76da37 -->
+<!-- WORKSPACE-ASSETS:f7ddbd03c8d1be7212fe726ccb7d77c2243aa984d0e4373c99d9f5e5b7cb986f -->
 </head>
 <body>
 
@@ -4556,20 +4558,33 @@ var _androidWidgetClose = null;
 window.shAndroidWidget = function (listId) {
   if (_androidWidgetClose) _androidWidgetClose();
   var panel = document.createElement('div'); panel.id = 'android-widget-panel';
-  panel.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(0,0,0,.65);display:flex;align-items:center;justify-content:center;padding:18px';
-  panel.innerHTML = '<div style="background:var(--bg);color:var(--text);border-radius:18px;padding:20px;width:100%;max-width:430px;max-height:85vh;overflow:auto">' +
-    '<h3 style="margin-top:0">Общий список на Android</h3>' +
+  panel.innerHTML = '<div class="android-widget-dialog" role="dialog" aria-modal="true" aria-labelledby="android-widget-title">' +
+    '<h3 id="android-widget-title">Общий список на Android</h3>' +
     '<p>Установить приложение, добавить виджет «NPCore — общий список» на рабочий стол и вставить код подключения.</p>' +
-    '<a class="pri" href="/widget/android.apk" target="_blank" rel="noopener" style="display:inline-block;padding:10px;border-radius:10px">Скачать приложение</a>' +
-    '<p style="font-size:13px;color:var(--hint)">Обновляется примерно раз в 15 минут и по кнопке ↻. Android может задерживать обновления ради батареи.</p>' +
-    '<button class="pri" data-pair>Создать код подключения</button>' +
-    '<div data-code hidden><p style="font-size:13px">Код на 10 минут, для одного подключения.</p>' +
-    '<input readonly autocomplete="off" spellcheck="false" aria-label="Код подключения" style="width:100%;box-sizing:border-box"><button data-copy>Скопировать код</button></div>' +
-    '<div data-devices style="margin-top:16px"></div><button data-close style="margin-top:16px">Закрыть</button></div>';
+    '<a class="btn-primary" data-apk href="/api/widget/android.apk" target="_blank" rel="noopener">Скачать приложение</a>' +
+    '<p class="widget-hint">Обновление примерно раз в 15 минут и по кнопке ↻.</p>' +
+    '<button type="button" data-pair>Создать код подключения</button>' +
+    '<div data-code hidden><p class="widget-hint">Код на 10 минут, для одного подключения.</p>' +
+    '<input readonly autocomplete="off" spellcheck="false" aria-label="Код подключения"><button type="button" data-copy>Скопировать код</button></div>' +
+    '<div data-devices></div><button type="button" data-close>Закрыть</button></div>';
   document.body.appendChild(panel);
   var alive = () => document?.getElementById('android-widget-panel') === panel;
   var timeout;
-  var close = () => { clearTimeout(timeout); panel.querySelector('input').value = ''; panel.remove(); if (_androidWidgetClose === close) _androidWidgetClose = null; };
+  var returnFocus = document.activeElement;
+  var close = () => { clearTimeout(timeout); document.removeEventListener('keydown', keys); panel.querySelector('input').value = ''; panel.remove(); if (_androidWidgetClose === close) _androidWidgetClose = null; if(returnFocus?.isConnected) returnFocus.focus({preventScroll:true}); };
+  function keys(event) {
+    if(!alive())return;
+    if(event.key==='Escape'){event.preventDefault();close();}
+    if(event.key==='Tab'){var nodes=Array.from(panel.querySelectorAll('a,button,input')).filter(node=>!node.disabled&&!node.closest('[hidden]'));var index=nodes.indexOf(document.activeElement);if(event.shiftKey&&index<=0||!event.shiftKey&&index===nodes.length-1){event.preventDefault();nodes[event.shiftKey?nodes.length-1:0]?.focus();}}
+  }
+  document.addEventListener('keydown',keys);
+  panel.querySelector('[data-apk]').focus({preventScroll:true});
+  panel.querySelector('[data-apk]').onclick = function(event) {
+    var tg=window.Telegram?.WebApp;
+    if(tg?.platform==='android' && typeof tg.downloadFile==='function' && tg.isVersionAtLeast?.('8.0')) {
+      try {tg.downloadFile({url:new URL(this.getAttribute('href'),location.origin).href,file_name:'npcore-widget.apk'},ok=>{if(ok===false&&alive())toast('Скачивание отменено');});event.preventDefault();} catch(_) {}
+    }
+  };
   _androidWidgetClose = close;
   panel.querySelector('[data-close]').onclick = close;
   panel.onclick = e => { if (e.target === panel) close(); };

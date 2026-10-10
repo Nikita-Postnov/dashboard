@@ -645,7 +645,7 @@ test('online Memes has internet search, safe thumbnails and no upload or editing
   await f.w.showTab('memes');const card=f.$('meme-1');assert.ok(card);assert.equal(card.querySelector('.meme-caption').textContent,'<img src=x onerror=alert(1)>');
   assert.equal(card.querySelectorAll('img').length,1);assert.equal(card.querySelector('img').loading,'lazy');assert.equal(new URL(card.querySelector('img').src).searchParams.get('tgauth'),'signed');
   assert.equal(f.$('memes-list').querySelector('[onclick="NPMemes.open()"]'),null);assert.ok(f.$('memes-kind'));assert.match(f.w._tabHelpHtml(),/Ищу мемы в интернете/);
-  card.querySelector('img').click();assert.ok(f.$('online-meme-view'));assert.equal(f.w.document.activeElement.textContent,'Закрыть');
+  card.querySelector('img').click();assert.ok(f.$('online-meme-view'));assert.equal(f.w.document.activeElement.textContent,'Закрыть');await delay(10);
   f.w.document.dispatchEvent(new f.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal(f.$('online-meme-view'),null);assert.deepEqual(f.errors,[]);
  }finally{f.close();}
 });
@@ -687,6 +687,60 @@ test('image clipboard receives a promised PNG blob during the click and never co
   assert.equal(f.server.mediaRequests.at(-1).params.as_png,'true');assert.equal(f.server.mediaRequests.at(-1).cache,'no-store');assert.ok(f.toasts.includes('Картинка скопирована'));assert.deepEqual(f.errors,[]);
  }finally{f.close();}
 });
+test('an opened image warms one real PNG and the first copy click writes the ready Blob immediately',async()=>{
+ const server=state();server.internetMemes=[onlineMeme()];const f=await fixture({server});try{
+  let written,calls=0;f.w.ClipboardItem=class{constructor(data){this.data=data;}};
+  Object.defineProperty(f.w.navigator,'clipboard',{value:{write:async values=>{calls++;written=values[0].data['image/png'];assert.ok(written instanceof Blob);}},configurable:true});
+  await f.w.showTab('memes');assert.equal(server.mediaRequests,undefined);
+  f.$('meme-1').querySelector('img').click();await delay(15);
+  const button=f.$('online-meme-view').querySelector('[data-meme-copy]');const pending=button.onclick();
+  assert.equal(calls,1);assert.equal(f.w.document.activeElement,button);await pending;
+  assert.equal(written.type,'image/png');assert.equal(await written.text(),'media bytes');
+  assert.equal(server.mediaRequests.length,1);assert.equal(button.disabled,false);assert.ok(f.toasts.includes('Картинка скопирована'));assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('slow image copying has one request and one clipboard write despite repeated taps',async()=>{
+ const server=state();server.internetMemes=[onlineMeme()];let release;
+ server.mediaResponse=()=>new Promise(resolve=>{release=()=>resolve(new Response('actual bytes',{headers:{'Content-Type':'image/png'}}));});
+ const f=await fixture({server});try{
+  let writes=0;f.w.ClipboardItem=class{constructor(data){this.data=data;}};
+  Object.defineProperty(f.w.navigator,'clipboard',{value:{write:async values=>{writes++;await values[0].data['image/png'];}},configurable:true});
+  await f.w.showTab('memes');const button=f.$('meme-1').querySelector('[data-meme-copy]');
+  const first=button.onclick(),second=button.onclick();assert.equal(first,second);assert.equal(writes,1);
+  assert.equal(button.disabled,true);assert.equal(button.textContent,'Копирую…');await delay(5);assert.equal(server.mediaRequests.length,1);
+  release();await first;assert.equal(button.disabled,false);assert.equal(button.textContent,'Копировать картинку');assert.equal(f.toasts.filter(x=>x==='Картинка скопирована').length,1);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('first-click clipboard permission completion retries once with real bytes and denial never claims success',async()=>{
+ const server=state();server.internetMemes=[onlineMeme()];const f=await fixture({server});try{
+  let calls=0;f.w.ClipboardItem=class{constructor(data){this.data=data;}};
+  Object.defineProperty(f.w.navigator,'permissions',{value:{query:async()=>({state:'granted'})},configurable:true});
+  Object.defineProperty(f.w.navigator,'clipboard',{value:{write:async values=>{calls++;if(calls===1)throw new f.w.DOMException('first permission pending','NotAllowedError');assert.ok(values[0].data['image/png'] instanceof Blob);}},configurable:true});
+  await f.w.showTab('memes');await f.$('meme-1').querySelector('[data-meme-copy]').onclick();assert.equal(calls,2);assert.ok(f.toasts.includes('Картинка скопирована'));
+  f.toasts.length=0;calls=0;Object.defineProperty(f.w.navigator,'permissions',{value:{query:async()=>({state:'denied'})},configurable:true});
+  await f.$('meme-1').querySelector('[data-meme-copy]').onclick();assert.equal(calls,1);assert.equal(f.toasts.some(x=>x==='Картинка скопирована'),false);assert.ok(f.toasts.some(x=>x.includes('Доступ к буферу закрыт')));assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('video page previews use allowlisted players on demand and release them on hide or a new player',async()=>{
+ const server=state();server.internetMemes=[{...onlineMeme(2,'video'),direct:false,embed_url:'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?playsinline=1&tgauth=leak'},onlineMeme(3,'video')];const f=await fixture({server});try{
+  await f.w.showTab('memes');assert.equal(f.$('memes-gallery').querySelector('iframe'),null);
+  await f.w.NPMemes.play(f.w.NPMemes.items[0],f.$('meme-2'));const frame=f.$('meme-2').querySelector('iframe');assert.ok(frame);
+  assert.equal(frame.src,'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?playsinline=1');assert.doesNotMatch(frame.src,/tgauth|signed|token=/);
+  assert.equal(frame.getAttribute('sandbox'),'allow-scripts allow-same-origin allow-presentation');assert.equal(frame.allowFullscreen,true);assert.equal(server.mediaRequests,undefined);
+  assert.equal([...f.$('meme-2').querySelectorAll('button')].some(b=>b.textContent==='Скачать у источника'),true);
+  await f.w.NPMemes.play(f.w.NPMemes.items[1],f.$('meme-3'));assert.equal(f.$('memes-gallery').querySelector('iframe'),null);assert.equal(frame.hasAttribute('src'),false);assert.ok(f.$('meme-2').querySelector('img'));assert.ok(f.$('meme-3').querySelector('video'));
+  const video=f.$('meme-3').querySelector('video');video.dispatchEvent(new f.w.Event('error'));assert.match(f.$('meme-3').querySelector('.meme-status').textContent,/не загрузилось/);
+  await f.w.showTab('notes');assert.equal(video.hasAttribute('src'),false);assert.equal(f.$('memes-gallery').children.length,0);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('late video resolution cannot replace a newer player and untrusted frame URLs are refused',async()=>{
+ const server=state();server.internetMemes=[{...onlineMeme(2,'video'),direct:false},{...onlineMeme(3,'video'),direct:false,embed_url:'https://player.vimeo.com/video/76979871?playsinline=1'}];let release;
+ server.resolveMeme=()=>new Promise(resolve=>{release=()=>resolve({ok:true,url:'https://example.org/video.mp4',token:'video'});});const f=await fixture({server});try{
+  await f.w.showTab('memes');const pending=f.w.NPMemes.play(f.w.NPMemes.items[0],f.$('meme-2'));await delay(5);await f.w.NPMemes.play(f.w.NPMemes.items[1],f.$('meme-3'));release();await pending;
+  assert.equal(f.$('meme-2').querySelector('video'),null);assert.ok(f.$('meme-3').querySelector('iframe'));
+  await f.w.NPMemes.play({...onlineMeme(4,'video'),embed_url:'https://evil.example/player'},f.$('meme-2'));assert.equal(f.$('memes-gallery').querySelector('iframe'),null);assert.match(f.$('meme-2').querySelector('.meme-status').textContent,/не поддерживает/);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
 test('unsupported video clipboard reports the limitation and link copying contains no Telegram credentials',async()=>{
  const f=await fixture();try{
   let written,files=0;f.w.ClipboardItem=class {static supports(){return false;}};Object.defineProperty(f.w.navigator,'clipboard',{value:{write:async()=>files++,writeText:async text=>{written=text;}},configurable:true});
@@ -720,7 +774,7 @@ test('mobile Telegram uses native download with an authenticated local URL',asyn
 test('video media is requested only after play and unavailable source pages report a real failure',async()=>{
  const server=state();server.internetMemes=[{...onlineMeme(2,'video'),direct:false}];const f=await fixture({server});try{
   await f.w.showTab('memes');assert.equal(f.$('meme-2').querySelector('video'),null);const button=[...f.$('meme-2').querySelectorAll('button')].find(b=>b.textContent==='Смотреть');await button.onclick();
-  const video=f.$('meme-2').querySelector('video');assert.ok(video);assert.equal(video.preload,'none');assert.equal(video.controls,true);assert.equal(new URL(video.src).searchParams.get('token'),'resolved-video');
+  const video=f.$('meme-2').querySelector('video');assert.ok(video);assert.equal(video.preload,'metadata');assert.equal(video.controls,true);assert.equal(new URL(video.src).searchParams.get('token'),'resolved-video');
   server.resolveMeme=()=>({ok:false,error:'Источник не отдаёт видеофайлом'});await f.w.NPMemes.download({...onlineMeme(3,'video'),direct:false});assert.ok(f.toasts.some(x=>x.includes('не отдаёт видеофайлом')));assert.deepEqual(f.errors,[]);
  }finally{f.close();}
 });

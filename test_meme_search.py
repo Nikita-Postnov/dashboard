@@ -141,6 +141,44 @@ def test_an_embed_page_is_not_misrepresented_as_a_downloadable_video(attachment_
     assert response.status_code == 422 and response.json()['ok'] is False
 
 
+@pytest.mark.parametrize('url,expected', [
+    ('https://youtu.be/dQw4w9WgXcQ?t=3', 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?playsinline=1'),
+    ('https://www.youtube.com/watch?v=dQw4w9WgXcQ&launch=secret', 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?playsinline=1'),
+    ('https://m.youtube.com/shorts/dQw4w9WgXcQ', 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?playsinline=1'),
+    ('https://rutube.ru/video/' + 'a' * 32 + '/', 'https://rutube.ru/play/embed/' + 'a' * 32 + '/'),
+    ('https://vimeo.com/76979871', 'https://player.vimeo.com/video/76979871?playsinline=1'),
+])
+def test_known_video_pages_resolve_to_official_players_without_downloading_html(attachment_client, monkeypatch, url, expected):
+    client, *_ = attachment_client
+    monkeypatch.setattr(M, 'fetch_remote', lambda *args: pytest.fail('Player URL must not require a page fetch'))
+    item = M.normalize([{'content': url, 'title': 'Видео'}], 'video', 111)[0]
+    assert item['embed_url'] == expected and not item['direct']
+    response = client.get('/api/memes/online/resolve', params={'token': item['token']})
+    assert response.status_code == 200 and response.json() == {'ok': True, 'embed_url': expected}
+    assert client.get('/api/memes/online/media', params={'token': item['token'], 'download': True}).status_code == 422
+
+
+@pytest.mark.parametrize('url', [
+    'https://youtube.com.evil.example/watch?v=dQw4w9WgXcQ',
+    'https://example.org/embed/dQw4w9WgXcQ',
+    'https://youtube.com/watch?v=javascript:alert(1)',
+    'https://rutube.ru/video/not-a-video/',
+    'https://vimeo.com/user1',
+])
+def test_unknown_hosts_and_invalid_ids_never_become_player_frames(url):
+    assert M.embed_video(url) is None
+
+
+def test_page_can_use_an_allowlisted_embed_but_never_arbitrary_iframe(attachment_client, monkeypatch):
+    client, *_ = attachment_client
+    raw = b'<iframe src="https://evil.example/player"></iframe><iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ?launch=secret"></iframe>'
+    monkeypatch.setattr(M, 'fetch_remote', lambda *args: (raw, 'text/html', args[0]))
+    token = M.sign(111, 'https://example.org/post', 'page')
+    result = client.get('/api/memes/online/resolve', params={'token': token})
+    assert result.status_code == 200
+    assert result.json() == {'ok': True, 'embed_url': 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?playsinline=1'}
+
+
 @pytest.mark.parametrize('address', ['127.0.0.1', '10.0.0.1', '169.254.169.254', '192.168.1.1', '::1', '::ffff:127.0.0.1'])
 def test_private_and_metadata_addresses_are_rejected_before_connecting(monkeypatch, address):
     monkeypatch.setattr(M.socket, 'getaddrinfo', lambda *args, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (address, 443))])
