@@ -30,6 +30,7 @@
   let revision = '', deferred = false, refreshing = false, refreshSkipped = false, syncing = false;
   let lastQueued = 0, filesChain = Promise.resolve(), pendingPrefs;
   const intents = new Map();
+  const sending = new Map();
   const $ = id => document?.getElementById(id);
   function owner() { const n = Number(window.Telegram?.WebApp?.initDataUnsafe?.user?.id); return Number.isSafeInteger(n) && n > 0 ? n : null; }
   function owned() { return !stopped && !!bootUID && owner() === bootUID; }
@@ -59,8 +60,25 @@
   }
   const put = entry => transaction('readwrite',s => s.put(entry));
   const del = id => transaction('readwrite',s => s.delete(id));
+  async function operation(id) {
+    const op = await transaction('readonly',s => s.get(id));
+    return owned() && op?.uid === bootUID && op.kind === 'operation' ? op : null;
+  }
+  // A late response must never reinsert a request removed by the user.
+  async function updateOperation(op) {
+    let updated = false;
+    await transaction('readwrite',store => {
+      const request = store.get(op.id);
+      request.onsuccess = () => {
+        if (owned() && request.result?.uid === bootUID && request.result.token === op.token) {
+          store.put(op); updated = true;
+        }
+      };
+    });
+    return updated;
+  }
   async function operations() { if (!owned()) return []; return (await transaction('readonly',s => s.getAll())).filter(x => x.uid === bootUID && x.kind === 'operation').sort((a,b) => a.created-b.created); }
-  W.operations = operations; W.isWriting = () => writes > 0 || flushing || filePending > 0 || filesScheduled;
+  W.operations = operations; W.isWriting = () => writes > 0 || flushing || sending.size > 0 || filePending > 0 || filesScheduled;
   function contentEntries(rootID, value) {
     return Object.entries(value || {}).filter(([id,v]) => {
       if (CONTENT[rootID] ? !CONTENT[rootID].test(id) : SETTINGS.test(id) || /^(rem|rec)-link-/.test(id)) return false;
@@ -229,23 +247,53 @@
     if (!owned()) return;
     const button = $('workspace-drafts'); const n = Object.keys(W.drafts()).length;
     if (button) button.textContent = 'Мои черновики' + (n ? ' · '+n : '') + (ops.length ? ' · очередь '+ops.length : '');
+    const sheet = $('workspace-sheet');
+    if (sheet?.dataset.queue === '1') sheet.querySelectorAll('[data-operation-id]').forEach(row => {
+      const op = ops.find(x => x.id === row.dataset.operationId);
+      if (!op) { row.remove(); return; }
+      row.querySelector('[data-operation-summary]').textContent = operationSummary(op);
+      row.querySelectorAll('[data-review]').forEach(node => { node.hidden = op.state !== 'review'; });
+      const correct = row.querySelector('[data-correct]'); if (correct) correct.hidden = op.state !== 'error';
+      const retry = row.querySelector('[data-retry]');
+      if (retry) { retry.disabled = sending.has(op.id); retry.textContent = retry.disabled ? 'Отправляю…' : 'Отправить сейчас'; }
+    });
     if (ops.length) status(ops.some(x => x.state === 'review') ? 'Проверить результат отправки' : ops.some(x => x.state === 'auth') ? 'Открыть заново для отправки' : ops.some(x => x.state === 'error') ? 'Исправить запись в очереди' : 'Ждут отправки: '+ops.length);
     else status(navigator.onLine === false ? 'Нет связи · черновики на устройстве' : '');
   }
   W.canQueue = (path,body) => (CREATE.has(path) || /^\/api\/shared\/\d+\/items$/.test(path)) && !(path === '/api/countdowns' && body.id) && !(path === '/api/reminders' && (body.kind && body.kind !== 'once' || Object.keys(body).some(k => k.startsWith('geo_') && body[k] != null)));
-  async function transmit(op) {
+  function cancelledResponse() { return new Response(JSON.stringify({ok:false,cancelled:true,error:'Запрос убран из очереди'}),{status:409,headers:{'Content-Type':'application/json'}}); }
+  function transmit(op) {
+    const running = sending.get(op.id); if (running) return running.promise;
+    const job = {controller:new AbortController()};
+    job.promise = sendOperation(op.id,job.controller).finally(async () => {
+      if (sending.get(op.id) === job) sending.delete(op.id);
+      await badge();
+    });
+    sending.set(op.id,job); return job.promise;
+  }
+  async function sendOperation(id,controller) {
     if (!owned()) throw Error('Пользователь изменился');
-    const controller = new AbortController(), timeout = setTimeout(() => controller.abort(),20000);
+    const op = await operation(id);
+    if (!op || controller.signal.aborted) return cancelledResponse();
+    const timeout = setTimeout(() => controller.abort(),20000);
+    badge();
     try {
       let path = '/api/workspace/create', body;
       if (op.files) { path = '/api/workspace/attachments'; body = new FormData(); body.append('record',JSON.stringify(op.body)); op.files.forEach(file => body.append('files',file.file,file.name)); }
       else body = JSON.stringify({path:op.path,body:op.body,request_id:op.token});
       const response = await nativeFetch(path,{method:'POST',headers:op.files ? {} : {'Content-Type':'application/json'},body,signal:controller.signal});
       const value = await response.clone().json().catch(() => ({}));
-      if (response.ok && value.ok === true) { window.NPRecords?.summaryDrop(); await del(op.id); W.refreshReadCache?.(op.path,op.body.type); return response; }
+      if (!owned()) throw Error('Пользователь изменился');
+      if (response.ok && value.ok === true) { window.NPRecords?.summaryDrop(); await del(op.id); deferred = true; W.refreshReadCache?.(op.path,op.body.type); return response; }
       op.state = response.status === 401 || response.status === 403 && response.headers.get('X-NPCore-Auth') === 'reopen' ? 'auth' : value.review || response.status === 409 ? 'review' : value.processing || response.status >= 500 || response.ok && value.ok !== false ? 'waiting' : 'error';
-      op.error = value.error || value.detail || 'Проверить отправку'; op.attempts = (op.attempts || 0)+1; await put(op); return response;
-    } catch (e) { op.state = 'waiting'; op.error = 'Связь прервалась. Повторю тот же запрос'; await put(op); throw e; }
+      op.error = value.error || value.detail || 'Проверить отправку'; op.attempts = (op.attempts || 0)+1;
+      return await updateOperation(op) ? response : cancelledResponse();
+    } catch (e) {
+      if (!owned()) throw e;
+      op.state = 'waiting'; op.error = 'Нет ответа сервера. Повторю тот же запрос'; op.attempts = (op.attempts || 0)+1;
+      if (!await updateOperation(op)) return cancelledResponse();
+      throw e;
+    }
     finally { clearTimeout(timeout); }
   }
   function queued(op) { lastQueued = Date.now(); return new Response(JSON.stringify({ok:true,queued:true,id:null,request_id:op.token,items:[]}),{status:202,headers:{'Content-Type':'application/json'}}); }
@@ -261,7 +309,9 @@
     await put(op); // A transaction commit, not request success, is the local acknowledgement.
     let response;
     if (navigator.onLine !== false) { try { response = await transmit(op); } catch (_) {} }
-    const uncertain = !response || op.state !== 'error' && !(response.ok && (await response.clone().json().catch(() => ({}))).ok === true);
+    const result = response && await response.clone().json().catch(() => ({}));
+    const current = await operation(op.id);
+    const uncertain = !result?.cancelled && (!response || current?.state !== 'error' && !(response.ok && result?.ok === true));
     if (uncertain) response = queued(op);
     const value = await response.clone().json().catch(() => ({}));
     if (value.ok === true) {
@@ -276,13 +326,35 @@
     return request.then(r => r.clone()).finally(() => { if (intents.get(signature) === request) intents.delete(signature); });
   }
   W.flush = async function () {
-    if (flushing || !owned() || navigator.onLine === false || document.hidden) return;
+    if (flushing || !owned() || document.hidden) return;
     flushing = true;
     try { for (const op of await operations()) {
-      if (!owned() || document.hidden || navigator.onLine === false) break;
+      if (!owned() || document.hidden) break;
       if (op.state !== 'waiting') continue;
-      try { const response = await transmit(op); const result = await response.clone().json().catch(() => ({})); if (response.ok && result.ok === true) { deferred = true; } else break; } catch (_) { break; }
+      try {
+        const response = await transmit(op), result = await response.clone().json().catch(() => ({}));
+        if (result.cancelled) continue;
+        // A rejected record must not block unrelated creations. A connection or
+        // authentication failure stops this pass until the next foreground retry.
+        if (response.status === 401 || response.status === 403 && response.headers.get('X-NPCore-Auth') === 'reopen' || response.status >= 500) break;
+      } catch (_) { break; }
     } } finally { flushing = false; await badge(); }
+  };
+  W.retryOperation = async function (id) {
+    const op = await operation(id); if (!op) return;
+    const response = await transmit(op), result = await response.clone().json().catch(() => ({}));
+    if (response.ok && result.ok === true) notify('Запись отправлена');
+    else if (!result.cancelled) notify(result.error || result.detail || 'Запись остаётся в очереди');
+    return response;
+  };
+  W.removeOperation = async function (id) {
+    if (!owned()) throw Error('Открыть приложение заново');
+    await transaction('readwrite',store => {
+      const request = store.get(id); request.onsuccess = () => {
+        if (owned() && request.result?.uid === bootUID && request.result.kind === 'operation') store.delete(id);
+      };
+    });
+    sending.get(id)?.controller.abort(); await badge();
   };
   function busy() {
     const a = document.activeElement;
@@ -293,7 +365,7 @@
   W.deferRender = function (tab) { if (!refreshing) return false; if (busy() || typeof currentTab !== 'undefined' && currentTab !== tab) { deferred = true; refreshSkipped = true; return true; } return false; };
   const LOADERS = {today:'loadToday',notes:'loadNotes',todos:'loadTodos',reminders:'loadReminders',shop:'loadShop',birthdays:'loadBirthdays',shared:'loadShared',subs:'loadSubs',expenses:'loadExpenses',meters:'loadMeters',watch:'loadWatch',words:'loadWords',checks:'loadChecks',checks2:'loadChecks',calendar:'loadCalendar'};
   async function sync() {
-    if (!owned() || document.hidden || navigator.onLine === false) return;
+    if (!owned() || document.hidden) return;
     await W.flush(); if (!owned()) return; await loadPreferences(); if (!owned()) return;
     try {
       const r = await timedFetch('/api/workspace/revision',{cache:'no-store'}); if (!r.ok) return; const data = await r.json();
@@ -360,7 +432,7 @@
     $('workspace-sheet')?.remove(); const wrap = document.createElement('div'); wrap.id = 'workspace-sheet'; wrap.className = 'workspace-sheet';
     const box = document.createElement('section'); box.className = 'workspace-sheet-box'; box.setAttribute('role','dialog'); box.setAttribute('aria-modal','true'); box.setAttribute('aria-label',title);
     const header = document.createElement('h2'); header.textContent = title; box.appendChild(header);
-    const close = document.createElement('button'); close.textContent = 'Закрыть'; close.onclick = () => { wrap.remove(); $('workspace-drafts')?.focus(); }; box.appendChild(close);
+    const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Закрыть'; close.onclick = () => { wrap.remove(); $('workspace-drafts')?.focus(); if (deferred) W.sync(); }; box.appendChild(close);
     wrap.appendChild(box); document.body.appendChild(wrap); close.focus(); return box;
   }
   function button(label,fn) { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = fn; return b; }
@@ -419,22 +491,34 @@
     return next;
   };
   function draftValues(draft) { return contentEntries(draft.root,draft.fields).map(([,value])=>value); }
+  function operationSummary(op) {
+    return (op.body.text || op.body.name || op.body.title || op.body.note || op.path) + ' · ' +
+      (sending.has(op.id) ? 'Отправляю…' : {waiting:'Ждёт отправки',auth:'Открыть приложение заново',review:'Сначала проверить отправку',error:'Исправить запись'}[op.state] || 'Ждёт отправки') + (op.error ? ': '+op.error : '');
+  }
   W.showDrafts = async function () {
     W.captureAll(); const box = sheet('Мои черновики и очередь');
+    box.parentElement.dataset.queue = '1';
     for (const [id,draft] of Object.entries(W.drafts()).sort((a,b) => b[1].updated-a[1].updated)) {
       const row = document.createElement('div'); row.className = 'workspace-card'; const p = document.createElement('p'); p.textContent = draftValues(draft).filter(x => typeof x === 'string' && x).join(' · ').slice(0,240) || draft.title; row.appendChild(p);
       row.append(button('Продолжить',() => W.openDraft(id)),button('Скопировать',() => window.copyNoteText?.(draftValues(draft).filter(x => typeof x === 'string').join('\n'))),button('Удалить',() => W.deleteDraft(id).catch(e => notify(e.message)))); box.appendChild(row);
     }
     let ops; try { ops = await operations(); } catch (e) { notify(e.message); return; }
+    if (!box.isConnected || !owned()) return;
     for (const op of ops) {
-      const row = document.createElement('div'); row.className = 'workspace-card'; const p = document.createElement('p');
-      p.textContent = (op.body.text || op.body.name || op.body.title || op.body.note || op.path) + ' · ' + ({waiting:'Ждёт отправки',auth:'Открыть приложение заново',review:'Сначала проверить отправку',error:'Исправить запись'}[op.state]) + (op.error ? ': '+op.error : ''); row.appendChild(p);
-      if (op.state === 'review') {
-        const help = document.createElement('p'); help.textContent = 'Итог отправки пока неизвестен. Сначала проверяю список записей, затем решаю, нужен ли новый запрос.'; row.appendChild(help);
-        row.append(button('Открыть список',() => { const tabs = {'/api/notes':'notes','/api/todos':'todos','/api/reminders':'reminders','/api/shop':'shop','/api/expenses':'expenses','/api/subs':'subs','/api/birthdays':'birthdays','/api/countdowns':'today','/api/meters':'meters','/api/watch':'watch','/api/words':'words','/api/shared':'shared','/api/reminders/recurring':'reminders'}; const tab = op.files ? {note:'notes',todo:'todos',reminder:'reminders'}[op.body.type] : tabs[op.path] || (op.path.startsWith('/api/shared/') ? 'shared' : 'checks'); $('workspace-sheet')?.remove(); showTab(tab); }));
-      }
-      row.append(button('Проверить отправку',async () => { op.state = 'waiting'; await put(op); await W.flush(); W.showDrafts(); }));
-      if (op.state === 'error') row.append(button('Исправить',() => {
+      const row = document.createElement('div'); row.className = 'workspace-card'; row.dataset.operationId = op.id;
+      const p = document.createElement('p'); p.dataset.operationSummary = '1'; p.textContent = operationSummary(op); row.appendChild(p);
+      const help = document.createElement('p'); help.dataset.review = '1'; help.hidden = op.state !== 'review'; help.textContent = 'Итог отправки пока неизвестен. Сначала проверяю список записей, затем решаю, нужен ли новый запрос.'; row.appendChild(help);
+      const openList = button('Открыть список',() => { const tabs = {'/api/notes':'notes','/api/todos':'todos','/api/reminders':'reminders','/api/shop':'shop','/api/expenses':'expenses','/api/subs':'subs','/api/birthdays':'birthdays','/api/countdowns':'today','/api/meters':'meters','/api/watch':'watch','/api/words':'words','/api/shared':'shared','/api/reminders/recurring':'reminders'}; const tab = op.files ? {note:'notes',todo:'todos',reminder:'reminders'}[op.body.type] : tabs[op.path] || (op.path.startsWith('/api/shared/') ? 'shared' : 'checks'); $('workspace-sheet')?.remove(); showTab(tab); }); openList.dataset.review = '1'; openList.hidden = op.state !== 'review'; row.append(openList);
+      const retry = button('Отправить сейчас',async () => {
+        retry.disabled = true; retry.textContent = 'Отправляю…';
+        try { await W.retryOperation(op.id); }
+        catch (e) { notify(e.message || 'Нет ответа сервера. Запись остаётся в очереди'); }
+        finally { await badge(); if (retry.isConnected) { retry.disabled = false; retry.textContent = 'Отправить сейчас'; } }
+      }); retry.dataset.retry = '1'; retry.disabled = sending.has(op.id); if (retry.disabled) retry.textContent = 'Отправляю…'; row.append(retry);
+      const correct = button('Исправить',async () => {
+        try {
+        const current = await operation(op.id); if (!current || current.state !== 'error' || !row.isConnected) return;
+        Object.assign(op,current);
         const controls = {}, form = document.createElement('div');
         const labels = {text:'Текст',name:'Название',title:'Название',note:'Заметка',amount:'Сумма',datetime:'Дата и время',day:'День',month:'Месяц',birth_year:'Год рождения',next_charge:'Следующее списание',period:'Период',anchor_day:'День оплаты',anchor_month:'Месяц оплаты',remind_before:'За сколько дней напомнить',kind:'Тип'};
         Object.entries(labels).forEach(([field,label]) => {
@@ -450,8 +534,19 @@
           try { const changes = Object.fromEntries(Object.entries(controls).map(([field,input]) => [field,typeof op.body[field] === 'number' ? Number(input.value) : input.value])); await W.correctRejected(op.id,changes); await W.flush(); W.showDrafts(); }
           catch (e) { notify(e.message || 'Проверить состояние очереди'); }
         })); row.appendChild(form);
-      }));
-      row.append(button('Удалить из очереди',async () => { if (!confirm('Убрать запрос с устройства? Уже отправленная запись на сервере останется.')) return; await del(op.id); await badge(); W.showDrafts(); })); box.appendChild(row);
+        } catch (e) { notify(e.message || 'Не удалось открыть запись из очереди'); }
+      }); correct.dataset.correct = '1'; correct.hidden = op.state !== 'error'; row.append(correct);
+      row.append(button('Удалить из очереди',() => {
+        if (row.querySelector('[data-remove-confirm]')) return;
+        const confirmation = document.createElement('div'); confirmation.dataset.removeConfirm = '1';
+        const hint = document.createElement('p'); hint.textContent = 'Убрать с устройства? Если запись уже отправлена, она останется в списке.';
+        const yes = button('Да, убрать',async () => {
+          yes.disabled = true;
+          try { await W.removeOperation(op.id); notify('Убрано из очереди'); }
+          catch (e) { yes.disabled = false; notify(e.message || 'Не удалось убрать из очереди'); }
+        }); yes.dataset.removeOperation = '1';
+        confirmation.append(hint,yes,button('Оставить',() => confirmation.remove())); row.append(confirmation); yes.focus();
+      })); box.appendChild(row);
     }
   };
   const READ_PATHS = new Set(['/api/notes','/api/todos','/api/todos/lists','/api/reminders','/api/shop','/api/checks','/api/today','/api/counts','/api/records/candidates','/api/records/link-summary']);
@@ -553,13 +648,13 @@
     const tabs = document.querySelector('.tabs'); if (tabs) tabs.after(bar); else document.body.prepend(bar);
     const host = document.createElement('section'); host.id = 'workspace-today'; const today = $('today-list');
     if (today) { today.before(host); const settings = button('⚙ Мой экран',W.showToday); settings.id = 'workspace-today-settings'; host.append(settings); host.append(today); ['shared-widget','quiet-box','cd-box','fx-box','time-calc-box','today-qr'].forEach((id,i) => { const node = $(id); if (node) { node.dataset.workspaceBlock = ['shared','quiet','countdown','fx','time','qr'][i]; host.appendChild(node); } }); }
-    const style = document.createElement('style'); style.textContent = '#workspace-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 12px;font-size:12px;color:var(--hint)}#workspace-bar button,#workspace-today-settings,.workspace-sheet button{padding:8px 12px;border-radius:9px;border:1px solid var(--border);background:var(--secondary);color:var(--text);cursor:pointer}#workspace-today{display:flex;flex-direction:column}#workspace-today[hidden],[data-workspace-block][hidden]{display:none!important}#workspace-today #today-list:not([style*="display: none"]){display:contents}#workspace-today-settings{align-self:flex-end;margin-bottom:8px;order:-2}#workspace-today .today-head,#workspace-today .today-sum,#workspace-today .today-empty{order:-1}.workspace-compact .today-item{padding:7px 9px}.workspace-compact .today-sec{margin-bottom:6px}.workspace-sheet{position:fixed;inset:0;z-index:99990;background:#0009;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}.workspace-sheet-box{max-width:540px;width:100%;max-height:85dvh;overflow:auto;background:var(--bg);color:var(--text);border-radius:16px;padding:18px;box-sizing:border-box}.workspace-sheet-box h2{font-size:18px}.workspace-sheet-box p{overflow-wrap:anywhere}.workspace-sheet-box button{margin:4px}.workspace-sheet-box textarea{width:95%;min-height:90px}.workspace-card{padding:10px 0;border-bottom:1px solid var(--border)}.workspace-row{display:flex;align-items:center;gap:4px}.workspace-row label{flex:1}.workspace-row input{width:auto}'; document.head.appendChild(style);
+    const style = document.createElement('style'); style.textContent = '#workspace-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 12px;font-size:12px;color:var(--hint)}#workspace-bar button,#workspace-today-settings,.workspace-sheet button{padding:8px 12px;border-radius:9px;border:1px solid var(--border);background:var(--secondary);color:var(--text);cursor:pointer}#workspace-today{display:flex;flex-direction:column}#workspace-today[hidden],[data-workspace-block][hidden]{display:none!important}#workspace-today #today-list:not([style*="display: none"]){display:contents}#workspace-today-settings{align-self:flex-end;margin-bottom:8px;order:-2}#workspace-today .today-head,#workspace-today .today-sum,#workspace-today .today-empty{order:-1}.workspace-compact .today-item{padding:7px 9px}.workspace-compact .today-sec{margin-bottom:6px}.workspace-sheet{position:fixed;inset:0;z-index:99990;background:#0009;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}.workspace-sheet-box{font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:540px;width:100%;max-height:85dvh;overflow:auto;background:var(--bg);color:var(--text);border-radius:16px;padding:18px;box-sizing:border-box}.workspace-sheet-box h2{font-size:18px}.workspace-sheet-box p{overflow-wrap:anywhere}.workspace-sheet-box button{font:inherit;min-height:44px;margin:4px}.workspace-sheet-box button:disabled{opacity:.6;cursor:wait}.workspace-sheet-box [data-remove-confirm]{margin-top:8px;padding:10px;border:1px solid var(--border);border-radius:10px}.workspace-sheet-box textarea{width:95%;min-height:90px}.workspace-card{padding:10px 0;border-bottom:1px solid var(--border)}.workspace-row{display:flex;align-items:center;gap:4px}.workspace-row label{flex:1}.workspace-row input{width:auto}'; document.head.appendChild(style);
     document.addEventListener('input',event => { const root = event.target.closest(ROOTS.map(x=>'#'+x).join(',')); if (root) { W.snapshot(root,true); if (root.id === 'qadd-ov') W.scheduleFiles(); } });
     document.addEventListener('change',event => { const root = event.target.closest(ROOTS.map(x=>'#'+x).join(',')); if (root) { W.snapshot(root,true); W.scheduleFiles(); } });
     new MutationObserver(() => { clearTimeout(restoreTimer); restoreTimer = setTimeout(() => { ROOTS.forEach(id => { const root = $(id); if (!root) return; if (visible(root)) activate(root); else { root._workspaceContext = null; root._workspaceField = null; } }); applyToday(); },0); }).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style']});
     window.addEventListener('pagehide',() => { W.captureAll(); stopped = true; }); window.addEventListener('pageshow',() => { stopped = false; W.sync(); }); document.addEventListener('visibilitychange',() => { W.captureAll(); W.scheduleFiles(); if (!document.hidden) { sendPreferences(); W.sync(); } });
     const resume = () => { sendPreferences(); W.sync(); }; window.addEventListener('online',resume); window.addEventListener('focus',resume);
-    document.addEventListener('focusout',() => { if (deferred) setTimeout(W.sync,150); }); document.addEventListener('keydown',e => { const modal = $('workspace-sheet'); if (!modal) return; if (e.key === 'Escape') { modal.remove(); $('workspace-drafts')?.focus(); } if (e.key === 'Tab') { const nodes = Array.from(modal.querySelectorAll('button,input,textarea,select')).filter(node => !node.disabled && !node.hidden); const index = nodes.indexOf(document.activeElement); if (nodes.length && (e.shiftKey && index <= 0 || !e.shiftKey && index === nodes.length-1)) { e.preventDefault(); nodes[e.shiftKey ? nodes.length-1 : 0].focus(); } } });
+    document.addEventListener('focusout',() => { if (deferred) setTimeout(W.sync,150); }); document.addEventListener('keydown',e => { const modal = $('workspace-sheet'); if (!modal) return; if (e.key === 'Escape') { modal.remove(); $('workspace-drafts')?.focus(); if (deferred) W.sync(); } if (e.key === 'Tab') { const nodes = Array.from(modal.querySelectorAll('button,input,textarea,select')).filter(node => !node.disabled && !node.hidden); const index = nodes.indexOf(document.activeElement); if (nodes.length && (e.shiftKey && index <= 0 || !e.shiftKey && index === nodes.length-1)) { e.preventDefault(); nodes[e.shiftKey ? nodes.length-1 : 0].focus(); } } });
     try { Telegram.WebApp.onEvent('activated',resume); } catch (_) {}
     W.refreshReadCache = function (path,type) {
       if(!owned() || readAuthBlocked || navigator.onLine===false)return;
@@ -569,7 +664,7 @@
     W.ready = restoreFiles().then(() => { filesRestored = true; }).catch(() => status('Файлы черновиков недоступны')).finally(async () => {
       filesReady = true;
       await W.clearLegacyMemeCache().catch(()=>{});
-      try { for (const op of await operations()) if (op.state === 'auth') { op.state = 'waiting'; await put(op); } } catch (_) {}
+      try { for (const op of await operations()) if (op.state === 'auth') { op.state = 'waiting'; await updateOperation(op); } } catch (_) {}
       ROOTS.forEach(id => { if ($(id)) activate($(id)); }); applyToday(); badge(); resume();
       setTimeout(() => { if(owned() && navigator.onLine!==false) Promise.all(['/api/notes','/api/todos','/api/reminders','/api/shop','/api/checks','/api/todos/lists'].map(path=>W.readJson(path))).catch(()=>{}); },800);
     });
