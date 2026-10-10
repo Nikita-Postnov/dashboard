@@ -4551,6 +4551,75 @@ window.shRespond = async function (id, accept) {
 window.shOpen = function (id) { window.NPWorkspace?.captureAll(); _shOpen = id; _shRev = -1; _shPicker = false; _shLoadList(true); };
 window.shBack = function () { window.NPWorkspace?.captureAll(); _shOpen = null; _shPicker = false; loadShared(); };
 
+// Pairing data is short-lived and stays outside all workspace draft roots.
+var _androidWidgetClose = null;
+window.shAndroidWidget = function (listId) {
+  if (_androidWidgetClose) _androidWidgetClose();
+  var panel = document.createElement('div'); panel.id = 'android-widget-panel';
+  panel.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(0,0,0,.65);display:flex;align-items:center;justify-content:center;padding:18px';
+  panel.innerHTML = '<div style="background:var(--bg);color:var(--text);border-radius:18px;padding:20px;width:100%;max-width:430px;max-height:85vh;overflow:auto">' +
+    '<h3 style="margin-top:0">Общий список на Android</h3>' +
+    '<p>Установить приложение, добавить виджет «NPCore — общий список» на рабочий стол и вставить код подключения.</p>' +
+    '<a class="pri" href="/widget/android.apk" target="_blank" rel="noopener" style="display:inline-block;padding:10px;border-radius:10px">Скачать приложение</a>' +
+    '<p style="font-size:13px;color:var(--hint)">Обновляется примерно раз в 15 минут и по кнопке ↻. Android может задерживать обновления ради батареи.</p>' +
+    '<button class="pri" data-pair>Создать код подключения</button>' +
+    '<div data-code hidden><p style="font-size:13px">Код на 10 минут, для одного подключения.</p>' +
+    '<input readonly autocomplete="off" spellcheck="false" aria-label="Код подключения" style="width:100%;box-sizing:border-box"><button data-copy>Скопировать код</button></div>' +
+    '<div data-devices style="margin-top:16px"></div><button data-close style="margin-top:16px">Закрыть</button></div>';
+  document.body.appendChild(panel);
+  var alive = () => document?.getElementById('android-widget-panel') === panel;
+  var timeout;
+  var close = () => { clearTimeout(timeout); panel.querySelector('input').value = ''; panel.remove(); if (_androidWidgetClose === close) _androidWidgetClose = null; };
+  _androidWidgetClose = close;
+  panel.querySelector('[data-close]').onclick = close;
+  panel.onclick = e => { if (e.target === panel) close(); };
+  async function request(url, method) {
+    var r = await fetch(url, {method:method || 'GET',cache:'no-store'});
+    if (!r.ok) throw Error('Не удалось подключить виджет. Попробовать ещё раз.');
+    return r.json();
+  }
+  panel.querySelector('[data-pair]').onclick = async function () {
+    if (location.protocol !== 'https:') return toast('Для подключения нужен HTTPS');
+    var button = this; button.disabled = true;
+    try {
+      var d = await request('/api/widget/pair/' + listId, 'POST');
+      if (!alive()) return;
+      panel.querySelector('input').value = 'NPCORE1|' + location.origin + '|' + d.code;
+      panel.querySelector('[data-code]').hidden = false;
+      clearTimeout(timeout); timeout = setTimeout(() => {
+        if (!alive()) return;
+        panel.querySelector('input').value = ''; panel.querySelector('[data-code]').hidden = true;
+      }, d.expires_in * 1000);
+    } catch (e) { if (alive()) toast(e.message); }
+    finally { if (alive()) button.disabled = false; }
+  };
+  panel.querySelector('[data-copy]').onclick = async function () {
+    var input = panel.querySelector('input');
+    if (!input.value) return;
+    try { await navigator.clipboard.writeText(input.value); if (alive()) toast('Код скопирован'); }
+    catch (e) { if (alive()) { input.focus(); input.select(); toast('Выделить и скопировать код'); } }
+  };
+  async function devices() {
+    try {
+      var d = await request('/api/widget/devices/' + listId);
+      if (!alive()) return;
+      var box = panel.querySelector('[data-devices]'); box.replaceChildren();
+      d.devices.forEach(device => {
+        var row = document.createElement('div'); row.style.cssText = 'display:flex;gap:10px;align-items:center;margin:8px 0';
+        var name = document.createElement('span'); name.textContent = device.name; name.style.flex = '1';
+        var off = document.createElement('button'); off.textContent = 'Отключить';
+        off.onclick = async () => {
+          off.disabled = true;
+          try { await request('/api/widget/devices/' + encodeURIComponent(device.id), 'DELETE'); if (alive()) devices(); }
+          catch (e) { if (alive()) { off.disabled = false; toast(e.message); } }
+        };
+        row.append(name, off); box.appendChild(row);
+      });
+    } catch (e) { if (alive()) panel.querySelector('[data-devices]').textContent = 'Не удалось загрузить подключения'; }
+  }
+  devices();
+};
+
 async function _shLoadList(force) {
   var box = document.getElementById('shared-list');
   if (!box || !_shOpen) return;
@@ -4614,6 +4683,7 @@ function _shRenderList(box, d, people) {
       '<button class="icon-btn del" onclick="shDel(' + it.id + ')">' + _icon('trash') + '</button></div>';
   }).join('');
   html += '<div class="sh-tools">' +
+    '<button onclick="shAndroidWidget(' + d.id + ')">На рабочий стол Android</button>' +
     (done.length ? '<button onclick="shClear(' + d.id + ')">🧹 Убрать отмеченное (' + done.length + ')</button>' : '') +
     (d.role === 'owner' && !people ? '<button onclick="shPicker()">➕ Позвать</button>' : '') +
     '<button onclick="shMute(' + d.id + ',' + (!d.muted) + ')">' + (d.muted ? '🔔 Включить уведомления' : '🔕 Без уведомлений') + '</button>' +
@@ -14666,7 +14736,7 @@ window._TAB_HELP = [
   ['map', '🗺️ Карта', 'Мои адреса и маршруты. Ищу место, сохраняю его для себя. ▶ Вести — пошаговый маршрут, ⇔ — поменять начало и конец.'],
   ['shop', '🛒 Купить', 'Мои покупки. Записываю, что купить; нажатием отмечаю купленное. ✏️ меняю текст, 🧹 убираю отмеченные покупки.'],
   ['subs', '💳 Подписки', 'Мои регулярные платежи. Сверху вижу ближайшее списание и сумму за 30 дней. Могу написать «яндекс плюс 399 каждый месяц 15-го». «Оплачено до» заполняю, если заплатил наперёд. Выбираю, за сколько дней бот должен напомнить.'],
-  ['shared', '👥 Общие', 'Мои списки вместе с другими. Создаю список, приглашаю участников, отмечаю выполненное; вижу, кто добавил запись. Изменения приходят сводкой в бот после 2 минут тишины. Нужный список вывожу виджетом на «Сегодня».'],
+  ['shared', '👥 Общие', 'Мои списки вместе с другими. Создаю список, приглашаю участников, отмечаю выполненное; вижу, кто добавил запись. Изменения приходят сводкой в бот после 2 минут тишины. Нужный список вывожу на «Сегодня» или на рабочий стол Android: открываю список → «На рабочий стол Android», устанавливаю приложение и подключаю виджет по коду.'],
   ['watch', '👁 Слежение', 'Мои наблюдения за ценой или текстом страницы. Задаю условие, например «ниже 5000», и частоту проверки. Бот сообщает об изменении; 🔁 проверяю сразу. Ссылку могу взять из QR камерой или из галереи. Яндекс Маркет — только цена.'],
   ['words', '📚 Словарь', 'Мой словарь, общий с /word в боте. ＋ нахожу значение в Викисловаре: значения, пометы, пример, синонимы и источник 📚. Опечатки исправляются автоматически. Если слова нет в словаре, ответ ИИ помечен 🤖 — стоит проверить. 📖 сверяю старые слова; ✍️ записываю своё определение, 🎤 надиктовываю, ✏️ правлю. 🎯 проверяю себя.', 1],
   ['spell', '✍️ Правописание', 'Проверяю слово или короткую фразу, смотрю исправления и правило. Если написание зависит от смысла («в течение дня» / «в течении реки», «также» / «так же»), сравниваю варианты с примерами 📖. Мат тоже проверяется (🔞). Нажатием копирую вариант, в «Недавних» проверяю снова.'],

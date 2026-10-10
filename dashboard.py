@@ -86,6 +86,13 @@ async def _admin_gate(request, call_next):
     Telegram initData владельца. Закрывает MiniApp ото всех, кроме админа."""
     from fastapi.responses import JSONResponse
     path = request.url.path
+    # Native-widget operations authenticate their own scoped capability.
+    # All other widget routes still require signed Telegram launch data.
+    import android_widget
+    if android_widget.native_route(request.method, path):
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        return response
     # Открытые пути (игра NP Runner и т.п. — им initData взять неоткуда):
     _OPEN_PREFIXES = ("/api/achievements", "/api/leaderboard", "/api/health",
                       "/api/nprunner/", "/api/demo/shop")      # WATCHDEMO v1: тестовый товар
@@ -10347,3 +10354,5 @@ import workspace_api
 workspace_api.register(app, globals())
 import meme_search
 meme_search.register(app, globals())
+import android_widget
+android_widget.register(app, globals())

@@ -1,0 +1,11 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="@drawable/background">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+        <TextView android:id="@+id/title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="48dp" android:gravity="center_vertical" android:text="Общий список" android:textColor="#FFFFFF" android:textSize="17sp" android:textStyle="bold" android:maxLines="2" android:ellipsize="end" android:contentDescription="Настройки списка" />
+        <TextView android:id="@+id/refresh" android:layout_width="48dp" android:layout_height="48dp" android:gravity="center" android:text="↻" android:textSize="28sp" android:textColor="#7BBCFF" android:contentDescription="Обновить список" />
+    </LinearLayout>
+    <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Подключить список" android:textColor="#B1BDCE" android:textSize="11sp" android:paddingBottom="6dp" android:maxLines="2" />
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+        <ListView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="match_parent" android:divider="@android:color/transparent" android:dividerHeight="0dp" />
+        <TextView android:id="@+id/empty" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:text="Пока пусто" android:textColor="#B1BDCE" android:textSize="14sp" />
+    </FrameLayout>
+</LinearLayout>
