@@ -28,8 +28,9 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
       const url = new URL(typeof input==='string'?input:input.url,'https://miniapp.test'), path=url.pathname;
       server.requests.push([path,opt.method || 'GET']);
       const json=(d,status=200)=>new Response(JSON.stringify(d),{status,headers:{'Content-Type':'application/json',...(status===403?{'X-NPCore-Auth':'reopen'}:{})}});
-      if (!w.navigator.onLine) throw Error('offline');
+      if (!w.navigator.onLine && !server.reachable) throw Error('offline');
       if (path==='/api/workspace/create' || path==='/api/workspace/attachments') {
+        if (server.workspaceTransport) return server.workspaceTransport(opt,w);
         if (server.status) return json({ok:false,error:'test failure',review:server.status===409},server.status);
         let envelope;
         if (path.endsWith('attachments')) { const record=JSON.parse(opt.body.get('record')); envelope={path:'/api/records/with-attachments',body:record,request_id:record.request_id}; }
@@ -815,5 +816,120 @@ test('system groups polling failures with their cause and safe wrapping',async()
   assert.match(row.textContent,/NetworkError: <proxy refused>/);
   assert.equal(row.querySelector('proxy'),null);assert.equal(row.style.overflowWrap,'anywhere');
   assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+
+test('foreground retry reaches the server despite a stale browser offline flag',async()=>{
+ const f=await fixture({offline:true});try{
+  await post(f,'/api/shop',{text:'Хлеб, молоко, вода'});const token=(await f.W.operations())[0].token;
+  f.server.reachable=true;assert.equal(f.w.navigator.onLine,false);
+  f.w.dispatchEvent(new f.w.Event('focus'));await delay(80);
+  assert.equal((await f.W.operations()).length,0);assert.equal(f.server.shop.length,1);
+  assert.equal(f.server.envelopes[0].request_id,token);
+  assert.match(f.$('workspace-drafts').textContent,/Мои черновики/);assert.doesNotMatch(f.$('workspace-drafts').textContent,/очередь/);
+ }finally{f.close();}
+});
+
+test('one invalid queued record cannot block the next independent record',async()=>{
+ const f=await fixture({offline:true});try{
+  await post(f,'/api/shop',{text:'INVALID'});await post(f,'/api/shop',{text:'Купить хлеб'});
+  f.w.navigator.onLine=true;await f.W.flush();
+  const remaining=await f.W.operations();assert.equal(remaining.length,1);assert.equal(remaining[0].state,'error');
+  assert.equal(f.server.shop.length,1);assert.equal(f.server.shop[0].text,'Купить хлеб');
+ }finally{f.close();}
+});
+
+test('send now retries the chosen record instead of a failing head of the queue',async()=>{
+ const f=await fixture({offline:true});try{
+  await post(f,'/api/shop',{text:'Первый'});await post(f,'/api/shop',{text:'Второй'});const ops=await f.W.operations();
+  f.server.reachable=true;f.server.workspaceTransport=async opt=>{
+   const envelope=JSON.parse(opt.body);assert.equal(envelope.request_id,ops[1].token);
+   return new Response(JSON.stringify({ok:true,id:77}),{headers:{'Content-Type':'application/json'}});
+  };
+  await f.W.showDrafts();const row=Array.from(f.w.document.querySelectorAll('[data-operation-id]')).find(x=>x.dataset.operationId===ops[1].id);
+  await row.querySelector('[data-retry]').onclick();
+  assert.deepEqual((await f.W.operations()).map(x=>x.token),[ops[0].token]);assert.equal(row.isConnected,false);
+  assert.ok(f.toasts.includes('Запись отправлена'));
+ }finally{f.close();}
+});
+
+test('queue removal confirms inside the app, preserves cancellation and needs no native confirm',async()=>{
+ const f=await fixture({offline:true});try{
+  let confirms=0;f.w.confirm=()=>{confirms++;return false;};
+  await post(f,'/api/shop',{text:'Удалить'});await post(f,'/api/shop',{text:'Оставить'});const ops=await f.W.operations();
+  await f.W.showDrafts();const row=Array.from(f.w.document.querySelectorAll('[data-operation-id]')).find(x=>x.dataset.operationId===ops[0].id);
+  const remove=Array.from(row.querySelectorAll('button')).find(x=>x.textContent==='Удалить из очереди');
+  remove.click();assert.ok(row.querySelector('[data-remove-confirm]'));assert.equal((await f.W.operations()).length,2);
+  Array.from(row.querySelectorAll('button')).find(x=>x.textContent==='Оставить').click();assert.equal(row.querySelector('[data-remove-confirm]'),null);
+  remove.click();await row.querySelector('[data-remove-operation]').onclick();
+  assert.equal(confirms,0);assert.equal(row.isConnected,false);assert.equal((await f.W.operations()).length,1);assert.match(f.$('workspace-drafts').textContent,/очередь 1/);
+  f.w.navigator.onLine=true;await f.W.flush();assert.deepEqual(f.server.shop.map(x=>x.text),['Оставить']);
+ }finally{f.close();}
+});
+
+test('removing an attachment request releases its persisted file bytes without affecting drafts',async()=>{
+ const f=await fixture({offline:true});try{
+  await f.w.qcOpen('note');f.type('qc-text','Мой отдельный черновик');f.w.qcClose();
+  const fd=new f.w.FormData();fd.append('record',JSON.stringify({type:'note',text:'',request_id:'queue-remove-files-0001'}));fd.append('files',new File(['saved bytes'],'a.txt',{type:'text/plain'}));
+  await f.w.fetch('/api/records/with-attachments',{method:'POST',body:fd});const op=(await f.W.operations())[0];assert.equal(await op.files[0].file.text(),'saved bytes');
+  await f.W.removeOperation(op.id);assert.equal((await f.W.operations()).length,0);assert.match(JSON.stringify(f.W.drafts()),/Мой отдельный черновик/);
+  f.w.navigator.onLine=true;await f.W.flush();assert.equal(f.server.notes.length,0);
+ }finally{f.close();}
+});
+
+for(const outcome of ['failure','success'])test('late '+outcome+' cannot restore a removed in-flight request',async()=>{
+ const f=await fixture({offline:true});try{
+  await post(f,'/api/shop',{text:'Запрос в полёте'});const op=(await f.W.operations())[0];let release,started;
+  const began=new Promise(r=>started=r);f.server.reachable=true;
+  f.server.workspaceTransport=opt=>new Promise((resolve,reject)=>{started(opt.signal);release=()=>outcome==='failure'?reject(Error('late failure')):resolve(new Response(JSON.stringify({ok:true,id:8}),{headers:{'Content-Type':'application/json'}}));});
+  const flush=f.W.flush();const signal=await began;await f.W.showDrafts();await f.W.removeOperation(op.id);assert.equal(signal.aborted,true);
+  release();await flush;assert.equal((await f.W.operations()).length,0);assert.equal(f.w.document.querySelector('[data-operation-id]'),null);
+  f.server.workspaceTransport=null;await f.W.flush();assert.equal(f.server.shop.length,0);
+ }finally{f.close();}
+});
+
+test('automatic and repeated manual sends share a single request with the original receipt key',async()=>{
+ const f=await fixture({offline:true});try{
+  await post(f,'/api/shop',{text:'Один раз'});const op=(await f.W.operations())[0];let release,started,calls=0;
+  const began=new Promise(r=>started=r);f.server.reachable=true;
+  f.server.workspaceTransport=opt=>{calls++;assert.equal(JSON.parse(opt.body).request_id,op.token);started();return new Promise(r=>release=()=>r(new Response(JSON.stringify({ok:true,id:8}),{headers:{'Content-Type':'application/json'}})));};
+  const flush=f.W.flush();await began;await f.W.showDrafts();assert.equal(f.w.document.querySelector('[data-retry]').disabled,true);
+  const one=f.W.retryOperation(op.id),two=f.W.retryOperation(op.id);await delay(10);assert.equal(calls,1);
+  release();await Promise.all([flush,one,two]);assert.equal((await f.W.operations()).length,0);assert.equal(calls,1);
+ }finally{f.close();}
+});
+
+test('queue removal cannot delete another account operation or non-operation draft files',async()=>{
+ const f=await fixture({offline:true});try{
+  await post(f,'/api/shop',{text:'Моё'});const mine=(await f.W.operations())[0];
+  const db=await new Promise((resolve,reject)=>{const r=f.db.open('npcore_workspace_v1');r.onsuccess=()=>resolve(r.result);r.onerror=reject;});
+  const other={...mine,id:'npcore_workspace_v1:333:op:other',uid:333};
+  await new Promise((resolve,reject)=>{const tx=db.transaction('entries','readwrite');tx.objectStore('entries').put(other);tx.oncomplete=resolve;tx.onerror=reject;});
+  await f.W.removeOperation(other.id);await f.W.removeOperation('npcore_workspace_v1:507121583:files');
+  const saved=await new Promise((resolve,reject)=>{const tx=db.transaction('entries');const r=tx.objectStore('entries').getAll();r.onsuccess=()=>resolve(r.result);r.onerror=reject;});db.close();
+  assert.ok(saved.some(x=>x.id===other.id));assert.ok(saved.some(x=>x.kind==='draft-files'));assert.equal((await f.W.operations()).length,1);
+  f.w.Telegram.WebApp.initDataUnsafe.user.id=333;await assert.rejects(f.W.removeOperation(mine.id),/Открыть приложение/);
+ }finally{f.close();}
+});
+
+test('an active server receipt does not block subsequent records and keeps its original key',async()=>{
+ const f=await fixture({offline:true});try{
+  await post(f,'/api/shop',{text:'В обработке'});await post(f,'/api/shop',{text:'Следующий'});const [first,second]=await f.W.operations();
+  f.server.reachable=true;const keys=[];f.server.workspaceTransport=async opt=>{
+   const body=JSON.parse(opt.body);keys.push(body.request_id);
+   return new Response(JSON.stringify(body.request_id===first.token?{ok:false,processing:true,error:'Запрос обрабатывается'}:{ok:true,id:2}),{status:body.request_id===first.token?202:200,headers:{'Content-Type':'application/json'}});
+  };
+  await f.W.showDrafts();await f.W.flush();assert.deepEqual(keys,[first.token,second.token]);
+  const remaining=await f.W.operations();assert.equal(remaining.length,1);assert.equal(remaining[0].token,first.token);assert.equal(remaining[0].state,'waiting');
+  assert.equal(f.w.document.querySelectorAll('[data-operation-id]').length,1);assert.match(f.w.document.querySelector('[data-operation-summary]').textContent,/Запрос обрабатывается/);
+ }finally{f.close();}
+});
+
+test('queue drawer updates correction controls after an automatic server rejection',async()=>{
+ const f=await fixture({offline:true});try{
+  await post(f,'/api/shop',{text:'INVALID'});await f.W.showDrafts();const row=f.w.document.querySelector('[data-operation-id]');assert.equal(row.querySelector('[data-correct]').hidden,true);
+  f.w.navigator.onLine=true;await f.W.flush();assert.equal(row.querySelector('[data-correct]').hidden,false);await row.querySelector('[data-correct]').onclick();
+  const input=row.querySelector('textarea');assert.ok(input);input.value='Исправлено';const save=Array.from(row.querySelectorAll('button')).find(x=>x.textContent==='Сохранить исправление');await save.onclick();
+  assert.equal((await f.W.operations()).length,0);assert.equal(f.server.shop[0].text,'Исправлено');assert.deepEqual(f.errors,[]);
  }finally{f.close();}
 });
