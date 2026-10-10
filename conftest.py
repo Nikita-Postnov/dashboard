@@ -20,3 +20,18 @@ def shared_module_paths(monkeypatch, tmp_path):
     token = json_storage.begin_request()
     yield
     json_storage.end_request(token)
+
+
+@pytest.fixture(autouse=True)
+def isolated_widget_push(monkeypatch, tmp_path):
+    """Keep server credentials and automatic FCM delivery out of every test."""
+    import dashboard as D
+    import widget_push
+
+    path = tmp_path / "firebase-not-configured.json"
+    monkeypatch.setenv("NPCORE_FIREBASE_CREDENTIALS", str(path))
+    dispatcher = D.app.state.widget_push
+    monkeypatch.setattr(dispatcher, "sender", widget_push.Sender(path))
+    # Queue tests explicitly step their own dispatcher with a controlled sender.
+    monkeypatch.setattr(dispatcher, "start", lambda: None)
+
