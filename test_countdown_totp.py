@@ -1,6 +1,8 @@
 """⏳ Обратный отсчёт (/api/countdowns, у каждого свой) и 🔢 коды 2FA в «Паролях» (всё на устройстве)."""
+import ast
 import json
 import os
+import re
 import sys
 
 import pytest
@@ -66,7 +68,9 @@ def test_limit(cl, monkeypatch):
 
 def test_countdown_ui_wired():
     assert "COUNTDOWN v1" in HTML and 'id="cd-box"' in HTML
-    assert "'fx-box', 'cd-box']" in HTML                         # раскрытие запоминается, как у остальных блоков
+    details = re.search(r"window\._TODAY_DETAILS\s*=\s*(\[[^\n]+\])", HTML)
+    assert details is not None
+    assert {"fx-box", "cd-box"} <= set(ast.literal_eval(details.group(1)))  # раскрытие запоминается
     assert "⏳ Обратный отсчёт" in HTML[HTML.index("window._TAB_HELP = ["):]
 
 

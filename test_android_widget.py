@@ -14,7 +14,7 @@ import dashboard as D
 
 @pytest.fixture
 def widget(monkeypatch, tmp_path):
-    monkeypatch.setattr(D, "_SHARED_CORE_PATH", str(Path(__file__).parent.parent / "telegram-bot" / "shared_core.py"))
+    # conftest resolves NPCORE_BOT_DIR, a sibling checkout or the VPS installation.
     monkeypatch.setattr(D, "DB_PATH", str(tmp_path / "shared.db"))
     monkeypatch.setattr(D, "_shared_mod", None)
     monkeypatch.setattr(D, "_verify_init_data", lambda value: int(value[4:]) if value.startswith("uid:") else None)
