@@ -28,6 +28,13 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
       const url = new URL(typeof input==='string'?input:input.url,'https://miniapp.test'), path=url.pathname;
       server.requests.push([path,opt.method || 'GET']);
       const json=(d,status=200)=>new Response(JSON.stringify(d),{status,headers:{'Content-Type':'application/json',...(status===403?{'X-NPCore-Auth':'reopen'}:{})}});
+      if(path.startsWith('/api/storage/')) {
+        server.storageRequests ||= [];server.storageRequests.push({url:url.toString(),opt});
+        if(server.storageTransport) return server.storageTransport(url,opt,json);
+        if(path.endsWith('/quota'))return json({ok:true,connected:server.diskConnected!==false,free_for_upload:1024**4});
+        if(path.endsWith('/list'))return json({ok:true,dirs:[],files:[],next_offset:null});
+        return json({ok:true});
+      }
       if (!w.navigator.onLine && !server.reachable) throw Error('offline');
       if (path==='/api/workspace/create' || path==='/api/workspace/attachments') {
         if (server.workspaceTransport) return server.workspaceTransport(opt,w);
@@ -118,6 +125,111 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
   return {w,W:w.NPWorkspace,$,type,saved,errors,toasts,server,db,close};
 }
 const post=(f,path,body)=>f.w.fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+
+test('Disk storage is optional, remembers its backend and creates no service draft',async()=>{
+ const f=await fixture({storage:{'npcore.storage.backend':'yandex'}});
+ try {
+  f.server.diskConnected=false;await f.w.loadStorage();
+  assert.match(f.$('storage-list').textContent,/ещё не подключён/);
+  assert.equal(f.server.storageRequests.filter(r=>new URL(r.url).pathname.endsWith('/list')).length,0);
+  f.w._storageSetBackend('server');await delay(20);
+  assert.match(f.$('storage-list').textContent,/Свободно/);
+  assert.equal(f.saved()['npcore.storage.backend'],'server');
+  f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);
+  assert.deepEqual(f.errors,[]);
+ } finally {f.close();}
+});
+
+test('a late storage list cannot overwrite the selected backend; Disk pages retain their path',async()=>{
+ const f=await fixture();let release,entered;
+ const started=new Promise(r=>entered=r);
+ const pending=new Promise(r=>release=r);
+ try {
+  f.server.storageTransport=async(url,opt,json)=>{
+   if(url.pathname.endsWith('/quota'))return json({ok:true,connected:true,free_for_upload:99});
+   if(url.pathname==='/api/storage/list'){entered();await pending;return json({dirs:[],files:[{name:'old-server',rel:'old',preview:'text',size:1}]});}
+   return json({dirs:[],files:[{name:'disk-file',rel:'disk-file',preview:'text',size:1}],next_offset:url.searchParams.get('offset')==='100'?null:100});
+  };
+  const old=f.w.loadStorage();await started;
+  f.w._storageSetBackend('yandex');await delay(20);
+  assert.match(f.$('storage-list').textContent,/disk-file/);
+  release();await old;
+  assert.doesNotMatch(f.$('storage-list').textContent,/old-server/);
+  f.w._storageGo('Фото & архив');await delay(20);
+  f.w._storagePage(100);await delay(20);
+  const req=new URL(f.server.storageRequests.at(-1).url);
+  assert.equal(req.pathname,'/api/storage/yandex/list');
+  assert.equal(req.searchParams.get('path'),'Фото & архив');assert.equal(req.searchParams.get('offset'),'100');
+  assert.match(f.$('storage-list').textContent,/Назад/);
+  f.w._storageSetBackend('server');await delay(20);
+  f.w._storageSetBackend('yandex');await delay(20);
+  assert.equal(new URL(f.server.storageRequests.at(-1).url).searchParams.get('path'),'Фото & архив');
+ } finally {release?.();f.close();}
+});
+
+test('multiple uploads keep their original backend and folder while navigation changes',async()=>{
+ const f=await fixture();let release,entered;
+ const started=new Promise(r=>entered=r),pending=new Promise(r=>release=r),uploads=[];
+ try {
+  f.server.storageTransport=async(url,opt,json)=>{
+   if(url.pathname.endsWith('/quota'))return json({ok:true,connected:true,free_for_upload:99});
+   if(url.pathname.endsWith('/list'))return json({dirs:[],files:[],next_offset:null});
+   if(url.pathname.endsWith('/upload')){
+    uploads.push({url,filename:opt.body.get('file').name});
+    if(uploads.length===1){entered();await pending;}
+    return json({ok:true,name:opt.body.get('file').name});
+   }
+   return json({ok:true});
+  };
+  f.w._storageSetBackend('yandex');f.w._storageGo('Фото');await delay(20);
+  const files=[new File(['a'],'a.txt'),new File(['b'],'b.txt')];
+  const sending=f.w._storageUpload(files);await started;
+  await f.w._storageUpload(files);assert.equal(uploads.length,1);
+  f.w._storageSetBackend('server');f.w._storageGo('Другие');await delay(20);
+  release();await sending;await delay(20);
+  assert.equal(uploads.length,2);
+  for(const request of uploads){assert.equal(request.url.pathname,'/api/storage/yandex/upload');assert.equal(request.url.searchParams.get('path'),'Фото');}
+  assert.match(f.$('storage-list').textContent,/Другие/);
+  assert.equal(f.$('storage-list').querySelector('button[disabled]'),null);
+  f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);
+ }finally{release?.();f.close();}
+});
+
+test('storage preview download retains its backend and stale text cannot replace a new preview',async()=>{
+ const f=await fixture();let release;
+ const pending=new Promise(r=>release=r),downloads=[];
+ try {
+  f.server.storageTransport=async(url,opt,json)=>{
+   if(url.pathname.endsWith('/raw')){await pending;return new Response('old preview');}
+   if(url.pathname.endsWith('/quota'))return json({ok:true,connected:true,free_for_upload:99});
+   return json({dirs:[],files:[],next_offset:null});
+  };
+  f.w.Telegram.WebApp.downloadFile=value=>downloads.push(value);
+  f.w._storageSetBackend('yandex');await delay(20);
+  f.w._storagePreview('old.txt','old.txt','text');
+  f.w._storageSetBackend('server');await delay(20);
+  f.$('storage-preview-dl').onclick();
+  assert.equal(new URL(downloads[0].url,'https://miniapp.test').pathname,'/api/storage/yandex/raw');
+  f.w._storagePreview('new.png','new.png','image');release();await delay(20);
+  assert.equal(f.$('storage-preview-body').querySelector('img').getAttribute('src').split('?')[0],'/api/storage/raw');
+  assert.doesNotMatch(f.$('storage-preview-body').textContent,/old preview/);
+  f.w._storageClosePreview();assert.equal(f.$('storage-preview-body').textContent,'');
+ }finally{release?.();f.close();}
+});
+
+test('storage gives a readable error when the reverse proxy rejects a large upload with HTML',async()=>{
+ const f=await fixture();
+ try {
+  f.server.storageTransport=async(url,opt,json)=>{
+   if(url.pathname.endsWith('/quota'))return json({ok:true,connected:true,free_for_upload:99});
+   if(url.pathname.endsWith('/list'))return json({dirs:[],files:[],next_offset:null});
+   return new Response('<html>too large</html>',{status:413});
+  };
+  await f.w._storageUpload([new File(['a'],'a.txt')]);
+  assert.ok(f.toasts.some(t=>t.includes('лимит загрузки сервера')));
+  await delay(20);assert.equal(f.$('storage-list').querySelector('button[disabled]'),null);
+ }finally{f.close();}
+});
 
 test('shared help is available to owners and guests only on Shared, with its reading position preserved',async()=>{
  for(const uid of [507121583,333]) {

@@ -13507,7 +13507,28 @@ function closeRecurringModalToOnce() {
 
 
 // storage
-var _storagePath = "";
+var _storagePath = "", _storageBackend = 'server', _storageOffset = 0, _storageLoad = 0, _storageBusy = false, _storagePreviewId = 0;
+var _storagePaths = {server:'',yandex:''};
+try { if(localStorage.getItem('npcore.storage.backend')==='yandex') _storageBackend='yandex'; } catch(e){}
+function _storageApi(action,source){ return '/api/storage/'+((source||_storageBackend)==='yandex'?'yandex/':'')+action; }
+function _storageSelector(){
+  return '<div style="display:flex;gap:6px;margin-bottom:12px;"><button class="sys-btn" aria-pressed="'+(_storageBackend==='server')+'" onclick="_storageSetBackend(\'server\')">Сервер</button><button class="sys-btn" aria-pressed="'+(_storageBackend==='yandex')+'" onclick="_storageSetBackend(\'yandex\')">Яндекс Диск</button></div>';
+}
+window._storageSetBackend=function(source){
+  if(['server','yandex'].indexOf(source)<0) return;
+  _storagePaths[_storageBackend]=_storagePath;
+  _storageBackend=source; _storagePath=_storagePaths[source]; _storageOffset=0;
+  try {localStorage.setItem('npcore.storage.backend',source);}catch(e){}
+  loadStorage();
+};
+async function _storageJson(url,options){
+  var response=await fetch(url,options), value;
+  try {value=await response.json();}catch(e){
+    throw new Error(response.status===413?'Файл превышает лимит загрузки сервера':response.ok?'Не удалось прочитать ответ хранилища':'Хранилище недоступно. Попробую позже.');
+  }
+  if(!response.ok || value.ok===false) throw new Error(value.detail||value.error||'Хранилище недоступно');
+  return value;
+}
 function _storageAttr(s){ return escHtml(String(s).replace(/\\/g,"\\\\").replace(/'/g,"\\'")); }
 function _fmtBytes(n){
   if(n<1024) return n+" B";
@@ -13515,8 +13536,8 @@ function _fmtBytes(n){
   if(n<1073741824) return (n/1048576).toFixed(1)+" MB";
   return (n/1073741824).toFixed(2)+" GB";
 }
-function _storageRawUrl(rel,dl){
-  var b='/api/storage/raw?path='+encodeURIComponent(rel);
+function _storageRawUrl(rel,dl,source){
+  var b=_storageApi('raw',source)+'?path='+encodeURIComponent(rel);
   if(dl) b+='&download=1';
   var a=(typeof window._getInitData==='function')?window._getInitData():(window._tgInitData||'');
   return a?(b+'&tgauth='+encodeURIComponent(a)):b;
@@ -13524,16 +13545,17 @@ function _storageRawUrl(rel,dl){
 async function loadStorage(){
   var host=document.getElementById('storage-list');
   if(!host) return;
+  var source=_storageBackend, path=_storagePath, page=_storageOffset, generation=++_storageLoad;
+  host.innerHTML=_storageSelector()+'<div style="opacity:.6;padding:16px;">Загружаю…</div>';
   try{
-    var q=await(await fetch('/api/storage/quota')).json();
-    var _lr=await fetch('/api/storage/list?path='+encodeURIComponent(_storagePath));
-    if(!_lr.ok){ /* _storage403 */
-      var _m='\u0425\u0440\u0430\u043d\u0438\u043b\u0438\u0449\u0435 \u043d\u0435\u0434\u043e\u0441\u0442\u0443\u043f\u043d\u043e';
-      try{ var _ej=await _lr.json(); if(_ej&&(_ej.detail||_ej.error)) _m=_ej.detail||_ej.error; }catch(e){}
-      host.innerHTML='<div style="text-align:center;opacity:.75;padding:40px 16px;font-size:15px;">'+(_lr.status===403?'\ud83d\udd12 ':'\u26a0\ufe0f ')+escHtml(_m)+'</div>'; return;
+    var q=await _storageJson(_storageApi('quota',source));
+    if(generation!==_storageLoad) return;
+    if(source==='yandex' && !q.connected){
+      host.innerHTML=_storageSelector()+'<div style="padding:16px;opacity:.7;">Яндекс Диск ещё не подключён на сервере.</div>'; return;
     }
-    var d=await _lr.json();
-    var h='';
+    var d=await _storageJson(_storageApi('list',source)+'?path='+encodeURIComponent(path)+(source==='yandex'?'&offset='+page:''));
+    if(generation!==_storageLoad) return;
+    var h=_storageSelector();
     h+='<div style="font-size:12px;opacity:.6;margin-bottom:8px;">\u0421\u0432\u043e\u0431\u043e\u0434\u043d\u043e: '+_fmtBytes(q.free_for_upload||0)+'</div>';
     h+='<div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-bottom:8px;font-size:13px;">';
     h+='<a href="#" onclick="_storageGo(\'\');return false;" style="color:var(--link);">\ud83c\udfe0</a>';
@@ -13547,9 +13569,10 @@ async function loadStorage(){
       });
     }
     h+='</div>';
+    if(source==='yandex') h+='<div style="font-size:12px;opacity:.6;margin-bottom:8px;">Файлы в папке NPCore · до 512 МБ за раз</div>';
     h+='<div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap;">';
     h+='<button class="sys-btn" onclick="_storageMkdir()">\ud83d\udcc1 \u041f\u0430\u043f\u043a\u0430</button>';
-    h+='<button class="sys-btn" onclick="document.getElementById(\'storage-file-input\').click()">\u2b06\ufe0f \u0417\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u044c</button>';
+    h+='<button class="sys-btn" '+(_storageBusy?'disabled ':'')+'onclick="document.getElementById(\'storage-file-input\').click()">\u2b06\ufe0f \u0417\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u044c</button>';
     h+='<input type="file" id="storage-file-input" multiple style="display:none;" onchange="_storageUpload(this.files)">';
     h+='</div>';
     h+='<div id="storage-drop" style="border:1.5px dashed var(--border);border-radius:10px;padding:8px;min-height:60px;">';
@@ -13571,6 +13594,12 @@ async function loadStorage(){
         +'</div>';
     });
     h+='</div>';
+    if(source==='yandex' && (page>0 || d.next_offset!==null)){
+      h+='<div style="display:flex;gap:8px;margin-top:12px;">';
+      if(page>0) h+='<button class="sys-btn" onclick="_storagePage('+Math.max(0,page-100)+')">← Назад</button>';
+      if(d.next_offset!==null && d.next_offset!==undefined) h+='<button class="sys-btn" onclick="_storagePage('+Number(d.next_offset)+')">Дальше →</button>';
+      h+='</div>';
+    }
     host.innerHTML=h;
     var drop=document.getElementById('storage-drop');
     if(drop){
@@ -13578,46 +13607,56 @@ async function loadStorage(){
       drop.ondragleave=function(){ drop.style.background=''; };
       drop.ondrop=function(e){ e.preventDefault(); drop.style.background=''; if(e.dataTransfer&&e.dataTransfer.files) _storageUpload(e.dataTransfer.files); };
     }
-  }catch(e){ host.innerHTML='<div class="sys-row">\u041e\u0448\u0438\u0431\u043a\u0430: '+escHtml(String(e))+'</div>'; }
+  }catch(e){ if(generation!==_storageLoad) return; host.innerHTML=_storageSelector()+'<div class="sys-row">\u041e\u0448\u0438\u0431\u043a\u0430: '+escHtml(e.message||String(e))+'</div>'; }
 }
-window._storageGo=function(rel){ _storagePath=rel; loadStorage(); };
+window._storageGo=function(rel){ _storagePath=rel; _storageOffset=0; loadStorage(); };
+window._storagePage=function(offset){ _storageOffset=offset; loadStorage(); };
 window._storageMkdir=async function(){
+  var source=_storageBackend,path=_storagePath;
   var name=prompt('\u0418\u043c\u044f \u043f\u0430\u043f\u043a\u0438:');
   if(!name) return;
   try{
-    var r=await(await fetch('/api/storage/mkdir',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:_storagePath,name:name})})).json();
+    var r=await _storageJson(_storageApi('mkdir',source),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:path,name:name})});
     if(!r.ok){ toast('\u041e\u0448\u0438\u0431\u043a\u0430: '+(r.error||'')); return; }
     loadStorage();
-  }catch(e){ toast('\u0421\u0431\u043e\u0439 \u0441\u0435\u0442\u0438'); }
+  }catch(e){ toast(e.message||'Сбой сети'); }
 };
 window._storageUpload=async function(files){
-  if(!files||!files.length) return;
+  if(!files||!files.length||_storageBusy) return;
+  files=Array.from(files);
+  var source=_storageBackend,path=_storagePath; _storageBusy=true;
+  try{
+  loadStorage();
   for(var i=0;i<files.length;i++){
+    if(source==='yandex' && files[i].size>512*1024*1024){toast('Файл больше 512 МБ: '+files[i].name);continue;}
     var fd=new FormData(); fd.append('file',files[i]);
     toast('\u2b06\ufe0f '+files[i].name);
     try{
-      var r=await(await fetch('/api/storage/upload?path='+encodeURIComponent(_storagePath),{method:'POST',body:fd})).json();
+      var r=await _storageJson(_storageApi('upload',source)+'?path='+encodeURIComponent(path),{method:'POST',body:fd});
+      if(r.ok) toast('✓ '+(r.name||files[i].name));
       if(!r.ok){ toast('\u2716 '+files[i].name+': '+(r.error||'')); }
-    }catch(e){ toast('\u2716 '+files[i].name); }
+    }catch(e){ toast('✖ '+files[i].name+': '+e.message); }
   }
-  loadStorage();
+  }finally{_storageBusy=false;loadStorage();}
 };
 window._storageDel=async function(rel,isDir){
+  var source=_storageBackend;
   if(!confirm('\u0423\u0434\u0430\u043b\u0438\u0442\u044c \u00ab'+rel+'\u00bb?')) return;
   try{
-    var r=await(await fetch('/api/storage/delete?path='+encodeURIComponent(rel),{method:'DELETE'})).json();
+    var r=await _storageJson(_storageApi('delete',source)+'?path='+encodeURIComponent(rel),{method:'DELETE'});
     if(!r.ok){ toast('\u041e\u0448\u0438\u0431\u043a\u0430: '+(r.error||'')); return; }
     loadStorage();
-  }catch(e){ toast('\u0421\u0431\u043e\u0439 \u0441\u0435\u0442\u0438'); }
+  }catch(e){ toast(e.message||'Сбой сети'); }
 };
 
 
 window._storageClosePreview=function(){
+  ++_storagePreviewId;
   var ov=document.getElementById('storage-preview-overlay');
   if(ov){ ov.classList.remove('show'); document.getElementById('storage-preview-body').innerHTML=''; }
 };
-window._storageDownload=function(rel,name){
-  var url=_storageRawUrl(rel,1);
+window._storageDownload=function(rel,name,source){
+  var url=_storageRawUrl(rel,1,source);
   try{
     var _tg=window.Telegram && window.Telegram.WebApp;
     if(_tg && typeof _tg.downloadFile==='function'){
@@ -13632,14 +13671,15 @@ window._storageDownload=function(rel,name){
   setTimeout(function(){ document.body.removeChild(a); },100);
 };
 window._storagePreview=function(rel,name,kind){
+  var source=_storageBackend,generation=++_storagePreviewId;
   var ov=document.getElementById('storage-preview-overlay');
   var body=document.getElementById('storage-preview-body');
   var nm=document.getElementById('storage-preview-name');
   var dl=document.getElementById('storage-preview-dl');
   if(!ov||!body) return;
   nm.textContent=name;
-  dl.href='#'; dl.onclick=function(){ _storageDownload(rel,name); return false; };
-  var url=_storageRawUrl(rel,0);
+  dl.href='#'; dl.onclick=function(){ _storageDownload(rel,name,source); return false; };
+  var url=_storageRawUrl(rel,0,source);
   body.innerHTML='<div style="padding:20px;opacity:.6;">\u2026</div>';
   ov.classList.add('show');
   if(kind==='image'){
@@ -13654,17 +13694,20 @@ window._storagePreview=function(rel,name,kind){
     body.innerHTML='<audio src="'+url+'" controls autoplay style="width:100%;padding:20px;"></audio>';
   } else if(kind==='text'){
     fetch(url).then(function(r){
+      if(!r.ok) throw new Error('download');
       var len=r.headers.get('content-length');
       if(len && parseInt(len)>512000){ throw new Error('big'); }
       return r.text();
     }).then(function(t){
+      if(generation!==_storagePreviewId) return;
       if(t.length>512000) t=t.slice(0,512000)+'\n\u2026';
       body.innerHTML='<pre style="margin:0;padding:14px;white-space:pre-wrap;word-break:break-word;font-size:12px;line-height:1.5;width:100%;overflow:auto;max-height:88vh;">'+escHtml(t)+'</pre>';
     }).catch(function(){
-      body.innerHTML='<div style="padding:24px;text-align:center;opacity:.7;">\u0424\u0430\u0439\u043b \u0431\u043e\u043b\u044c\u0448\u043e\u0439 \u0438\u043b\u0438 \u043d\u0435 \u0442\u0435\u043a\u0441\u0442\u043e\u0432\u044b\u0439.<br><a href="'+_storageRawUrl(rel,1)+'" style="color:var(--link);">\u21d3 \u0421\u043a\u0430\u0447\u0430\u0442\u044c</a></div>';
+      if(generation!==_storagePreviewId) return;
+      body.innerHTML='<div style="padding:24px;text-align:center;opacity:.7;">\u0424\u0430\u0439\u043b \u0431\u043e\u043b\u044c\u0448\u043e\u0439 \u0438\u043b\u0438 \u043d\u0435 \u0442\u0435\u043a\u0441\u0442\u043e\u0432\u044b\u0439.<br><a href="'+_storageRawUrl(rel,1,source)+'" style="color:var(--link);">\u21d3 \u0421\u043a\u0430\u0447\u0430\u0442\u044c</a></div>';
     });
   } else {
-    body.innerHTML='<div style="padding:24px;text-align:center;opacity:.75;">\u041f\u0440\u0435\u0434\u043f\u0440\u043e\u0441\u043c\u043e\u0442\u0440 \u043d\u0435\u0434\u043e\u0441\u0442\u0443\u043f\u0435\u043d<br><br><a href="'+_storageRawUrl(rel,1)+'" style="color:var(--link);font-size:15px;">\u21d3 \u0421\u043a\u0430\u0447\u0430\u0442\u044c</a></div>';
+    body.innerHTML='<div style="padding:24px;text-align:center;opacity:.75;">\u041f\u0440\u0435\u0434\u043f\u0440\u043e\u0441\u043c\u043e\u0442\u0440 \u043d\u0435\u0434\u043e\u0441\u0442\u0443\u043f\u0435\u043d<br><br><a href="'+_storageRawUrl(rel,1,source)+'" style="color:var(--link);font-size:15px;">\u21d3 \u0421\u043a\u0430\u0447\u0430\u0442\u044c</a></div>';
   }
 };
 </script>

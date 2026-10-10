@@ -77,7 +77,8 @@ def _cur_uid() -> int:
 # Служебное (сервер, бот, AI-Ops, пользователи, синхронизация с десктопа) — только владельцу.
 _OWNER_ONLY_PREFIXES = ("/restart/", "/api/system", "/api/aiops", "/api/guests", "/api/users",
                         "/api/monitor", "/api/sysnotify", "/api/doctor", "/api/qa_cache_clear",
-                        "/api/prometheus", "/api/metrics", "/api/sync/", "/api/dev/")
+                        "/api/prometheus", "/api/metrics", "/api/sync/", "/api/dev/",
+                        "/api/storage/yandex/")
 
 
 @app.middleware("http")
@@ -10443,3 +10444,5 @@ import android_widget
 android_widget.register(app, globals())
 import widget_push
 widget_push.register(app, globals())
+import yandex_disk
+yandex_disk.register(app, globals())
