@@ -10,6 +10,7 @@ import time
 import uuid
 
 import quick_notes
+import task_fields
 
 
 MAX_FILES = 10
@@ -39,6 +40,7 @@ def normalize(record):
         if not isinstance(list_name, str) or len(list_name) > 200:
             raise ValueError("Неверное имя списка")
         result["list"] = list_name.strip() or "default"
+        result.update(task_fields.normalize(record, partial=True))
     else:
         if not result["text"]:
             raise ValueError("Для напоминания нужен текст уведомления. Запись только с файлами можно сохранить как заметку или задачу")
@@ -153,6 +155,9 @@ def create_json(path, attach_dir, uid, record, files, created_at, note_owned, ne
                 item = {"id": record_id, "text": record["text"], "done": False, "created_at": created_at}
                 values.append(item)
                 directory = Path(attach_dir) / ("todo_" + str(record_id))
+            item["record_uid"] = uuid.uuid4().hex
+            if record["type"] == "todo":
+                item.update(task_fields.normalize(record))
             item["attachments"] = _store_files(directory, files, created_at, written)
             item["_attachment_create"] = {"request_id": record["request_id"], "hash": digest}
             _write(path, raw, data)
@@ -212,3 +217,4 @@ def create_reminder(db_path, attach_dir, uid, record, files, created_at, chat_id
                     directory.rmdir()
                 except OSError:
                     pass
+
