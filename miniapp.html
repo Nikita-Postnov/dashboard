@@ -234,6 +234,8 @@ body {
   justify-content: flex-end;
 }
 .card .actions button { font-size: 18px; }
+.card .actions .todo-move:disabled { opacity: .25; cursor: default; }
+#todos-list .card .actions { flex-wrap: wrap; }
 .card .actions button {
   background: none; border: none; color: var(--text);
   padding: 4px 6px; font-size: 20px; cursor: pointer; line-height: 1;
@@ -1318,7 +1320,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 .meme-player{display:block;width:100%;min-height:200px;aspect-ratio:16/9;border:0;background:var(--bg)}.meme-status{font-size:13px;color:var(--hint);padding:0 12px;overflow-wrap:anywhere}.meme-actions button:disabled{opacity:.65;cursor:wait}
 #android-widget-panel{position:fixed;inset:0;z-index:99990;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;background:rgba(0,0,0,.65)}.android-widget-dialog{background:var(--secondary);color:var(--text);border-radius:16px;padding:20px;box-sizing:border-box;width:100%;max-width:430px;max-height:85dvh;overflow:auto;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}.android-widget-dialog h3{font-size:18px;margin:0 0 12px}.android-widget-dialog p{margin:12px 0}.android-widget-dialog .widget-hint{font-size:13px;color:var(--hint)}.android-widget-dialog button,.android-widget-dialog a{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:44px;border:1px solid var(--border);border-radius:9px;padding:10px 12px;font:inherit;cursor:pointer;background:var(--overlay);color:var(--text);text-decoration:none}.android-widget-dialog .btn-primary{background:var(--btn);color:var(--btn-text);border-color:transparent}.android-widget-dialog input{width:100%;box-sizing:border-box;margin:0 0 8px;min-height:44px;padding:10px;border-radius:9px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:inherit;overflow-wrap:anywhere}.android-widget-dialog [hidden]{display:none!important}.android-widget-dialog button:disabled{opacity:.6;cursor:wait}.android-widget-dialog [data-devices]{margin:16px 0}.android-widget-dialog [data-close]{margin-top:16px}.android-widget-dialog :focus-visible{outline:2px solid var(--link);outline-offset:2px}
 </style>
-<!-- WORKSPACE-ASSETS:be41ca7910e6d3eb4381cfb13ba78a84e18cdb47b8d058278355e0bd6982f112 -->
+<!-- WORKSPACE-ASSETS:7ac402aaa72e1fa6a2eac00188f2467840f6e50688d91d26f3c98f7f88df567a -->
 </head>
 <body>
 
@@ -3923,7 +3925,7 @@ window._bindSelHandlers = function () {
     }
 
     box.addEventListener('touchstart', function (e) {
-      if (window._selMode) return;
+      if (window._selMode || e.target.closest?.('.todo-move')) return;
       var card = cardOf(e.target);
       if (!card) return;
       var id = parseInt(card.id.slice(prefix.length), 10);
@@ -11989,9 +11991,11 @@ async function loadTodos() {
       todos.length ? todos.length : '';
     setTimeout(function(){ if(window.loadTodosAutoclean) loadTodosAutoclean(); }, 0);
     window._todosCache = todos;
+    const _orderMode = window.NPRecords?.taskOrderMode(todos) || 'created';
     const _sortLbl = window._todosSortDir === 'asc' ? '\u2191 \u0441\u0442\u0430\u0440\u044b\u0435' : '\u2193 \u043d\u043e\u0432\u044b\u0435';
-    const toolbar = `<div class="rem-toolbar"><select aria-label="Порядок задач" onchange="NPRecords.sortChange(this.value)"><option value="created" ${localStorage.getItem('todos_plan_sort')!=='plan'?'selected':''}>По созданию</option><option value="plan" ${localStorage.getItem('todos_plan_sort')==='plan'?'selected':''}>По сроку и важности</option></select><button onclick="todosToggleSort()" style="background:rgba(98,163,255,0.15);color:var(--link);border:none;padding:6px 12px;border-radius:6px;cursor:pointer;margin-right:6px;">${_sortLbl}</button><button onclick="openListsManager()" style="background:rgba(98,163,255,0.15);color:var(--link);border:none;padding:6px 12px;border-radius:6px;cursor:pointer;">📋 Списки</button><button onclick="clearDoneTodos()" style="background:rgba(255,107,107,0.15);color:#ff6b6b;border:none;padding:6px 12px;border-radius:6px;cursor:pointer;margin-left:6px;">🧹 Выполненные</button></div><div class="rem-toolbar" style="margin-top:6px;font-size:13px;align-items:center;gap:6px;"><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="todos-autoclean-on" onchange="saveTodosAutoclean()" style="width:16px;height:16px;accent-color:var(--btn);">🗑️ Авто-очистка выполненных старше</label><input type="number" id="todos-autoclean-days" min="1" max="3650" value="30" onchange="saveTodosAutoclean()" style="width:56px;text-align:center;padding:4px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--text);"><span style="opacity:0.6;">дней (безвозвратно)</span></div>`;
+    const toolbar = `<div class="rem-toolbar"><select aria-label="Порядок задач" onchange="NPRecords.sortChange(this.value)"><option value="created" ${_orderMode==='created'?'selected':''}>По созданию</option><option value="plan" ${_orderMode==='plan'?'selected':''}>По сроку и важности</option><option value="manual" ${_orderMode==='manual'?'selected':''}>Мой порядок</option></select><button ${_orderMode!=='created'?'hidden':''} onclick="todosToggleSort()" style="background:rgba(98,163,255,0.15);color:var(--link);border:none;padding:6px 12px;border-radius:6px;cursor:pointer;margin-right:6px;">${_sortLbl}</button><button onclick="openListsManager()" style="background:rgba(98,163,255,0.15);color:var(--link);border:none;padding:6px 12px;border-radius:6px;cursor:pointer;">📋 Списки</button><button onclick="clearDoneTodos()" style="background:rgba(255,107,107,0.15);color:#ff6b6b;border:none;padding:6px 12px;border-radius:6px;cursor:pointer;margin-left:6px;">🧹 Выполненные</button></div><div class="rem-toolbar" style="margin-top:6px;font-size:13px;align-items:center;gap:6px;"><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="todos-autoclean-on" onchange="saveTodosAutoclean()" style="width:16px;height:16px;accent-color:var(--btn);">🗑️ Авто-очистка выполненных старше</label><input type="number" id="todos-autoclean-days" min="1" max="3650" value="30" onchange="saveTodosAutoclean()" style="width:56px;text-align:center;padding:4px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--text);"><span style="opacity:0.6;">дней (безвозвратно)</span></div>`;
     if (!todos.length) {
+      window._todosDisplayed=[];
       el.innerHTML = toolbar + '<div class="empty">Задач нет</div>';
       return;
     }
@@ -12002,7 +12006,9 @@ async function loadTodos() {
     todos.sort(function (a, b) {
       return window._todosSortDir === 'asc' ? (a.id - b.id) : (b.id - a.id);
     });
-    if (localStorage.getItem('todos_plan_sort') === 'plan' && window.NPRecords) todos.splice(0,todos.length,...NPRecords.sortTasks(todos));
+    if (_orderMode === 'plan' && window.NPRecords) todos.splice(0,todos.length,...NPRecords.sortTasks(todos));
+    if (_orderMode === 'manual' && window.NPRecords) todos.splice(0,todos.length,...NPRecords.manualTasks(todos));
+    todos.sort((a,b)=>Number(!!a.done)-Number(!!b.done));
     const _renderTodoCard = t => {
       const text = t.text || '';
       const isDone = !!t.done;
@@ -12011,6 +12017,8 @@ async function loadTodos() {
       const ed = t.edited_at ? ' · ✏️ ' + t.edited_at.replace('T', ' ').slice(0, 16) : '';
       return `<div class="card ${pr}" id="todo-${t.id}">
         <div class="actions">
+          <button class="icon-btn todo-move" data-direction="-1" aria-label="Переместить задачу вверх" title="Вверх" ${_canMove(t,-1)?'':'disabled'} onclick="NPRecords.moveTask(${t.id},-1)">↑</button>
+          <button class="icon-btn todo-move" data-direction="1" aria-label="Переместить задачу вниз" title="Вниз" ${_canMove(t,1)?'':'disabled'} onclick="NPRecords.moveTask(${t.id},1)">↓</button>
           <button class="icon-btn" title="Изменить" onclick="editTodo(${t.id})">${_icon('edit')}</button>
           <button class="icon-btn${(window.NPRecords ? NPRecords.hasReminder('todo',t.id) : _remTextsSync.has(String(t.text || "").trim())) ? ' bell-on' : ''}" title="Напомнить" onclick='remindAbout(${JSON.stringify(String(t.text || "")).replace(/'/g, "&#39;")},"todo",${t.id})'>${_icon('bell')}</button>
           <button class="icon-btn" title="Перенести" onclick="convertRecord('todo',${t.id})">${_icon('convert')}</button>
@@ -12038,11 +12046,25 @@ async function loadTodos() {
       _groups[lst].push(t);
     });
     _order.sort((a, b) => (a === 'default' ? -1 : b === 'default' ? 1 : 0));
+    // Completed records stay below every open list, not merely below their own group.
+    const sections=[];
+    [false,true].forEach(done=>{
+      if (_orderMode==='manual') {
+        const items=todos.filter(t=>!!t.done===done);
+        if(items.length)sections.push({items,title:done?'Выполненные':''});
+      } else _order.forEach(lst=>{
+        const items=_groups[lst].filter(t=>!!t.done===done);
+        if(items.length)sections.push({items,title:(done?'Выполненные · ':'')+listLabel(lst)});
+      });
+    });
+    window._todosDisplayed=sections.flatMap(section=>section.items);
+    const _canMove=(task,direction)=>{
+      const index=window._todosDisplayed.indexOf(task),other=window._todosDisplayed[index+direction];
+      return other && !!other.done===!!task.done;
+    };
     let _body = '';
-    _order.forEach(lst => {
-      const items = _groups[lst];
-      if (!items.length) return;
-      _body += `<div class="todo-group-hd" style="font-size:13px;font-weight:600;opacity:0.7;margin:14px 0 6px;padding-left:2px;">${escHtml(listLabel(lst))} · ${items.length}</div>`;
+    sections.forEach(({items,title})=>{
+      if(title)_body += `<div class="todo-group-hd" style="font-size:13px;font-weight:600;opacity:0.7;margin:14px 0 6px;padding-left:2px;">${escHtml(title)} · ${items.length}</div>`;
       _body += items.map(_renderTodoCard).join('');
     });
     el.innerHTML = toolbar + _body;
@@ -14819,7 +14841,7 @@ window._TAB_HELP = [
   ['reminders', '🔔 Напоминания', 'Мои напоминания: записываю, что сделать, выбираю дату, время и повтор. Могу добавить второе время, вложение или надиктовать текст. ⭐ сохраняю шаблон, ✏️ правлю запись, ⧉ делаю копию, ⎘ копирую текст. +1ч, +3ч и «Завтра» переносят напоминание.'],
   ['notes', '📝 Заметки', 'Мои заметки: мысли, ссылки и материалы. Добавляю теги и вложения, надиктовываю текст. Markdown: Ж — жирный, К — курсив, код; «- [ ]» — чекбокс. ✏️ правлю, ⧉ делаю копию вместе с файлами. Длинный текст раскрываю и сворачиваю сверху или снизу.'],
   ['memes', '😂 Мемы', 'Ищу мемы в интернете: картинки, GIF и видео. Открываю крупно, копирую картинку или ссылку, скачиваю файл. Копирование GIF берёт один кадр; скачивание сохраняет анимацию. Для видео нужен прямой файл у источника; если он недоступен, открываю оригинал. Поиск и медиа не сохраняются на устройстве.'],
-  ['todos', '✅ Задачи', 'Мои задачи по спискам. Добавляю текст, вложения или голосовую запись. Нажатием открываю правку, ⎘ копирую текст. Выбираю важность и срок по МСК; просроченные задачи помечены. Могу сортировать по сроку и важности. Задачи со сроком вижу в календаре. 🔗 связываю с заметкой или напоминанием. Автоочистку выполненных включаю, когда хочу убирать старые задачи.'],
+  ['todos', '✅ Задачи', 'Мои задачи по спискам. Добавляю текст, вложения или голосовую запись. Нажатием открываю правку, ⎘ копирую текст. Выбираю важность и срок по МСК; просроченные задачи помечены. Выполненные всегда внизу. Стрелками ↑/↓ меняю порядок — он сохраняется. Выбираю «Мой порядок», по созданию или по сроку и важности. Задачи со сроком вижу в календаре. 🔗 связываю с заметкой или напоминанием. Автоочистку выполненных включаю, когда хочу убирать старые задачи.'],
   ['map', '🗺️ Карта', 'Мои адреса и маршруты. Авто и пешком — здесь, общественный транспорт — с выбранными точками в Яндекс Картах или Google Maps. Ищу место, сохраняю его для себя. ▶ Вести — пошаговый маршрут, ⇔ — поменять начало и конец.'],
   ['shop', '🛒 Купить', 'Мои покупки. Записываю, что купить; нажатием отмечаю купленное. ✏️ меняю текст, 🧹 убираю отмеченные покупки.'],
   ['subs', '💳 Подписки', 'Мои регулярные платежи. Сверху вижу ближайшее списание и сумму за 30 дней. Могу написать «яндекс плюс 399 каждый месяц 15-го». «Оплачено до» заполняю, если заплатил наперёд. Выбираю, за сколько дней бот должен напомнить.'],

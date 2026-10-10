@@ -1987,6 +1987,44 @@ async def api_help():
     return {"pages": pages}
 
 
+def _todo_order_snapshot(items):
+    """Only fields affecting order; text edits do not cause false conflicts."""
+    return sorted(({"id": item["id"], "done": bool(item.get("done")),
+                    "list": item.get("list", "default"), "position": item.get("position")}
+                   for item in items), key=lambda item: item["id"])
+
+
+@app.put("/api/todos/order")
+async def api_todos_order(body: dict, request: Request):
+    ids, expected = body.get("ids"), body.get("expected")
+    if (not isinstance(ids, list) or not ids or any(type(i) is not int or i < 1 for i in ids)
+            or len(ids) != len(set(ids)) or not isinstance(expected, list)):
+        return JSONResponse({"ok": False, "error": "Неверный порядок задач"}, status_code=422)
+    data = _read_json(_TODOS_PATH)
+    if not isinstance(data, dict):
+        return JSONResponse({"ok": False, "error": "Обнови список задач"}, status_code=409)
+    container = _todos_container(data, request.state.uid)
+    items = [dict(item, list=name) for name, values in container.items() if isinstance(values, list)
+             for item in values if isinstance(item, dict)]
+    # Ambiguous legacy IDs must never silently reorder the wrong record.
+    actual_ids = [item.get("id") for item in items]
+    if (any(type(i) is not int for i in actual_ids) or len(set(actual_ids)) != len(actual_ids)
+            or set(ids) != set(actual_ids) or expected != _todo_order_snapshot(items)):
+        return JSONResponse({"ok": False, "error": "Задачи изменились. Обнови список и повтори перемещение"}, status_code=409)
+    by_id = {item["id"]: item for item in items}
+    ordered = [by_id[i] for i in ids]
+    if any(bool(a.get("done")) and not bool(b.get("done")) for a, b in zip(ordered, ordered[1:])):
+        return JSONResponse({"ok": False, "error": "Выполненные задачи должны быть внизу"}, status_code=422)
+    positions = {tid: index for index, tid in enumerate(ids)}
+    for values in container.values():
+        if isinstance(values, list):
+            for item in values:
+                if isinstance(item, dict):
+                    item["position"] = positions[item["id"]]
+    _write_json(_TODOS_PATH, data)
+    return {"ok": True}
+
+
 @app.get("/api/todos")
 async def api_todos(request: Request = None):
     _uid = getattr(request.state, "uid", _ADMIN_USER_ID) if request is not None else _ADMIN_USER_ID
