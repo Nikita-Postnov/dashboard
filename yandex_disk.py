@@ -23,7 +23,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 CONFIG_PATH = Path("/root/.config/npcore/yandex-disk.json")
 API = "https://cloud-api.yandex.net/v1/disk"
-ROOT = "app:/NPCore"
+ROOT = "app:"
+LEGACY_ROOT = "app:/NPCore"
 UPLOAD_LIMIT = 512 * 1024 * 1024
 PAGE_SIZE = 100
 
@@ -88,10 +89,38 @@ def client():
 class Disk:
     def __init__(self, token, transport):
         self.token, self.http = token, transport
+        self.root, self.located = ROOT, False
 
     def path(self, rel):
         rel = relative(rel)
-        return ROOT + "/Files" + ("/" + rel if rel else "")
+        return self.root + "/Files" + ("/" + rel if rel else "")
+
+    async def optional_meta(self, path, **params):
+        try:
+            return await self.api("GET", "/resources", path=path, **params)
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                return None
+            raise
+
+    async def locate(self):
+        if self.located:
+            return
+        flat = await self.optional_meta(ROOT + "/Files")
+        old = await self.optional_meta(LEGACY_ROOT + "/Files")
+        if flat is not None and old is not None:
+            raise failure(409, "Есть две папки Files. Сначала проверю их на Яндекс Диске; ничего не перезаписываю.")
+        chosen = flat if flat is not None else old
+        if chosen is not None and chosen.get("type") != "dir":
+            raise failure(409, "Имя папки Files занято файлом")
+        self.root = LEGACY_ROOT if old is not None else ROOT
+        self.located = True
+
+    async def staging(self):
+        # An interrupted flatten may have moved staging before the data folder.
+        if self.root == LEGACY_ROOT and await self.optional_meta(LEGACY_ROOT + "/.uploads") is not None:
+            return LEGACY_ROOT + "/.uploads"
+        return ROOT + "/.uploads"
 
     async def api(self, method, endpoint="", **params):
         try:
@@ -142,7 +171,8 @@ class Disk:
                 raise failure(409, "Имя папки уже занято файлом")
 
     async def prepare(self):
-        for path in (ROOT, ROOT + "/Files", ROOT + "/.uploads"):
+        await self.locate()
+        for path in (self.path(""), await self.staging()):
             await self.mkdir(path, exist_ok=True)
 
     async def quota(self):
@@ -155,6 +185,8 @@ class Disk:
                 "free_for_upload": max(0, total - used), "upload_limit": UPLOAD_LIMIT}
 
     async def listing(self, rel, offset, preview):
+        relative(rel)
+        await self.locate()
         data = await self.api("GET", "/resources", path=self.path(rel), limit=PAGE_SIZE,
                               offset=offset, sort="name")
         if data.get("type") != "dir":
@@ -182,14 +214,18 @@ class Disk:
         name = relative(name, single=True)
         if not name:
             raise failure(400, "Нет имени файла")
+        relative(rel)
         quota = await self.quota()
         if size is None or size < 0 or size > min(UPLOAD_LIMIT, quota["free_for_upload"]):
             raise failure(413, "Недостаточно места или файл больше 512 МБ")
+        await self.locate()
         parent = await self.api("GET", "/resources", path=self.path(rel))
         if parent.get("type") != "dir":
             raise failure(400, "Папка для загрузки недоступна")
         # Unique staging name prevents a failed upload from replacing a real file.
-        stage = ROOT + "/.uploads/" + secrets.token_hex(20)
+        staging = await self.staging()
+        await self.mkdir(staging, exist_ok=True)
+        stage = staging + "/" + secrets.token_hex(20)
         digest, count = hashlib.sha256(), 0
         async def chunks():
             nonlocal count
@@ -269,9 +305,11 @@ class Disk:
                 pass
 
     async def download(self, rel, range_header=None):
-        path = self.path(rel)
+        relative(rel)
         if not rel:
             raise failure(400, "Нужно выбрать файл")
+        await self.locate()
+        path = self.path(rel)
         meta = await self.api("GET", "/resources", path=path)
         if meta.get("type") != "file":
             raise failure(400, "Это не файл")
@@ -341,6 +379,7 @@ def register(app, context):
             raise failure(400, "Нужно указать имя папки")
         async with client() as http:
             disk = Disk(value, http)
+            await disk.locate()
             await disk.mkdir(disk.path((parent + "/" if parent else "") + name))
         return {"ok": True}
 
@@ -358,6 +397,7 @@ def register(app, context):
             raise failure(400, "Нельзя удалить корневую папку")
         async with client() as http:
             disk = Disk(value, http)
+            await disk.locate()
             # Default deletion is reversible in Yandex Disk's trash.
             await disk.api("DELETE", "/resources", path=disk.path(path), permanently="false")
         return {"ok": True}
@@ -392,6 +432,63 @@ def register(app, context):
             await http.aclose()
         return StreamingResponse(content(), media_type=mime, status_code=response.status_code,
                                  headers=headers, background=BackgroundTask(close))
+
+
+async def flatten(token):
+    """Move legacy directories on Disk itself, without copying or overwriting files.
+
+    The CLI requires a stopped dashboard. Every step is resumable after failure.
+    """
+    async with client() as http:
+        disk = Disk(token, http)
+        old = await disk.optional_meta(LEGACY_ROOT, limit=100)
+        if old is None:
+            await disk.prepare()
+            return False
+        embedded = old.get("_embedded", {})
+        items = embedded.get("items") if isinstance(embedded, dict) else None
+        if (old.get("type") != "dir" or not isinstance(items, list)
+                or any(not isinstance(item, dict) or not isinstance(item.get("name"), str) for item in items)
+                or embedded.get("total") != len(items)):
+            raise failure(409, "Не удалось проверить внутреннюю папку NPCore")
+        names = [item.get("name") for item in items]
+        if len(set(names)) != len(names) or any(name not in ("Files", ".uploads") for name in names):
+            raise failure(409, "Внутри NPCore есть другие файлы или папки. Перенос остановлен, данные сохранены.")
+        # Preflight the entire transfer, so an existing destination causes no changes.
+        for item in items:
+            if item.get("type") != "dir" or await disk.optional_meta(ROOT + "/" + item["name"]) is not None:
+                raise failure(409, "Наверху уже есть " + item["name"] + ". Ничего не перезаписываю.")
+        for name in (".uploads", "Files"):
+            if name not in names:
+                continue
+            source, target = LEGACY_ROOT + "/" + name, ROOT + "/" + name
+            meta = await disk.api("GET", "/resources", path=source)
+            try:
+                await disk.api("POST", "/resources/move", **{"from": source, "path": target, "overwrite": "false"})
+            except HTTPException as exc:
+                if exc.status_code < 500:
+                    raise
+                # Resolve a lost acknowledgement only with the same resource identity.
+                moved = await disk.optional_meta(target)
+                remaining = await disk.optional_meta(source)
+                if (not meta.get("resource_id") or moved is None or remaining is not None
+                        or moved.get("resource_id") != meta["resource_id"]):
+                    raise failure(504, "Ответ о переносе не пришёл. Файлы не удалены; команду можно повторить.") from None
+            final = await disk.optional_meta(target)
+            if final is None or final.get("type") != "dir" or await disk.optional_meta(source) is not None:
+                raise failure(502, "Не удалось подтвердить перенос папки. Данные не удалены.")
+            if meta.get("resource_id") and final.get("resource_id") != meta["resource_id"]:
+                raise failure(502, "Не удалось подтвердить целостность переноса папки")
+        # Never delete a nonempty legacy folder, including unexpected concurrent writes.
+        empty = await disk.api("GET", "/resources", path=LEGACY_ROOT, limit=1)
+        content = empty.get("_embedded", {})
+        if empty.get("type") != "dir" or content.get("total") != 0 or content.get("items") != []:
+            raise failure(409, "Внутренняя NPCore ещё не пуста. Оставляю её и все файлы.")
+        await disk.api("DELETE", "/resources", path=LEGACY_ROOT, permanently="false")
+        if await disk.optional_meta(LEGACY_ROOT) is not None:
+            raise failure(502, "Яндекс Диск ещё не убрал пустую папку NPCore")
+        await disk.prepare()
+        return True
 
 
 async def check(token):
@@ -442,8 +539,18 @@ def main():
     options = parser.add_mutually_exclusive_group(required=True)
     options.add_argument("--configure", action="store_true")
     options.add_argument("--check", action="store_true")
+    options.add_argument("--flatten", action="store_true", help="Убрать второй уровень NPCore, сохранив файлы")
     args = parser.parse_args()
     try:
+        if args.flatten:
+            import subprocess
+            try:
+                service = subprocess.run(["systemctl", "is-active", "dashboard"], capture_output=True,
+                                         text=True, timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                raise failure(409, "Не удалось проверить dashboard. Сначала останови сервис.") from None
+            if service.stdout.strip() not in ("inactive", "failed"):
+                raise failure(409, "Сначала останови dashboard: systemctl stop dashboard")
         if args.configure:
             if not os.isatty(0):
                 raise failure(400, "Запусти --configure отдельно в интерактивном терминале")
@@ -454,6 +561,11 @@ def main():
             token = load_config()
             if not token:
                 raise failure(400, "Сначала запусти python3 yandex_disk.py --configure")
+        if args.flatten:
+            moved = asyncio.run(flatten(token))
+            print("Лишняя NPCore убрана. Файлы: Приложения → NPCore → Files." if moved
+                  else "Уже используется путь Приложения → NPCore → Files.")
+            return 0
         quota = asyncio.run(check(token))
         if args.configure:
             save_config(token)
