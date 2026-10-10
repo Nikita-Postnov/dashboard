@@ -707,3 +707,19 @@ test('pagination replaces one page of results and server errors clear previous r
   server.onlineSearch=()=>({ok:false,error:'Поиск недоступен'});await f.w.NPMemes.search(1);assert.equal(f.w.NPMemes.items.length,0);assert.match(f.$('memes-status').textContent,/Поиск недоступен/);assert.deepEqual(f.errors,[]);
  }finally{f.close();}
 });
+
+test('system groups polling failures with their cause and safe wrapping',async()=>{
+ const f=await fixture();
+ try{
+  const html=f.w._renderSystem({services:[],system:{},healthchecks:{},errors:[{
+   src:'TG',text:'Exception happened while polling updates.',detail:'telegram.error.NetworkError: <proxy refused>',
+   time:'2026-10-10 12:43:02',count:8
+  }],ts:'2026-10-10'});
+  const host=f.w.document.createElement('div');host.innerHTML=html;
+  const row=host.querySelector('.sys-err');
+  assert.match(row.textContent,/повторов: 8/);assert.match(row.textContent,/12:43/);
+  assert.match(row.textContent,/NetworkError: <proxy refused>/);
+  assert.equal(row.querySelector('proxy'),null);assert.equal(row.style.overflowWrap,'anywhere');
+  assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});

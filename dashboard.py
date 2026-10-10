@@ -597,6 +597,8 @@ def _mask_secrets(s: str) -> str:
     import re as _re
     # Telegram bot token: 1234567890:AA...
     s = _re.sub(r"(\d{6,12}):[A-Za-z0-9_-]{20,}", r"\1:***", s)
+    s = _re.sub(r"(?i)(?:socks\w*|https?)://[^\s/@]+:[^\s/@]+@", "proxy://***@", s)
+    s = _re.sub(r"gsk_[A-Za-z0-9_-]+|(?i:bearer)\s+\S+", "[ключ скрыт]", s)
     return s
 
 
@@ -604,20 +606,9 @@ async def get_errors(limit: int = 10) -> list[dict]:
     errors = []
     # TG bot errors from run.log
     try:
-        # Только строки уровня ERROR/CRITICAL или сам класс исключения ("SomeError: ...").
-        # Служебные строки трейсбека (File "...", self.gen.throw, Traceback...) и INFO — отбрасываем.
-        cmd = (
-            "grep -E '\\b(ERROR|CRITICAL)\\b|^[A-Za-z_.]+(Error|Exception):' "
-            "/root/telegram_bot/run.log 2>/dev/null "
-            "| grep -vE '\\b(INFO|DEBUG|WARNING)\\b' "
-            "| tail -200"
-        )
-        lines = await _run(cmd)
-        fresh = [l.strip() for l in lines.split("\n")
-                 if l.strip() and _is_fresh_error(l.strip())
-                 and not _is_noise_error(l.strip())]
-        for line in fresh[-limit:]:
-            errors.append({"src": "TG", "text": _mask_secrets(line)[:160]})
+        from system_diagnostics import grouped_errors
+        lines = await _run("tail -n 2000 /root/telegram_bot/run.log 2>/dev/null")
+        errors.extend(grouped_errors(lines, _is_fresh_error, _is_noise_error, _mask_secrets, limit))
     except Exception:
         pass
     # VK bot errors from journalctl
@@ -637,7 +628,7 @@ async def get_errors(limit: int = 10) -> list[dict]:
                 errors.append({"src": "VK", "text": _mask_secrets(short)})
     except Exception:
         pass
-    return errors[-limit:]
+    return errors[:limit]
 
 
 def get_reminders(limit: int = 10) -> list[dict]:
@@ -7594,36 +7585,27 @@ async def api_aiops_audit():
 @app.post("/api/system/selfcheck")
 async def api_system_selfcheck():
     """Живая проверка канала: бот polling, VPN-выход, Telegram, Groq."""
-    _socks = "127.0.0.1:1081"
+    import network_checks
     checks = []
     try:
-        _act = (await _run("systemctl is-active united_bot 2>/dev/null")).strip()
-        checks.append({"name": "Бот (polling)", "ok": _act == "active", "detail": _act or "unknown"})
-    except Exception as _e:
-        checks.append({"name": "Бот (polling)", "ok": False, "detail": str(_e)[:80]})
+        active = (await _run("systemctl is-active united_bot 2>/dev/null")).strip()
+        checks.append({"name": "Бот (сервис)", "ok": active == "active", "detail": active or "unknown"})
+    except Exception:
+        checks.append({"name": "Бот (сервис)", "ok": False, "detail": "Не удалось проверить"})
     try:
-        _out = (await _run("curl -s -m 8 --socks5 " + _socks + " https://ipinfo.io/json 2>/dev/null")).strip()
-        import json as _js
-        _info = _js.loads(_out) if _out else {}
-        checks.append({"name": "VPN-выход", "ok": bool(_info.get("country")),
-                       "detail": str(_info.get("country") or "?") + " / " + str(_info.get("ip") or "?")})
-    except Exception as _e:
-        checks.append({"name": "VPN-выход", "ok": False, "detail": str(_e)[:80]})
-    try:
-        _tc = (await _run("curl -s -o /dev/null -m 8 -w '%{http_code}' --socks5 " + _socks + " https://api.telegram.org 2>/dev/null")).strip()
-        checks.append({"name": "Telegram", "ok": _tc not in ("", "000"), "detail": "HTTP " + (_tc or "нет ответа")})
-    except Exception as _e:
-        checks.append({"name": "Telegram", "ok": False, "detail": str(_e)[:80]})
-    try:
-        try:
-            with open("/root/telegram_bot/Data/groq_key.txt", encoding="utf-8") as _f:
-                _key = _f.read().strip()
-        except Exception:
-            _key = ""
-        _gc = (await _run("curl -s -o /dev/null -m 12 --socks5 " + _socks + " -H 'Authorization: Bearer " + _key + "' -w '%{http_code}' https://api.groq.com/openai/v1/models 2>/dev/null")).strip()
-        checks.append({"name": "Groq", "ok": _gc == "200", "detail": "HTTP " + (_gc or "нет ответа")})
-    except Exception as _e:
-        checks.append({"name": "Groq", "ok": False, "detail": str(_e)[:80]})
+        key = Path("/root/telegram_bot/Data/groq_key.txt").read_text().strip()
+    except OSError:
+        key = ""
+    net = await asyncio.to_thread(network_checks.probe, key)
+    checks.append({"name": "Активный прокси", "ok": net['reachable'], "detail": (
+        str(net['country']) + " / " + str(net['ip']) if net['ip'] else
+        "Выход работает; геолокация недоступна" if net['reachable'] else "Нет ответа")})
+    checks.append({"name": "Telegram", "ok": net['telegram'] != '000', "detail": "HTTP " + net['telegram']})
+    groq = net['groq']
+    detail = {'no-key': 'Ключ не задан', '403': 'HTTP 403 — доступ запрещён для этого выхода',
+              '401': 'HTTP 401 — проверить ключ', '429': 'HTTP 429 — лимит запросов',
+              '000': 'Нет ответа'}.get(groq, 'HTTP ' + groq)
+    checks.append({"name": "Groq", "ok": groq == '200', "detail": detail})
     return {"ok": all(c["ok"] for c in checks), "checks": checks}
 
 
