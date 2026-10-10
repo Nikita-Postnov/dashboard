@@ -41,6 +41,7 @@ final class Sync {
                     ? "Не удалось подтвердить отметку — обновить" : "Нет связи");
         }
         Widget.render(context, id);
+        PushRegistration.register(context, id);
     }
     private static void error(Context context, int id, String generation, JSONObject config, String message) {
         try { config.put("status", message); Store.saveCurrent(context, id, generation, config); }
@@ -51,7 +52,8 @@ final class Sync {
         String value = config.optString("status");
         long seen = config.optLong("seen");
         String last = seen == 0 ? "Ещё не обновлён" : "Обновлён " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(new Date(seen));
-        return value.isEmpty() ? last : value + " · " + last;
+        String push = config.optBoolean("push_available") ? "" : " · Пока по таймеру";
+        return (value.isEmpty() ? last : value + " · " + last) + push;
     }
     static void disconnect(JSONObject config) {
         if (config == null) return;

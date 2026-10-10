@@ -71,7 +71,7 @@ public final class Configure extends Activity {
         layout.addView(input); status = text(layout, "", 14);
         connect = button(layout, previous == null ? "Подключить" : "Заменить подключение");
         connect.setOnClickListener(v -> link());
-        text(layout, "Обновляется примерно раз в 15 минут и по кнопке ↻. Android может задерживать обновления ради батареи. Без связи виден последний полученный список; отметки требуют соединения.", 14);
+        text(layout, "Обновляется при изменении списка через push. Таймер и кнопка ↻ помогают восстановить связь. Android может задерживать фоновые обновления. Без связи виден последний полученный список; отметки требуют соединения.", 14);
         if (previous != null) button(layout, "Отключить этот виджет").setOnClickListener(v -> {
             if (busy) return;
             JSONObject old = Store.get(this, id); Store.remove(this, id); Widget.render(this, id);
@@ -91,7 +91,7 @@ public final class Configure extends Activity {
                 JSONObject result = Api.call(fields[1], null, "/api/widget/redeem", "POST",
                         new JSONObject().put("code", fields[2]).put("name", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL));
                 fresh = new JSONObject().put("origin", fields[1]).put("token", result.getString("token"))
-                        .put("list_id", result.getLong("list_id")).put("title", result.getString("title"))
+                        .put("device_id", result.getString("device_id")).put("list_id", result.getLong("list_id")).put("title", result.getString("title"))
                         .put("generation", UUID.randomUUID().toString());
                 final JSONObject config = fresh;
                 runOnUiThread(() -> {

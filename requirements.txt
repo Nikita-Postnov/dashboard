@@ -11,3 +11,6 @@ python-multipart
 # Text extraction and bounded image/PDF rendering for attachment OCR.
 PyMuPDF==1.26.6
 Pillow==12.3.0
+
+# OAuth credentials for Android widget change notifications.
+google-auth[requests]==2.61.0

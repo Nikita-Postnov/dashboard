@@ -32,7 +32,7 @@ CREATE INDEX IF NOT EXISTS widget_devices_user ON widget_devices(uid, list_id);
 
 
 def native_route(method, path):
-    return (method == "POST" and path in ("/api/widget/redeem", "/api/widget/disconnect")
+    return (method == "POST" and path in ("/api/widget/redeem", "/api/widget/disconnect", "/api/widget/push")
             or method == "GET" and path == "/api/widget/list"
             or method in ("GET", "HEAD") and path == "/api/widget/android.apk"
             or method == "POST" and re.fullmatch(r"/api/widget/items/[1-9][0-9]*", path) is not None)
@@ -53,6 +53,8 @@ def register(app, env):
         s = env["_shared"]()
         with s._lock, s._connect() as db:
             db.executescript(_SCHEMA)
+            import widget_push
+            widget_push.ensure_schema(db)
             db.execute("BEGIN IMMEDIATE")
             try:
                 return fn(s, db)
@@ -164,6 +166,25 @@ def register(app, env):
             db.execute("UPDATE widget_devices SET revoked=1 WHERE hash=?", (digest,))
             return {"ok": True}
         return await run(remove)
+
+    @app.post("/api/widget/push")
+    async def push(body: dict, request: Request):
+        import widget_push
+        try:
+            value = widget_push.token(body.get("token"))
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+        def connect(s, db):
+            row = device(s, db, request)
+            revision = db.execute("SELECT rev FROM shared_lists WHERE id=?", (row["list_id"],)).fetchone()[0]
+            db.execute("INSERT INTO widget_push_tokens VALUES(?,?,?) ON CONFLICT(device) "
+                       "DO UPDATE SET token=excluded.token,updated=excluded.updated",
+                       (row["id"], value, time.time()))
+            db.execute("INSERT INTO widget_push_outbox(device,revision) VALUES(?,?) ON CONFLICT(device) "
+                       "DO UPDATE SET revision=excluded.revision,attempts=0,next_try=0", (row["id"], revision))
+            return {"ok": True, "device_id": row["id"],
+                    "push_available": request.app.state.widget_push.sender.configured()}
+        return await run(connect)
 
     @app.post("/api/widget/items/{item_id}")
     async def mark(item_id: int, body: dict, request: Request):

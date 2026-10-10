@@ -10356,3 +10356,5 @@ import meme_search
 meme_search.register(app, globals())
 import android_widget
 android_widget.register(app, globals())
+import widget_push
+widget_push.register(app, globals())
