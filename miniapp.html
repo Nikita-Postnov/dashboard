@@ -1302,9 +1302,9 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 <style>.record-planning{display:flex;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--hint);margin:4px 0}.record-overdue{color:#ff6b6b}.record-link-btn{background:var(--secondary);color:var(--link);border:1px solid var(--border);border-radius:8px;padding:6px 9px;cursor:pointer;font-size:12px}.note-att-row{flex-wrap:wrap;align-items:center}.note-att-item{display:inline-flex;align-items:center;gap:8px;max-width:100%;margin-right:6px}.note-att-item .note-att-thumb{display:block}.record-ocr-btn{display:inline-flex;align-items:center;justify-content:center;align-self:center;gap:6px;flex:0 0 auto;width:auto;min-height:36px;box-sizing:border-box;margin:0;padding:8px 10px;border:0;border-radius:8px;background:var(--overlay);color:var(--link);font-family:inherit;font-size:12px;font-weight:500;line-height:1.2;cursor:pointer;white-space:nowrap}.record-ocr-btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}.record-ocr-btn:hover{background:var(--overlay-strong)}.record-ocr-btn:focus-visible{outline:2px solid var(--link);outline-offset:2px}.record-ocr-btn:active{opacity:0.75}.record-ocr-preview{display:block;width:auto;max-width:min(180px,100%);max-height:120px;object-fit:contain;border-radius:8px;margin:12px 0}#qc-planning[hidden]{display:none!important}#records-sheet input{max-width:100%}#records-sheet .workspace-card button{min-height:40px}</style>
 <style>.search-filter-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}.search-filter-grid input,.search-filter-grid select{width:100%;box-sizing:border-box}#search-options[hidden]{display:none!important}.search-actions{flex-wrap:wrap}</style>
 <style>
-.memes-toolbar{display:flex;gap:8px;align-items:center;margin-bottom:12px}.memes-toolbar .btn-primary{border:0;border-radius:9px;padding:10px 14px;white-space:nowrap;font:inherit;cursor:pointer}.memes-toolbar input{flex:1;min-width:0;padding:10px;border:1px solid var(--border);border-radius:9px;background:var(--bg);color:var(--text);font:inherit}.memes-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr));gap:12px}.meme-card{min-width:0;border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--secondary)}.meme-card img,.meme-card video{display:block;width:100%;max-height:340px;object-fit:contain;background:var(--bg)}.meme-card img{cursor:zoom-in}.meme-caption{white-space:pre-wrap;overflow-wrap:anywhere;margin:12px}.meme-actions{display:flex;flex-wrap:wrap;gap:8px;padding:10px}.meme-actions button{font:inherit;cursor:pointer;padding:7px 10px;border:0;border-radius:7px;color:var(--text);background:var(--overlay)}
+.memes-toolbar{display:flex;gap:8px;align-items:center;margin-bottom:12px}.meme-actions select{font:inherit;padding:7px 10px;border-radius:7px;border:1px solid var(--border);background:var(--secondary);color:var(--text)}.memes-toolbar .btn-primary{border:0;border-radius:9px;padding:10px 14px;white-space:nowrap;font:inherit;cursor:pointer}.memes-toolbar input{flex:1;min-width:0;padding:10px;border:1px solid var(--border);border-radius:9px;background:var(--bg);color:var(--text);font:inherit}.memes-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr));gap:12px}.meme-card{min-width:0;border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--secondary)}.meme-card img,.meme-card video{display:block;width:100%;max-height:340px;object-fit:contain;background:var(--bg)}.meme-card img{cursor:zoom-in}.meme-caption{white-space:pre-wrap;overflow-wrap:anywhere;margin:12px}.meme-actions{display:flex;flex-wrap:wrap;gap:8px;padding:10px}.meme-actions button{font:inherit;cursor:pointer;padding:7px 10px;border:0;border-radius:7px;color:var(--text);background:var(--overlay)}
 </style>
-<!-- WORKSPACE-ASSETS:946fa806e94c4b5b17278a6aa09b0de2813be2d0cca01bc97c1c0e2f5754776b -->
+<!-- WORKSPACE-ASSETS:c93809f2288a797d824480dc1c072385262cff61eef520b32da6d9a85c76da37 -->
 </head>
 <body>
 
@@ -1451,8 +1451,10 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 <div class="vc-bar" id="vc-bar-note" style="display:none"><button class="vc-btn" id="vc-btn-note" onclick="toggleVoiceCreate('note')">🎤 Голос</button></div>
 <div id="notes-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <section id="memes-list" style="display:none;padding-bottom:88px;">
-  <div class="memes-toolbar"><button type="button" class="btn-primary" onclick="NPMemes.open()">+ Мем</button><input id="memes-search" type="search" placeholder="Найти мем" aria-label="Найти мем" oninput="NPMemes.render()"><button type="button" class="icon-btn" onclick="loadMemes()" title="Обновить" aria-label="Обновить мемы">↻</button></div>
+  <form class="memes-toolbar" onsubmit="event.preventDefault();NPMemes.search(1)"><input id="memes-search" type="search" maxlength="160" placeholder="Какой мем найти?" aria-label="Найти мем в интернете" oninput="NPMemes.changed()"><button type="submit" class="btn-primary">Найти</button></form>
+  <div class="meme-actions"><select id="memes-kind" aria-label="Тип мемов" onchange="NPMemes.changed()"><option value="image">Картинки</option><option value="gif">GIF</option><option value="video">Видео</option></select><button type="button" onclick="NPMemes.browserSearch()">Поиск в браузере</button></div>
   <div id="memes-status" class="meta" role="status"></div><div id="memes-gallery" class="memes-gallery"></div>
+  <div class="meme-actions"><button type="button" id="memes-prev" onclick="NPMemes.search(NPMemes.page-1)" disabled>← Назад</button><span id="memes-page">Страница 1</span><button type="button" id="memes-next" onclick="NPMemes.search(NPMemes.page+1)" disabled>Дальше →</button></div>
 </section>
 <div class="vc-bar" id="vc-bar-todo" style="display:none"><button class="vc-btn" id="vc-btn-todo" onclick="toggleVoiceCreate('todo')">🎤 Голос</button></div>
 <div id="todos-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
@@ -8802,6 +8804,7 @@ function _tcCountdown(){
 function showTab(tab, focusId) {
   var recordLoad;
   if (tab === 'recall') tab = 'search';
+  if (tab !== 'memes') { window.NPMemes?.leave(); document.getElementById('online-meme-view')?.remove(); }
   window.NPWorkspace?.captureAll();
   _clearCardFocus();
   try { window.dispatchEvent(new Event('scroll')); } catch (e) {}
@@ -9779,7 +9782,7 @@ async function loadCounts() {
   try {
     const r = await fetch('/api/counts');
     const d = await r.json();
-    const map = {reminders: 'reminders-count', notes: 'notes-count', memes: 'memes-count',
+    const map = {reminders: 'reminders-count', notes: 'notes-count',
                  todos: 'todos-count', checks: 'checks-count', checks2: 'checks2-count',
                  birthdays: 'birthdays-count', shop: 'shop-count', subs: 'subs-count', shared: 'shared-count'};
     Object.keys(map).forEach(function (k) {
@@ -14653,7 +14656,7 @@ window._TAB_HELP = [
   ['today', '☀️ Сегодня', 'Мой день: напоминания, задачи и дни рождения. В «Мой экран» выбираю блоки, порядок и компактный вид. Настройки запоминаются на всех устройствах. Погоду и курс смотрю здесь; в Конвертер валют ввожу сумму, валюту пересчитываю по курсу ЦБ, ⇅ меняю направление. QR беру камерой или из галереи («Галерея») — текст попадёт в ✨. Отсчёт помогает помнить об отпуске и праздниках, таймер и секундомер — следить за временем. Раскрыт блок или свёрнут — запоминается на всех устройствах.'],
   ['reminders', '🔔 Напоминания', 'Мои напоминания: записываю, что сделать, выбираю дату, время и повтор. Могу добавить второе время, вложение или надиктовать текст. ⭐ сохраняю шаблон, ✏️ правлю запись, ⧉ делаю копию, ⎘ копирую текст. +1ч, +3ч и «Завтра» переносят напоминание.'],
   ['notes', '📝 Заметки', 'Мои заметки: мысли, ссылки и материалы. Добавляю теги и вложения, надиктовываю текст. Markdown: Ж — жирный, К — курсив, код; «- [ ]» — чекбокс. ✏️ правлю, ⧉ делаю копию вместе с файлами. Длинный текст раскрываю и сворачиваю сверху или снизу.'],
-  ['memes', '😂 Мемы', 'Мои мемы: сохраняю картинки, GIF, видео и текст. Через «+ Мем» добавляю файлы или вставляю картинку из буфера. Подпись необязательна. Нажимаю на картинку, чтобы открыть крупно; ищу по подписи и имени файла, правлю и скачиваю.'],
+  ['memes', '😂 Мемы', 'Ищу мемы в интернете: картинки, GIF и видео. Открываю крупно, копирую картинку или ссылку, скачиваю файл. Копирование GIF берёт один кадр; скачивание сохраняет анимацию. Для видео нужен прямой файл у источника; если он недоступен, открываю оригинал. Поиск и медиа не сохраняются на устройстве.'],
   ['todos', '✅ Задачи', 'Мои задачи по спискам. Добавляю текст, вложения или голосовую запись. Нажатием открываю правку, ⎘ копирую текст. Выбираю важность и срок по МСК; просроченные задачи помечены. Могу сортировать по сроку и важности. Задачи со сроком вижу в календаре. 🔗 связываю с заметкой или напоминанием. Автоочистку выполненных включаю, когда хочу убирать старые задачи.'],
   ['map', '🗺️ Карта', 'Мои адреса и маршруты. Ищу место, сохраняю его для себя. ▶ Вести — пошаговый маршрут, ⇔ — поменять начало и конец.'],
   ['shop', '🛒 Купить', 'Мои покупки. Записываю, что купить; нажатием отмечаю купленное. ✏️ меняю текст, 🧹 убираю отмеченные покупки.'],
