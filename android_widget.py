@@ -32,6 +32,10 @@ CREATE TABLE IF NOT EXISTS widget_add_requests (
  device TEXT NOT NULL, request_id TEXT NOT NULL, text TEXT NOT NULL,
  item_id INTEGER NOT NULL, PRIMARY KEY(device, request_id)
 );
+CREATE TABLE IF NOT EXISTS widget_add_request_items (
+ device TEXT NOT NULL, request_id TEXT NOT NULL, ordinal INTEGER NOT NULL,
+ item_id INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY(device, request_id, ordinal)
+);
 """
 
 
@@ -195,27 +199,41 @@ def register(app, env):
         text, request_id = body.get("text"), body.get("request_id")
         if not isinstance(text, str) or not isinstance(request_id, str) or not re.fullmatch(r"[a-f0-9]{32}", request_id):
             raise HTTPException(422, "Нужны текст и код отправки")
+        # Same separators as shared_core.add_items; parse before whitespace folding.
+        parts = [" ".join(part.split()) for part in text.replace("\n", ",").split(",") if part.strip()]
         text = " ".join(text.split())
-        if not text or len(text) > 200:
-            raise HTTPException(422, "От 1 до 200 символов в пункте")
+        if not parts or len(text) > 200:
+            raise HTTPException(422, "От 1 до 200 символов в отправке")
+        def reply(ids, changed):
+            result = {"ok": True, "changed": changed, "item_id": ids[0]}
+            if len(ids) > 1:
+                result["item_ids"] = ids
+            return result
         def create(s, db):
             row = device(s, db, request)
             previous = db.execute("SELECT text,item_id FROM widget_add_requests WHERE device=? AND request_id=?",
                                   (row["id"], request_id)).fetchone()
             if previous is not None:
-                if previous["text"] != text:
+                saved = db.execute("SELECT item_id,text FROM widget_add_request_items WHERE device=? AND request_id=? ORDER BY ordinal",
+                                   (row["id"], request_id)).fetchall()
+                # Pre-upgrade receipts still acknowledge the original single item,
+                # even if it contained commas. Never split or recreate it on retry.
+                if (saved and [item["text"] for item in saved] != parts) or (not saved and previous["text"] != text):
                     raise HTTPException(409, "Эта отправка уже содержит другой текст")
-                return {"ok": True, "changed": False, "item_id": previous["item_id"]}
+                return reply([item["item_id"] for item in saved] if saved else [previous["item_id"]], False)
             count = db.execute("SELECT count(*) FROM shared_items WHERE list_id=?", (row["list_id"],)).fetchone()[0]
-            if count >= s.MAX_ITEMS_PER_LIST:
-                raise HTTPException(422, f"В списке уже {s.MAX_ITEMS_PER_LIST} пунктов")
-            now = time.time()
-            item_id = db.execute("INSERT INTO shared_items(list_id,text,added_by,created_at,updated_at) VALUES(?,?,?,?,?)",
-                                 (row["list_id"], text, row["uid"], now, now)).lastrowid
-            db.execute("INSERT INTO widget_add_requests VALUES(?,?,?,?)", (row["id"], request_id, text, item_id))
-            s._event(db, row["list_id"], row["uid"], "add", text)
+            if count + len(parts) > s.MAX_ITEMS_PER_LIST:
+                raise HTTPException(422, f"В списке может быть до {s.MAX_ITEMS_PER_LIST} пунктов")
+            now, ids = time.time(), []
+            for ordinal, part in enumerate(parts):
+                item_id = db.execute("INSERT INTO shared_items(list_id,text,added_by,created_at,updated_at) VALUES(?,?,?,?,?)",
+                                     (row["list_id"], part, row["uid"], now, now)).lastrowid
+                ids.append(item_id)
+                db.execute("INSERT INTO widget_add_request_items VALUES(?,?,?,?,?)", (row["id"], request_id, ordinal, item_id, part))
+                s._event(db, row["list_id"], row["uid"], "add", part)
+            db.execute("INSERT INTO widget_add_requests VALUES(?,?,?,?)", (row["id"], request_id, text, ids[0]))
             s._bump(db, row["list_id"])
-            return {"ok": True, "changed": True, "item_id": item_id}
+            return reply(ids, True)
         return await run(create)
 
     @app.post("/api/widget/items/{item_id}/delete")

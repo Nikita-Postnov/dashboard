@@ -306,3 +306,96 @@ def test_delete_rolls_back_with_event_and_revision(widget, monkeypatch):
     with core._connect() as db:
         assert db.execute("SELECT count(*) FROM shared_items WHERE id=?", (item["id"],)).fetchone()[0] == 1
         assert db.execute("SELECT count(*) FROM shared_events WHERE list_id=? AND action='del'", (first,)).fetchone()[0] == 0
+
+@pytest.mark.parametrize('text,expected', [
+    ('Мясо, хлеб, молоко, конфеты, чай, сок', ['Мясо', 'хлеб', 'молоко', 'конфеты', 'чай', 'сок']),
+    (' ,  хлеб  , , молоко, ', ['хлеб', 'молоко']),
+    ('Хлеб\nМолоко\r\n  Чай   зеленый ', ['Хлеб', 'Молоко', 'Чай зеленый']),
+])
+def test_widget_splits_items_and_retries_whole_batch_after_changes(widget, text, expected):
+    client, core, first, second = widget
+    auth, device, _ = connect(client, first)
+    with core._connect() as db:
+        db.execute('INSERT INTO widget_push_tokens VALUES(?,?,?)', (device['device_id'], 'fixture-batch-push', W.time.time()))
+    payload = {'text': text, 'request_id': 'd' * 32, 'list_id': second}
+    before = core.list_detail(first, 111)['rev']
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        responses = list(pool.map(lambda _: client.post('/api/widget/items', headers=auth, json=payload), range(4)))
+    assert all(r.status_code == 200 for r in responses)
+    assert sum(r.json()['changed'] for r in responses) == 1
+    ids = responses[0].json()['item_ids']
+    assert all(r.json()['item_ids'] == ids for r in responses)
+    detail = core.list_detail(first, 111)
+    assert [i['text'] for i in detail['items'] if i['id'] in ids] == expected
+    assert detail['rev'] == before + 1
+    assert [i['text'] for i in core.list_detail(second, 111)['items']] == ['Чужой пункт']
+    with core._connect() as db:
+        events = db.execute("SELECT text FROM shared_events WHERE list_id=? AND action='add' ORDER BY id", (first,)).fetchall()
+        assert [row[0] for row in events][-len(expected):] == expected
+        assert db.execute('SELECT revision FROM widget_push_outbox WHERE device=?', (device['device_id'],)).fetchone()[0] == detail['rev']
+    core.edit_item(ids[0], 111, 'Другой текст')
+    for tid in ids[1:]: core.delete_item(tid, 111)
+    after = core.list_detail(first, 111)
+    assert client.post('/api/widget/items', headers=auth, json=payload).json() == {'ok': True, 'changed': False, 'item_id': ids[0], 'item_ids': ids}
+    assert core.list_detail(first, 111) == after
+    assert client.post('/api/widget/items', headers=auth, json={**payload, 'text': 'Другой, набор'}).status_code == 409
+
+
+@pytest.mark.parametrize('text', [',,', ' , \n , ', '\r\n'])
+def test_separator_only_input_is_rejected_without_a_receipt(widget, text):
+    client, core, first, _ = widget
+    auth, _, _ = connect(client, first);before = core.list_detail(first, 111)
+    assert client.post('/api/widget/items', headers=auth, json={'text': text, 'request_id': 'd' * 32}).status_code == 422
+    assert core.list_detail(first, 111) == before
+    with core._connect() as db:
+        assert db.execute('SELECT count(*) FROM widget_add_requests').fetchone()[0] == 0
+        assert db.execute('SELECT count(*) FROM widget_add_request_items').fetchone()[0] == 0
+
+
+def test_batch_limit_and_mid_batch_error_roll_back_every_item_and_receipt(widget, monkeypatch):
+    client, core, first, _ = widget
+    auth, _, _ = connect(client, first);before = core.list_detail(first, 111)
+    payload = {'text': 'Чай, Сыр', 'request_id': 'e' * 32}
+    monkeypatch.setattr(core, 'MAX_ITEMS_PER_LIST', 3)
+    assert client.post('/api/widget/items', headers=auth, json=payload).status_code == 422
+    assert core.list_detail(first, 111) == before
+    monkeypatch.setattr(core, 'MAX_ITEMS_PER_LIST', 4)
+    event = core._event
+    def fail_second(db, lid, uid, action, text='', *args):
+        if text == 'Сыр': raise RuntimeError('batch failure')
+        return event(db, lid, uid, action, text, *args)
+    monkeypatch.setattr(core, '_event', fail_second)
+    with pytest.raises(RuntimeError, match='batch failure'):
+        client.post('/api/widget/items', headers=auth, json=payload)
+    assert core.list_detail(first, 111) == before
+    with core._connect() as db:
+        assert db.execute('SELECT count(*) FROM widget_add_requests').fetchone()[0] == 0
+        assert db.execute('SELECT count(*) FROM widget_add_request_items').fetchone()[0] == 0
+    monkeypatch.setattr(core, '_event', event)
+    assert client.post('/api/widget/items', headers=auth, json=payload).status_code == 200
+    assert len(core.list_detail(first, 111)['items']) == 4
+
+
+def test_newline_and_space_requests_cannot_alias_same_receipt(widget):
+    client, core, first, _ = widget
+    auth, _, _ = connect(client, first)
+    payload = {'text': 'Хлеб\nМолоко', 'request_id': 'f' * 32}
+    assert client.post('/api/widget/items', headers=auth, json=payload).status_code == 200
+    assert client.post('/api/widget/items', headers=auth, json={**payload, 'text': 'Хлеб Молоко'}).status_code == 409
+
+
+def test_pre_upgrade_comma_receipt_survives_schema_upgrade_and_deletion(widget):
+    client, core, first, _ = widget
+    auth, device, _ = connect(client, first)
+    item = core.list_detail(first, 111)['items'][0]
+    with core._connect() as db:
+        db.execute('INSERT INTO widget_add_requests VALUES(?,?,?,?)', (device['device_id'], '0' * 32, 'Хлеб, Молоко', item['id']))
+        db.execute('DROP TABLE widget_add_request_items')
+    payload = {'text': 'Хлеб, Молоко', 'request_id': '0' * 32}
+    before = core.list_detail(first, 111)
+    assert client.post('/api/widget/items', headers=auth, json=payload).json() == {'ok': True, 'changed': False, 'item_id': item['id']}
+    assert core.list_detail(first, 111) == before
+    core.delete_item(item['id'], 111)
+    after = core.list_detail(first, 111)
+    assert not client.post('/api/widget/items', headers=auth, json=payload).json()['changed']
+    assert core.list_detail(first, 111) == after
