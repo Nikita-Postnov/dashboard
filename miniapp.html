@@ -4581,8 +4581,10 @@ window.shAndroidWidget = function (listId) {
   panel.querySelector('[data-apk]').focus({preventScroll:true});
   panel.querySelector('[data-apk]').onclick = function(event) {
     var tg=window.Telegram?.WebApp;
-    if(tg?.platform==='android' && typeof tg.downloadFile==='function' && tg.isVersionAtLeast?.('8.0')) {
-      try {tg.downloadFile({url:new URL(this.getAttribute('href'),location.origin).href,file_name:'npcore-widget.apk'},ok=>{if(ok===false&&alive())toast('Скачивание отменено');});event.preventDefault();} catch(_) {}
+    if(tg?.platform==='android' && typeof tg.openLink==='function') {
+      // APK download requests can be rejected by Telegram before the prompt.
+      // Open synchronously from the tap so the external browser can download it.
+      try {tg.openLink(new URL(this.getAttribute('href'),location.origin).href,{try_browser:'chrome',try_instant_view:false});event.preventDefault();} catch(_) { /* Keep the ordinary HTTPS link working. */ }
     }
   };
   _androidWidgetClose = close;

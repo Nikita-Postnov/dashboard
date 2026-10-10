@@ -56,11 +56,11 @@ test('code expiry clears its field and clipboard denial selects the real code',a
     expire();assert.equal(input.value,'');assert.equal(f.w.document.querySelector('[data-code]').hidden,true);
   } finally {f.close();}
 });
-test('Android installer uses the proxied API route and native Telegram download from one click',async()=>{
+test('Android installer opens the public APK in an external browser from one click',async()=>{
   const f=fixture(()=>response({devices:[]}));
   try {
-    let download;
-    f.w.Telegram={WebApp:{platform:'android',isVersionAtLeast:()=>true,downloadFile:args=>{download=args;}}};
+    let opened;
+    f.w.Telegram={WebApp:{platform:'android',openLink:(url,options)=>{opened={url,options};},downloadFile:()=>{assert.fail('APK must not use Telegram download validation');}}};
     f.w.shAndroidWidget(1);
     const link=f.w.document.querySelector('[data-apk]');
     assert.equal(link.getAttribute('href'),'/api/widget/android.apk');
@@ -69,7 +69,7 @@ test('Android installer uses the proxied API route and native Telegram download 
     assert.equal(f.w.document.querySelector('.android-widget-dialog').getAttribute('role'),'dialog');
     const click=new f.w.MouseEvent('click',{bubbles:true,cancelable:true});link.dispatchEvent(click);
     assert.equal(click.defaultPrevented,true);
-    assert.deepEqual(JSON.parse(JSON.stringify(download)),{url:'https://npcore.example/api/widget/android.apk',file_name:'npcore-widget.apk'});
+    assert.deepEqual(JSON.parse(JSON.stringify(opened)),{url:'https://npcore.example/api/widget/android.apk',options:{try_browser:'chrome',try_instant_view:false}});
     f.w.document.dispatchEvent(new f.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
     assert.equal(f.w.document.getElementById('android-widget-panel'),null);
   }finally{f.close();}
@@ -86,5 +86,25 @@ test('the installer dialog has touch-sized styled controls and older clients kee
     let prevented=false;link.onclick({preventDefault:()=>{prevented=true;}});assert.equal(prevented,false);
     assert.equal(link.href,'https://npcore.example/api/widget/android.apk');
     f.w.document.querySelector('[data-close]').focus();f.w.document.dispatchEvent(new f.w.KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true}));assert.equal(f.w.document.activeElement,link);
+  }finally{f.close();}
+});
+
+test('external browser failure keeps the ordinary APK link and never reports a successful download',()=>{
+  const f=fixture(()=>response({devices:[]}));
+  try {
+    f.w.Telegram={WebApp:{platform:'android',openLink:()=>{throw Error('bridge unavailable');}}};
+    f.w.shAndroidWidget(1);const link=f.w.document.querySelector('[data-apk]');
+    let prevented=false;link.onclick({preventDefault:()=>{prevented=true;}});
+    assert.equal(prevented,false);assert.equal(link.href,'https://npcore.example/api/widget/android.apk');
+    assert.equal(f.messages.length,0);
+  }finally{f.close();}
+});
+test('desktop installer keeps a normal download link even when Telegram exposes openLink',()=>{
+  const f=fixture(()=>response({devices:[]}));
+  try {
+    f.w.Telegram={WebApp:{platform:'tdesktop',openLink:()=>{assert.fail('desktop uses its normal link');}}};
+    f.w.shAndroidWidget(1);let prevented=false;
+    f.w.document.querySelector('[data-apk]').onclick({preventDefault:()=>{prevented=true;}});
+    assert.equal(prevented,false);
   }finally{f.close();}
 });
