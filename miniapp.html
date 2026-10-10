@@ -14014,6 +14014,23 @@ window.qaddOpen = function () {
   var input = document.getElementById('qadd-in');
   _focusField(input);
 };
+// QR is untrusted input: preview literal data, never parse/save/open it on scan.
+window._qaQrPreview = function (text) {
+  if (typeof text !== 'string' || !text.trim()) return;
+  if (document.getElementById('qadd-go').disabled) { toast('Дождусь завершения текущей операции'); return; }
+  var overlay = document.getElementById('qadd-ov');
+  if (!overlay.classList.contains('show')) qaddOpen(); // restore a closed draft first
+  var input = document.getElementById('qadd-in');
+  if (input.disabled || _qaItems.length) {
+    toast('Сначала сохраню или уберу разобранные записи'); return;
+  }
+  input.value += (input.value && !/\n$/.test(input.value) ? '\n' : '') + text;
+  window._qaNoAi = false;
+  _qaRender();
+  window.NPWorkspace?.snapshot(overlay, true);
+  _focusField(input);
+  if (typeof input.setSelectionRange === 'function') input.setSelectionRange(input.value.length, input.value.length);
+};
 window.qaddClose = function () {
   if (window._qaRec && window._qaRec.state === 'recording') { window._qaCancel = true; window._qaRec.stop(); }
   document.getElementById('qadd-ov').classList.remove('show');
@@ -14353,22 +14370,14 @@ window.qrScan = function (onText) {
   document.body.appendChild(ov);
 };
 function _todayQrDone(t) {
-  if (_qaFiles.length || _qaItems.some(function (item) { return (item.files && item.files.length) || item.attachment_request_id; })) { toast('Сначала сохранить или убери черновик с вложениями'); qaddOpen(); return; }
-  _qaItems = []; window._qaNoAi = false;
-  qaddOpen();
-  document.getElementById('qadd-in').value = t;
-  qaddGo();
+  _qaQrPreview(t);
 }
 window.todayQrGallery = function () { qrPickImage(_todayQrDone); };
 window.todayQr = function () {                      // Сегодня: камера → ✨ с распознанным текстом
   if (_qrOk()) _qrCamera(_todayQrDone); else qrPickImage(_todayQrDone);
 };
 window.qaddQr = function () {
-  qrScan(function (t) {
-    var inp = document.getElementById('qadd-in');
-    inp.value = (inp.value.trim() ? inp.value.trim() + ' ' : '') + t;
-    _qaResetParsed(); qaddGo();
-  });
+  qrScan(_qaQrPreview);
 };
 
 // ─────── VAULTBIO v1: «Пароли» по отпечатку/лицу ───────

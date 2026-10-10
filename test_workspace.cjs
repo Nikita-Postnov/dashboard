@@ -126,6 +126,42 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
 }
 const post=(f,path,body)=>f.w.fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 
+test('QR in quick input and both Today scanners previews data without any automatic parse or save',async()=>{
+ for(const route of ['quick','camera','gallery']) {
+  const f=await fixture();
+  try {
+   const text='<img src=x onerror="window.qrExecuted=true">\njavascript:alert(1)';
+   let accept;
+   if(route==='quick'){f.w.qrScan=callback=>accept=callback;f.w.qaddOpen();f.w.qaddQr();}
+   else if(route==='camera'){f.w._qrOk=()=>true;f.w._qrCamera=callback=>accept=callback;f.w.todayQr();}
+   else{f.w.qrPickImage=callback=>accept=callback;f.w.todayQrGallery();}
+   const before=f.server.requests.length;accept(text);await delay(20);
+   assert.equal(f.$('qadd-in').value,text);assert.equal(f.$('qadd-go').textContent,'Разобрать');
+   assert.equal(f.$('qadd-items').querySelector('img'),null);assert.equal(f.w.qrExecuted,undefined);
+   assert.equal(f.server.requests.slice(before).filter(([path])=>path==='/api/quick_parse'||path==='/api/notes'||path==='/api/workspace/create').length,0);
+   assert.equal(f.W.drafts()['qadd-ov'].fields['qadd-in'],text);
+   f.w.qaddClose();f.w.qaddOpen();assert.equal(f.$('qadd-in').value,text);
+   await f.w.qaddGo();assert.equal(f.server.requests.filter(([path])=>path==='/api/quick_parse').length,1);
+   assert.deepEqual(f.errors,[]);
+  }finally{f.close();}
+ }
+});
+
+test('Today QR restores a closed text draft before appending and preserves parsed draft changes',async()=>{
+ const f=await fixture();
+ try{
+  f.w.qaddOpen();f.type('qadd-in','Моя заметка\nс продолжением');f.W.captureAll();f.w.qaddClose();
+  f.$('qadd-in').value='';f.w._todayQrDone('https://example.test/full/url');
+  assert.equal(f.$('qadd-in').value,'Моя заметка\nс продолжением\nhttps://example.test/full/url');
+  f.w._qaItems=[{type:'note',text:'Правил разобранную запись'}];
+  f.w._qaRender();f.W.captureAll();f.w.qaddClose();
+  f.w._todayQrDone('Ещё один QR');
+  assert.equal(f.w._qaItems[0].text,'Правил разобранную запись');
+  assert.equal(f.$('qadd-in').value,'Моя заметка\nс продолжением\nhttps://example.test/full/url');
+  assert.equal(f.server.requests.filter(([path])=>path==='/api/quick_parse').length,0);
+ }finally{f.close();}
+});
+
 test('Disk storage is optional, remembers its backend and creates no service draft',async()=>{
  const f=await fixture({storage:{'npcore.storage.backend':'yandex'}});
  try {
