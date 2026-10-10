@@ -154,7 +154,7 @@
     const button = $('workspace-drafts'); const n = Object.keys(W.drafts()).length;
     if (button) button.textContent = 'Мои черновики' + (n ? ' · '+n : '') + (ops.length ? ' · очередь '+ops.length : '');
     if (ops.length) status(ops.some(x => x.state === 'review') ? 'Проверить результат отправки' : ops.some(x => x.state === 'auth') ? 'Открыть заново для отправки' : ops.some(x => x.state === 'error') ? 'Исправить запись в очереди' : 'Ждут отправки: '+ops.length);
-    else status(navigator.onLine === false ? 'Нет связи · черновики на устройстве' : 'Черновики на устройстве · данные обновляются');
+    else status(navigator.onLine === false ? 'Нет связи · черновики на устройстве' : '');
   }
   W.canQueue = (path,body) => (CREATE.has(path) || /^\/api\/shared\/\d+\/items$/.test(path)) && !(path === '/api/countdowns' && body.id) && !(path === '/api/reminders' && (body.kind && body.kind !== 'once' || Object.keys(body).some(k => k.startsWith('geo_') && body[k] != null)));
   async function transmit(op) {
