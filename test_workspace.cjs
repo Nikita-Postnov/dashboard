@@ -89,6 +89,7 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
       if(path==='/api/birthdays')return json([{idx:0,name:'Человек',day:10,month:10}]);
       if(path==='/api/shared')return json({ok:true,lists:[],invites:[]});
       if(/^\/api\/shared\/\d+$/.test(path))return json({ok:true,id:Number(path.split('/').at(-1)),items:[],members:[],title:'Общий',kind:'shop',role:'owner',rev:1});
+      if(path==='/api/users')return json({ok:true,items:server.users || []});
       if(path==='/api/today')return json({ok:true,reminders:[],todos:server.todos,birthdays:[],date:'2026-10-10'});
       if(path==='/miniapp/version')return json({v:'one'});
       if(path==='/api/fx')return json({ok:true,rates:{USD:80,EUR:90,RUB:1},names:{},date:'2026-10-10'});
@@ -1062,5 +1063,27 @@ test('System tab settings collapse, remember state through refresh and restore o
   section.querySelector('summary').click();await delay(20);await f.w.loadSystem();assert.equal(f.$('personal-tabs-section').open,false);assert.equal(server.uiPrefs.details['personal-tabs-section'],false);
   f.w.showTab('notes');f.w.showTab('system');await delay(30);assert.equal(f.$('personal-tabs-section').open,false);
   f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);
+ }finally{await delay(50);f.close();second?.close();}
+});
+
+
+test('System owner badge uses the IT emoji while retaining owner and admin controls',async()=>{
+ const server=state();server.users=[{id:507121583,name:'Никита',role:'owner',active:true},{id:333,name:'Администратор',role:'admin',active:true}];
+ const f=await fixture({server});try {
+  f.w.showTab('system');await delay(30);
+  const rows=f.$('users-box').querySelectorAll('.sys-row');assert.match(rows[0].textContent,/👨‍💻 владелец/);assert.doesNotMatch(f.$('users-box').textContent,/👑/);
+  assert.equal(rows[0].querySelector('button'),null);assert.match(rows[1].textContent,/админ/);assert.ok(rows[1].querySelector('button'));
+ }finally{await delay(50);f.close();}
+});
+
+test('System help folds independently from tab settings and restores after refresh and on another device',async()=>{
+ const server=state(),f=await fixture({server});let second;try {
+  f.w.showTab('system');await delay(30);
+  let help=f.$('system-tab-help');assert.equal(help.tagName,'DETAILS');assert.equal(help.open,false);assert.ok(help.querySelectorAll('.tab-help').length>20);
+  help.querySelector('summary').click();await delay(20);assert.equal(help.open,true);assert.equal(server.uiPrefs.details['system-tab-help'],true);assert.equal(f.$('personal-tabs-section').open,false);
+  await f.w.loadSystem();assert.equal(f.$('system-tab-help').open,true);assert.equal(f.$('personal-tabs-section').open,false);
+  second=await fixture({server});second.w.showTab('system');await delay(30);assert.equal(second.$('system-tab-help').open,true);assert.equal(second.$('personal-tabs-section').open,false);
+  help=f.$('system-tab-help');help.querySelector('summary').click();await delay(20);await f.w.loadSystem();assert.equal(f.$('system-tab-help').open,false);
+  assert.equal(server.uiPrefs.details['system-tab-help'],false);f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);
  }finally{await delay(50);f.close();second?.close();}
 });
