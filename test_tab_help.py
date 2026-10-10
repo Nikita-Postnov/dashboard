@@ -53,7 +53,7 @@ def test_unified_search_and_current_workspace_help():
 
 
 def test_help_shown_only_in_system():
-    assert "📖 Справка по вкладкам</div>' + _tabHelpHtml()" in HTML                       # Система
+    assert "📖 Справка по вкладкам</summary>' + _tabHelpHtml()" in HTML                       # Система
     assert 'id="help-tabs-box"' not in HTML                                          # Без дублирования в «Справке»
     assert "tab-help-body\">Таймер" not in HTML and "📷 Сканировать QR-код — текст с кода" not in HTML   # старый текст убран
 
