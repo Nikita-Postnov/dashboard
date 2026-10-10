@@ -295,6 +295,46 @@ test('only content appears in draft previews while companion settings still rest
   await f.W.openDraft('subs-overlay:new');assert.equal(f.$('subs-f-rb').value,'2');assert.equal(f.$('subs-f-name').value,'Моя подписка');assert.deepEqual(f.errors,[]);
  }finally{f.close();}
 });
+test('legacy list settings and untouched edit snapshots are removed before any tab opens',async()=>{
+ const key='npcore_workspace_v1:507121583:drafts';
+ const storage={[key]:JSON.stringify({
+  'subs-list':{root:'subs-list',fields:{'subs-f-rb':'2'},updated:1},
+  'subs-overlay:17':{root:'subs-overlay',fields:{'subs-f-rb':'2'},updated:1},
+  'subs-overlay:18':{root:'subs-overlay',fields:{'subs-f-name':'Подписка','subs-f-rb':'2'},baseline:{'subs-f-name':'Подписка','subs-f-rb':'2'},updated:1},
+  'todos-list':{root:'todos-list',fields:{'todos-autoclean-days':'30'},updated:1},
+  'watch-list':{root:'watch-list',fields:{'wt-int':'2'},updated:1},
+  'shared-list:21':{root:'shared-list',fields:{'sh-new-kind':'todo'},updated:1},
+  'checks-list':{root:'checks-list',fields:{'remind-dt-0':'2026-12-01T12:00'},updated:1},
+  'gpt-list':{root:'gpt-list',fields:{'gpt-model':'model-id'},updated:1}
+ })};
+ const f=await fixture({storage});try{
+  await f.W.ready;assert.deepEqual(Object.keys(f.W.drafts()),[]);
+  assert.deepEqual(JSON.parse(f.w.localStorage.getItem(key)),{});
+  for(let i=0;i<3;i++){f.w.showTab('shared');await f.w.loadShared();await f.W.showDrafts();assert.equal(f.$('workspace-sheet').querySelectorAll('.workspace-card').length,0);f.$('workspace-sheet').remove();}
+  f.w.showTab('todos');await f.w.loadTodos();f.$('todos-autoclean-days').value='2';f.$('todos-autoclean-days').dispatchEvent(new f.w.Event('change',{bubbles:true}));await delay(50);
+  f.W.captureAll();assert.deepEqual(Object.keys(f.W.drafts()),[]);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('settings cleanup preserves numeric content and explicit edits including emptied text',async()=>{
+ const key='npcore_workspace_v1:507121583:drafts';
+ const retained={
+  'subs-list':{root:'subs-list',fields:{'subs-quick-in':'2','subs-f-rb':'2'},updated:1},
+  'shared-list:21':{root:'shared-list',fields:{'sh-add-in':'2'},updated:1},
+  'qc-overlay:note:new':{root:'qc-overlay',fields:{'qc-text':'2'},updated:1},
+  'subs-overlay:new':{root:'subs-overlay',fields:{'subs-f-amount':'2'},updated:1},
+  'modal-overlay:7':{root:'modal-overlay',fields:{'rem-text':''},baseline:{'rem-text':'Удалить текст'},updated:1},
+  'subs-overlay:8':{root:'subs-overlay',fields:{'subs-f-rb':'2'},baseline:{'subs-f-rb':'1'},updated:1},
+  'qc-overlay:todo:9':{root:'qc-overlay',fields:{'qc-text':'Задача','qc-priority':'high'},baseline:{'qc-text':'Задача','qc-priority':'normal'},updated:1},
+  'qc-overlay:todo:10':{root:'qc-overlay',fields:{'qc-text':'Задача','qc-deadline':'2026-12-01T12:00'},baseline:{'qc-text':'Задача'},updated:1},
+  'qc-overlay:note:11':{root:'qc-overlay',fields:{'qc-text':'Новый текст'},baseline:{},updated:1},
+  'notes-list':{root:'notes-list',fields:{'legacy-note-text':'2'},updated:1}
+ };
+ const f=await fixture({storage:{[key]:JSON.stringify(retained)}});try{
+  await f.W.ready;assert.deepEqual(Object.keys(f.W.drafts()).sort(),Object.keys(retained).sort());
+  for(const [id,draft] of Object.entries(retained))assert.deepEqual(JSON.parse(JSON.stringify(f.W.drafts()[id].fields)),draft.fields);
+  await f.W.showDrafts();assert.equal(f.$('workspace-sheet').querySelectorAll('.workspace-card').length,Object.keys(retained).length);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
 test('returning an edit to its original fields clears the draft but deadline-only work survives',async()=>{
  const server=state();server.todos=[{id:7,text:'Моя задача',list:'default',priority:'normal'}];const f=await fixture({server});try{
   f.w.showTab('todos');await f.w.loadTodos();await f.w.editTodo(7);f.type('qc-deadline','2026-12-01T12:00');assert.ok(f.W.drafts()['qc-overlay:todo:7']);
