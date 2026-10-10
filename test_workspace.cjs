@@ -103,6 +103,41 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
 }
 const post=(f,path,body)=>f.w.fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 
+test('shared help is available to owners and guests only on Shared, with its reading position preserved',async()=>{
+ for(const uid of [507121583,333]) {
+  const f=await fixture({uid});
+  try {
+   const help=f.$('shared-help');assert.equal(help.style.display,'none');
+   f.w.showTab('shared');await delay(20);
+   assert.equal(help.style.display,'');assert.equal(help.open,false);
+   help.open=true;const topic=help.querySelectorAll('.sh-help-topic')[5];topic.open=true;
+   await f.w.loadShared();await f.w.loadShared();
+   assert.equal(f.$('shared-help'),help);assert.equal(help.open,true);assert.equal(topic.open,true);
+   assert.equal(help.querySelectorAll('input,select,textarea').length,0);
+   f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);
+   f.w.showTab('notes');assert.equal(help.style.display,'none');
+   f.w.showTab('shared');await delay(20);
+   assert.equal(help.style.display,'');assert.equal(help.open,true);assert.equal(topic.open,true);
+  } finally {f.close();}
+ }
+});
+
+test('shared help survives list navigation, input refresh and a failed request without taking input focus',async()=>{
+ const f=await fixture();
+ try {
+  f.w.showTab('shared');await delay(20);const help=f.$('shared-help');help.open=true;
+  f.w.shOpen(42);await delay(30);
+  f.$('sh-add-in').focus();f.type('sh-add-in','Мой незаконченный пункт');
+  await f.w._shLoadList(true);await delay(10);
+  assert.equal(f.$('shared-help'),help);assert.equal(help.open,true);
+  assert.equal(f.$('sh-add-in').value,'Мой незаконченный пункт');
+  assert.equal(f.w.document.activeElement,f.$('sh-add-in'));
+  f.$('sh-add-in').blur();f.w.shBack();await delay(20);
+  f.w.fetch=async()=>{throw Error('offline');};await f.w.loadShared();
+  assert.equal(f.$('shared-help'),help);assert.equal(help.style.display,'');assert.equal(help.open,true);
+ } finally {f.close();}
+});
+
 test('unified search has one query, legacy navigation and one entry in saved tab order',async()=>{
  const f=await fixture({storage:{tab_order_v1:JSON.stringify(['notes','recall','shop','search','today'])}});
  try {

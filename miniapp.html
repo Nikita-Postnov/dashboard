@@ -667,6 +667,16 @@ body {
   border-radius:8px; padding:10px; font-size:14px; margin-bottom:12px; font-family:inherit; }
 .subs-hint { font-size:12px; color:var(--hint); margin:-6px 0 12px; }
 /* ── SHARED v1 ── */
+#shared-help { background:var(--secondary); color:var(--text); border-radius:12px; margin-bottom:12px; font-size:14px; line-height:1.5; overflow-wrap:anywhere; }
+#shared-help summary { cursor:pointer; padding:12px 14px; min-height:44px; box-sizing:border-box; }
+#shared-help > summary { font-weight:600; }
+#shared-help > .sh-help-body { padding:0 14px 12px; }
+#shared-help .sh-help-topic { border-top:1px solid var(--overlay); }
+#shared-help .sh-help-topic > summary { padding:10px 0; font-weight:500; }
+#shared-help ol { margin:0 0 10px; padding-left:22px; }
+#shared-help li + li { margin-top:6px; }
+#shared-help p { margin:0 0 10px; }
+#shared-help summary:focus-visible { outline:2px solid var(--link); outline-offset:-2px; border-radius:8px; }
 .sh-new { display:flex; gap:7px; margin-bottom:12px; }
 .sh-new input { flex:1; min-width:0; background:var(--secondary); border:1px solid var(--overlay);
   color:var(--text); border-radius:9px; padding:10px 12px; font-size:14px; font-family:inherit; }
@@ -1574,6 +1584,73 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
     </div>
   </div>
 </div>
+<details id="shared-help" style="display:none;">
+  <summary>📖 Справка по общим спискам</summary>
+  <div class="sh-help-body">
+    <p>Один список для всех участников: добавляем покупки или задачи и отмечаем сделанное. Изменения видны друг другу.</p>
+    <details class="sh-help-topic">
+      <summary>Создать список</summary>
+      <ol>
+        <li>В поле <b>«Новый общий список»</b> ввести название. Например, «Покупки домой».</li>
+        <li>Рядом выбрать <b>🛒 — покупки</b> или <b>✅ — задачи</b>.</li>
+        <li>Нажать <b>+</b>. Откроется новый список.</li>
+      </ol>
+    </details>
+    <details class="sh-help-topic">
+      <summary>Пригласить человека</summary>
+      <ol>
+        <li>Открыть свой список и нажать <b>«Позвать»</b> внизу. В новом списке выбор людей появляется сразу.</li>
+        <li>Нажать на имя нужного человека. Закрыть выбор кнопкой <b>«Готово»</b> или <b>«Ок»</b>.</li>
+        <li>Попросить его открыть <b>«Общие» → «Вступить»</b> под приглашением.</li>
+      </ol>
+      <p>Приглашать может создатель списка. Если человека нет среди имён, ему нужно открыть <b>@NPCore_bot</b> и нажать <b>«Старт»</b>, затем снова открыть выбор людей. Пометка <b>«ждём»</b> означает, что приглашение ещё не принято.</p>
+    </details>
+    <details class="sh-help-topic">
+      <summary>Вступить по приглашению</summary>
+      <ol>
+        <li>Открыть вкладку <b>«Общие»</b>. Приглашение находится над списками.</li>
+        <li>Нажать <b>«Вступить»</b>. Список откроется и останется на этой вкладке.</li>
+      </ol>
+      <p>Если участие не нужно, нажать <b>«Отказаться»</b>.</p>
+    </details>
+    <details class="sh-help-topic">
+      <summary>Добавить и отметить пункт</summary>
+      <ol>
+        <li>Открыть список, ввести покупку или задачу в поле и нажать <b>+</b>. Через запятую можно добавить несколько пунктов.</li>
+        <li>Нажать на текст пункта или кружок слева, чтобы отметить сделанное. Повторное нажатие снимает отметку.</li>
+        <li>Корзина справа удаляет один пункт. <b>«Убрать отмеченное»</b> внизу удаляет все выполненные пункты.</li>
+      </ol>
+      <p>Добавлять, отмечать и удалять пункты могут все участники. При открытой вкладке и наличии связи чужие изменения проверяются каждые 15 секунд.</p>
+    </details>
+    <details class="sh-help-topic">
+      <summary>Показать список на «Сегодня»</summary>
+      <ol>
+        <li>На вкладке <b>«Сегодня»</b> найти блок <b>«Общий список»</b>. Если он скрыт, включить его в <b>«Мой экран»</b>.</li>
+        <li>Выбрать нужный список в поле под заголовком. Здесь тоже можно отмечать пункты; список обновляется, пока вкладка открыта.</li>
+      </ol>
+    </details>
+    <details class="sh-help-topic">
+      <summary>Добавить виджет на рабочий стол Android</summary>
+      <ol>
+        <li>Открыть нужный список → <b>«На рабочий стол Android»</b> → <b>«Скачать приложение»</b>.</li>
+        <li>Открыть скачанный APK и установить приложение. Если телефон попросит, разрешить установку из браузера, в котором скачан файл.</li>
+        <li>Удержать пустое место на рабочем столе → <b>«Виджеты»</b> → <b>«NPCore — общий список»</b>. Добавить виджет.</li>
+        <li>Вернуться в MiniApp: тот же список → <b>«На рабочий стол Android»</b> → <b>«Создать код подключения»</b> → <b>«Скопировать код»</b>.</li>
+        <li>Вставить код в окно подключения виджета и нажать <b>«Подключить»</b>. Если окно закрыто, нажать на заголовок виджета.</li>
+      </ol>
+      <p>Код действует <b>10 минут</b> и подходит для одного подключения. Для ещё одного виджета создать новый код.</p>
+      <p>Обновления приходят через интернет; Android может задерживать их в фоне. <b>↻</b> обновляет вручную. Без связи виден последний загруженный список.</p>
+      <p>Подпись <b>«Пока по таймеру»</b> означает, что виджет пока обновляется по таймеру. Нажать <b>↻</b> и проверить подключение к интернету.</p>
+    </details>
+    <details class="sh-help-topic">
+      <summary>Уведомления и выход из списка</summary>
+      <p><b>«Без уведомлений»</b> внизу списка отключает сообщения бота об этом списке только для меня. Сам список продолжает обновляться. Вернуть сообщения — <b>«Включить уведомления»</b>.</p>
+      <p>Участник может нажать <b>«Выйти»</b>. Чтобы вернуться, понадобится новое приглашение.</p>
+      <p>Создатель может убрать участника кнопкой <b>✕</b> рядом с именем. <b>«Удалить список»</b> убирает список у всех участников.</p>
+      <p>Отключить виджет: открыть список → <b>«На рабочий стол Android»</b> → <b>«Отключить»</b> рядом с нужным подключением.</p>
+    </details>
+  </div>
+</details>
 <div id="shared-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <div id="watch-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <div id="words-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
@@ -8910,6 +8987,8 @@ function showTab(tab, focusId) {
   });
   var _sw = document.getElementById('shared-widget');
   if (_sw) _sw.style.display = tab === 'today' ? '' : 'none';
+  var _shHelp = document.getElementById('shared-help');
+  if (_shHelp) _shHelp.style.display = tab === 'shared' ? '' : 'none';
   var _escBox = document.getElementById('esc-settings');
   if (_escBox) _escBox.style.display = (tab === 'reminders') ? '' : 'none';
   var _remTplBox = document.getElementById('rem-tpl-btn');
