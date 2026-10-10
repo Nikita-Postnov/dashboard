@@ -5,9 +5,26 @@
   const BLOCKS = ['reminders','todos','birthdays','weather','shared','quiet','countdown','fx','time','qr'];
   const LABELS = ['Напоминания','Задачи','Дни рождения','Погода','Общий список','Тихие часы','Отсчёты','Валюты','Расчёт времени','QR'];
   const ROOTS = ['qc-overlay','modal-overlay','rec-overlay','bday-overlay','subs-overlay','exp-overlay','mtr-add-overlay','mtr-overlay','shop-edit-overlay','wd-ed-ov','qadd-ov','notes-list','todos-list','shop-list','shared-list','cd-box','watch-list','expenses-list','subs-list','birthdays-list','checks-list','checks2-list','translator-list','gpt-list','recall-list','words-list','qa-list','dev-list'];
+  // Dates, currencies and other form defaults are not unfinished records.
+  const CONTENT = {
+    'qc-overlay': /^(qc-text|qc-tags|qc-list-custom)$/,
+    'modal-overlay': /^(rem-text|rem-geo-coords|rem-geo-name)$/,
+    'rec-overlay': /^rec-text$/,
+    'bday-overlay': /^bday-(name|day|year|gifts)$/,
+    'subs-overlay': /^subs-f-(name|amount)$/,
+    'exp-overlay': /^exp-f-(amount|note)$/,
+    'mtr-add-overlay': /^mtr-a-(name|tariff|init)$/,
+    'mtr-overlay': /^mtr-r-[0-9]+$/,
+    'shop-edit-overlay': /^shop-edit-text$/,
+    'wd-ed-ov': /^wd-ed-(w|d|e|s)$/,
+    'cd-box': /^cd-(title|date)$/,
+    'qadd-ov': /^qadd-in$/,
+    'translator-list': /^translator-input$/
+  };
+  const SETTINGS = /^(ec-type|td-cat|dr-f|.*-(sort|filter))$/;
   const CREATE = new Set(['/api/notes','/api/todos','/api/reminders','/api/shop','/api/expenses','/api/subs','/api/birthdays','/api/countdowns','/api/meters','/api/shared','/api/watch','/api/words','/api/reminders/recurring','/api/checks/create','/api/checks/add','/api/checks/sub_add','/api/checks/set_kind']);
   let stopped = false;
-  let bootUID, prefix, nativeFetch, dbPromise, writes = 0, flushing = false, restoreTimer, filesTimer, filePending = 0, filesScheduled = false, filesReady = false;
+  let bootUID, prefix, nativeFetch, dbPromise, writes = 0, flushing = false, restoreTimer, filesTimer, filePending = 0, filesScheduled = false, filesReady = false, filesRestored = false;
   let prefs = {today:{order:[],hidden:[],compact:false}}, prefsBusy = false, prefsDirty = false;
   let revision = '', deferred = false, refreshing = false, refreshSkipped = false, syncing = false;
   let lastQueued = 0, filesChain = Promise.resolve(), pendingPrefs;
@@ -43,6 +60,23 @@
   const del = id => transaction('readwrite',s => s.delete(id));
   async function operations() { if (!owned()) return []; return (await transaction('readonly',s => s.getAll())).filter(x => x.uid === bootUID && x.kind === 'operation').sort((a,b) => a.created-b.created); }
   W.operations = operations; W.isWriting = () => writes > 0 || flushing || filePending > 0 || filesScheduled;
+  function contentEntries(rootID, value) {
+    return Object.entries(value || {}).filter(([id,v]) => {
+      if (CONTENT[rootID] ? !CONTENT[rootID].test(id) : SETTINGS.test(id) || /^(rem|rec)-link-/.test(id)) return false;
+      const el = $(id);
+      if (!CONTENT[rootID] && el && (el.tagName === 'SELECT' || ['checkbox','radio'].includes(el.type))) return false;
+      return typeof v === 'string' && !!v.trim();
+    });
+  }
+  function hasContent(rootID, id, value) {
+    return contentEntries(rootID,value).length > 0 || rootID === 'qc-overlay' && id.startsWith('qc-overlay:todo:') &&
+      (Boolean(value['qc-deadline']) || Boolean(value['qc-priority'] && value['qc-priority'] !== 'normal'));
+  }
+  function hasDraftFiles(id) {
+    if (id.startsWith('qc-overlay:') && id.endsWith(':new')) return !!window._qcDrafts?.[id.split(':')[1]]?.files?.length;
+    return id === 'qadd-ov' && (metadata().length > 0 || typeof _qaFiles !== 'undefined' && _qaFiles.length > 0);
+  }
+  function editContext(id) { return /:(?!new$)[0-9]+$/.test(id) && !id.startsWith('shared-list:') || id.startsWith('wd-ed-ov:') && !id.endsWith(':new'); }
   W.drafts = () => {
     if (!owned()) return {};
     const all = read('drafts',{}), previous = all['translator-list'];
@@ -51,8 +85,16 @@
       if (typeof text !== 'string' || !text.trim()) delete all['translator-list'];
       else all['translator-list'] = Object.assign({},previous,{fields:{'translator-input':text},
         baseline:{'translator-input':previous.baseline?.['translator-input'] || ''},title:'Переводчик'});
-      if (JSON.stringify(previous) !== JSON.stringify(all['translator-list'])) { try { write('drafts',all); } catch (_) {} }
     }
+    let cleaned = previous && JSON.stringify(previous) !== JSON.stringify(all['translator-list']);
+    for (const [id,draft] of Object.entries(all)) {
+      const rootID = draft.root || id.split(':')[0];
+      if (editContext(id) || !CONTENT[rootID] && rootID !== 'qa-list' && rootID !== 'dev-list') continue;
+      // Wait for IndexedDB before deciding whether an old empty text draft has files.
+      if ((rootID === 'qc-overlay' || rootID === 'qadd-ov') && !filesRestored) continue;
+      if (!hasContent(rootID,id,draft.fields || {}) && !draft.items?.length && !hasDraftFiles(id)) { delete all[id]; cleaned = true; }
+    }
+    if (cleaned) { try { write('drafts',all); } catch (_) {} }
     return all;
   };
   function context(root) {
@@ -112,8 +154,14 @@
     const id = root._workspaceContext, value = fields(root), all = W.drafts();
     if (!id || !Object.keys(value).length) return;
     const previous = all[id];
-    if (!Object.values(value).some(v => v !== '' && v !== false) && !(root.id === 'qc-overlay' && window._qcNewDraft?.()?.files?.length) && !(root.id === 'qadd-ov' && (metadata().length || typeof _qaFiles !== 'undefined' && _qaFiles.length))) { if (previous) { delete all[id]; try { write('drafts',all); } catch (_) {} badge(); } return; }
-    const hasFiles = root.id === 'qc-overlay' && window._qcNewDraft?.()?.files?.length || root.id === 'qadd-ov' && (metadata().length || typeof _qaFiles !== 'undefined' && _qaFiles.length);
+    const hasFiles = hasDraftFiles(id), baseline = previous?.baseline || root._workspaceBaseline;
+    if (!typed && root.querySelector('[data-restore-draft]')) return;
+    const unchangedEdit = editContext(id) && JSON.stringify(value) === JSON.stringify(baseline);
+    const emptyNew = !editContext(id) && !hasContent(root.id,id,value);
+    if (!hasFiles && (unchangedEdit || emptyNew)) {
+      if (previous && !((root.id === 'qc-overlay' || root.id === 'qadd-ov') && !filesRestored)) { delete all[id]; try { write('drafts',all); } catch (_) {} badge(); }
+      return;
+    }
     if (!typed && !previous && !hasFiles && JSON.stringify(value) === JSON.stringify(root._workspaceBaseline)) return;
     if (previous && JSON.stringify(value) === JSON.stringify(previous.fields) && (root.id !== 'qadd-ov' || JSON.stringify(metadata()) === JSON.stringify(previous.items))) return;
     all[id] = {fields:value,baseline:previous?.baseline || root._workspaceBaseline,updated:Date.now(),root:root.id,title:root.querySelector('h2,h3')?.textContent || root.id,items:root.id === 'qadd-ov' ? metadata() : undefined,noAi:window._qaNoAi};
@@ -356,7 +404,7 @@
     }).catch(e => { if (rejected) throw Error('Сначала проверить отправку. Нельзя создать второй запрос с неизвестным результатом'); throw e; });
     return next;
   };
-  function draftValues(draft) { return Object.entries(draft.fields).filter(([id])=>!/^(rem|rec)-link-/.test(id)).map(([,value])=>value); }
+  function draftValues(draft) { return contentEntries(draft.root,draft.fields).map(([,value])=>value); }
   W.showDrafts = async function () {
     W.captureAll(); const box = sheet('Мои черновики и очередь');
     for (const [id,draft] of Object.entries(W.drafts()).sort((a,b) => b[1].updated-a[1].updated)) {
@@ -499,7 +547,7 @@
       const target=type ? {note:'/api/notes',todo:'/api/todos',reminder:'/api/reminders'}[type] : /(?:todos|todo_done|todo\/)/.test(path)?'/api/todos':/notes|note\//.test(path)?'/api/notes':/reminders/.test(path)?'/api/reminders':/shop/.test(path)?'/api/shop':null;
       if(target) Promise.all([W.readJson(target),...(target==='/api/notes'?[W.readJson('/api/memes')]:[]),W.readJson('/api/today')]).catch(()=>{});
     };
-    W.ready = restoreFiles().catch(() => status('Файлы черновиков недоступны')).finally(async () => {
+    W.ready = restoreFiles().then(() => { filesRestored = true; }).catch(() => status('Файлы черновиков недоступны')).finally(async () => {
       filesReady = true;
       try { for (const op of await operations()) if (op.state === 'auth') { op.state = 'waiting'; await put(op); } } catch (_) {}
       ROOTS.forEach(id => { if ($(id)) activate($(id)); }); applyToday(); badge(); resume();
