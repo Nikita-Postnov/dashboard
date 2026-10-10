@@ -970,9 +970,18 @@ async def api_notes(request: Request = None):
     notes = _read_json(_NOTES_PATH)
     if isinstance(notes, list):
         # Изоляция: каждый видит только свои заметки.
-        mine = [n for n in notes if _note_owned(n, _uid)]
+        mine = [n for n in notes if _note_owned(n, _uid) and n.get("collection") != "memes"]
         return mine[-50:][::-1]
     return []
+
+
+@app.get("/api/memes")
+async def api_memes(request: Request):
+    uid = request.state.uid
+    notes = _read_json(_NOTES_PATH)
+    if not isinstance(notes, list):
+        return []
+    return [n for n in reversed(notes) if _note_owned(n, uid) and n.get("collection") == "memes"]
 
 
 def _todos_container(data, uid=None):
@@ -2025,6 +2034,9 @@ async def api_notes_create(body: dict, request: Request = None):
     if isinstance(tags, str):
         tags = [t.strip() for t in tags.split(",") if t.strip()]
 
+    collection = body.get("collection")
+    if collection is not None and collection != "memes":
+        return JSONResponse({"ok": False, "error": "Неверная коллекция"}, status_code=422)
     notes = _read_json(_NOTES_PATH)
     if not isinstance(notes, list):
         notes = []
@@ -2038,6 +2050,8 @@ async def api_notes_create(body: dict, request: Request = None):
         "user_id": _uid,
         "created_at": datetime.now(MSK).strftime("%Y-%m-%d %H:%M"),
     }
+    if collection == "memes":
+        item["collection"] = "memes"
     notes.append(item)
     _write_json(_NOTES_PATH, notes)
     return {"ok": True, "id": next_id}
@@ -2085,6 +2099,8 @@ async def api_note_duplicate(note_id: int, request: Request = None):
         "user_id": _uid,
         "created_at": datetime.now(MSK).strftime("%Y-%m-%d %H:%M"),
     }
+    if src_note.get("collection") == "memes":
+        item["collection"] = "memes"
     if new_atts:
         item["attachments"] = new_atts
     notes.append(item)
@@ -3208,7 +3224,7 @@ async def api_radio(genre: str = "workout"):
 async def api_counts(request: Request = None):
     """Сводка для бейджей вкладок."""
     _uid = getattr(request.state, "uid", ADMIN_USER_ID_FOR_REMINDERS) if request is not None else ADMIN_USER_ID_FOR_REMINDERS
-    res = {"reminders": 0, "notes": 0, "todos": 0,
+    res = {"reminders": 0, "notes": 0, "memes": 0, "todos": 0,
            "checks": 0, "birthdays": 0, "shop": 0}
     # Напоминания: как на вкладке — БЕЗ дней рождения (торт 🎂 в тексте).
     try:
@@ -3226,7 +3242,8 @@ async def api_counts(request: Request = None):
     try:
         notes = _read_json(_NOTES_PATH)
         if isinstance(notes, list):
-            res["notes"] = sum(1 for n in notes if _note_owned(n, _uid))
+            res["notes"] = sum(1 for n in notes if _note_owned(n, _uid) and n.get("collection") != "memes")
+            res["memes"] = sum(1 for n in notes if _note_owned(n, _uid) and n.get("collection") == "memes")
     except Exception:
         pass
     try:

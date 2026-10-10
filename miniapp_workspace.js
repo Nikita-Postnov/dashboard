@@ -229,7 +229,7 @@
   W.isRefreshing = () => refreshing;
   W.refreshFailed = () => { if (refreshing) { deferred = true; refreshSkipped = true; } };
   W.deferRender = function (tab) { if (!refreshing) return false; if (busy() || typeof currentTab !== 'undefined' && currentTab !== tab) { deferred = true; refreshSkipped = true; return true; } return false; };
-  const LOADERS = {today:'loadToday',notes:'loadNotes',todos:'loadTodos',reminders:'loadReminders',shop:'loadShop',birthdays:'loadBirthdays',shared:'loadShared',subs:'loadSubs',expenses:'loadExpenses',meters:'loadMeters',watch:'loadWatch',words:'loadWords',checks:'loadChecks',checks2:'loadChecks',calendar:'loadCalendar'};
+  const LOADERS = {today:'loadToday',notes:'loadNotes',memes:'loadMemes',todos:'loadTodos',reminders:'loadReminders',shop:'loadShop',birthdays:'loadBirthdays',shared:'loadShared',subs:'loadSubs',expenses:'loadExpenses',meters:'loadMeters',watch:'loadWatch',words:'loadWords',checks:'loadChecks',checks2:'loadChecks',calendar:'loadCalendar'};
   async function sync() {
     if (!owned() || document.hidden || navigator.onLine === false) return;
     await W.flush(); if (!owned()) return; await loadPreferences(); if (!owned()) return;
@@ -318,7 +318,7 @@
     const draft = W.drafts()[id]; if (!draft) return; $('workspace-sheet')?.remove();
     const parts = id.split(':'), rootID = parts[0], record = parts.at(-1), editing = /^[0-9]+$/.test(record);
     try {
-      if (rootID === 'qc-overlay') { showTab(parts[1] === 'todo' ? 'todos' : 'notes'); if (editing) { await (parts[1] === 'todo' ? loadTodos() : loadNotes()); const records = parts[1] === 'todo' ? window._todosCache : window._notesCache; if (!records?.some(x => x.id === Number(record))) throw Error('Запись удалена. Черновик можно скопировать'); await (parts[1] === 'todo' ? editTodo(Number(record)) : editNote(Number(record))); } else await qcOpen(parts[1]); }
+      if (rootID === 'qc-overlay') { showTab(parts[1] === 'meme' ? 'memes' : parts[1] === 'todo' ? 'todos' : 'notes'); if (editing) { await (parts[1] === 'meme' ? loadMemes() : parts[1] === 'todo' ? loadTodos() : loadNotes()); const records = parts[1] === 'meme' ? window.NPMemes.items : parts[1] === 'todo' ? window._todosCache : window._notesCache; if (!records?.some(x => x.id === Number(record))) throw Error('Запись удалена. Черновик можно скопировать'); await (parts[1] === 'todo' ? editTodo(Number(record)) : editNote(Number(record))); } else await qcOpen(parts[1]); }
       else if (rootID === 'qadd-ov') qaddOpen();
       else if (rootID === 'modal-overlay') { showTab('reminders'); if (editing) { await loadReminders(); const item = (window._remsCache || []).find(x => x.id === Number(record)); if (!item) throw Error('Напоминание удалено. Черновик можно скопировать'); openEditModal(item); } else openCreateModal(); }
       else if (rootID === 'bday-overlay') { showTab('birthdays'); await loadBirthdays(); if (editing) { if (!_bdayCache.some(x => x.idx === Number(record))) throw Error('Запись удалена'); editBirthday(Number(record)); } else openBdayModal(); }
@@ -392,7 +392,7 @@
       row.append(button('Удалить из очереди',async () => { if (!confirm('Убрать запрос с устройства? Уже отправленная запись на сервере останется.')) return; await del(op.id); await badge(); W.showDrafts(); })); box.appendChild(row);
     }
   };
-  const READ_PATHS = new Set(['/api/notes','/api/todos','/api/todos/lists','/api/reminders','/api/shop','/api/checks','/api/today','/api/counts','/api/records/candidates','/api/records/link-summary']);
+  const READ_PATHS = new Set(['/api/notes','/api/memes','/api/todos','/api/todos/lists','/api/reminders','/api/shop','/api/checks','/api/today','/api/counts','/api/records/candidates','/api/records/link-summary']);
   let readAuthBlocked = false;
   function cacheable(url) {
     return url.origin === location.origin && (READ_PATHS.has(url.pathname) || /^\/api\/calendar\/\d{4}\/\d{1,2}$/.test(url.pathname) || /^\/api\/records\/(note|todo|reminder)\/\d+(?:\/links)?$/.test(url.pathname));
@@ -497,7 +497,7 @@
     W.refreshReadCache = function (path,type) {
       if(!owned() || readAuthBlocked || navigator.onLine===false)return;
       const target=type ? {note:'/api/notes',todo:'/api/todos',reminder:'/api/reminders'}[type] : /(?:todos|todo_done|todo\/)/.test(path)?'/api/todos':/notes|note\//.test(path)?'/api/notes':/reminders/.test(path)?'/api/reminders':/shop/.test(path)?'/api/shop':null;
-      if(target) Promise.all([W.readJson(target),W.readJson('/api/today')]).catch(()=>{});
+      if(target) Promise.all([W.readJson(target),...(target==='/api/notes'?[W.readJson('/api/memes')]:[]),W.readJson('/api/today')]).catch(()=>{});
     };
     W.ready = restoreFiles().catch(() => status('Файлы черновиков недоступны')).finally(async () => {
       filesReady = true;

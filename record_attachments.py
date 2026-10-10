@@ -35,6 +35,11 @@ def normalize(record):
         if not isinstance(tags, list) or len(tags) > 50 or any(not isinstance(value, str) or len(value) > 200 for value in tags):
             raise ValueError("Неверные теги")
         result["tags"] = tags
+        collection = record.get("collection")
+        if collection is not None and collection != "memes":
+            raise ValueError("Неверная коллекция")
+        if collection == "memes":
+            result["collection"] = "memes"
     elif record["type"] == "todo":
         list_name = record.get("list") or "default"
         if not isinstance(list_name, str) or len(list_name) > 200:
@@ -138,6 +143,8 @@ def create_json(path, attach_dir, uid, record, files, created_at, note_owned, ne
                 record_id = next_note_id(data)
                 item = {"id": record_id, "text": record["text"], "tags": record["tags"],
                         "pinned": False, "user_id": uid, "created_at": created_at}
+                if record.get("collection") == "memes":
+                    item["collection"] = "memes"
                 data.append(item)
                 directory = Path(attach_dir) / str(record_id)
             else:
