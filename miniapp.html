@@ -714,6 +714,9 @@ body {
 .sh-card .t span:first-child { flex:1; min-width:0; overflow-wrap:anywhere; }
 .sh-card .n { font-size:13px; font-weight:600; color:var(--link); white-space:nowrap; }
 .sh-card .m { font-size:12px; color:var(--hint); margin-top:4px; }
+.sh-card .sh-order { display:flex; justify-content:flex-end; gap:2px; margin-top:6px; }
+.sh-card .sh-move { font-size:18px; color:var(--text); line-height:1; }
+.sh-card .sh-move:disabled { opacity:.25; cursor:default; background:none; }
 .sh-inv { background:var(--secondary); border:1px dashed var(--btn); border-radius:12px;
   padding:12px 14px; margin-bottom:8px; }
 .sh-inv .row { display:flex; gap:6px; margin-top:10px; }
@@ -4689,9 +4692,9 @@ function _shRenderOverview(box, d) {
       '<span class="n" title="Сделано / всего">' + (l.total - l.open) + ' / ' + l.total + '</span></div>' +
       '<div class="m">👥 ' + escHtml(others.length ? others.join(', ') : 'только я') +
         (l.muted ? ' · 🔕' : '') + '</div>' +
-      (_shOrderIDs.length > 1 ? '<div class="sh-order" style="display:flex;justify-content:flex-end;gap:6px;">' +
-        '<button type="button" style="min-width:44px;min-height:44px;" aria-label="Переместить список вверх" onclick="event.stopPropagation();shMoveList(' + l.id + ',-1)"' + (index === 0 ? ' disabled' : '') + '>↑</button>' +
-        '<button type="button" style="min-width:44px;min-height:44px;" aria-label="Переместить список вниз" onclick="event.stopPropagation();shMoveList(' + l.id + ',1)"' + (index === _shOrderIDs.length - 1 ? ' disabled' : '') + '>↓</button></div>' : '') + '</div>';
+      (_shOrderIDs.length > 1 ? '<div class="sh-order">' +
+        '<button type="button" class="icon-btn sh-move" title="Вверх" aria-label="Переместить список вверх" onclick="event.stopPropagation();shMoveList(' + l.id + ',-1)"' + (index === 0 ? ' disabled' : '') + '>↑</button>' +
+        '<button type="button" class="icon-btn sh-move" title="Вниз" aria-label="Переместить список вниз" onclick="event.stopPropagation();shMoveList(' + l.id + ',1)"' + (index === _shOrderIDs.length - 1 ? ' disabled' : '') + '>↓</button></div>' : '') + '</div>';
   });
   box.innerHTML = html;
   _shRestoreNew(_keep, _focus);
