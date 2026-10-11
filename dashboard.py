@@ -3699,10 +3699,16 @@ async def api_shared_item_delete(item_id: int, request: Request = None):
     return {"ok": True} if ok else r
 
 
+import shared_order
+shared_order.register(app, globals())
+
+
 @app.get("/api/shared")
 async def api_shared_lists(request: Request = None):
     uid = _shared_uid(request)
     ok, r = await _shared_call(_shared().lists_for, uid)
+    if ok:
+        r['lists'] = shared_order.ordered(globals(), uid, r['lists'])
     return {"ok": True, **r} if ok else r
 
 

@@ -45,7 +45,18 @@ final class Store {
         // Background sync may have read the config before an add attempt started or completed.
         if (now.has("pending_add")) value.put("pending_add", now.getJSONObject("pending_add"));
         else value.remove("pending_add");
+        for (String field : new String[]{"push_token","push_available","device_id"}) {
+            if (now.has(field)) value.put(field,now.get(field)); else value.remove(field);
+        }
         put(context, id, value); return true;
+    }
+    static synchronized boolean savePush(Context context, int id, String generation, JSONObject value) throws Exception {
+        JSONObject now = get(context,id);
+        if (now == null || !Protocol.current(now.optString("generation"),generation)) return false;
+        for (String field : new String[]{"push_token","push_available","device_id"}) {
+            if (value.has(field)) now.put(field,value.get(field));
+        }
+        put(context,id,now); return true;
     }
     static synchronized void remove(Context context, int id) {
         context.getSharedPreferences("widgets", Context.MODE_PRIVATE).edit().remove("w" + id).commit();
