@@ -44,7 +44,8 @@ test('review does not save, first focus works, markup stays text, backdrop prese
 
 test('receipt totals and editable positions are checked before persistence',async()=>{
   const f=fixture();try{
-    await f.recognize();f.write('receipt-amount','200');assert.equal(f.$('receipt-save').disabled,true);
+    await f.recognize();f.write('receipt-amount','200');assert.equal(f.$('receipt-save').disabled,false);
+    assert.equal(f.$('receipt-save').textContent,'Проверить и сохранить');
     assert.equal(f.$('receipt-review-box').hidden,false);
     f.$('receipt-reviewed').checked=true;f.$('receipt-reviewed').dispatchEvent(new f.w.Event('input',{bubbles:true}));
     assert.equal(f.$('receipt-save').disabled,false);
@@ -287,11 +288,43 @@ test('an empty encoded image keeps the live camera available and never creates a
   }finally{f.w.NPReceipts.cameraCancel();f.dom.window.close();}
 });
 
-test('a late video frame cannot enable saving an unreviewed uncertain receipt',async()=>{
+test('a late video frame preserves review confirmation for an uncertain receipt',async()=>{
   const f=fixture();try{
     f.w.fetch=async()=>new Response(JSON.stringify({ok:true,receipt:{...base(),warnings:['Проверить дату']}}));
-    await f.recognize();assert.equal(f.$('receipt-save').disabled,true);
+    await f.recognize();assert.equal(f.$('receipt-save').textContent,'Проверить и сохранить');
     const c=cameraFixture(f);await f.w.NPReceipts.camera();f.w.NPReceipts.cameraCancel();
-    c.video.dispatchEvent(new f.w.Event('loadeddata'));assert.equal(f.$('receipt-save').disabled,true);
+    c.video.dispatchEvent(new f.w.Event('loadeddata'));assert.equal(f.$('receipt-save').textContent,'Проверить и сохранить');
+    let confirmations=0;f.w.confirm=()=>{confirmations++;return false;};await f.w.NPReceipts.save();assert.equal(confirmations,1);
+  }finally{f.dom.window.close();}
+});
+
+test('incomplete OCR stays savable after explicit confirmation without hunting a disabled button',async()=>{
+  const f=fixture();try{
+    f.w.fetch=async(url,opt)=>{
+      f.requests.push([url,opt]);
+      return new Response(JSON.stringify(url.endsWith('/recognize')?{ok:true,receipt:{...base(),items:[],warnings:['Дата не распознана']}}:{ok:true,id:1}));
+    };
+    await f.recognize();assert.equal(f.$('receipt-save').disabled,false);
+    assert.match(f.$('receipt-save-hint').textContent,/сверить итог и дату/);
+    let prompt='';f.w.confirm=text=>{prompt=text;return false;};
+    f.$('receipt-save').click();await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(f.requests.length,1);assert.match(prompt,/100.*2026-10-10/s);
+    f.w.confirm=()=>true;await f.w.NPReceipts.save();
+    assert.equal(f.requests.length,2);assert.equal(JSON.parse(f.requests[1][1].body).reviewed,true);
+    assert.equal(f.$('receipt-overlay').classList.contains('show'),false);assert.equal(f.w.localStorage.length,0);
+  }finally{f.dom.window.close();}
+});
+
+test('missing total explains the disabled button; editing it and change-only review allow saving',async()=>{
+  const f=fixture();try{
+    f.w.fetch=async()=>new Response(JSON.stringify({ok:true,receipt:{...base(),amount:'',warnings:['Итог не распознан']}}));
+    await f.recognize();assert.equal(f.$('receipt-save').disabled,true);
+    assert.match(f.$('receipt-save-hint').textContent,/Оплачено/);
+    f.write('receipt-amount','100');assert.equal(f.$('receipt-save').disabled,false);
+    f.$('receipt-reviewed').checked=true;f.$('receipt-reviewed').dispatchEvent(new f.w.Event('change',{bubbles:true}));
+    assert.equal(f.$('receipt-save').textContent,'Сохранить');
+    f.w.confirm=()=>{throw Error('Unnecessary second confirmation');};
+    f.w.fetch=async(url,opt)=>{f.requests.push([url,opt]);return new Response('{"ok":true,"id":1}');};
+    await f.w.NPReceipts.save();assert.equal(JSON.parse(f.requests.at(-1)[1].body).reviewed,true);
   }finally{f.dom.window.close();}
 });

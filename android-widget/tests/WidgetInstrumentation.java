@@ -39,9 +39,17 @@ public final class WidgetInstrumentation extends Instrumentation {
         for (int i=0;i<items.length();i++) if (items.optJSONObject(i).optInt("done")!=0) return true;
         return false;
     }
-    private void await(Condition condition, String message) throws Exception {
-        for (int i=0;i<120;i++) { if (condition.ready()) return; Thread.sleep(250); }
+    private void await(Condition condition, String message) throws Exception { await(condition,message,30); }
+    private void await(Condition condition, String message, int seconds) throws Exception {
+        for (int i=0;i<seconds*4;i++) { if (condition.ready()) return; Thread.sleep(250); }
         throw new AssertionError(message);
+    }
+    private boolean finished(Activity activity) {
+        java.util.concurrent.atomic.AtomicBoolean value=new java.util.concurrent.atomic.AtomicBoolean();
+        runOnMainSync(() -> value.set(activity.isFinishing()||activity.isDestroyed())); return value.get();
+    }
+    private void progress(String message) {
+        Bundle value=new Bundle();value.putString("stream","PASS: "+message+"\n");sendStatus(0,value);
     }
     private View find(View root, String text) {
         if (root instanceof TextView && ((TextView)root).getText().toString().equals(text)) return root;
@@ -114,6 +122,14 @@ public final class WidgetInstrumentation extends Instrumentation {
                 summary.putString("stream","PASS: seeded old APK with encrypted widget configuration\n");
                 finish(Activity.RESULT_OK,summary); return;
             }
+            // A late Firebase registration must not restore an older list; late sync keeps the new push channel.
+            JSONObject beforePush=Store.get(context,id);
+            JSONObject latePush=new JSONObject(beforePush.toString()).put("push_token","synthetic-new-channel").put("push_available",true);
+            JSONObject newest=Store.get(context,id);newest.put("seen",123456789);Store.put(context,id,newest);
+            Store.savePush(context,id,newest.getString("generation"),latePush);
+            check(Store.get(context,id).optLong("seen")==123456789,"late push restored old snapshot timestamp");
+            Store.saveCurrent(context,id,newest.getString("generation"),beforePush);
+            check(Store.get(context,id).optString("push_token").equals("synthetic-new-channel"),"late sync lost newest push token");
             screen=startActivitySync(new Intent(context,Configure.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             runOnMainSync(() -> {
                 screen.getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
@@ -131,6 +147,29 @@ public final class WidgetInstrumentation extends Instrumentation {
             });
             await(() -> Api.call(origin,null,"/fixture","GET",null).getJSONArray("items").toString().contains("\"done\":true"),"real row click did not mark item");
             await(() -> hasMarked(Store.get(context,id).getJSONObject("snapshot").getJSONArray("items")),"marked snapshot did not settle");
+            // Real refresh button: no direct Sync.refresh(), no push event and no background job.
+            ((android.app.job.JobScheduler)context.getSystemService(Context.JOB_SCHEDULER_SERVICE)).cancelAll();
+            long seenBefore=Store.get(context,id).optLong("seen");
+            Api.call(origin,null,"/fixture/manual-change","POST",null);
+            ActivityMonitor refreshed=addMonitor(Refresh.class.getName(),null,false);
+            runOnMainSync(() -> find(hostView,"↻").performClick());
+            Activity refreshScreen=refreshed.waitForActivityWithTimeout(30000);removeMonitor(refreshed);
+            check(refreshScreen!=null,"manual refresh button did not launch foreground refresh");
+            await(() -> Store.get(context,id).optLong("seen")>seenBefore&&find(hostView,"Список после обновления")!=null,"real refresh button did not fetch changed list");
+            await(() -> finished(refreshScreen),"successful manual refresh screen did not close");
+            progress("real refresh button fetched changed list without background jobs");
+            // A temporary server failure preserves the last list and offers a real retry, without mutating widget credentials/origin.
+            Api.call(origin,null,"/fixture/refresh-unavailable","POST",null);
+            ActivityMonitor offlineMonitor=addMonitor(Refresh.class.getName(),null,false);
+            runOnMainSync(() -> find(hostView,"↻").performClick());
+            Activity offlineScreen=offlineMonitor.waitForActivityWithTimeout(30000);removeMonitor(offlineMonitor);
+            check(offlineScreen!=null,"offline refresh did not open status screen");
+            await(() -> find(offlineScreen.getWindow().getDecorView(),"Повторить").isEnabled(),"offline refresh did not enable retry");
+            check(Store.get(context,id).getJSONObject("snapshot").getJSONArray("items").length()==2,"offline refresh erased cached list");
+            Api.call(origin,null,"/fixture/refresh-available","POST",null);
+            runOnMainSync(() -> find(offlineScreen.getWindow().getDecorView(),"Повторить").performClick());
+            await(() -> finished(offlineScreen),"manual retry did not finish online",60);
+            summary.putString("stream","PASS: real refresh button, job-independent HTTP update and offline retry\n");
             Api.call(origin,null,"/fixture/add","POST",null);
             java.util.Map<String,String> event=new java.util.HashMap<>();
             event.put("event","list_changed"); event.put("device",Store.get(context,id).getString("device_id"));
@@ -221,10 +260,11 @@ public final class WidgetInstrumentation extends Instrumentation {
             Api.call(origin,null,"/fixture/revoke","POST",null); Sync.refresh(context,id,null);
             check(Store.get(context,id)==null,"revocation did not erase cache");
             await(() -> find(hostView,"Подключить список")!=null,"revoked widget not redrawn");
-            summary.putString("stream","PASS: pairing UI, encrypted cache, real RemoteViews collection/row click, add and confirmed delete from launcher, cancelled edits, offline add restore and retry, lost acknowledgement retry without duplicate, pending attempt sync races, push event/job/server sync without tapping refresh, offline cache, stale generation, revocation\n");
+            summary.putString("stream","PASS: pairing UI, encrypted cache, real RemoteViews collection/row click, real refresh button with job-independent HTTP and offline retry, add and confirmed delete from launcher, cancelled edits, offline add restore and retry, lost acknowledgement retry without duplicate, pending attempt sync races, push event/job/server sync without tapping refresh, offline cache, stale generation, revocation\n");
             finish(Activity.RESULT_OK,summary);
         } catch(Throwable failure) {
-            summary.putString("stream","FAIL: "+android.util.Log.getStackTraceString(failure)); finish(Activity.RESULT_CANCELED,summary);
+            JSONObject latest=context==null?null:Store.get(context,id);
+            summary.putString("stream","FAIL: "+android.util.Log.getStackTraceString(failure)+"\nLast sync status: "+(latest==null?"no config":latest.optString("status"))+"\n"); finish(Activity.RESULT_CANCELED,summary);
         } finally {
             if(host!=null&&!preserve){host.deleteAppWidgetId(id);host.stopListening();}
         }
