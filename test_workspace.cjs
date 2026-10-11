@@ -137,6 +137,7 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
       if(path==='/api/reminders')return json({ok:true,items:[]});
       if(path==='/api/birthdays')return json([{idx:0,name:'Человек',day:10,month:10}]);
       if(path==='/api/shared')return json({ok:true,lists:[],invites:[]});
+      if(/^\/api\/shared\/\d+\/remind-all$/.test(path) && server.sharedBroadcastTransport)return server.sharedBroadcastTransport(path,opt,json);
       if(/^\/api\/shared\/\d+\/reminders(?:\/\d+)?$/.test(path) && server.personalReminderTransport)return server.personalReminderTransport(path,opt,json);
       if(/^\/api\/shared\/\d+$/.test(path))return json({ok:true,id:Number(path.split('/').at(-1)),items:[],members:[],title:'Общий',kind:'shop',role:'owner',rev:1});
       if(path==='/api/system')return json(server.system || {ok:true,services:[],system:{},healthchecks:{},errors:[],ts:'2026-10-10 17:55'});
@@ -166,6 +167,19 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
   return {w,W:w.NPWorkspace,$,type,saved,errors,toasts,server,db,close};
 }
 const post=(f,path,body)=>f.w.fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+
+test('all-participant reminder uses signed fetch after confirmation without creating a local draft or operation',async()=>{
+ const server=state(),requests=[];
+ server.sharedBroadcastTransport=(path,opt,json)=>{requests.push({path,body:JSON.parse(opt.body),auth:new Headers(opt.headers).get('X-Telegram-Init-Data')});return json({ok:true,recipients:2,changed:true});};
+ const f=await fixture({server});try{
+  f.w.shRemindAll(42);f.W.captureAll();assert.equal(requests.length,0);assert.equal(Object.keys(f.W.drafts()).length,0);
+  const send=[...f.$('records-sheet').querySelectorAll('button')].find(b=>b.textContent==='Отправить всем');send.click();
+  for(let i=0;i<100 && f.$('records-sheet');i++)await delay(10);
+  assert.equal(requests.length,1);assert.equal(requests[0].auth,'signed');assert.equal(requests[0].path,'/api/shared/42/remind-all');
+  assert.deepEqual(Object.keys(requests[0].body),['request_id']);assert.equal((await f.W.operations()).length,0);
+  assert.equal(Object.keys(f.W.drafts()).length,0);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
 
 test('personal shared-reminder form uses signed fetch, keeps focus and creates no phantom draft or offline operation',async()=>{
  const server=state(),requests=[];let reminders=[];

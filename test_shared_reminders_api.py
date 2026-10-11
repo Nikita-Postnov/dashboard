@@ -40,7 +40,7 @@ def api(tmp_path, monkeypatch):
           '_OWNER_ONLY_PREFIXES': ('/api/system',), '_verify_init_data': lambda s: {'one': 1, 'two': 2, 'three': 3, 'four': 4}.get(s),
           '_gate_uid_ok': lambda u: u in (1, 2, 3, 4), '_verify_vk_sign': lambda _: None}
     names = {'_admin_gate', '_shared_uid', '_shared_call', 'api_shared_personal_reminders',
-             'api_shared_personal_reminder_create', 'api_shared_personal_reminder_cancel'}
+             'api_shared_personal_reminder_create', 'api_shared_personal_reminder_cancel', 'api_shared_remind_all'}
     tree = ast.parse((Path(__file__).parent / 'dashboard.py').read_text())
     nodes = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in names]
     exec(compile(ast.Module(body=nodes, type_ignores=[]), 'dashboard.py', 'exec'), ns)
@@ -107,3 +107,24 @@ def test_nonce_conflict_and_wrong_list_cancel_do_not_change_record(api):
     other = core.create_list(2, 'Другой')
     assert not client.delete(f'/api/shared/{other}/reminders/{r["id"]}', headers=signed('two')).json()['ok']
     assert len(core.personal_reminders(lid, 2)) == 1
+
+
+def test_all_reminder_uses_signed_author_and_server_recipient_set(api):
+    client, core, lid, item = api
+    url = f'/api/shared/{lid}/remind-all'
+    body = {'request_id': 'b'*32, 'uid': 1, 'recipients': [3, 4]}
+    result = client.post(url, json=body, headers=signed('two')).json()
+    assert result == {'ok': True, 'recipients': 2, 'changed': True}
+    assert client.post(url, json=body, headers=signed('two')).json() == dict(result, changed=False)
+    with core._connect() as db:
+        assert db.execute('SELECT uid FROM shared_broadcasts').fetchone()[0] == 2
+        assert {r[0] for r in db.execute("SELECT to_uid FROM shared_deliveries WHERE kind='broadcast'")} == {1, 2}
+    assert not client.post(url, json={'request_id':'c'*32}, headers=signed('one')).json()['ok']
+
+
+@pytest.mark.parametrize('headers', [{}, {'Authorization': 'Bearer widget-token'}, signed('three'), signed('four')])
+def test_only_signed_active_members_can_remind_all(api, headers):
+    client, core, lid, item = api
+    response = client.post(f'/api/shared/{lid}/remind-all', json={'request_id':'b'*32}, headers=headers)
+    assert response.status_code == 403
+    with core._connect() as db: assert db.execute('SELECT count(*) FROM shared_broadcasts').fetchone()[0] == 0

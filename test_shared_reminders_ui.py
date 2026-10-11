@@ -12,6 +12,6 @@ def test_personal_reminder_dialog():
     root = Path(__file__).parent
     if not (root / 'node_modules/jsdom').exists():
         pytest.skip('npm install is required for DOM checks')
-    result = subprocess.run(['node', '--test', 'test_shared_reminders.cjs'], cwd=root,
+    result = subprocess.run(['node', '--test', 'test_shared_reminders.cjs', 'test_shared_broadcasts.cjs'], cwd=root,
                             capture_output=True, text=True, timeout=40)
     assert result.returncode == 0, result.stdout + result.stderr
