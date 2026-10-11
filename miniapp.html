@@ -1322,7 +1322,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 .meme-player{display:block;width:100%;min-height:200px;aspect-ratio:16/9;border:0;background:var(--bg)}.meme-status{font-size:13px;color:var(--hint);padding:0 12px;overflow-wrap:anywhere}.meme-actions button:disabled{opacity:.65;cursor:wait}
 #android-widget-panel{position:fixed;inset:0;z-index:99990;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;background:rgba(0,0,0,.65)}.android-widget-dialog{background:var(--secondary);color:var(--text);border-radius:16px;padding:20px;box-sizing:border-box;width:100%;max-width:430px;max-height:85dvh;overflow:auto;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}.android-widget-dialog h3{font-size:18px;margin:0 0 12px}.android-widget-dialog p{margin:12px 0}.android-widget-dialog .widget-hint{font-size:13px;color:var(--hint)}.android-widget-dialog button,.android-widget-dialog a{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:44px;border:1px solid var(--border);border-radius:9px;padding:10px 12px;font:inherit;cursor:pointer;background:var(--overlay);color:var(--text);text-decoration:none}.android-widget-dialog .btn-primary{background:var(--btn);color:var(--btn-text);border-color:transparent}.android-widget-dialog input{width:100%;box-sizing:border-box;margin:0 0 8px;min-height:44px;padding:10px;border-radius:9px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:inherit;overflow-wrap:anywhere}.android-widget-dialog [hidden]{display:none!important}.android-widget-dialog button:disabled{opacity:.6;cursor:wait}.android-widget-dialog [data-devices]{margin:16px 0}.android-widget-dialog [data-close]{margin-top:16px}.android-widget-dialog :focus-visible{outline:2px solid var(--link);outline-offset:2px}
 </style>
-<!-- WORKSPACE-ASSETS:6681c857aa5ff8ff491069697c83fcd74dd4ebaa884b5ec71d705ae3c2f8bc6b -->
+<!-- WORKSPACE-ASSETS:6913bb654c50d11f72ff9cbad04f205b5ef0285680b173d7149be88b20fe578f -->
 </head>
 <body>
 
@@ -2010,6 +2010,9 @@ const tg = window.Telegram?.WebApp;
   // когда пользователь просто сворачивает клавиатуру, оставляя фокус в поле.
   if (window.visualViewport) {
     var _vvBase = window.visualViewport.height;
+    window._syncInputViewport = function () {
+      setKb((_vvBase - window.visualViewport.height) > 120);
+    };
     window.visualViewport.addEventListener('resize', function () {
       var h = window.visualViewport.height;
       var kbOpen = (_vvBase - h) > 120;
@@ -10597,10 +10600,16 @@ function _focusField(target) {
   }
   var sheet = document.getElementById('records-sheet') || document.getElementById('workspace-sheet');
   if (sheet && !sheet.contains(el)) return;
-  if (document.activeElement === el) return;
+  // Меню «+» находится выше форм и иначе съедает первое нажатие на поле.
+  // Заодно отменяем его таймер, чтобы он не накрыл уже открытый редактор.
+  if (typeof window.hideFabPopover === 'function') window.hideFabPopover();
+  if (typeof window._syncInputViewport === 'function') window._syncInputViewport();
+  var alreadyActive = document.activeElement === el;
   try {
+    // WebView может оставить DOM-фокус после скрытия клавиатуры или окна.
+    // Повторяем настоящий focus(), сохраняя существующее выделение.
     el.focus({ preventScroll: true });
-    if (el.setSelectionRange && typeof el.value === 'string') {
+    if (!alreadyActive && el.setSelectionRange && typeof el.value === 'string') {
       var n = el.value.length;
       el.setSelectionRange(n, n);
     }
@@ -10610,11 +10619,15 @@ function _kbReset() {
   // Снимаем kb-open принудительно: focusout мог не сработать, если
   // модалку закрыли при активной клавиатуре.
   try {
+    if (typeof window.hideFabPopover === 'function') window.hideFabPopover();
     document.querySelectorAll('.modal-overlay').forEach(function (m) {
       m.classList.remove('kb-open');
     });
     var r = document.getElementById('rec-overlay');
     if (r) r.classList.remove('kb-open');
+    // Клавиатура могла остаться открытой между двумя формами. Восстановить
+    // геометрию до focus(), а не перемещать поле во время первого нажатия.
+    if (typeof window._syncInputViewport === 'function') window._syncInputViewport();
   } catch (e) {}
 }
 function _remCur() {
@@ -11196,6 +11209,7 @@ function openBdayModal() {
   document.getElementById('bday-gift-ai-box').style.display = 'none';      // ✨ — у сохранённой записи
   document.getElementById('bday-overlay').classList.add('show'); window.NPWorkspace?.formOpened("bday-overlay");
   _kbReset();
+  _focusField('bday-name');
 }
 
 function editBirthday(idx) {
@@ -11212,6 +11226,7 @@ function editBirthday(idx) {
   document.getElementById('bday-gift-ai-box').style.display = '';
   document.getElementById('bday-overlay').classList.add('show'); window.NPWorkspace?.formOpened("bday-overlay");
   _kbReset();
+  _focusField('bday-name');
 }
 
 function closeBdayModal() {
@@ -12509,6 +12524,8 @@ function escCal(s) {
     renderFabPopover();
   }
   window.hideFabPopover = function() {
+    cancelPress();
+    _fabLongPressed = false;
     document.getElementById('fab-popover-backdrop').style.display = 'none';
     document.getElementById('fab-popover').style.display = 'none';
   };
@@ -12572,11 +12589,18 @@ function escCal(s) {
   }
 
   // === Long-press handlers ===
-  function startPress() {
+  function startPress(e) {
+    cancelPress();
     _fabLongPressed = false;
+    // Шаблоны времени принадлежат только напоминаниям. В остальных
+    // разделах удержание «+» не должно перекрывать форму создания.
+    if (typeof currentTab !== 'undefined' && currentTab !== 'reminders') return;
+    if (e && e.button != null && e.button !== 0) return;
     _fabPressTimer = setTimeout(() => {
-      _fabLongPressed = true;
       _fabPressTimer = null;
+      if (typeof currentTab !== 'undefined' && currentTab !== 'reminders' ||
+          document.querySelector('.modal-overlay.show,#workspace-sheet,#records-sheet')) return;
+      _fabLongPressed = true;
       if ('vibrate' in navigator) try { navigator.vibrate(40); } catch(e) {}
       showFabPopover();
     }, LONG_PRESS_MS);
@@ -13413,6 +13437,8 @@ function openRecurringModal() {
       <button class="btn-primary" onclick="saveRecurring()">Создать</button>
     </div>`;
   document.getElementById('rec-overlay').style.display = 'flex'; window.NPWorkspace?.formOpened('rec-overlay');
+  _kbReset();
+  _focusField('rec-text');
 }
 function closeRecurringModal() {
   document.getElementById('rec-overlay').style.display = 'none';
@@ -15879,6 +15905,8 @@ window.mtrAddOpen = function (id) {
   document.getElementById('mtr-a-init-box').style.display = m ? 'none' : '';
   if (!m) mtrKindSync();
   document.getElementById('mtr-add-overlay').classList.add('show'); window.NPWorkspace?.formOpened("mtr-add-overlay");
+  _kbReset();
+  _focusField('mtr-a-name');
 };
 window.mtrKindSync = function () {
   var k = document.getElementById('mtr-a-kind').value;

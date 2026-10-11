@@ -201,7 +201,7 @@
     if(root.id==='qc-overlay' && window._qcMode==='todo'){try{all[id].subtasks=window.NPRecords?.stepsFields();all[id].subtasksBaseline=previous?.subtasksBaseline || root._recordSubtasks;}catch(_) {}}
     try { write('drafts',all); } catch (_) {} badge();
   };
-  W.formOpened = function (id) { const root = $(id); if (root) { root._workspaceContext = null; root._workspaceField = null; activate(root); } };
+  W.formOpened = function (id) { const root = $(id); if (root) { window.hideFabPopover?.(); root._workspaceContext = null; root._workspaceField = null; activate(root); } };
   W.captureAll = () => ROOTS.forEach(id => { const root = $(id); if (root) W.snapshot(root); });
   function activate(root) {
     if (!owned() || !visible(root)) return;

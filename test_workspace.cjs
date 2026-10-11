@@ -866,6 +866,59 @@ test('OCR transfer keeps the result and existing translator draft when replaceme
  }finally{f.close();}
 });
 
+test('holding the create button on tasks and notes cannot cover the editor with a reminder menu',async()=>{
+ const f=await fixture();try{
+  for(const tab of ['todos','notes']){
+   f.w.showTab(tab);const fab=f.$('fab');
+   fab.dispatchEvent(new f.w.MouseEvent('mousedown',{bubbles:true,button:0}));await delay(540);
+   fab.dispatchEvent(new f.w.MouseEvent('mouseup',{bubbles:true,button:0}));fab.click();
+   assert.equal(f.$('fab-popover-backdrop').style.display,'none');
+   assert.equal(f.$('fab-popover').style.display,'none');
+   assert.equal(f.w.document.activeElement,f.$('qc-text'));f.w.qcClose();
+  }assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+
+test('opening any input form dismisses the create-menu backdrop before focusing',async()=>{
+ const f=await fixture();try{
+  const forms=[['qc-text',()=>f.w.qcOpen('todo'),()=>f.w.qcClose()],['rem-text',()=>f.w.openCreateModal(),()=>f.w.closeModal()],['wd-ed-w',()=>f.w.wdOwnOpen(),()=>f.w.wdOwnClose()],['exp-f-amount',()=>f.w.expEdit(),()=>f.w.expClose()],['qadd-in',()=>f.w.qaddOpen(),()=>f.w.qaddClose()],['bday-name',()=>f.w.openBdayModal(),()=>f.w.closeBdayModal()],['rec-text',()=>f.w.openRecurringModal(),()=>f.w.closeRecurringModal()],['mtr-a-name',()=>f.w.mtrAddOpen(),()=>f.w.mtrAddClose()]];
+  for(const [id,open,close] of forms){
+   f.$('fab-popover-backdrop').style.display='block';f.$('fab-popover').style.display='block';
+   open();assert.equal(f.$('fab-popover-backdrop').style.display,'none');assert.equal(f.$('fab-popover').style.display,'none');assert.equal(f.w.document.activeElement,f.$(id));close();await delay(30);
+  }assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+
+test('focusing an already active field retries native focus without resetting the caret or selection',async()=>{
+ const f=await fixture();try{
+  f.w.qcOpen('todo');f.type('qc-text','Мой незаконченный текст');const input=f.$('qc-text');
+  input.setSelectionRange(2,8,'backward');input.scrollTop=17;const native=input.focus.bind(input);let calls=0;
+  input.focus=options=>{calls++;native(options);};f.w._focusField(input);
+  assert.equal(calls,1);assert.equal(input.selectionStart,2);assert.equal(input.selectionEnd,8);assert.equal(input.selectionDirection,'backward');assert.equal(input.scrollTop,17);
+  f.$('qc-priority').focus();await delay(300);assert.equal(f.w.document.activeElement,f.$('qc-priority'));assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+
+test('reopening a form while the keyboard stays open preserves its geometry before native focus',async()=>{
+ const f=await fixture({viewport:true});try{
+  f.w.qcOpen('note');f.w.visualViewport.height=500;f.w.visualViewport.dispatchEvent(new f.w.Event('resize'));f.w.qcClose();
+  const field=f.$('qc-text'),native=field.focus.bind(field),before=[];field.focus=options=>{before.push(f.$('qc-overlay').classList.contains('kb-open'));native(options);};
+  f.w.qcOpen('todo');assert.deepEqual(before,[true]);assert.equal(f.$('qc-overlay').classList.contains('kb-open'),true);
+  f.w._kbReset();assert.equal(f.$('qc-overlay').classList.contains('kb-open'),true);
+  f.w.visualViewport.height=800;f.w.visualViewport.dispatchEvent(new f.w.Event('resize'));assert.equal(f.$('qc-overlay').classList.contains('kb-open'),false);await delay(30);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+
+test('the reminder hold menu still opens and its timers cannot cover a newer editor',async()=>{
+ const f=await fixture();try{
+  f.w.showTab('reminders');const fab=f.$('fab');fab.dispatchEvent(new f.w.MouseEvent('mousedown',{bubbles:true,button:0}));await delay(540);
+  assert.equal(f.$('fab-popover-backdrop').style.display,'block');
+  const template=f.$('fab-row-soon').querySelector('button');template.click();assert.equal(f.$('fab-popover-backdrop').style.display,'none');assert.equal(f.w.document.activeElement,f.$('rem-text'));f.w.closeModal();
+  fab.dispatchEvent(new f.w.MouseEvent('mousedown',{bubbles:true,button:0}));await delay(100);f.w.qcOpen('todo');await delay(540);
+  assert.equal(f.$('fab-popover-backdrop').style.display,'none');assert.equal(f.w.document.activeElement,f.$('qc-text'));assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+
 test('new and existing tasks open and focus synchronously while list loading is stalled',async()=>{
  const server=state();server.todos=[{id:4,text:'Старая задача',list:'Работа'}];server.todoLists=()=>new Promise(()=>{});
  const f=await fixture({server});try{
