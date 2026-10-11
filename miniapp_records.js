@@ -19,8 +19,10 @@
   async function request(url, options={}) {
     if((options.method || 'GET')==='GET' && url.startsWith('/api/records/') && window.NPWorkspace?.readJson) return window.NPWorkspace.readJson(url);
     if(navigator.onLine===false)throw Error('Для этого действия нужна связь');
-    const response=await fetch(url,options),data=await response.json();
-    if(!response.ok || data.ok===false)throw Error(data.error || data.detail || 'Не удалось выполнить действие');
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);
+    let response,data;
+    try{response=await fetch(url,{...options,signal:controller.signal});data=await response.json();}catch(error){if(controller.signal.aborted)throw Error('Сервер не ответил. Проверить список перед повтором');throw error;}finally{clearTimeout(timer);}
+    if(!response.ok || data.ok===false){const error=Error(data.error || data.detail || 'Не удалось выполнить действие');error.status=response.status;throw error;}
     return data;
   }
   function stamp(value) {
@@ -48,9 +50,13 @@
     $('qc-priority').value=PRIORITY[item.priority]?item.priority:'normal';
     $('qc-deadline').value=local(item.deadline_at);
     $('qc-overlay')._recordPlanning={priority:item.priority || 'normal',deadline_at:item.deadline_at ?? null};
+    const steps=structuredClone(item.subtasks || []);$('qc-overlay')._recordSubtasks=steps;
+    if($('qc-subtasks'))$('qc-subtasks').value=steps.map(s=>s.text).join('\n');
+    $('qc-overlay')._stepDraftCache={text:$('qc-subtasks')?.value || '',steps};
+    if($('qc-subtasks-details'))$('qc-subtasks-details').open=steps.length>0;
   };
-  R.taskFields=()=>({priority:$('qc-priority')?.value || 'normal',deadline_at:$('qc-deadline')?.value || null});
-  R.captureTask=function(draft) {if(window._qcMode==='todo' && $('qc-planning'))Object.assign(draft,R.taskFields());};
+  R.taskFields=()=>({priority:$('qc-priority')?.value || 'normal',deadline_at:$('qc-deadline')?.value || null,subtasks:R.stepsFields()});
+  R.captureTask=function(draft) {if(window._qcMode==='todo' && $('qc-planning')){try{Object.assign(draft,R.taskFields());}catch(_) {}}};
   R.taskMeta=function(item) {
     const deadline=stamp(item.deadline_at),overdue=!item.done && Number.isFinite(deadline) && deadline<Date.now();
     const label=Number.isFinite(deadline)?new Date(deadline).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):'';
@@ -97,6 +103,123 @@
       card?.scrollIntoView?.({block:'nearest',behavior:'smooth'});
     } catch(error) {notify(error.message);await window.loadTodos();}
     finally {movingTask=false;}
+  };
+
+  function uuid() {
+    if(window.crypto?.randomUUID)return crypto.randomUUID().replace(/-/g,'');
+    const bytes=new Uint8Array(16);if(window.crypto?.getRandomValues)crypto.getRandomValues(bytes);else bytes.forEach((_,i)=>bytes[i]=Math.floor(Math.random()*256));
+    return [...bytes].map(x=>x.toString(16).padStart(2,'0')).join('');
+  }
+  R.stepsFields=function() {
+    const root=$('qc-overlay'),text=$('qc-subtasks')?.value || '';
+    if(root._stepDraftCache?.text===text)return structuredClone(root._stepDraftCache.steps);
+    const old=root._stepDraftCache?.steps || root._recordSubtasks || [],used=new Set();
+    const lines=text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+    if(lines.length>50 || lines.some(x=>x.length>500))throw Error('До 50 шагов, каждый до 500 символов');
+    const matches=lines.map(text=>{const match=old.find(s=>s.text===text && !used.has(s.id));if(match)used.add(match.id);return match;});
+    const steps=lines.map((text,index)=>{const match=matches[index] || (old[index] && !used.has(old[index].id)?old[index]:null);if(match){used.add(match.id);return {...match,text};}return {id:uuid(),text,done:false};});
+    root._stepDraftCache={text,steps};return structuredClone(steps);
+  };
+  R.restoreSteps=function(root,draft) {
+    if(window._qcMode!=='todo' || root.id!=='qc-overlay')return;
+    if(Array.isArray(draft.subtasks))root._stepDraftCache={text:$('qc-subtasks').value,steps:structuredClone(draft.subtasks)};
+    if(Array.isArray(draft.subtasksBaseline))root._recordSubtasks=structuredClone(draft.subtasksBaseline);
+  };
+  R.stepsMarkup=function(item) {
+    const steps=item.subtasks || [];if(!steps.length)return '';
+    return '<details class="task-steps"><summary>Шаги · '+steps.filter(s=>s.done).length+' из '+steps.length+'</summary>'+steps.map(s=>
+      '<label><input type="checkbox" '+(s.done?'checked ':'')+'data-task-step="'+item.id+'" data-step-id="'+esc(s.id)+'" onchange="NPRecords.setStep(this)"><span'+(s.done?' class="step-done"':'')+'>'+esc(s.text)+'</span></label>').join('')+'</details>';
+  };
+  const pendingSteps=new Set();
+  R.setStep=async function(node) {
+    const id=Number(node.dataset.taskStep),sid=node.dataset.stepId,item=(window._todosCache || []).find(x=>x.id===id);
+    if(!item || pendingSteps.has(id))return;const done=node.checked;
+    const focusStarted=document.activeElement===node;pendingSteps.add(id);const controls=[...$('todo-'+id).querySelectorAll('[data-task-step]')];controls.forEach(n=>n.disabled=true);
+    try {
+      const result=await request('/api/todos/'+id+'/subtasks/'+encodeURIComponent(sid),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({done,expected:item._revision})});
+      Object.assign(item,result.record);
+      const details=node.closest('details'),wasOpen=details.open,keepFocus=focusStarted && (document.activeElement===node || document.activeElement===document.body) && (typeof currentTab==='undefined' || currentTab==='todos');
+      const holder=document.createElement('div');holder.innerHTML=R.stepsMarkup(item);const replacement=holder.firstElementChild;replacement.open=wasOpen;details.replaceWith(replacement);
+      if(keepFocus)replacement.querySelector('[data-step-id="'+sid+'"]')?.focus({preventScroll:true});
+      window.NPWorkspace?.refreshReadCache('/api/todos/'+id);
+    } catch(error) {node.checked=!done;notify(error.message);if(error.status===409)await window.loadTodos();}
+    finally {pendingSteps.delete(id);controls.forEach(n=>n.disabled=false);}
+  };
+  async function reload(kind) {
+    await (kind==='note'?window.loadNotes():window.loadTodos());
+    window.NPWorkspace?.refreshReadCache(kind==='note'?'/api/notes/1':'/api/todos/1');
+  }
+  function stateView(container,state,kind) {
+    const text=document.createElement('p');text.style.whiteSpace='pre-wrap';text.textContent=state.text || 'Вложения';container.append(text);
+    const meta=document.createElement('p');meta.className='record-version-meta';
+    meta.textContent=kind==='note'?(state.tags || []).map(x=>'#'+x).join(' '):
+      (state.done?'Выполнена':'В работе')+' · '+(state.list==='default'?'Обычный':state.list)+' · '+(PRIORITY[state.priority] || 'Обычная')+(state.deadline_at?' · '+local(state.deadline_at).replace('T',' '):'');
+    if(meta.textContent)container.append(meta);
+    if(kind==='todo' && state.subtasks?.length){const steps=document.createElement('ul');state.subtasks.forEach(s=>{const row=document.createElement('li');row.textContent=(s.done?'☑ ':'☐ ')+s.text;steps.append(row);});container.append(steps);}
+  }
+  R.history=async function(kind,id) {
+    const box=sheet('История изменений'),message=document.createElement('p');message.textContent='Загрузка…';box.append(message);
+    try {
+      const data=await request('/api/records/'+kind+'/'+id+'/history');if(!box.isConnected)return;
+      message.textContent=data.versions.length?'':'Правок пока нет';
+      const current=document.createElement('details');current.className='workspace-card';const title=document.createElement('summary');title.textContent='Сейчас';current.append(title);stateView(current,data.current.state,kind);box.append(current);
+      if(data.trimmed){const hint=document.createElement('p');hint.textContent='Показаны последние сохранённые версии';box.append(hint);}
+      data.versions.forEach(version=>{
+        const row=document.createElement('details');row.className='workspace-card';const title=document.createElement('summary');title.textContent=local(version.at).replace('T',' ') || 'Предыдущая версия';row.append(title);stateView(row,version.state,kind);
+        const restore=button('Восстановить',async()=>{
+          if(!confirm('Восстановить эту версию? Текущая правка останется в истории.'))return;
+          const buttons=[...box.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);
+          try {await request('/api/records/'+kind+'/'+id+'/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:version.version,expected:data.revision})});notify('Версия восстановлена');$('records-sheet')?.remove();await reload(kind);}
+          catch(error){notify(error.message);buttons.forEach(b=>b.disabled=false);if(error.status===409)R.history(kind,id);}
+        });restore.dataset.restoreVersion=version.version;row.append(restore);box.append(row);
+      });
+    } catch(error){message.textContent=error.message;}
+  };
+  R.selectionRemember=function(type,id) {
+    const cache=type==='note'?window._notesCache:type==='todo'?window._todosCache:null;
+    const item=cache?.find(x=>x.id===id);if(item)window._selRevisions.set(id,item._revision);
+  };
+  let batchBusy=false;
+  R.isMutating=()=>batchBusy || pendingSteps.size>0;
+  R.bulk=function(preset) {
+    if(batchBusy)return;
+    const kind=window._selType,ids=[...window._selIds];if(!['note','todo'].includes(kind) || !ids.length){notify('Сначала выбрать записи');return;}
+    const expected=ids.map(id=>({id,revision:window._selRevisions.get(id)}));
+    if(expected.some(e=>!e.revision)){notify('Обновить список и повторить выбор');window.exitSelMode();return;}
+    const box=sheet('Выбрано: '+ids.length),cache=kind==='note'?window._notesCache:window._todosCache;
+    const preview=document.createElement('details'),caption=document.createElement('summary');caption.textContent='Выбранные записи';preview.append(caption);
+    ids.forEach(id=>{const text=document.createElement('p');text.textContent=(cache.find(x=>x.id===id)?.text || 'Вложения').slice(0,200);preview.append(text);});box.append(preview);
+    const action=document.createElement('select');action.id='record-bulk-action';action.setAttribute('aria-label','Действие');
+    const actions=kind==='todo'?{done:'Отметить выполненными',active:'Вернуть в работу',list:'Перенести в список',deadline_at:'Назначить срок',priority:'Изменить важность',delete:'Удалить'}:{tags_add:'Добавить теги',tags_remove:'Убрать теги',delete:'Удалить'};
+    Object.entries(actions).forEach(([value,label])=>{const option=document.createElement('option');option.value=value;option.textContent=label;action.append(option);});if(preset)action.value=preset;box.append(action);
+    const valueWrap=document.createElement('div');box.append(valueWrap);
+    let value;
+    function draw() {
+      valueWrap.replaceChildren();value=null;
+      if(['done','active','delete'].includes(action.value))return;
+      value=document.createElement(action.value==='priority'?'select':'input');value.id='record-bulk-value';
+      if(action.value==='priority')Object.entries(PRIORITY).forEach(([key,text])=>{const o=document.createElement('option');o.value=key;o.textContent=text;value.append(o);});
+      else if(action.value==='deadline_at')value.type='datetime-local';
+      else {value.type='text';value.placeholder=action.value==='list'?'Имя списка':'Теги через запятую';value.maxLength=action.value==='list'?200:3000;}
+      value.setAttribute('aria-label',action.value==='deadline_at'?'Срок (МСК); пусто — убрать срок':action.value==='list'?'Список':action.value==='priority'?'Важность':'Теги');
+      valueWrap.append(value);if(action.value==='deadline_at'){const hint=document.createElement('p');hint.textContent='Пусто — убрать срок';valueWrap.append(hint);}
+    }
+    action.onchange=draw;draw();
+    const apply=button('Применить',async()=>{
+      if(batchBusy || !box.isConnected)return;
+      const selectedAction=action.value;
+      let val=selectedAction==='done'?true:selectedAction==='active'?false:value?.value ?? null;
+      if(selectedAction.startsWith('tags_'))val=String(val).split(',').map(x=>x.trim()).filter(Boolean);
+      if(selectedAction==='list' && !val?.trim()){notify('Указать список');return;}
+      if(!confirm(actions[selectedAction]+' для '+ids.length+' записей?'))return;
+      batchBusy=true;box.querySelectorAll('button,input,select').forEach(n=>n.disabled=true);
+      try {
+        const result=await request('/api/records/bulk',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:kind,ids,expected,action:selectedAction==='active'?'done':selectedAction,value:val})});
+        window.exitSelMode();$('records-sheet')?.remove();await reload(kind);
+        if(selectedAction==='delete')window.showUndoBar?.('Удалено: '+result.count);else notify(result.count?'Изменено: '+result.count:'Уже в нужном состоянии');
+      } catch(error){notify(error.message);box.querySelectorAll('button,input,select').forEach(n=>n.disabled=false);if(error.status===409 || error.status===404){window.exitSelMode();$('records-sheet')?.remove();await reload(kind);}}
+      finally{batchBusy=false;}
+    });apply.dataset.recordBulkApply='1';box.append(apply);
   };
 
   R.goto=async function(type,id) {

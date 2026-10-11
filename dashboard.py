@@ -959,8 +959,11 @@ def _read_json(path):
         dict if path == _TODOS_PATH else None)
     return json_storage.read(path, expected_type=expected)
 
-def _write_json(path, data):
-    json_storage.write(path, data)
+def _write_json(path, data, *, restored=()):
+    if restored:
+        json_storage.write(path, data, restored=restored)
+    else:
+        json_storage.write(path, data)
 
 
 @app.get("/api/notes")
@@ -970,7 +973,7 @@ async def api_notes(request: Request = None):
     if isinstance(notes, list):
         # Изоляция: каждый видит только свои заметки.
         mine = [n for n in notes if _note_owned(n, _uid) and n.get("collection") != "memes"]
-        return mine[-50:][::-1]
+        return [record_history.public(n, "note") for n in mine[-50:][::-1]]
     return []
 
 
@@ -980,7 +983,7 @@ async def api_memes(request: Request):
     notes = _read_json(_NOTES_PATH)
     if not isinstance(notes, list):
         return []
-    return [n for n in reversed(notes) if _note_owned(n, uid) and n.get("collection") == "memes"]
+    return [record_history.public(n, "note") for n in reversed(notes) if _note_owned(n, uid) and n.get("collection") == "memes"]
 
 
 def _todos_container(data, uid=None):
@@ -2043,8 +2046,7 @@ async def api_todos(request: Request = None):
                 continue
             for item in items:
                 if isinstance(item, dict):
-                    item["list"] = list_name
-                    result.append(item)
+                    result.append(record_history.public(item, "todo", list_name))
         return result
     return data if isinstance(data, list) else []
 
@@ -5877,42 +5879,14 @@ async def api_bulk_delete(body: dict, request: Request = None):
     _uid = getattr(request.state, "uid", ADMIN_USER_ID_FOR_REMINDERS) if request is not None else ADMIN_USER_ID_FOR_REMINDERS
     """Массовое удаление: {"type": "note|todo|reminder", "ids": [1,2,3]}."""
     kind = (body.get("type") or "").strip()
+    if not body.get("ids"):
+        return {"ok": False, "error": "empty ids"}
+    if kind in ("note", "todo"):
+        return app.state.record_management.bulk(_uid, dict(body, action="delete"), legacy="expected" not in body)
     ids = body.get("ids") or []
     if not isinstance(ids, list) or not ids:
         return {"ok": False, "error": "empty ids"}
     ids = [int(i) for i in ids]
-
-    if kind == "note":
-        notes = _read_json(_NOTES_PATH)
-        if not isinstance(notes, list):
-            return {"ok": False, "error": "no notes"}
-        victims = [n for n in notes if isinstance(n, dict) and n.get("id") in ids]
-        if not victims:
-            return {"ok": False, "error": "not found"}
-        notes = [n for n in notes if not (isinstance(n, dict) and n.get("id") in ids)]
-        _write_json(_NOTES_PATH, notes)
-        _undo_record("note_delete_bulk", {"notes": victims},
-                     "заметок: " + str(len(victims)))
-        _cleanup_orphan_attachments()
-        return {"ok": True, "count": len(victims)}
-
-    if kind == "todo":
-        data = _read_json(_TODOS_PATH)
-        cont = _todos_container(data, _uid)
-        victims = []
-        for lname, items in list(cont.items()):
-            if not isinstance(items, list):
-                continue
-            for i in items:
-                if isinstance(i, dict) and i.get("id") in ids:
-                    victims.append({"todo": i, "list": lname})
-            cont[lname] = [i for i in items if not (isinstance(i, dict) and i.get("id") in ids)]
-        if not victims:
-            return {"ok": False, "error": "not found"}
-        _write_json(_TODOS_PATH, data)
-        _undo_record("todo_delete_bulk", {"todos": victims},
-                     "задач: " + str(len(victims)))
-        return {"ok": True, "count": len(victims)}
 
     if kind == "shop":
         items = _shop_load()
@@ -5958,24 +5932,9 @@ async def api_bulk_delete(body: dict, request: Request = None):
 async def api_bulk_todo_done(body: dict, request: Request = None):
     _uid = getattr(request.state, "uid", ADMIN_USER_ID_FOR_REMINDERS) if request is not None else ADMIN_USER_ID_FOR_REMINDERS
     """Массовая отметка задач выполненными."""
-    ids = [int(i) for i in (body.get("ids") or [])]
-    if not ids:
+    if not body.get("ids"):
         return {"ok": False, "error": "empty ids"}
-    data = _read_json(_TODOS_PATH)
-    cont = _todos_container(data, _uid)
-    now = datetime.now(MSK).strftime("%Y-%m-%d %H:%M")
-    n = 0
-    for items in cont.values():
-        if not isinstance(items, list):
-            continue
-        for i in items:
-            if isinstance(i, dict) and i.get("id") in ids and not i.get("done"):
-                i["done"] = True
-                i["done_at"] = now
-                n += 1
-    if n:
-        _write_json(_TODOS_PATH, data)
-    return {"ok": n > 0, "count": n}
+    return app.state.record_management.bulk(_uid, dict(body, type="todo", action="done", value=True), legacy="expected" not in body)
 
 
 @app.post("/api/bulk/shop_bought")
@@ -6047,6 +6006,13 @@ async def api_undo():
     return result
 
 
+def _write_undo_json(path, data, restored):
+    if restored:
+        _write_json(path, data, restored=restored)
+    else:
+        _write_json(path, data)
+
+
 async def _apply_undo(action):
 
     kind, data = action["kind"], action["data"]
@@ -6058,7 +6024,7 @@ async def _apply_undo(action):
             notes = []
         notes.append(data["note"])
         notes.sort(key=lambda n: n.get("id", 0) if isinstance(n, dict) else 0)
-        _write_json(_NOTES_PATH, notes)
+        _write_undo_json(_NOTES_PATH, notes, [n.get("record_uid") for n in (data.get("notes") or [data.get("note", {})]) if n.get("record_uid")])
         return {"ok": True, "restored": "note", "desc": action.get("desc", "")}
 
     # Восстановление задачи
@@ -6069,7 +6035,7 @@ async def _apply_undo(action):
         cont = _todos_container(todos, _cur_uid())
         lname = data.get("list", "default")
         cont.setdefault(lname, []).append(data["todo"])
-        _write_json(_TODOS_PATH, todos)
+        _write_undo_json(_TODOS_PATH, todos, [n.get("record_uid") for n in ([data["todo"]] if kind == "todo_delete" else [r["todo"] for r in records]) if n.get("record_uid")])
         return {"ok": True, "restored": "todo", "desc": action.get("desc", "")}
 
     # Восстановление покупки
@@ -6105,7 +6071,7 @@ async def _apply_undo(action):
             notes = []
         notes.extend(data["notes"])
         notes.sort(key=lambda n: n.get("id", 0) if isinstance(n, dict) else 0)
-        _write_json(_NOTES_PATH, notes)
+        _write_undo_json(_NOTES_PATH, notes, [n.get("record_uid") for n in (data.get("notes") or [data.get("note", {})]) if n.get("record_uid")])
         return {"ok": True, "restored": "note", "count": len(data["notes"]),
                 "desc": action.get("desc", "")}
 
@@ -6118,7 +6084,7 @@ async def _apply_undo(action):
         records = data["todos"] if kind == "todo_delete_bulk" else data["items"]
         for rec in records:
             cont.setdefault(rec.get("list", "default"), []).append(rec["todo"])
-        _write_json(_TODOS_PATH, todos)
+        _write_undo_json(_TODOS_PATH, todos, [n.get("record_uid") for n in ([data["todo"]] if kind == "todo_delete" else [r["todo"] for r in records]) if n.get("record_uid")])
         return {"ok": True, "restored": "todo", "count": len(records),
                 "desc": action.get("desc", "")}
 
@@ -6878,6 +6844,8 @@ async def api_todo_update(todo_id: int, payload: dict, request: Request = None):
     if "expected_planning" in payload and payload["expected_planning"] != {
             "priority": found_todo.get("priority", "normal"), "deadline_at": found_todo.get("deadline_at")} :
         return JSONResponse({"ok": False, "conflict": True, "error": "Срок или важность изменены на другом устройстве. Черновик сохранён"}, status_code=409)
+    if "expected_subtasks" in payload and payload["expected_subtasks"] != found_todo.get("subtasks", []):
+        return JSONResponse({"ok": False, "conflict": True, "error": "Шаги уже изменились. Черновик сохранён"}, status_code=409)
     found_todo.update(planning)
     found_todo["text"] = text
     found_todo["edited_at"] = _dt.now().strftime("%Y-%m-%dT%H:%M:%S")
@@ -10442,6 +10410,9 @@ async def api_storage_delete(path: str, request: Request = None):
 
 
 # Personal workspace routes use the existing authentication and storage context.
+import record_history
+import record_management
+record_management.register(app, globals())
 import record_features
 record_features.register(app, globals())
 import workspace_api

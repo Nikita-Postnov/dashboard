@@ -107,6 +107,7 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
       }
       if(path==='/api/translator/languages')return json({ok:true,max_length:8000,languages:[{code:'en',label:'Английский',name:'English'},{code:'ru',label:'Русский',name:'Russian'},{code:'ja',label:'Японский',name:'Japanese'}]});
       if(path==='/api/search/meaning') {const body=JSON.parse(opt.body);return json(server.meaning ? await server.meaning(body) : {q:body.q,notes:[],todos:[],checks:[],reminders:[],semantic:true});}
+      if(server.managementTransport && (/^\/api\/records\/bulk$/.test(path) || /\/(history|restore)$/.test(path) || /\/subtasks\//.test(path))) return server.managementTransport(path,opt,json,w);
       if(path==='/api/records/link-summary')return json({ok:true,items:server.summary || {}});
       if(path==='/api/records/candidates')return json({ok:true,items:[...server.notes.map(x=>({...x,type:'note'})),...server.todos.map(x=>({...x,type:'todo'}))]});
       if(/^\/api\/records\/(note|todo|reminder)\/\d+/.test(path)) {
@@ -1480,4 +1481,72 @@ test('late task order save never takes focus from a newly opened editor or anoth
    release();await moving;assert.equal(f.w.document.activeElement,f.$('qc-text'));assert.equal(f.$('qc-text').value,'Моя новая заметка');assert.deepEqual(server.orderWrites[0].ids,[1,2]);assert.deepEqual(f.errors,[]);
   }finally{f.close();}
  }
+});
+
+test('task steps survive offline creation and reopening with stable IDs, edits retain completed steps',async()=>{
+ const f=await fixture({offline:true});try {
+  await f.w.qcOpen('todo');f.type('qc-text','Подготовиться');f.type('qc-subtasks','Документы\nБилеты');
+  const steps=f.w.NPRecords.taskFields().subtasks;assert.equal(steps.length,2);assert.equal(new Set(steps.map(s=>s.id)).size,2);steps.forEach(s=>assert.match(s.id,/^[a-f0-9]{32}$/));
+  f.w.qcClose();await f.w.qcOpen('todo');assert.equal(f.$('qc-subtasks').value,'Документы\nБилеты');assert.deepEqual(JSON.parse(JSON.stringify(f.w.NPRecords.taskFields().subtasks)),JSON.parse(JSON.stringify(steps)));
+  await f.w.qcSave();await delay(20);const queue=await f.W.operations();assert.deepEqual(JSON.parse(JSON.stringify(queue[0].body.subtasks)),JSON.parse(JSON.stringify(steps)));
+  assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+ const server=state();server.todos=[{id:1,text:'Задача',list:'default',done:false,_revision:'r1',subtasks:[{id:'a'.repeat(32),text:'Готовый шаг',done:true},{id:'b'.repeat(32),text:'Открытый шаг',done:false}]}];
+ const g=await fixture({server});try {
+  g.w.showTab('todos');await g.w.loadTodos();assert.match(g.$('todo-1').textContent,/1 из 2/);await g.w.editTodo(1);
+  g.type('qc-subtasks','Готовый шаг с новым названием\nОткрытый шаг');const fields=g.w.NPRecords.taskFields();assert.equal(fields.subtasks[0].id,'a'.repeat(32));assert.equal(fields.subtasks[0].done,true);
+  const saved=g.saved();const h=await fixture({server,storage:saved});try{await h.w.loadTodos();await h.w.editTodo(1);assert.equal(h.$('qc-subtasks').value,'Готовый шаг с новым названием\nОткрытый шаг');assert.equal(h.w.NPRecords.taskFields().subtasks[0].done,true);assert.deepEqual(h.errors,[]);}finally{h.close();}
+  assert.deepEqual(g.errors,[]);
+ }finally{g.close();}
+});
+
+test('step checkbox sends desired state once, preserves progress and never steals a newer input focus',async()=>{
+ const server=state(),sid='a'.repeat(32);server.todos=[{id:1,text:'Задача',list:'default',done:false,_revision:'r1',subtasks:[{id:sid,text:'<img src=x onerror=alert(1)>',done:false}]}];
+ let release;const writes=[];server.managementTransport=async(path,opt,json)=>{writes.push([path,JSON.parse(opt.body)]);await new Promise(r=>release=r);server.todos[0].subtasks[0].done=true;server.todos[0]._revision='r2';return json({ok:true,record:server.todos[0]});};
+ const f=await fixture({server});try{
+  f.w.showTab('todos');await f.w.loadTodos();assert.equal(f.$('todo-1').querySelector('img'),null);const node=f.$('todo-1').querySelector('[data-task-step]');node.focus();node.checked=true;const request=f.w.NPRecords.setStep(node);await delay(10);
+  assert.equal(node.disabled,true);await f.w.qcOpen('note');f.type('qc-text','Продолжаю писать');f.$('qc-text').focus();release();await request;
+  assert.deepEqual(writes,[['/api/todos/1/subtasks/'+sid,{done:true,expected:'r1'}]]);assert.equal(f.w.document.activeElement.id,'qc-text');assert.match(f.$('todo-1').textContent,/1 из 1/);assert.equal(f.$('todo-1').querySelector('[data-task-step]').checked,true);assert.equal(f.$('qc-text').value,'Продолжаю писать');assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+
+test('history safely previews text, cancellation saves nothing and restore uses the displayed revision',async()=>{
+ const server=state();server.notes=[{id:1,text:'Сейчас',tags:[],_revision:'r1'}];const calls=[];
+ server.managementTransport=(path,opt,json)=>{calls.push([path,opt.method || 'GET',opt.body && JSON.parse(opt.body)]);if(path.endsWith('/history'))return json({ok:true,revision:'r1',current:{state:{text:'Сейчас',tags:[]}},versions:[{version:'old',at:1791694127,state:{text:'<img src=x onerror=alert(1)>',tags:['дом']}}]});server.notes[0].text='Вернул';return json({ok:true});};
+ const f=await fixture({server});try{
+  await f.w.loadNotes();await f.w.NPRecords.history('note',1);assert.equal(f.$('records-sheet').querySelector('img'),null);assert.match(f.$('records-sheet').textContent,/<img/);assert.equal(Object.keys(f.W.drafts()).length,0);
+  f.w.confirm=()=>false;f.$('records-sheet').querySelector('[data-restore-version]').click();await delay(10);assert.equal(calls.length,1);
+  f.w.confirm=()=>true;f.$('records-sheet').querySelector('[data-restore-version]').click();await delay(40);assert.deepEqual(calls[1],['/api/records/note/1/restore','POST',{version:'old',expected:'r1'}]);assert.equal(f.$('records-sheet'),null);assert.equal(Object.keys(f.W.drafts()).length,0);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+
+test('batch selection retains revisions through refresh, cancel is inert and conflict requires new selection',async()=>{
+ const server=state();server.todos=[{id:1,text:'Один',list:'default',_revision:'r1'},{id:2,text:'Два',list:'default',_revision:'r2'}];const writes=[];
+ server.managementTransport=(path,opt,json)=>{writes.push(JSON.parse(opt.body));return json({ok:false,detail:'Запись уже изменилась'},409);};
+ const f=await fixture({server});try{
+  f.w.showTab('todos');await f.w.loadTodos();f.w.enterSelMode('todo');f.w.toggleSel('todo',1);f.w.toggleSel('todo',2);
+  assert.equal(f.w._selIds.size,2);server.todos[0]._revision='changed';await f.w.loadTodos();f.w.NPRecords.bulk();const apply=f.$('records-sheet').querySelector('[data-record-bulk-apply]');
+  f.w.confirm=()=>false;apply.click();await delay(10);assert.equal(writes.length,0);assert.equal(f.w._selIds.size,2);
+  f.$('record-bulk-action').value='priority';f.$('record-bulk-action').dispatchEvent(new f.w.Event('change'));f.$('record-bulk-value').value='high';f.w.confirm=()=>true;apply.click();apply.click();await delay(40);
+  assert.equal(writes.length,1);assert.deepEqual(writes[0],{type:'todo',ids:[1,2],expected:[{id:1,revision:'r1'},{id:2,revision:'r2'}],action:'priority',value:'high'});assert.equal(f.w._selMode,false);assert.equal(f.$('records-sheet'),null);assert.equal(Object.keys(f.W.drafts()).length,0);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+
+test('note batch tag action reviews the chosen records and leaves selection only after a successful commit',async()=>{
+ const server=state();server.notes=[{id:1,text:'A',tags:[],_revision:'r1'},{id:2,text:'B',tags:[],_revision:'r2'}];let release;const writes=[];
+ server.managementTransport=async(path,opt,json)=>{writes.push(JSON.parse(opt.body));await new Promise(r=>release=r);return json({ok:true,count:2});};
+ const f=await fixture({server});try{
+  await f.w.loadNotes();f.w.enterSelMode('note',1);f.w.toggleSel('note',2);f.w.NPRecords.bulk();f.$('record-bulk-value').value='дом, работа';const apply=f.$('records-sheet').querySelector('[data-record-bulk-apply]');apply.click();await delay(10);assert.equal(f.w._selMode,true);assert.equal(apply.disabled,true);assert.equal(f.w.NPRecords.isMutating(),true);
+  release();await delay(40);assert.equal(writes.length,1);assert.deepEqual(writes[0].value,['дом','работа']);assert.equal(f.w._selMode,false);assert.equal(f.$('records-sheet'),null);assert.equal(f.w.NPRecords.isMutating(),false);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+
+test('the selection Delete button opens review, sends guarded batch and offers the existing undo action',async()=>{
+ const server=state();server.notes=[{id:1,text:'Удалить',tags:[],_revision:'r1'}];const writes=[];
+ server.managementTransport=(path,opt,json)=>{writes.push([path,JSON.parse(opt.body)]);server.notes=[];return json({ok:true,count:1});};
+ const f=await fixture({server});try{
+  await f.w.loadNotes();f.w.enterSelMode('note',1);f.$('sel-actions').querySelector('.sel-del').click();await delay(10);assert.equal(writes.length,0);assert.equal(f.$('record-bulk-action').value,'delete');
+  f.$('records-sheet').querySelector('[data-record-bulk-apply]').click();await delay(40);assert.deepEqual(writes,[['/api/records/bulk',{type:'note',ids:[1],expected:[{id:1,revision:'r1'}],action:'delete',value:null}]]);
+  assert.equal(f.w._selMode,false);assert.ok(f.$('undo-bar').classList.contains('show'));assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
 });

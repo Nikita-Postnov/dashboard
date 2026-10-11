@@ -6,6 +6,7 @@ import re
 import stat
 import tempfile
 import threading
+import record_history
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
@@ -134,6 +135,7 @@ def _locked(path):
 
 def _write(path, raw, notes):
     path = Path(path)
+    record_history.prepare(path, raw, notes)
     metadata = path.stat()
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".quick-note-", suffix=".tmp")
     try:

@@ -1,6 +1,7 @@
 """Optional task planning fields, shared by online and queued creation."""
 from datetime import datetime
 from zoneinfo import ZoneInfo
+import re
 
 PRIORITIES = ('low', 'normal', 'high')
 MSK = ZoneInfo('Europe/Moscow')
@@ -8,6 +9,8 @@ MSK = ZoneInfo('Europe/Moscow')
 
 def normalize(body, partial=False):
     result = {}
+    if 'subtasks' in body:
+        result['subtasks'] = subtasks(body['subtasks'])
     if not partial or 'priority' in body:
         value = body.get('priority', 'normal')
         if value not in PRIORITIES:
@@ -31,6 +34,23 @@ def normalize(body, partial=False):
         else:
             raise ValueError('Неверный срок задачи')
         result['deadline_at'] = value
+    return result
+
+
+def subtasks(values):
+    if not isinstance(values, list) or len(values) > 50:
+        raise ValueError('В задаче может быть до 50 шагов')
+    result, seen = [], set()
+    for item in values:
+        if not isinstance(item, dict) or set(item) != {'id', 'text', 'done'}:
+            raise ValueError('Неверный шаг задачи')
+        sid, text, done = item['id'], item['text'], item['done']
+        if not isinstance(sid, str) or not re.fullmatch(r'[a-f0-9]{32}', sid) or sid in seen:
+            raise ValueError('Неверный или повторяющийся номер шага')
+        if not isinstance(text, str) or not text.strip() or len(text) > 500 or type(done) is not bool:
+            raise ValueError('У шага нужен текст до 500 символов и отметка выполнения')
+        seen.add(sid)
+        result.append({'id': sid, 'text': text.strip(), 'done': done})
     return result
 
 
