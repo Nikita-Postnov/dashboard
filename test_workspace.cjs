@@ -137,6 +137,7 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
       if(path==='/api/reminders')return json({ok:true,items:[]});
       if(path==='/api/birthdays')return json([{idx:0,name:'Человек',day:10,month:10}]);
       if(path==='/api/shared')return json({ok:true,lists:[],invites:[]});
+      if(/^\/api\/shared\/\d+\/reminders(?:\/\d+)?$/.test(path) && server.personalReminderTransport)return server.personalReminderTransport(path,opt,json);
       if(/^\/api\/shared\/\d+$/.test(path))return json({ok:true,id:Number(path.split('/').at(-1)),items:[],members:[],title:'Общий',kind:'shop',role:'owner',rev:1});
       if(path==='/api/system')return json(server.system || {ok:true,services:[],system:{},healthchecks:{},errors:[],ts:'2026-10-10 17:55'});
       if(path==='/api/monitor') {if(opt.method==='POST'){server.monitorWrites ||= [];const body=JSON.parse(opt.body);server.monitorWrites.push(body);server.monitorEnabled=body.enabled;}return json({ok:true,enabled:!!server.monitorEnabled});}
@@ -155,6 +156,9 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
   }});
   const w=dom.window;
   await delay(50);w.toast=s=>toasts.push(s);await delay(20);
+  // Tests interact with a loaded app, after IndexedDB restoration and initial sync.
+  await w.NPWorkspace.ready;
+  for(let i=0;i<100 && w.NPWorkspace.isRefreshing();i++)await delay(10);
   const $=id=>w.document.getElementById(id);
   const saved=()=>Object.fromEntries(Array.from({length:w.localStorage.length},(_,i)=>{const k=w.localStorage.key(i);return[k,w.localStorage.getItem(k)];}));
   const type=(id,text)=>{$(id).value=text;$(id).dispatchEvent(new w.Event('input',{bubbles:true}));};
@@ -162,6 +166,28 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
   return {w,W:w.NPWorkspace,$,type,saved,errors,toasts,server,db,close};
 }
 const post=(f,path,body)=>f.w.fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+
+test('personal shared-reminder form uses signed fetch, keeps focus and creates no phantom draft or offline operation',async()=>{
+ const server=state(),requests=[];let reminders=[];
+ server.personalReminderTransport=(path,opt,json)=>{
+  requests.push({path,method:opt.method,auth:new Headers(opt.headers).get('X-Telegram-Init-Data'),body:opt.body && JSON.parse(opt.body)});
+  if(opt.method==='GET')return json({ok:true,title:'Покупки',items:[{id:7,text:'Хлеб'}],reminders});
+  if(opt.method==='POST'){const body=JSON.parse(opt.body);reminders=[{...body,id:9,status:'scheduled'}];return json({ok:true,id:9,status:'scheduled'});}
+  reminders=[];return json({ok:true,changed:true});
+ };
+ const f=await fixture({server});try{
+  await f.W.ready;f.w.shPersonalReminders(42);
+  assert.equal(f.w.document.activeElement,f.$('sh-reminder-text'));
+  await delay(20);f.type('sh-reminder-text','Проверить покупки');f.W.captureAll();
+  assert.equal(Object.keys(f.W.drafts()).length,0);assert.equal((await f.W.operations()).length,0);
+  const save=[...f.$('records-sheet').querySelectorAll('button')].find(b=>b.textContent==='Сохранить напоминание');save.click();
+  for(let i=0;i<100 && save.disabled;i++)await delay(10);
+  assert.equal(requests.filter(r=>r.method==='POST').length,1);assert.ok(requests.every(r=>r.auth==='signed'));
+  assert.equal(f.$('sh-reminder-text').value,'');assert.match(f.$('records-sheet').textContent,/Проверить покупки/);
+  f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);assert.equal((await f.W.operations()).length,0);
+  assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
 
 test('Ozon price settings and pairing codes alone never create drafts',async()=>{
  const f=await fixture();try{
@@ -231,6 +257,7 @@ test('training timeout also covers a stalled response body, not just the headers
 test('training loading finishes on malformed responses and recovers on the next request',async()=>{
  for(const outcome of ['network','html','server']) {
   const f=await fixture();try {
+   await f.W.ready; for(let i=0;i<100 && f.W.isRefreshing();i++) await delay(10);
    f.server.checksTransport=()=>{if(outcome==='network')throw Error('Network failure');return new Response(outcome==='html'?'<html>Proxy error</html>':'{}',{status:502});};
    await f.w.loadChecks('sport','checks-list');assert.equal(f.$('checks-list').querySelector('.loading'),null);
    assert.match(f.$('checks-list').textContent,/Ошибка загрузки/);
@@ -1607,7 +1634,7 @@ test('note batch tag action reviews the chosen records and leaves selection only
  server.managementTransport=async(path,opt,json)=>{writes.push(JSON.parse(opt.body));await new Promise(r=>release=r);return json({ok:true,count:2});};
  const f=await fixture({server});try{
   await f.w.loadNotes();f.w.enterSelMode('note',1);f.w.toggleSel('note',2);f.w.NPRecords.bulk();f.$('record-bulk-value').value='дом, работа';const apply=f.$('records-sheet').querySelector('[data-record-bulk-apply]');apply.click();await delay(10);assert.equal(f.w._selMode,true);assert.equal(apply.disabled,true);assert.equal(f.w.NPRecords.isMutating(),true);
-  release();await delay(40);assert.equal(writes.length,1);assert.deepEqual(writes[0].value,['дом','работа']);assert.equal(f.w._selMode,false);assert.equal(f.$('records-sheet'),null);assert.equal(f.w.NPRecords.isMutating(),false);assert.deepEqual(f.errors,[]);
+  release();for(let i=0;i<100 && f.w.NPRecords.isMutating();i++) await delay(10);assert.equal(writes.length,1);assert.deepEqual(writes[0].value,['дом','работа']);assert.equal(f.w._selMode,false);assert.equal(f.$('records-sheet'),null);assert.equal(f.w.NPRecords.isMutating(),false);assert.deepEqual(f.errors,[]);
  }finally{f.close();}
 });
 
