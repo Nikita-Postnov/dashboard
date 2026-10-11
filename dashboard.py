@@ -3778,6 +3778,13 @@ async def api_shared_personal_reminders(list_id: int, request: Request = None):
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
+@app.post("/api/shared/{list_id}/remind-all")
+async def api_shared_remind_all(list_id: int, body: dict, request: Request = None):
+    uid = _shared_uid(request)
+    ok, result = await _shared_call(_shared().remind_all, list_id, uid, body.get("request_id"))
+    return {"ok": True, **result} if ok else result
+
+
 @app.post("/api/shared/{list_id}/reminders")
 async def api_shared_personal_reminder_create(list_id: int, body: dict, request: Request = None):
     uid = _shared_uid(request)
