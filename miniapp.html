@@ -4994,7 +4994,7 @@ function _wtRender(box, d) {
   }).join('');
   var html =
     (d.browser_supported ? '<details class="card" id="wt-browser"' + (browserOpen ? ' open' : '') + '><summary>Ozon через мой браузер</summary>' +
-      '<p>1. <a href="/downloads/npcore-ozon-extension.zip" download onclick="return wtBrowserDownload(event,this)">Скачать расширение</a> и распаковать в постоянную папку.</p>' +
+      '<p>1. <a href="/api/watch/browser/extension.zip" download onclick="return wtBrowserDownload(event,this)">Скачать расширение</a> и распаковать в постоянную папку.</p>' +
       '<p>2. В Chrome: chrome://extensions → Режим разработчика → Загрузить распакованное. В Edge: edge://extensions.</p>' +
       '<p>3. Получить код, скопировать подключение и вставить его в настройки расширения.</p>' +
       '<div class="row"><button onclick="wtBrowserCode()">Получить код</button><button onclick="wtBrowserRevoke()">Отключить браузер</button></div>' +

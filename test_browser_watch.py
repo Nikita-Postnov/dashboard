@@ -237,6 +237,22 @@ def test_http_auth_whitelist_pairing_and_full_observation(W, monkeypatch):
     assert c.get('/api/watch/browser/feed', headers=auth).status_code == 403
 
 
+def test_download_is_public_through_api_proxy_and_only_exact_get_is_open(W, monkeypatch):
+    c = client(W, monkeypatch)
+    response = c.get(B.EXTENSION_DOWNLOAD)
+    assert response.status_code == 200
+    assert response.headers['content-type'] == 'application/zip'
+    assert response.headers['content-disposition'] == 'attachment; filename="npcore-ozon-extension.zip"'
+    assert response.headers['cache-control'] == 'no-store'
+    assert response.content == B.extension_zip()
+    assert B.EXTENSION_DOWNLOAD.startswith('/api/')
+    for path in (B.EXTENSION_DOWNLOAD + '/extra', B.EXTENSION_DOWNLOAD + '.bak',
+                 '/api/watch/browser/options.js', '/api/watch/browser/status'):
+        assert c.get(path).status_code == 403
+    for method in ('POST', 'PUT', 'DELETE', 'HEAD'):
+        assert c.request(method, B.EXTENSION_DOWNLOAD).status_code == 403
+
+
 def test_download_is_deterministic_contains_only_extension_files():
     import io, zipfile
     data = B.extension_zip()
