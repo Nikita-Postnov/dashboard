@@ -10,12 +10,13 @@ import org.json.JSONObject;
 
 final class Sync {
     static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
-    static void refresh(Context context, int id, Intent action) {
+    static boolean refresh(Context context, int id, Intent action) {
         JSONObject config = Store.get(context, id);
-        if (config == null) { Widget.render(context, id); return; }
+        if (config == null) { Widget.render(context, id); return false; }
         String generation = config.optString("generation");
-        if (action != null && !Protocol.current(generation, action.getStringExtra("generation"))) return;
+        if (action != null && !Protocol.current(generation, action.getStringExtra("generation"))) return false;
         String warning = "";
+        boolean saved = false;
         try {
             if (action != null && Widget.MARK.equals(action.getAction())) {
                 try {
@@ -31,7 +32,7 @@ final class Sync {
                 throw new IllegalStateException("Неверный список");
             config.put("snapshot", data).put("title", data.getString("title")).put("status", warning)
                     .put("seen", System.currentTimeMillis());
-            Store.saveCurrent(context, id, generation, config);
+            saved = Store.saveCurrent(context, id, generation, config);
         } catch (Api.Failure failure) {
             if (failure.status == 401 || failure.status == 403) Store.removeCurrent(context, id, generation);
             else error(context, id, generation, config, action != null && Widget.MARK.equals(action.getAction())
@@ -41,7 +42,8 @@ final class Sync {
                     ? "Не удалось подтвердить отметку — обновить" : "Нет связи");
         }
         Widget.render(context, id);
-        PushRegistration.register(context, id);
+        PushRegistration.schedule(context);
+        return saved;
     }
     private static void error(Context context, int id, String generation, JSONObject config, String message) {
         try { config.put("status", message); Store.saveCurrent(context, id, generation, config); }

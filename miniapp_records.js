@@ -19,7 +19,7 @@
   async function request(url, options={}) {
     if((options.method || 'GET')==='GET' && url.startsWith('/api/records/') && window.NPWorkspace?.readJson) return window.NPWorkspace.readJson(url);
     if(navigator.onLine===false)throw Error('Для этого действия нужна связь');
-    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),/\/attachments\/[^/]+\/text$/.test(url)?300000:30000);
     let response,data;
     try{response=await fetch(url,{...options,signal:controller.signal});data=await response.json();}catch(error){if(controller.signal.aborted)throw Error('Сервер не ответил. Проверить список перед повтором');throw error;}finally{clearTimeout(timer);}
     if(!response.ok || data.ok===false){const error=Error(data.error || data.detail || 'Не удалось выполнить действие');error.status=response.status;throw error;}

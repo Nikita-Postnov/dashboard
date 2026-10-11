@@ -47,4 +47,4 @@ if [[ -n "${WIDGET_PREVIOUS_APK:-}" ]]; then
 fi
 widget_result=$("$widget_adb" shell am instrument -w ru.npcore.widget.test/ru.npcore.widget.WidgetInstrumentation)
 printf '%s\n' "$widget_result"
-[[ "$widget_result" == *'PASS: pairing UI'* && "$widget_result" != *'FAIL:'* ]]
+[[ "$widget_result" == *'PASS: pairing UI'* && "$widget_result" == *'real refresh button with job-independent HTTP and offline retry'* && "$widget_result" != *'FAIL:'* ]]

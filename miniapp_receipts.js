@@ -59,7 +59,7 @@
     } catch (_) { status('Не удалось сохранить черновик. Оставить форму открытой'); }
   }
   function warning() {
-    if (!state) return;
+    if (!state) { if($('receipt-save-hint'))$('receipt-save-hint').textContent=''; return; }
     fields();
     let sum=0, incomplete=!state.items.length;
     state.items.forEach(item => { const amount=money(item.amount); if(amount===null)incomplete=true; else sum+=amount; });
@@ -71,7 +71,11 @@
     if(mismatch) warnings.push('Позиции и итог не совпадают. Проверить скидки и итог');
     if(state.blocked)warnings.push(state.blocked);
     $('receipt-warnings').textContent=[...new Set(warnings)].join('\n');
-    $('receipt-save').disabled=busy || cameraPending || cameraCapturing || !!cameraStream || !!state.blocked || total===null || total<=0 || needsReview && !state.reviewed;
+    $('receipt-save').disabled=busy || cameraPending || cameraCapturing || !!cameraStream || !!state.blocked || total===null || total<=0;
+    if(!busy)$('receipt-save').textContent=needsReview && !state.reviewed?'Проверить и сохранить':'Сохранить';
+    const hint=$('receipt-save-hint');
+    if(hint)hint.textContent=state.blocked || (total===null || total<=0?'Вписать итог покупки в поле «Оплачено, ₽»':needsReview && !state.reviewed?'Перед сохранением сверить итог и дату с чеком':'');
+    return {needsReview,total};
   }
   function addRow(item) {
     const row=document.createElement('div'); row.className='receipt-item';
@@ -258,6 +262,11 @@
   R.add=function(){if(busy || !state)return;if($('receipt-items').children.length>=100){status('До 100 позиций');return;}addRow({name:'',quantity:'1',price:'',amount:''});changed();_focusField($('receipt-items').lastChild.querySelector('input'));};
   R.save=async function(){
     if(busy || cameraPending || cameraCapturing || cameraStream || !state || !owned() || $('receipt-save').disabled)return;
+    const check=warning();
+    if(check.needsReview && !state.reviewed){
+      if(!confirm('Сохранить покупку на '+_expMoney(check.total/100)+' за '+state.day+'?\nИтог и дату нужно сверить с чеком. Нераспознанные позиции можно исправить в форме.'))return;
+      state.reviewed=true;$('receipt-reviewed').checked=true;
+    }
     fields();remember();
     if(!savingBody)savingBody=JSON.stringify(state);
     busy=true;controls();status('Сохраняю…');
@@ -282,7 +291,7 @@
   };
   const overlay=$('receipt-overlay');
   overlay.addEventListener('input',event=>{if(event.target.id==='receipt-reviewed'){fields();remember();warning();}else if(event.target.closest('#receipt-form'))changed();});
-  overlay.addEventListener('change',event=>{if(event.target.id==='receipt-category')changed();});
+  overlay.addEventListener('change',event=>{if(event.target.id==='receipt-reviewed'){fields();remember();warning();}else if(event.target.closest('#receipt-form'))changed();});
   overlay.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();R.close();}});
   // Backdrop taps never dismiss a receipt or erase its review.
   $('receipt-camera-video')?.addEventListener('loadeddata',()=>{controls();warning();});

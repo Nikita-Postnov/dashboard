@@ -28,8 +28,9 @@ public final class Widget extends AppWidgetProvider {
         views.setTextViewText(R.id.empty, config == null ? "Открыть MiniApp → Общие → список → На рабочий стол Android" : "Пока пусто");
         views.setOnClickPendingIntent(R.id.title, PendingIntent.getActivity(context, id,
                 target(context, Configure.class, id, generation), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
-        views.setOnClickPendingIntent(R.id.refresh, PendingIntent.getBroadcast(context, id,
-                target(context, Widget.class, id, generation).setAction(REFRESH), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+        // A launcher tap is foreground work; ordinary jobs can be postponed by power restrictions.
+        views.setOnClickPendingIntent(R.id.refresh, PendingIntent.getActivity(context, id,
+                target(context, Refresh.class, id, generation).setAction(REFRESH), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
         views.setOnClickPendingIntent(R.id.add, PendingIntent.getActivity(context, id,
                 target(context, EditItem.class, id, generation).setAction(ADD), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
         views.setViewVisibility(R.id.add, config == null ? android.view.View.GONE : android.view.View.VISIBLE);
