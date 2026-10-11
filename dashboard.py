@@ -15,6 +15,7 @@ import threading
 import httpx
 import json_storage
 import task_fields
+import browser_watch
 log = logging.getLogger("dashboard")
 
 from fastapi import FastAPI
@@ -90,7 +91,8 @@ async def _admin_gate(request, call_next):
     # Native-widget operations authenticate their own scoped capability.
     # All other widget routes still require signed Telegram launch data.
     import android_widget
-    if android_widget.native_route(request.method, path):
+    if (android_widget.native_route(request.method, path)
+            or browser_watch.native_route(request.method, path)):
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         return response
@@ -3839,7 +3841,7 @@ def _watch_pub(W, w: dict) -> dict:
     from urllib.parse import urlsplit as _us
     return {**{k: w.get(k) for k in ("id", "url", "title", "mode", "selector", "op", "threshold",
                                      "interval_min", "currency", "last_value", "last_num",
-                                     "last_error", "fail_count", "status", "history")},
+                                     "last_error", "fail_count", "status", "history", "provider", "price_kind")},
             "host": _us(w["url"]).hostname or "",
             "checked": W.ago(w.get("last_check")),
             "changed": W.ago(w.get("last_change")) if w.get("last_change") else "",
@@ -3891,7 +3893,13 @@ async def api_watch_list(request: Request = None):
     uid = _watch_uid(request)
     W = _watch()
     rows = await asyncio.to_thread(W.list_for, uid)
+    browser_status = None
+    if uid == _ADMIN_USER_ID:
+        browser_watch.init(W)
+        browser_status = await asyncio.to_thread(browser_watch.status, W, uid)
     return {"ok": True, "items": [_watch_pub(W, w) for w in rows],
+            "browser_supported": uid == _ADMIN_USER_ID,
+            "browser_status": browser_status,
             "intervals": [{"value": m, "label": W.interval_label(m)} for m in W.INTERVALS],
             "default_interval": W.DEFAULT_INTERVAL}
 
@@ -3906,6 +3914,15 @@ async def api_watch_create(body: dict, request: Request = None):
     try:
         op, thr = W.parse_condition(str(body.get("cond") or ""))
         interval = int(body.get("interval") or W.DEFAULT_INTERVAL)
+        if body.get("price_kind"):
+            if uid != _ADMIN_USER_ID:
+                raise HTTPException(403, detail="Только для владельца")
+            browser_watch.init(W)
+            wid = await asyncio.to_thread(browser_watch.create, W, uid, url, body["price_kind"], op, thr, interval)
+            w = await asyncio.to_thread(W.get, uid, wid)
+            w["history"] = []
+            return {"ok": True, "id": wid, "item": _watch_pub(W, w),
+                    "note": "Товар добавлен — цену проверит подключённый браузер"}
         mode = "selector" if selector and not op else "auto"
         snap = await asyncio.to_thread(W.snapshot, url, mode, selector)
         if op and snap["mode"] != "price":
@@ -3959,6 +3976,10 @@ async def api_watch_delete(wid: int, request: Request = None):
     uid = _watch_uid(request)
     ok = await asyncio.to_thread(_watch().delete, uid, wid)
     return {"ok": True} if ok else {"ok": False, "error": "not found"}
+
+
+browser_watch.install(app, _watch, _watch_uid,
+                      lambda uid: uid == _ADMIN_USER_ID and _gate_uid_ok(uid), _ADMIN_USER_ID)
 
 
 

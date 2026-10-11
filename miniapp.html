@@ -1322,7 +1322,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 .meme-player{display:block;width:100%;min-height:200px;aspect-ratio:16/9;border:0;background:var(--bg)}.meme-status{font-size:13px;color:var(--hint);padding:0 12px;overflow-wrap:anywhere}.meme-actions button:disabled{opacity:.65;cursor:wait}
 #android-widget-panel{position:fixed;inset:0;z-index:99990;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;background:rgba(0,0,0,.65)}.android-widget-dialog{background:var(--secondary);color:var(--text);border-radius:16px;padding:20px;box-sizing:border-box;width:100%;max-width:430px;max-height:85dvh;overflow:auto;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}.android-widget-dialog h3{font-size:18px;margin:0 0 12px}.android-widget-dialog p{margin:12px 0}.android-widget-dialog .widget-hint{font-size:13px;color:var(--hint)}.android-widget-dialog button,.android-widget-dialog a{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:44px;border:1px solid var(--border);border-radius:9px;padding:10px 12px;font:inherit;cursor:pointer;background:var(--overlay);color:var(--text);text-decoration:none}.android-widget-dialog .btn-primary{background:var(--btn);color:var(--btn-text);border-color:transparent}.android-widget-dialog input{width:100%;box-sizing:border-box;margin:0 0 8px;min-height:44px;padding:10px;border-radius:9px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:inherit;overflow-wrap:anywhere}.android-widget-dialog [hidden]{display:none!important}.android-widget-dialog button:disabled{opacity:.6;cursor:wait}.android-widget-dialog [data-devices]{margin:16px 0}.android-widget-dialog [data-close]{margin-top:16px}.android-widget-dialog :focus-visible{outline:2px solid var(--link);outline-offset:2px}
 </style>
-<!-- WORKSPACE-ASSETS:6913bb654c50d11f72ff9cbad04f205b5ef0285680b173d7149be88b20fe578f -->
+<!-- WORKSPACE-ASSETS:106a4d062cd0eb958ea47b4c5b56da4ffbbced39c8516601d72070053f008ec9 -->
 </head>
 <body>
 
@@ -4960,6 +4960,7 @@ function _shStartPoll() {
 // ─────── PAGEWATCH v1: слежение за страницей/ценой ───────
 var _wtOpen = null;
 var _wtIntervals = [];
+var _wtBrowserConfig = '';
 
 window.loadWatch = loadWatch;
 async function loadWatch() {
@@ -4979,7 +4980,8 @@ async function loadWatch() {
 function _wtRender(box, d) {
   _wtIntervals = d.intervals || _wtIntervals;
   var keep = {};
-  ['wt-url', 'wt-cond'].forEach(function (id) { var el = document.getElementById(id); if (el) keep[id] = el.value; });
+  ['wt-url', 'wt-cond', 'wt-kind', 'wt-int'].forEach(function (id) { var el = document.getElementById(id); if (el) keep[id] = el.value; });
+  var browserOpen = document.getElementById('wt-browser')?.open || false;
   var items = d.items || [];
   var cnt = document.getElementById('watch-count');
   if (cnt) {
@@ -4991,6 +4993,15 @@ function _wtRender(box, d) {
       'проверять: ' + escHtml(i.label) + '</option>';
   }).join('');
   var html =
+    (d.browser_supported ? '<details class="card" id="wt-browser"' + (browserOpen ? ' open' : '') + '><summary>Ozon через мой браузер</summary>' +
+      '<p>1. <a href="/downloads/npcore-ozon-extension.zip" download onclick="return wtBrowserDownload(event,this)">Скачать расширение</a> и распаковать в постоянную папку.</p>' +
+      '<p>2. В Chrome: chrome://extensions → Режим разработчика → Загрузить распакованное. В Edge: edge://extensions.</p>' +
+      '<p>3. Получить код, скопировать подключение и вставить его в настройки расширения.</p>' +
+      '<div class="row"><button onclick="wtBrowserCode()">Получить код</button><button onclick="wtBrowserRevoke()">Отключить браузер</button></div>' +
+      '<div id="wt-browser-config"' + (_wtBrowserConfig ? '' : ' hidden') + '><input id="wt-browser-secret" type="password" readonly autocomplete="off" value="' + escHtml(_wtBrowserConfig) + '">' +
+      '<button onclick="wtBrowserCopy()">Копировать подключение</button><p>Код действует 10 минут.</p></div>' +
+      '<p>' + (d.browser_status?.connected ? 'Браузер подключён' : 'Браузер ещё не подключён') + '</p>' +
+      '<p>Проверки идут, пока включены компьютер и браузер. Товар добавляю ниже; выбираю нужную цену.</p></details>' : '') +
     '<div class="wt-form">' +
       (_qrAny() ? '<div class="row" style="margin-top:0"><input id="wt-url" inputmode="url" placeholder="Ссылка на товар или страницу" onkeydown="if(event.key===\'Enter\')wtAdd()"><button class="qr-btn" title="Сканировать QR-код" onclick="qrScan(function(t){var u=document.getElementById(\'wt-url\');u.value=t;u.focus();})">📷 QR</button></div>' : '') +
       (_qrAny() ? '' : '<input id="wt-url" inputmode="url" placeholder="Ссылка на товар или страницу" ' +
@@ -4998,6 +5009,7 @@ function _wtRender(box, d) {
       '<div class="row"><input id="wt-cond" placeholder="ниже 5000" ' +
         'onkeydown="if(event.key===\'Enter\')wtAdd()">' +
       '<select id="wt-int">' + opts + '</select></div>' +
+      (d.browser_supported ? '<div class="row" id="wt-kind-row" hidden><select id="wt-kind"><option value="regular">Ozon: с другими банками</option><option value="card">Ozon: с банками-партнёрами</option></select></div>' : '') +
       '<div class="row" style="justify-content:flex-end"><button id="wt-add" onclick="wtAdd()">👁 Следить</button></div>' +
     '</div>';
   if (!items.length) {
@@ -5006,7 +5018,52 @@ function _wtRender(box, d) {
     box.innerHTML = html + items.map(_wtCard).join('');
   }
   Object.keys(keep).forEach(function (id) { var el = document.getElementById(id); if (el) el.value = keep[id]; });
+  var urlInput = document.getElementById('wt-url');
+  urlInput.addEventListener('input', wtUrlChanged);
+  wtUrlChanged();
 }
+
+function wtUrlChanged() {
+  var row = document.getElementById('wt-kind-row');
+  if (row) {
+    row.hidden = !/^(?:https?:\/\/)?(?:www\.)?ozon\.ru\/product\//i.test(document.getElementById('wt-url').value.trim());
+    row.style.display = row.hidden ? 'none' : '';
+  }
+}
+window.wtBrowserDownload = function (event, link) {
+  var tg = window.Telegram?.WebApp;
+  if (tg && typeof tg.openLink === 'function') {
+    try {
+      tg.openLink(new URL(link.getAttribute('href'),location.origin).href, {try_browser:'chrome',try_instant_view:false});
+      event.preventDefault();
+      return false;
+    } catch (_) {}
+  }
+  return true;
+};
+window.wtBrowserCode = async function () {
+  var d = await _wtReq('/api/watch/browser/code', 'POST', {});
+  if (!d) return;
+  _wtBrowserConfig = JSON.stringify({server:location.origin,code:d.code});
+  document.getElementById('wt-browser-secret').value = _wtBrowserConfig;
+  document.getElementById('wt-browser-config').hidden = false;
+};
+window.wtBrowserCopy = async function () {
+  if (!_wtBrowserConfig) return;
+  try { await navigator.clipboard.writeText(_wtBrowserConfig); toast('Подключение скопировано'); }
+  catch (_) {
+    var el = document.getElementById('wt-browser-secret');
+    el.type = 'text'; el.focus(); el.select();
+    toast('Выделено — скопируй подключение');
+  }
+};
+window.wtBrowserRevoke = async function () {
+  if (!await _wtReq('/api/watch/browser/revoke', 'POST', {})) return;
+  _wtBrowserConfig = '';
+  document.getElementById('wt-browser-secret').value = '';
+  document.getElementById('wt-browser-config').hidden = true;
+  toast('Доступ браузера отозван');
+};
 
 function _wtSpark(h) {
   if (!h || h.length < 2) return '';
@@ -5035,6 +5092,7 @@ function _wtCard(w) {
     (w.mode === 'price' ? _wtSpark(w.history) : '') +
     '<div class="wt-meta">' +
       (w.op ? '<span>🎯 ' + (w.op === '<' ? 'ниже ' : 'выше ') + escHtml(w.threshold_label) + '</span>' : '') +
+      (w.provider === 'browser' ? '<span>Ozon · ' + (w.price_kind === 'card' ? 'с банками-партнёрами' : 'с другими банками') + ' · мой браузер</span>' : '') +
       '<span>🔁 ' + escHtml(w.interval_label) + '</span>' +
       '<span>проверено ' + escHtml(w.checked) + '</span>' +
       (w.changed ? '<span>менялось ' + escHtml(w.changed) + '</span>' : '') +
@@ -5084,7 +5142,8 @@ window.wtAdd = async function () {
   btn.disabled = true; btn.textContent = '⏳ Открываю…';
   var d = await _wtReq('/api/watch', 'POST', {
     url: url, cond: document.getElementById('wt-cond').value.trim(),
-    interval: +document.getElementById('wt-int').value
+    interval: +document.getElementById('wt-int').value,
+    price_kind: /^https:\/\/(?:www\.)?ozon\.ru\/product\//i.test(url) ? document.getElementById('wt-kind')?.value : undefined
   });
   btn.disabled = false; btn.textContent = '👁 Следить';
   if (!d) return;
@@ -5099,7 +5158,7 @@ window.wtAdd = async function () {
 window.wtCheck = async function (id) {
   toast('Проверяю…');
   var d = await _wtReq('/api/watch/' + id + '/check', 'POST');
-  if (d) toast(d.ok === false ? d.error : (d.changed ? 'Изменилось: ' + d.value : 'Без изменений'));
+  if (d) toast(d.queued ? d.note : (d.changed ? 'Изменилось: ' + d.value : 'Без изменений'));
   loadWatch();
 };
 
@@ -14944,7 +15003,7 @@ window._TAB_HELP = [
   ['shop', '🛒 Купить', 'Мои покупки. Записываю, что купить; нажатием отмечаю купленное. ✏️ меняю текст, 🧹 убираю отмеченные покупки.'],
   ['subs', '💳 Подписки', 'Мои регулярные платежи. Сверху вижу ближайшее списание и сумму за 30 дней. Могу написать «яндекс плюс 399 каждый месяц 15-го». «Оплачено до» заполняю, если заплатил наперёд. Выбираю, за сколько дней бот должен напомнить.'],
   ['shared', '👥 Общие', 'Мои списки вместе с другими. Создаю список, приглашаю участников, отмечаю выполненное; вижу, кто добавил запись. Бот собирает чужие изменения в сводку после 5 секунд паузы; при непрерывных правках — за 30 секунд, плюс проверка очереди раз в 5 секунд и доставка Telegram. Нужный список вывожу на «Сегодня» или на рабочий стол Android: открываю список → «На рабочий стол Android», устанавливаю приложение и подключаю виджет по коду.'],
-  ['watch', '👁 Слежение', 'Мои наблюдения за ценой или текстом страницы. Задаю условие, например «ниже 5000», и частоту проверки. Бот сообщает об изменении; 🔁 проверяю сразу. Ссылку могу взять из QR камерой или из галереи. Яндекс Маркет — только цена.'],
+  ['watch', '👁 Слежение', 'Мои наблюдения за ценой или текстом страницы. Задаю условие, например «ниже 5000», и частоту проверки. Бот сообщает об изменении. Ozon проверяю через расширение в моём браузере: выбираю цену с другими банками или с банками-партнёрами. Компьютер и браузер должны работать; кнопка «Проверить» ставит товар в очередь. Установка — в раскрывающемся пункте «Ozon через мой браузер». Яндекс Маркет — только цена. Ссылку могу взять из QR камерой или из галереи.'],
   ['words', '📚 Словарь', 'Мой словарь, общий с /word в боте. ＋ нахожу значение в Викисловаре: значения, пометы, пример, синонимы и источник 📚. Опечатки исправляются автоматически. Если слова нет в словаре, ответ ИИ помечен 🤖 — стоит проверить. 📖 сверяю старые слова; ✍️ записываю своё определение, 🎤 надиктовываю, ✏️ правлю. 🎯 проверяю себя.', 1],
   ['spell', '✍️ Правописание', 'Проверяю слово или короткую фразу, смотрю исправления и правило. Если написание зависит от смысла («в течение дня» / «в течении реки», «также» / «так же»), сравниваю варианты с примерами 📖. Мат тоже проверяется (🔞). Нажатием копирую вариант, в «Недавних» проверяю снова.'],
   ['checks', '🏋️ Тренировка', 'Моя тренировка: чек-листы подходов, отметки и сброс. Отдельно задаю отдых между подходами: запускаю, ставлю на паузу и повторяю. Время сохраняется, сигнал звучит в открытом приложении. Секундомер и радио — рядом.'],

@@ -22,7 +22,7 @@
     'translator-list': /^translator-input$/
   };
   // Static identifiers also classify old drafts before their controls are in the DOM.
-  const SETTINGS = /^(ec-type|td-cat|dr-f|.*-(sort|filter)|todos-autoclean-(on|days)|subs-f-(id|cur|period|day|month|n|next|rb)|wt-int|gpt-model|sh-new-kind|remind-(dt|daily)-[0-9]+)$/;
+  const SETTINGS = /^(ec-type|td-cat|dr-f|.*-(sort|filter)|todos-autoclean-(on|days)|subs-f-(id|cur|period|day|month|n|next|rb)|wt-(int|kind)|gpt-model|sh-new-kind|remind-(dt|daily)-[0-9]+)$/;
   const CREATE = new Set(['/api/notes','/api/todos','/api/reminders','/api/shop','/api/expenses','/api/subs','/api/birthdays','/api/countdowns','/api/meters','/api/shared','/api/watch','/api/words','/api/reminders/recurring','/api/checks/create','/api/checks/add','/api/checks/sub_add','/api/checks/set_kind']);
   let stopped = false;
   let bootUID, prefix, nativeFetch, dbPromise, writes = 0, flushing = false, restoreTimer, filesTimer, filePending = 0, filesScheduled = false, filesReady = false, filesRestored = false;

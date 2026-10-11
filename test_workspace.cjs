@@ -163,6 +163,23 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
 }
 const post=(f,path,body)=>f.w.fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 
+test('Ozon price settings and pairing codes alone never create drafts',async()=>{
+ const f=await fixture();try{
+  await f.W.ready;
+  f.$('watch-list').innerHTML='<input id="wt-url"><input id="wt-cond"><select id="wt-kind"><option value="regular">Обычная</option><option value="card">С картой</option></select><input id="wt-browser-secret" type="password" readonly>';
+  f.w.showTab('watch');await delay(20);
+  // Rebuild the fields after the tab loader, then exercise the actual workspace capture rules.
+  f.$('watch-list').innerHTML='<input id="wt-url"><input id="wt-cond"><select id="wt-kind"><option value="card">С картой</option></select><input id="wt-browser-secret" type="password" readonly>';
+  f.$('wt-browser-secret').value='private-one-time-code';f.W.captureAll();
+  assert.equal(f.W.drafts()['watch-list'],undefined);
+  f.type('wt-url','https://www.ozon.ru/product/1658345589/');f.W.captureAll();
+  const draft=f.W.drafts()['watch-list'];assert.ok(draft);
+  assert.equal(draft.fields['wt-url'],'https://www.ozon.ru/product/1658345589/');
+  assert.equal(draft.fields['wt-kind'],'card');assert.equal(draft.fields['wt-browser-secret'],undefined);
+  assert.doesNotMatch(JSON.stringify(f.saved()),/private-one-time-code/);
+ }finally{f.close();}
+});
+
 const trainingCheck=name=>({name,kind:'sport',done:0,total:1,items:[{t:'Приседания x3',d:false}]});
 function stallChecks(f) {
  const real=f.w.setTimeout;
