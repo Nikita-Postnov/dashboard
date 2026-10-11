@@ -4596,7 +4596,7 @@ function _shRenderOverview(box, d) {
     });
     html += '<div class="sh-card" onclick="shOpen(' + l.id + ')">' +
       '<div class="t"><span>' + (l.kind === 'todo' ? '✅ ' : '🛒 ') + escHtml(l.title) + '</span>' +
-      '<span class="n">' + l.open + (l.total ? ' / ' + l.total : '') + '</span></div>' +
+      '<span class="n" title="Сделано / всего">' + (l.total - l.open) + ' / ' + l.total + '</span></div>' +
       '<div class="m">👥 ' + escHtml(others.length ? others.join(', ') : 'только я') +
         (l.muted ? ' · 🔕' : '') + '</div></div>';
   });
