@@ -17,6 +17,9 @@ from fastapi.responses import Response
 
 PAIR_TTL = 600
 TOKEN_TTL = 180 * 86400
+# Only this fixed, public archive is exempt from launch authentication.
+# Keep it under /api/ so both deployed nginx entry points proxy the download.
+EXTENSION_DOWNLOAD = "/api/watch/browser/extension.zip"
 _NATIVE = {("POST", "/api/watch/browser/pair"),
            ("GET", "/api/watch/browser/feed"),
            ("POST", "/api/watch/browser/observe")}
@@ -31,7 +34,7 @@ CREATE TABLE IF NOT EXISTS watch_browsers (
 
 
 def native_route(method, path):
-    return (method, path) in _NATIVE
+    return (method, path) in _NATIVE or (method == "GET" and path == EXTENSION_DOWNLOAD)
 
 
 def product_url(value):
@@ -248,7 +251,7 @@ def install(app, get_core, get_uid, allowed, owner_id):
     async def run(fn, *args):
         return await asyncio.to_thread(fn, core(), *args)
 
-    @app.get("/downloads/npcore-ozon-extension.zip")
+    @app.get(EXTENSION_DOWNLOAD)
     async def download():
         return Response(extension_zip(), media_type="application/zip", headers={
             "Content-Disposition": 'attachment; filename="npcore-ozon-extension.zip"'})

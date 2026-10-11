@@ -132,7 +132,8 @@ test('MiniApp creates Ozon watches with an explicit price type and shows queued 
     assert.equal(w.wtBrowserDownload({preventDefault(){}},link),true);
     w.Telegram={WebApp:{openLink:(u)=>{opened=u;}}};
     assert.equal(w.wtBrowserDownload({preventDefault(){prevented=true;}},link),false);
-    assert.equal(opened,'https://miniapp.test/downloads/npcore-ozon-extension.zip');assert.ok(prevented);
+    assert.equal(link.getAttribute('href'),'/api/watch/browser/extension.zip');
+    assert.equal(opened,'https://miniapp.test/api/watch/browser/extension.zip');assert.ok(prevented);
     assert.equal(w.document.getElementById('wt-kind-row').hidden,false);
     w.document.getElementById('wt-kind').value='card';await w.wtAdd();
     assert.equal(requests[0][1].price_kind,'card');assert.equal(requests[0][1].url,url);
