@@ -58,7 +58,7 @@ def test_pair_is_one_time_hashed_and_authenticates_only_scoped_routes(widget):
     assert read.status_code == 200
     assert read.json()["id"] == first
     assert [x["text"] for x in read.json()["items"]] == ["Молоко", "Хлеб"]
-    assert "members" not in read.json() and "owner_uid" not in read.json()
+    assert read.json()["members"] == [] and "owner_uid" not in read.json()
     for path in ("/api/shared", f"/api/shared/{second}", "/api/system", f"/api/widget/devices/{first}"):
         assert client.get(path, headers=auth).status_code == 403
     assert client.post(f"/api/widget/pair/{first}", headers=auth).status_code == 403
@@ -399,3 +399,42 @@ def test_pre_upgrade_comma_receipt_survives_schema_upgrade_and_deletion(widget):
     after = core.list_detail(first, 111)
     assert not client.post('/api/widget/items', headers=auth, json=payload).json()['changed']
     assert core.list_detail(first, 111) == after
+
+
+def test_members_are_names_only_active_and_follow_join_leave(widget):
+    client, core, first, _second = widget
+    auth, _, _ = connect(client, first)
+    names = lambda h=auth: client.get("/api/widget/list", headers=h).json()["members"]
+    assert names() == []
+    rev = lambda: core._connect().execute("SELECT rev FROM shared_lists WHERE id=?", (first,)).fetchone()[0]
+    before = rev()
+    core.invite(first, 111, 222)
+    assert names() == [], "pending invitation must stay hidden"
+    core.respond_invite(first, 222, True)
+    assert rev() > before, "join must bump revision so push refreshes the widget"
+    assert names() == ["Member"]
+    member, _, _ = connect(client, first, 222)
+    assert names(member) == ["Owner"], "owner first, viewer excluded"
+    core.invite(first, 111, 333); core.respond_invite(first, 333, True)
+    assert names() == ["Member", "Other"]
+    assert names(member) == ["Owner", "Other"]
+    data = client.get("/api/widget/list", headers=auth).json()
+    assert all(type(name) is str for name in data["members"]), "only display names reach the phone"
+    assert set(data) == {"ok", "id", "title", "kind", "rev", "items", "members", "updated"}
+    before = rev()
+    core.leave(first, 333)
+    assert rev() > before and names() == ["Member"]
+    core.remove_member(first, 111, 222)
+    assert names() == []
+
+
+def test_member_names_are_trimmed_and_fallback(widget):
+    client, core, first, _second = widget
+    core.USERS_PATH.write_text(json.dumps({"111": {"name": "Owner"}, "222": {"name": "  Очень\n длинное " + "я" * 80},
+                                           "333": {}}), encoding="utf-8")
+    for uid in (222, 333):
+        core.invite(first, 111, uid); core.respond_invite(first, uid, True)
+    auth, _, _ = connect(client, first)
+    long_name, missing = client.get("/api/widget/list", headers=auth).json()["members"]
+    assert long_name.startswith("Очень длинное я") and len(long_name) == W.MEMBER_NAME_LEN
+    assert missing == "Участник"

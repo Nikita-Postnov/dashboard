@@ -16,7 +16,7 @@ D._shared_mod = None
 D._verify_init_data = lambda text: 111 if text == 'fixture:111' else None
 D._gate_uid_ok = lambda uid: uid == 111
 s = D._shared()
-s.USERS_PATH = data / 'users.json'; s.USERS_PATH.write_text(json.dumps({'111': {'name': 'Fixture'}}))
+s.USERS_PATH = data / 'users.json'; s.USERS_PATH.write_text(json.dumps({'111': {'name': 'Fixture'}, '222': {'name': 'Анна'}}))
 lid = s.create_list(111, 'Купить вместе')
 s.add_items(lid, 111, ['Молоко', 'Хлеб'])
 lose_add_reply = False
@@ -48,7 +48,9 @@ def change(action: str):
     if action == 'refresh-unavailable': refresh_unavailable = True
     elif action == 'refresh-available': refresh_unavailable = False
     elif action == 'add': s.add_items(lid, 111, ['Кофе'])
-    elif action == 'manual-change': s.rename_list(lid,111,'Список после обновления')
+    elif action == 'manual-change':
+        s.rename_list(lid,111,'Список после обновления')
+        s.invite(lid,111,222); s.respond_invite(lid,222,True)
     elif action == 'lose-add-reply': lose_add_reply = True
     elif action == 'revoke':
         with s._connect() as db: db.execute('UPDATE widget_devices SET revoked=1')

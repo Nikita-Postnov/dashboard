@@ -17,6 +17,16 @@ public final class ProtocolTest {
         }
         if (Protocol.current("new", "old") || Protocol.current(null, "old") || Protocol.current("", "")
                 || !Protocol.current("same", "same")) throw new AssertionError("stale configuration accepted");
-        System.out.println("PASS: pairing origin/secret validation and stale configuration guards");
+        if (Protocol.members(null) != null) throw new AssertionError("old cache must hide members");
+        String me = "\uD83D\uDC64 Только я", many = "\uD83D\uDC65 ";
+        if (!me.equals(Protocol.members(new String[0])) || !me.equals(Protocol.members(new String[]{" ", null, ""})))
+            throw new AssertionError("empty members must mean only me");
+        if (!(many + "Анна, Сергей").equals(Protocol.members(new String[]{" Анна ", "Сергей"})))
+            throw new AssertionError(Protocol.members(new String[]{" Анна ", "Сергей"}));
+        if (!(many + "А, Б, В и ещё 2").equals(Protocol.members(new String[]{"А", "Б", "", "В", "Г", "Д  Е"})))
+            throw new AssertionError(Protocol.members(new String[]{"А", "Б", "", "В", "Г", "Д  Е"}));
+        if (!(many + "Анна Мария").equals(Protocol.members(new String[]{"Анна\n  Мария"})))
+            throw new AssertionError("whitespace must collapse");
+        System.out.println("PASS: pairing origin/secret validation, stale configuration guards and member line");
     }
 }

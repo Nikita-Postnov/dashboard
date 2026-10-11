@@ -24,6 +24,10 @@ public final class Widget extends AppWidgetProvider {
         String generation = config == null ? "new" : config.optString("generation");
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget);
         views.setTextViewText(R.id.title, config == null ? "Подключить список" : config.optString("title", "Общий список"));
+        String members = Protocol.members(memberNames(config));
+        views.setTextViewText(R.id.members, members == null ? "" : members);
+        views.setContentDescription(R.id.members, members == null ? null : "Участники: " + members.substring(members.indexOf(' ') + 1));
+        views.setViewVisibility(R.id.members, members == null ? android.view.View.GONE : android.view.View.VISIBLE);
         views.setTextViewText(R.id.status, Sync.status(config));
         views.setTextViewText(R.id.empty, config == null ? "Открыть MiniApp → Общие → список → На рабочий стол Android" : "Пока пусто");
         views.setOnClickPendingIntent(R.id.title, PendingIntent.getActivity(context, id,
@@ -41,6 +45,15 @@ public final class Widget extends AppWidgetProvider {
                 target(context, EditItem.class, id, generation).setAction(ITEM), PendingIntent.FLAG_UPDATE_CURRENT | mutable));
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         manager.updateAppWidget(id, views); manager.notifyAppWidgetViewDataChanged(id, R.id.list);
+    }
+    /** Names come from the encrypted snapshot, so the line also works offline. */
+    static String[] memberNames(JSONObject config) {
+        JSONObject snapshot = config == null ? null : config.optJSONObject("snapshot");
+        org.json.JSONArray values = snapshot == null ? null : snapshot.optJSONArray("members");
+        if (values == null) return null;
+        String[] names = new String[Math.min(values.length(), Sync.MAX_MEMBERS)];
+        for (int i = 0; i < names.length; i++) names[i] = values.optString(i, "");
+        return names;
     }
     @Override public void onReceive(Context context, Intent intent) {
         super.onReceive(context, intent);
