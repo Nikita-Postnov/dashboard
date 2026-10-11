@@ -2596,6 +2596,24 @@ async function dupCheck(li) {
 const _CACHE_UID = Number(window.Telegram && Telegram.WebApp && Telegram.WebApp.initDataUnsafe && Telegram.WebApp.initDataUnsafe.user && Telegram.WebApp.initDataUnsafe.user.id) || 0;
 const _CACHE_PREFIX = 'mc_v2:' + _CACHE_UID + ':';
 
+// Personal local data must never be read under another Telegram account.
+// Unattributed legacy keys remain untouched; they cannot be assigned safely.
+function _accountStorage(kind) {
+  function storage() {
+    const current = Number(window.Telegram?.WebApp?.initDataUnsafe?.user?.id);
+    if (!Number.isSafeInteger(_CACHE_UID) || _CACHE_UID <= 0 || current !== _CACHE_UID) return null;
+    return window[kind];
+  }
+  function key(name) { return 'personal_v2:' + _CACHE_UID + ':' + name; }
+  return {
+    getItem(name) { try { return storage()?.getItem(key(name)) ?? null; } catch (_) { return null; } },
+    setItem(name, value) { try { storage()?.setItem(key(name), value); } catch (_) {} },
+    removeItem(name) { try { storage()?.removeItem(key(name)); } catch (_) {} }
+  };
+}
+const _personalLocal = _accountStorage('localStorage');
+const _personalSession = _accountStorage('sessionStorage');
+
 function _cacheSet(url, data) {
   if (!_CACHE_UID) return;
   try {
@@ -3322,7 +3340,7 @@ async function loadQA() {
   el.dataset.built = '1';
   // Последний разобранный конспект переживает закрытие MiniApp.
   try {
-    var _last = JSON.parse(localStorage.getItem('qa_last_v1') || 'null');
+    var _last = JSON.parse(_personalLocal.getItem('qa_last_v1') || 'null');
     if (_last && _last.content) {
       _qaCurrentTopic = _last.topic;
       _qaRenderAnswer(_last.topic, _last.mode, _last.detail, _last.content, true, true);
@@ -3378,11 +3396,11 @@ function _qaRenderAnswer(topic, mode, detail, content, noScroll, cached) {
 window.qaClearAnswer = function () {
   var art = document.getElementById('qa-article');
   if (art) art.innerHTML = '';
-  try { localStorage.removeItem('qa_last_v1'); } catch (e) {}
+  try { _personalLocal.removeItem('qa_last_v1'); } catch (e) {}
 };
 window.qaSaveNote = async function () {
   var last = null;
-  try { last = JSON.parse(localStorage.getItem('qa_last_v1') || 'null'); } catch (e) {}
+  try { last = JSON.parse(_personalLocal.getItem('qa_last_v1') || 'null'); } catch (e) {}
   if (!last || !last.content) { toast('Нечего сохранять'); return; }
   var body = { text: '## ' + last.topic + '\n\n' + last.content, tags: ['QA', last.topic] };
   try {
@@ -3413,7 +3431,7 @@ async function qaAsk(topic, detail, mode, fresh) {
     if (d.error) { art.innerHTML = '<div class="empty">' + escHtml(d.content || '\u041e\u0448\u0438\u0431\u043a\u0430 \u0433\u0435\u043d\u0435\u0440\u0430\u0446\u0438\u0438 Groq') + '</div>'; return; }
     _qaRenderAnswer(topic, mode, detail, d.content, false, !!d.cached);
     try {
-      localStorage.setItem('qa_last_v1', JSON.stringify({
+      _personalLocal.setItem('qa_last_v1', JSON.stringify({
         topic: topic, mode: mode, detail: !!detail, content: d.content }));
     } catch (e) {}
     art.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -6154,7 +6172,7 @@ async function _vaultSaveSession(rawKey) {
   // если браузер сбросит sessionStorage.
   try {
     const raw = await crypto.subtle.exportKey('raw', rawKey);
-    sessionStorage.setItem(_VAULT_SESS_KEY, JSON.stringify({
+    _personalSession.setItem(_VAULT_SESS_KEY, JSON.stringify({
       k: _bytesToB64(raw),
       exp: Date.now() + _VAULT_SESS_TTL
     }));
@@ -6164,11 +6182,11 @@ async function _vaultSaveSession(rawKey) {
 
 async function _vaultLoadSession() {
   try {
-    const raw = sessionStorage.getItem(_VAULT_SESS_KEY);
+    const raw = _personalSession.getItem(_VAULT_SESS_KEY);
     if (!raw) return null;
     const rec = JSON.parse(raw);
     if (!rec || !rec.k || !rec.exp || Date.now() > rec.exp) {
-      sessionStorage.removeItem(_VAULT_SESS_KEY);
+      _personalSession.removeItem(_VAULT_SESS_KEY);
       return null;
     }
     return await crypto.subtle.importKey(
@@ -6179,7 +6197,7 @@ async function _vaultLoadSession() {
 }
 
 function _vaultClearSession() {
-  try { sessionStorage.removeItem(_VAULT_SESS_KEY); } catch (e) {}
+  try { _personalSession.removeItem(_VAULT_SESS_KEY); } catch (e) {}
   if (typeof _vaultDropSearchCache === 'function') _vaultDropSearchCache();
 }
 
@@ -9579,18 +9597,18 @@ function _gptFindChat(id) {
 }
 function _gptSaveChats() {
   try {
-    localStorage.setItem(_GPT_CHATS, JSON.stringify(window._gptChats));
-    if (window._gptActiveId) localStorage.setItem(_GPT_ACTIVE, window._gptActiveId);
-    else localStorage.removeItem(_GPT_ACTIVE);
+    _personalLocal.setItem(_GPT_CHATS, JSON.stringify(window._gptChats));
+    if (window._gptActiveId) _personalLocal.setItem(_GPT_ACTIVE, window._gptActiveId);
+    else _personalLocal.removeItem(_GPT_ACTIVE);
   } catch (e) {}
 }
 // Разовый перенос старых одиночных чатов в новый формат.
 function _gptMigrateOld() {
   var out = [];
   try {
-    var cur = JSON.parse(localStorage.getItem(_GPT_STORE) || 'null');
+    var cur = JSON.parse(_personalLocal.getItem(_GPT_STORE) || 'null');
     if (Array.isArray(cur) && cur.length) out.push(_gptMakeChat(cur));
-    var prev = JSON.parse(localStorage.getItem(_GPT_PREV) || 'null');
+    var prev = JSON.parse(_personalLocal.getItem(_GPT_PREV) || 'null');
     if (Array.isArray(prev) && prev.length) out.push(_gptMakeChat(prev));
   } catch (e) {}
   if (!out.length) return;
@@ -9598,20 +9616,20 @@ function _gptMigrateOld() {
   window._gptActiveId = out[0].id;
   _gptSaveChats();
   try {
-    localStorage.removeItem(_GPT_STORE);
-    localStorage.removeItem(_GPT_PREV);
+    _personalLocal.removeItem(_GPT_STORE);
+    _personalLocal.removeItem(_GPT_PREV);
   } catch (e) {}
 }
 function _gptLoad() {
   try {
-    var raw = localStorage.getItem(_GPT_CHATS);
+    var raw = _personalLocal.getItem(_GPT_CHATS);
     if (raw) {
       var arr = JSON.parse(raw);
       if (Array.isArray(arr)) window._gptChats = arr;
     }
   } catch (e) {}
   if (!window._gptChats.length) _gptMigrateOld();
-  try { window._gptActiveId = localStorage.getItem(_GPT_ACTIVE); } catch (e) {}
+  try { window._gptActiveId = _personalLocal.getItem(_GPT_ACTIVE); } catch (e) {}
   var c = _gptFindChat(window._gptActiveId);
   if (!c) {
     c = window._gptChats.length ? window._gptChats[0] : null;
@@ -10065,7 +10083,7 @@ window.gptNewChat = function () {
   _gptSave();
   window._gptHistory = [];
   window._gptActiveId = null;
-  try { localStorage.removeItem(_GPT_ACTIVE); } catch (e) {}
+  try { _personalLocal.removeItem(_GPT_ACTIVE); } catch (e) {}
   _gptCloseChatList();
   gptInit();
 };
