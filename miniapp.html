@@ -1636,6 +1636,16 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
       <p>Добавлять, отмечать и удалять пункты могут все участники. При открытой вкладке и наличии связи чужие изменения проверяются каждые 15 секунд.</p>
     </details>
     <details class="sh-help-topic">
+      <summary>Напомнить себе</summary>
+      <ol>
+        <li>Открыть список → <b>«Напомнить мне»</b>.</li>
+        <li>Выбрать весь список или один пункт, поставить дату и время. Время — как на моём устройстве.</li>
+        <li>При желании дописать текст → <b>«Сохранить напоминание»</b>.</li>
+      </ol>
+      <p>Сообщение приходит <b>только мне в ЛС</b>. Другие участники не видят мои напоминания. Чтобы отменить: снова открыть <b>«Напомнить мне»</b> → <b>«Отменить»</b>.</p>
+      <p>Выполненный или удалённый пункт отменяет напоминание о нём. Выход из списка и архивирование тоже отменяют напоминания. Кнопка «Без уведомлений» отключает сводки изменений, а мои напоминания остаются.</p>
+    </details>
+    <details class="sh-help-topic">
       <summary>Показать список на «Сегодня»</summary>
       <ol>
         <li>На вкладке <b>«Сегодня»</b> найти блок <b>«Общий список»</b>. Если он скрыт, включить его в <b>«Мой экран»</b>.</li>
@@ -4764,6 +4774,7 @@ function _shRenderList(box, d, people) {
       '<button class="icon-btn del" onclick="shDel(' + it.id + ')">' + _icon('trash') + '</button></div>';
   }).join('');
   html += '<div class="sh-tools">' +
+    '<button onclick="shPersonalReminders(' + d.id + ')">🔔 Напомнить мне</button>' +
     '<button onclick="shAndroidWidget(' + d.id + ')">На рабочий стол Android</button>' +
     (done.length ? '<button onclick="shClear(' + d.id + ')">🧹 Убрать отмеченное (' + done.length + ')</button>' : '') +
     (d.role === 'owner' && !people ? '<button onclick="shPicker()">➕ Позвать</button>' : '') +
@@ -4792,6 +4803,107 @@ async function _shPost(url, method, body) {
     return d;
   } catch (e) { toast('Нет связи'); return null; }
 }
+
+window.shPersonalReminders = function (listId) {
+  var old = document.getElementById('records-sheet');
+  if (old) old.remove();
+  var overlay = document.createElement('div'); overlay.id = 'records-sheet'; overlay.className = 'workspace-sheet';
+  var box = document.createElement('div'); box.className = 'workspace-sheet-box';
+  box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', 'Напомнить мне');
+  var busy = false, token = null, tokenBody = '', loadNumber = 0;
+  function alive() { return document.getElementById('records-sheet') === overlay; }
+  function node(tag, text) { var element = document.createElement(tag); if (text !== undefined) element.textContent = text; return element; }
+  function button(text, action) { var element = node('button', text); element.type = 'button'; element.onclick = action; return element; }
+  function close() { if (!busy) overlay.remove(); }
+  var title = node('h2', 'Напомнить мне'), caption = node('p', 'Получаю только я.');
+  var closeButton = button('Закрыть', close);
+  box.append(title, caption, closeButton);
+  var form = node('form');
+  var target = node('select'); target.id = 'sh-reminder-target'; target.append(new Option('Весь список', ''));
+  var date = node('input'); date.id = 'sh-reminder-date'; date.type = 'datetime-local'; date.required = true;
+  var text = node('textarea'); text.id = 'sh-reminder-text'; text.maxLength = 300; text.rows = 3;
+  text.placeholder = 'Что напомнить — можно оставить пустым';
+  [target, date, text].forEach(function (input) {
+    input.style.cssText = 'display:block;width:100%;box-sizing:border-box;margin:6px 0 14px;padding:10px;border:1px solid var(--border);border-radius:9px;background:var(--input-bg);color:var(--text);font:inherit';
+  });
+  function label(value, input) { var element = node('label', value); element.htmlFor = input.id; form.append(element, input); }
+  label('О чём', target); label('Дата и время — как на устройстве', date); label('Текст', text);
+  function localDate(value) {
+    var d = new Date(value), pad = function (n) { return String(n).padStart(2, '0'); };
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  date.value = localDate(Date.now() + 3600000); date.min = localDate(Date.now() + 60000);
+  var error = node('p'); error.setAttribute('role', 'alert'); error.style.color = 'var(--danger,#e74c3c)';
+  var save = button('Сохранить напоминание', saveReminder);
+  form.append(error, save); form.onsubmit = function (event) { event.preventDefault(); saveReminder(); };
+  var heading = node('h3', 'Мои напоминания'), refresh = button('Обновить', load), rows = node('div'); rows.dataset.personalReminders = '';
+  box.append(form, heading, refresh, rows); overlay.append(box); document.body.append(overlay);
+  overlay.addEventListener('keydown', function (event) { if (event.key === 'Escape') { event.preventDefault(); close(); } });
+  if (window._focusField) window._focusField(text); else text.focus();
+  function lock(value) { busy = value; [target, date, text, save, closeButton, refresh].forEach(function (control) { control.disabled = value; }); }
+  async function request(method, suffix, body) {
+    var controller = new AbortController(), timeout = setTimeout(function () { controller.abort(); }, 20000);
+    try {
+      var response = await fetch('/api/shared/' + listId + '/reminders' + (suffix || ''), {
+        method: method, signal: controller.signal, headers: { 'Content-Type': 'application/json' },
+        body: body ? JSON.stringify(body) : undefined
+      });
+      var result = await response.json();
+      if (!response.ok || !result.ok) throw Error(result.error || result.detail || 'Не удалось сохранить напоминание');
+      return result;
+    } catch (failure) {
+      if (controller.signal.aborted) throw Error('Сервер не ответил. Повторить сохранение — дубликата не будет');
+      if (failure instanceof TypeError) throw Error('Нет связи. Дата и текст остаются в форме');
+      throw failure;
+    } finally { clearTimeout(timeout); }
+  }
+  async function load() {
+    var number = ++loadNumber;
+    try {
+      var result = await request('GET');
+      if (!alive() || number !== loadNumber) return;
+      caption.textContent = '«' + result.title + '» · получаю только я';
+      var selected = target.value; target.replaceChildren(new Option('Весь список', ''));
+      result.items.forEach(function (item) { target.append(new Option(item.text, String(item.id))); });
+      if (Array.from(target.options).some(function (option) { return option.value === selected; })) target.value = selected;
+      else if (selected) { target.append(new Option('Выбранный пункт уже выполнен или удалён', selected)); target.value = selected; }
+      rows.replaceChildren();
+      if (!result.reminders.length) rows.append(node('p', 'Напоминаний нет'));
+      result.reminders.forEach(function (reminder) {
+        var row = node('div'); row.className = 'workspace-card';
+        var stamp = new Date(reminder.due_at * 1000).toLocaleString('ru-RU', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' });
+        row.append(node('p', stamp + ' · ' + (reminder.text || reminder.item_text || 'Весь список') + (reminder.status === 'queued' ? ' · ожидает доставки' : '')));
+        var cancel = button('Отменить', async function () {
+          cancel.disabled = true;
+          try { await request('DELETE', '/' + reminder.id); if (alive()) { toast('Напоминание отменено'); await load(); } }
+          catch (failure) { if (alive()) { error.textContent = failure.message; cancel.disabled = false; } }
+        });
+        row.append(cancel); rows.append(row);
+      });
+    } catch (failure) { if (alive() && number === loadNumber) error.textContent = failure.message; }
+  }
+  async function saveReminder() {
+    if (busy) return;
+    var due = new Date(date.value).getTime() / 1000;
+    var body = { due_at: due, item_id: target.value ? Number(target.value) : null, text: text.value.trim() };
+    var key = JSON.stringify(body);
+    // Retry an uncertain save after its time: the server returns the same receipt.
+    if (!Number.isFinite(due) || (due <= Date.now() / 1000 && !(token && key === tokenBody))) { error.textContent = 'Выбрать будущее время'; if (window._focusField) window._focusField(date); return; }
+    if (!token || key !== tokenBody) {
+      var bytes = new Uint8Array(16); crypto.getRandomValues(bytes);
+      token = Array.from(bytes).map(function (value) { return value.toString(16).padStart(2, '0'); }).join(''); tokenBody = key;
+    }
+    body.request_id = token; error.textContent = ''; lock(true);
+    try {
+      var result = await request('POST', '', body);
+      if (!alive()) return;
+      toast(result.status === 'sent' ? 'Напоминание уже отправлено' : result.status === 'cancelled' ? 'Напоминание уже отменено' : 'Напоминание сохранено');
+      text.value = ''; token = null; tokenBody = ''; await load();
+    } catch (failure) { if (alive()) error.textContent = failure.message; }
+    finally { if (alive()) lock(false); }
+  }
+  load();
+};
 
 window.shAdd = async function () {
   var inp = document.getElementById('sh-add-in');
@@ -15005,7 +15117,7 @@ window._TAB_HELP = [
   ['map', '🗺️ Карта', 'Мои адреса и маршруты. Авто и пешком — здесь, общественный транспорт — с выбранными точками в Яндекс Картах или Google Maps. Ищу место, сохраняю его для себя. ▶ Вести — пошаговый маршрут, ⇔ — поменять начало и конец.'],
   ['shop', '🛒 Купить', 'Мои покупки. Записываю, что купить; нажатием отмечаю купленное. ✏️ меняю текст, 🧹 убираю отмеченные покупки.'],
   ['subs', '💳 Подписки', 'Мои регулярные платежи. Сверху вижу ближайшее списание и сумму за 30 дней. Могу написать «яндекс плюс 399 каждый месяц 15-го». «Оплачено до» заполняю, если заплатил наперёд. Выбираю, за сколько дней бот должен напомнить.'],
-  ['shared', '👥 Общие', 'Мои списки вместе с другими. Создаю список, приглашаю участников, отмечаю выполненное; вижу, кто добавил запись. Бот собирает чужие изменения в сводку после 5 секунд паузы; при непрерывных правках — за 30 секунд, плюс проверка очереди раз в 5 секунд и доставка Telegram. Нужный список вывожу на «Сегодня» или на рабочий стол Android: открываю список → «На рабочий стол Android», устанавливаю приложение и подключаю виджет по коду.'],
+  ['shared', '👥 Общие', 'Мои списки вместе с другими. Создаю список, приглашаю участников, отмечаю выполненное; вижу, кто добавил запись. Через «Напомнить мне» ставлю личное напоминание на список или пункт — сообщение приходит только мне в ЛС. Бот собирает чужие изменения в сводку после 5 секунд паузы; при непрерывных правках — за 30 секунд, плюс проверка очереди раз в 5 секунд и доставка Telegram. Нужный список вывожу на «Сегодня» или на рабочий стол Android: открываю список → «На рабочий стол Android», устанавливаю приложение и подключаю виджет по коду.'],
   ['watch', '👁 Слежение', 'Мои наблюдения за ценой или текстом страницы. Задаю условие, например «ниже 5000», и частоту проверки. Бот сообщает об изменении. Ozon проверяю через расширение в моём браузере: выбираю цену с другими банками или с банками-партнёрами. Компьютер и браузер должны работать; кнопка «Проверить» ставит товар в очередь. Установка — в раскрывающемся пункте «Ozon через мой браузер». Яндекс Маркет — только цена. Ссылку могу взять из QR камерой или из галереи.'],
   ['words', '📚 Словарь', 'Мой словарь, общий с /word в боте. ＋ нахожу значение в Викисловаре: значения, пометы, пример, синонимы и источник 📚. Опечатки исправляются автоматически. Если слова нет в словаре, ответ ИИ помечен 🤖 — стоит проверить. 📖 сверяю старые слова; ✍️ записываю своё определение, 🎤 надиктовываю, ✏️ правлю. 🎯 проверяю себя.', 1],
   ['spell', '✍️ Правописание', 'Проверяю слово или короткую фразу, смотрю исправления и правило. Если написание зависит от смысла («в течение дня» / «в течении реки», «также» / «так же»), сравниваю варианты с примерами 📖. Мат тоже проверяется (🔞). Нажатием копирую вариант, в «Недавних» проверяю снова.'],

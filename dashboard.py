@@ -3765,6 +3765,34 @@ async def api_shared_clear(list_id: int, request: Request = None):
     return {"ok": True, "count": r} if ok else r
 
 
+@app.get("/api/shared/{list_id}/reminders")
+async def api_shared_personal_reminders(list_id: int, request: Request = None):
+    uid = _shared_uid(request)
+    S = _shared()
+    ok, reminders = await _shared_call(S.personal_reminders, list_id, uid)
+    if not ok:
+        return reminders
+    ok, detail = await _shared_call(S.list_detail, list_id, uid)
+    result = {"ok": True, "reminders": reminders, "title": detail["title"],
+              "items": [item for item in detail["items"] if not item["done"]]} if ok else detail
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/shared/{list_id}/reminders")
+async def api_shared_personal_reminder_create(list_id: int, body: dict, request: Request = None):
+    uid = _shared_uid(request)
+    ok, result = await _shared_call(_shared().create_personal_reminder, list_id, uid,
+                                   body.get("due_at"), body.get("text", ""), body.get("item_id"), body.get("request_id"))
+    return {"ok": True, **result} if ok else result
+
+
+@app.delete("/api/shared/{list_id}/reminders/{reminder_id}")
+async def api_shared_personal_reminder_cancel(list_id: int, reminder_id: int, request: Request = None):
+    uid = _shared_uid(request)
+    ok, changed = await _shared_call(_shared().cancel_personal_reminder, list_id, uid, reminder_id)
+    return {"ok": True, "changed": changed} if ok else changed
+
+
 @app.get("/api/shared/{list_id}/invitable")
 async def api_shared_invitable(list_id: int, request: Request = None):
     uid = _shared_uid(request)
