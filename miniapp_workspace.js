@@ -89,7 +89,7 @@
   }
   function hasContent(rootID, id, value) {
     return contentEntries(rootID,value).length > 0 || rootID === 'qc-overlay' && id.startsWith('qc-overlay:todo:') &&
-      (Boolean(value['qc-deadline']) || Boolean(value['qc-priority'] && value['qc-priority'] !== 'normal'));
+      (Boolean(value['qc-subtasks']?.trim()) || Boolean(value['qc-deadline']) || Boolean(value['qc-priority'] && value['qc-priority'] !== 'normal'));
   }
   function hasDraftFiles(id) {
     if (id.startsWith('qc-overlay:') && id.endsWith(':new')) return !!window._qcDrafts?.[id.split(':')[1]]?.files?.length;
@@ -153,7 +153,7 @@
     const result = {};
     root.querySelectorAll('input[id],textarea[id],select[id]').forEach(el => {
       if (root.id === 'translator-list' && el.id !== 'translator-input') return;
-      if (root.id === 'qc-overlay' && ['qc-priority','qc-deadline'].includes(el.id) && window._qcMode !== 'todo') return;
+      if (root.id === 'qc-overlay' && ['qc-priority','qc-deadline','qc-subtasks'].includes(el.id) && window._qcMode !== 'todo') return;
       if (['password','file','hidden'].includes(el.type) && !/^(rem|rec)-link-(kind|id|key)$/.test(el.id) || el.readOnly || /^vault|^totp|^vlt|^pg-/i.test(el.id)) return;
       result[el.id] = el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value;
     });
@@ -171,6 +171,7 @@
       window._qaNoAi = data.noAi || false; _qaRender();
     }
     if (root.id === 'qc-overlay') {
+      window.NPRecords?.restoreSteps(root,data);
       if ($('qc-list-custom')) $('qc-list-custom').style.display = $('qc-list')?.value === '__custom' ? '' : 'none';
       window._qcCaptureDraft?.();
     }
@@ -197,6 +198,7 @@
     if (!typed && !previous && !hasFiles && JSON.stringify(value) === JSON.stringify(root._workspaceBaseline)) return;
     if (previous && JSON.stringify(value) === JSON.stringify(previous.fields) && (root.id !== 'qadd-ov' || JSON.stringify(metadata()) === JSON.stringify(previous.items))) return;
     all[id] = {fields:value,baseline:previous?.baseline || root._workspaceBaseline,updated:Date.now(),root:root.id,title:root.querySelector('h2,h3')?.textContent || root.id,items:root.id === 'qadd-ov' ? metadata() : undefined,noAi:window._qaNoAi};
+    if(root.id==='qc-overlay' && window._qcMode==='todo'){try{all[id].subtasks=window.NPRecords?.stepsFields();all[id].subtasksBaseline=previous?.subtasksBaseline || root._recordSubtasks;}catch(_) {}}
     try { write('drafts',all); } catch (_) {} badge();
   };
   W.formOpened = function (id) { const root = $(id); if (root) { root._workspaceContext = null; root._workspaceField = null; activate(root); } };
@@ -358,7 +360,7 @@
   };
   function busy() {
     const a = document.activeElement;
-    return W.isWriting() || !!(a && (['INPUT','TEXTAREA','SELECT'].includes(a.tagName) || a.isContentEditable)) || !!document.querySelector('#workspace-sheet,#records-sheet') || ROOTS.some(id => id.endsWith('-overlay') || id === 'qadd-ov' || id === 'wd-ed-ov' ? visible($(id)) : false) || window._qcSaving || window._voiceBusy || window._qcAttachBusy || window._mediaRec?.state === 'recording' || window._qaRec?.state === 'recording';
+    return W.isWriting() || window._selMode || window.NPRecords?.isMutating() || !!(a && (['INPUT','TEXTAREA','SELECT'].includes(a.tagName) || a.isContentEditable)) || !!document.querySelector('#workspace-sheet,#records-sheet') || ROOTS.some(id => id.endsWith('-overlay') || id === 'qadd-ov' || id === 'wd-ed-ov' ? visible($(id)) : false) || window._qcSaving || window._voiceBusy || window._qcAttachBusy || window._mediaRec?.state === 'recording' || window._qaRec?.state === 'recording';
   }
   W.isRefreshing = () => refreshing;
   W.refreshFailed = () => { if (refreshing) { deferred = true; refreshSkipped = true; } };
@@ -635,6 +637,7 @@
           if (url.pathname.startsWith('/api/notes/') && typeof baseline['qc-tags'] === 'string') body.expected_tags = baseline['qc-tags'].split(',').map(x => x.trim()).filter(Boolean);
           if (url.pathname.startsWith('/api/todos/')) body.expected_list = baseline['qc-list'] === '__custom' ? baseline['qc-list-custom'] : baseline['qc-list'];
           if (url.pathname.startsWith('/api/todos/') && root._recordPlanning) body.expected_planning = root._recordPlanning;
+          if (url.pathname.startsWith('/api/todos/') && Array.isArray(root._recordSubtasks)) body.expected_subtasks = root._recordSubtasks;
           options = Object.assign({},options,{body:JSON.stringify(body)});
         }
       }

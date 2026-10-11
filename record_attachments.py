@@ -11,6 +11,7 @@ import uuid
 
 import quick_notes
 import task_fields
+import record_history
 
 
 MAX_FILES = 10
@@ -81,6 +82,7 @@ def _read(path, expected_type):
 
 def _write(path, raw, data):
     path = Path(path)
+    record_history.prepare(path, raw, data)
     metadata = path.stat() if path.exists() else None
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".attachment-create-", suffix=".tmp")
     try:
