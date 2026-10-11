@@ -51,10 +51,10 @@ def _gate_uid_ok(uid) -> bool:
         return True
     try:
         import json as _j
-        d = _j.loads(open("/root/telegram_bot/Data/users.json", encoding="utf-8").read())
+        d = _j.loads(Path(_USERS_JSON_PATH).read_text(encoding="utf-8"))
     except Exception:
         d = {}
-    if str(u) not in d:
+    if not isinstance(d, dict) or not isinstance(d.get(str(u)), dict):
         return False
     _ISO = globals().get("_USERS_ISOLATION_READY", False)
     if not _ISO:
@@ -79,13 +79,13 @@ def _cur_uid() -> int:
 _OWNER_ONLY_PREFIXES = ("/restart/", "/api/system", "/api/aiops", "/api/guests", "/api/users",
                         "/api/monitor", "/api/sysnotify", "/api/doctor", "/api/qa_cache_clear",
                         "/api/prometheus", "/api/metrics", "/api/sync/", "/api/dev/",
-                        "/api/storage/yandex/")
+                        "/api/storage", "/api/vault", "/api/words")
 
 
 @app.middleware("http")
 async def _admin_gate(request, call_next):
-    """Глобальный барьер: все /api/* кроме явно открытых требуют валидный
-    Telegram initData владельца. Закрывает MiniApp ото всех, кроме админа."""
+    """Signed launch identifies a registered account; service APIs are owner-only.
+    Public game/demo routes and scoped native capabilities use separate policies."""
     from fastapi.responses import JSONResponse
     path = request.url.path
     # Native-widget operations authenticate their own scoped capability.
@@ -6091,7 +6091,7 @@ async def _apply_undo(action):
         cont = _todos_container(todos, _cur_uid())
         lname = data.get("list", "default")
         cont.setdefault(lname, []).append(data["todo"])
-        _write_undo_json(_TODOS_PATH, todos, [n.get("record_uid") for n in ([data["todo"]] if kind == "todo_delete" else [r["todo"] for r in records]) if n.get("record_uid")])
+        _write_undo_json(_TODOS_PATH, todos, [n.get("record_uid") for n in [data["todo"]] if n.get("record_uid")])
         return {"ok": True, "restored": "todo", "desc": action.get("desc", "")}
 
     # Восстановление покупки
@@ -6140,7 +6140,7 @@ async def _apply_undo(action):
         records = data["todos"] if kind == "todo_delete_bulk" else data["items"]
         for rec in records:
             cont.setdefault(rec.get("list", "default"), []).append(rec["todo"])
-        _write_undo_json(_TODOS_PATH, todos, [n.get("record_uid") for n in ([data["todo"]] if kind == "todo_delete" else [r["todo"] for r in records]) if n.get("record_uid")])
+        _write_undo_json(_TODOS_PATH, todos, [n.get("record_uid") for n in [r["todo"] for r in records] if n.get("record_uid")])
         return {"ok": True, "restored": "todo", "count": len(records),
                 "desc": action.get("desc", "")}
 
@@ -6207,36 +6207,32 @@ async def api_qa_cache_clear():
 _CHECKS_PATH = "/root/telegram_bot/Data/checklists.json"
 _CHECKS_KIND_PATH = "/root/telegram_bot/Data/checks_kind.json"
 
-def _read_checks_kind():
-    try:
-        with open(_CHECKS_KIND_PATH, encoding='utf-8') as f:
-            d = _json.load(f)
-            return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
+def _checks_kind_data():
+    data = json_storage.read(_CHECKS_KIND_PATH, default={}, expected_type=dict)
+    if data.get('_version') == 2 and isinstance(data.get('users'), dict):
+        return data
+    # Existing flat names belong to the owner, including numeric list names.
+    return {'_version': 2, 'users': {str(_ADMIN_USER_ID): data}}
 
-def _write_checks_kind(d):
-    try:
-        import tempfile, os as _os
-        fd, tmp = tempfile.mkstemp(dir='/root/telegram_bot/Data', suffix='.tmp')
-        with _os.fdopen(fd, 'w', encoding='utf-8') as f:
-            _json.dump(d, f, ensure_ascii=False)
-        _os.replace(tmp, _CHECKS_KIND_PATH)
-    except Exception:
-        pass
+
+def _read_checks_kind(uid=None):
+    data = _checks_kind_data()
+    kinds = data['users'].get(str(_cur_uid() if uid is None else uid), {})
+    return kinds if isinstance(kinds, dict) else {}
+
+
+def _write_checks_kind(kinds, uid=None):
+    data = _checks_kind_data()
+    data['users'][str(_cur_uid() if uid is None else uid)] = kinds
+    Path(_CHECKS_KIND_PATH).parent.mkdir(parents=True, exist_ok=True)
+    json_storage.write(_CHECKS_KIND_PATH, data)
 
 _CHECKS_UID = "507121583"
 
 
 def _read_checks(uid=None):
     _key = str(uid) if uid is not None else _CHECKS_UID
-    try:
-        with open(_CHECKS_PATH, "r", encoding="utf-8") as f:
-            d = _mjson.load(f)
-    except Exception:
-        d = {}
-    if not isinstance(d, dict):
-        d = {}
+    d = json_storage.read(_CHECKS_PATH, default={}, expected_type=dict)
     u = d.get(_key)
     if not isinstance(u, dict):
         u = {}
@@ -6276,13 +6272,7 @@ _ORDERS_UID = "507121583"
 
 
 def _read_orders():
-    try:
-        with open(_ORDERS_PATH, "r", encoding="utf-8") as f:
-            d = _mjson.load(f)
-    except Exception:
-        d = {}
-    if not isinstance(d, dict):
-        d = {}
+    d = json_storage.read(_ORDERS_PATH, default={}, expected_type=dict)
     u = d.get(str(_cur_uid()))
     if not isinstance(u, dict):
         u = {}
@@ -6369,7 +6359,7 @@ async def api_checks(request: Request = None):
     _uid = getattr(request.state, "uid", _CHECKS_UID) if request is not None else _CHECKS_UID
     _, u = _read_checks(_uid)
     _chk_tpls = _tpl_ids("check")
-    _kinds = _read_checks_kind()
+    _kinds = _read_checks_kind(_uid)
     result = []
     for name, items in u.items():
         if not isinstance(items, list):
@@ -6657,14 +6647,15 @@ async def api_checks_rename(body: dict, request: Request = None):
     _write_checks(d, new_u, _uid)
     try:
         conn = sqlite3.connect(DB_PATH)
-        rows = conn.execute("SELECT id, checklist FROM reminders WHERE checklist LIKE '%cl_ref%'").fetchall()
+        rows = conn.execute("SELECT id, checklist FROM reminders WHERE user_id=? AND checklist LIKE '%cl_ref%'",
+                            (_uid,)).fetchall()
         for rid, cl in rows:
             try:
                 data = _mjson.loads(cl)
                 if isinstance(data, dict) and data.get("cl_ref") == old:
                     data["cl_ref"] = new
-                    conn.execute("UPDATE reminders SET checklist = ? WHERE id = ?",
-                                 (_mjson.dumps(data, ensure_ascii=False), rid))
+                    conn.execute("UPDATE reminders SET checklist = ? WHERE id = ? AND user_id = ?",
+                                 (_mjson.dumps(data, ensure_ascii=False), rid, _uid))
             except Exception:
                 pass
         conn.commit()
@@ -6694,15 +6685,19 @@ async def api_checks_edit(body: dict, request: Request = None):
 
 @app.post("/api/checks/set_kind")
 async def api_checks_set_kind(body: dict, request: Request = None):
+    uid = _req_uid(request)
     name = (body.get("name") or "").strip()
     kind = (body.get("kind") or "sport").strip()
     if kind not in ("sport", "general"):
         kind = "sport"
     if not name:
         return {"ok": False, "error": "empty name"}
-    d = _read_checks_kind()
+    _, lists = _read_checks(uid)
+    if name not in lists:
+        return {"ok": False, "error": "not found"}
+    d = _read_checks_kind(uid)
     d[name] = kind
-    _write_checks_kind(d)
+    _write_checks_kind(d, uid)
     return {"ok": True, "kind": kind}
 
 
@@ -8099,13 +8094,7 @@ _TEMPLATES_PATH = "/root/telegram_bot/Data/templates.json"
 def _tpl_load() -> dict:
     """Реестр шаблонов: {"rem": [id...], "check": ["Имя"...]}.
     Признак шаблона хранится ЗДЕСЬ, а не в тексте записи."""
-    try:
-        with open(_TEMPLATES_PATH, "r", encoding="utf-8") as f:
-            d = _mjson.load(f)
-    except Exception:
-        d = {}
-    if not isinstance(d, dict):
-        d = {}
+    d = json_storage.read(_TEMPLATES_PATH, default={}, expected_type=dict)
     for k in ("rem", "check"):
         if not isinstance(d.get(k), list):
             d[k] = []
@@ -8117,7 +8106,10 @@ def _tpl_save(d: dict) -> None:
 
 
 def _tpl_ids(kind: str) -> set:
-    return set(_tpl_load().get(kind) or [])
+    data = _tpl_load()
+    if _cur_uid() != _ADMIN_USER_ID:
+        data = data.get('_users', {}).get(str(_cur_uid()), {})
+    return set(data.get(kind) or [])
 
 
 @app.post("/api/template/toggle")
@@ -8139,15 +8131,20 @@ async def api_template_toggle(body: dict):
             _c.close()
         if not _mine:
             return {"ok": False, "error": "not found"}
+    else:
+        _, lists = _read_checks(_cur_uid())
+        if key not in lists:
+            return {"ok": False, "error": "not found"}
     d = _tpl_load()
-    lst = d.get(kind) or []
+    mine = d if _cur_uid() == _ADMIN_USER_ID else d.setdefault('_users', {}).setdefault(str(_cur_uid()), {})
+    lst = mine.get(kind) or []
     if key in lst:
         lst = [x for x in lst if x != key]
         state = False
     else:
         lst = lst + [key]
         state = True
-    d[kind] = lst
+    mine[kind] = lst
     _tpl_save(d)
     return {"ok": True, "tpl": state}
 
@@ -10470,6 +10467,7 @@ import record_history
 import record_management
 record_management.register(app, globals())
 import record_features
+_record_features = None  # register assigns the shared store before any request.
 record_features.register(app, globals())
 import workspace_api
 workspace_api.register(app, globals())
