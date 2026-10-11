@@ -140,6 +140,7 @@ public final class WidgetInstrumentation extends Instrumentation {
                 Widget.render(context,id);
             });
             await(() -> find(hostView,"Молоко")!=null,"RemoteViews list not displayed");
+            await(() -> find(hostView,"\uD83D\uDC64 Только я")!=null,"single-member line not displayed");
             runOnMainSync(() -> {
                 android.widget.ListView list=hostView.findViewById(R.id.list);
                 int position=list.getPositionForView(find(hostView,"Молоко"));
@@ -155,7 +156,7 @@ public final class WidgetInstrumentation extends Instrumentation {
             runOnMainSync(() -> find(hostView,"↻").performClick());
             Activity refreshScreen=refreshed.waitForActivityWithTimeout(30000);removeMonitor(refreshed);
             check(refreshScreen!=null,"manual refresh button did not launch foreground refresh");
-            await(() -> Store.get(context,id).optLong("seen")>seenBefore&&find(hostView,"Список после обновления")!=null,"real refresh button did not fetch changed list");
+            await(() -> Store.get(context,id).optLong("seen")>seenBefore&&find(hostView,"Список после обновления")!=null&&find(hostView,"\uD83D\uDC65 Анна")!=null,"real refresh button did not fetch changed list and members");
             await(() -> finished(refreshScreen),"successful manual refresh screen did not close");
             progress("real refresh button fetched changed list without background jobs");
             // A temporary server failure preserves the last list and offers a real retry, without mutating widget credentials/origin.

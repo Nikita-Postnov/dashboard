@@ -4,6 +4,7 @@
         <TextView android:id="@+id/add" android:layout_width="48dp" android:layout_height="48dp" android:gravity="center" android:text="+" android:textSize="28sp" android:textColor="#7BBCFF" android:contentDescription="Добавить пункт" />
         <TextView android:id="@+id/refresh" android:layout_width="48dp" android:layout_height="48dp" android:gravity="center" android:text="↻" android:textSize="28sp" android:textColor="#7BBCFF" android:contentDescription="Обновить список" />
     </LinearLayout>
+    <TextView android:id="@+id/members" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#D6E2F0" android:textSize="12sp" android:paddingBottom="2dp" android:maxLines="1" android:ellipsize="end" android:visibility="gone" />
     <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Подключить список" android:textColor="#B1BDCE" android:textSize="11sp" android:paddingBottom="6dp" android:maxLines="2" />
     <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
         <ListView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="match_parent" android:divider="@android:color/transparent" android:dividerHeight="0dp" />

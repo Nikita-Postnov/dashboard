@@ -56,6 +56,28 @@ def _secret(value):
     return _digest(value)
 
 
+MEMBER_NAME_LEN = 40
+
+
+def _member_names(s, db, list_id, viewer):
+    """Display names of the other active members: owner first, then join order.
+
+    Only names leave the server — never uids, roles or pending invitations. The
+    widget owner is excluded, so an empty list means «only me».
+    """
+    rows = db.execute("SELECT uid FROM shared_members WHERE list_id=? AND status='active' AND uid!=? "
+                      "ORDER BY role!='owner', joined_at, uid", (list_id, viewer)).fetchall()
+    if not rows:
+        return []
+    reg = s.users()
+    names = []
+    for r in rows:
+        uid = int(r["uid"])
+        name = " ".join(((reg.get(uid) or {}).get("name") or "").split())
+        names.append(name[:MEMBER_NAME_LEN] or "Участник")
+    return names
+
+
 def register(app, env):
     def transaction(fn):
         s = env["_shared"]()
@@ -160,7 +182,8 @@ def register(app, env):
             meta = db.execute("SELECT id,title,kind,rev FROM shared_lists WHERE id=?", (row["list_id"],)).fetchone()
             items = db.execute("SELECT id,text,done,version FROM shared_items WHERE list_id=? ORDER BY done,id",
                                (row["list_id"],)).fetchall()
-            return {"ok": True, **dict(meta), "items": [dict(it) for it in items], "updated": int(time.time())}
+            return {"ok": True, **dict(meta), "items": [dict(it) for it in items],
+                    "members": _member_names(s, db, row["list_id"], row["uid"]), "updated": int(time.time())}
         return await run(read)
 
     @app.post("/api/widget/disconnect")
