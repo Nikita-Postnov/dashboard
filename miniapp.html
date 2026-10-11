@@ -1367,7 +1367,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
   <button id="today-qr-cam" class="today-qr" onclick="todayQr()" title="Сканировать QR-код камерой">📷 Камерой</button>
   <button id="today-qr-gal" class="today-qr" onclick="todayQrGallery()" title="Распознать QR-код с картинки из галереи">🖼 Галерея</button>
 </div>
-<details id="quiet-box" class="rem-settings-details" style="display:none;" ontoggle="_todayDetailsSave(this)">
+<details id="quiet-box" class="rem-settings-details" style="display:none;" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)">
   <summary>🔕 Тихий час (без звука)</summary>
   <div style="margin-top:12px;">
   <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;margin-bottom:8px;">
@@ -1384,7 +1384,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
   <div id="quiet-status" style="font-size:12px;opacity:0.6;margin-top:4px;min-height:14px;"></div>
   </div>
 </details>
-<details id="time-calc-box" class="rem-settings-details" style="display:none;" ontoggle="_todayDetailsSave(this)">
+<details id="time-calc-box" class="rem-settings-details" style="display:none;" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)">
   <summary>🕑 Калькулятор времени</summary>
   <div style="margin-top:12px;">
   <div style="display:flex;gap:6px;margin-bottom:10px;">
@@ -1412,7 +1412,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
   <div id="tc-result" style="font-size:15px;margin-top:10px;text-align:center;min-height:20px;font-weight:600;color:var(--link);"></div>
   </div>
 </details>
-<details id="fx-box" class="rem-settings-details" style="display:none;" ontoggle="_todayDetailsSave(this)">
+<details id="fx-box" class="rem-settings-details" style="display:none;" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)">
   <summary>💱 Конвертер валют<span id="fx-peek" class="fx-peek"></span></summary>
   <div class="fx-body">
     <div class="fx-row">
@@ -1429,13 +1429,13 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
     <div class="fx-foot"><span id="fx-src"></span><button type="button" class="fx-refresh" onclick="fxLoad(true)">🔄 Обновить</button></div>
   </div>
 </details>
-<details id="cd-box" class="rem-settings-details" style="display:none;" ontoggle="_todayDetailsSave(this)">
+<details id="cd-box" class="rem-settings-details" style="display:none;" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)">
   <summary><span class="cd-h">⏳ Обратный отсчёт</span><span id="cd-peek" class="fx-peek"></span></summary>
   <div class="cd-body"><div id="cd-list"></div>
     <button type="button" class="cd-add-btn" id="cd-add-btn" onclick="cdForm(0)">+ Событие</button>
     <div id="cd-form"></div></div>
 </details>
-<details id="shared-widget" class="rem-settings-details" open style="display:none;" ontoggle="_todayDetailsSave(this)">
+<details id="shared-widget" class="rem-settings-details" open style="display:none;" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)">
   <summary>👥 Общий список</summary>
   <div style="padding:10px;">
   <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
@@ -7209,14 +7209,14 @@ async function loadSystem() {
 }
 
 function _systemFoldStart(id, title) {
-  return '<details id="' + escHtml(id) + '" class="sys-sec rem-settings-details" ontoggle="_todayDetailsSave(this)"><summary class="sys-hd">' + escHtml(title) + '</summary>';
+  return '<details id="' + escHtml(id) + '" class="sys-sec rem-settings-details" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)"><summary class="sys-hd">' + escHtml(title) + '</summary>';
 }
 
 function _renderSystem(d) {
   var svcs = d.services || [], sys = d.system || {}, hc = d.healthchecks || {}, errs = d.errors || [];
   var html = '';
 
-  html += '<details id="personal-tabs-section" class="sys-sec rem-settings-details" ontoggle="_todayDetailsSave(this)"><summary class="sys-hd">🗂 Мои вкладки</summary><div id="personal-tabs"></div></details>';
+  html += '<details id="personal-tabs-section" class="sys-sec rem-settings-details" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)"><summary class="sys-hd">🗂 Мои вкладки</summary><div id="personal-tabs"></div></details>';
   // Сервисы
   html += '<div class="sys-sec"><div class="sys-hd">⚙️ Сервисы</div>';
   html += svcs.map(function (s) {
@@ -7323,7 +7323,7 @@ function _renderSystem(d) {
   html += _systemFoldStart('system-metrics', '\ud83d\udcca \u041c\u0435\u0442\u0440\u0438\u043a\u0438 (24\u0447)')
     + '<div id="metrics-chart"><div class="loading" style="padding:8px">\u0417\u0430\u0433\u0440\u0443\u0437\u043a\u0430\u2026</div></div></details>';
   html += _systemFoldStart('system-users', '👤 Пользователи') + '<div id="users-box"></div></details>';
-  html += '<details id="system-tab-help" class="sys-sec rem-settings-details" ontoggle="_todayDetailsSave(this)"><summary class="sys-hd">📖 Справка по вкладкам</summary>' + _tabHelpHtml() + '</details>';
+  html += '<details id="system-tab-help" class="sys-sec rem-settings-details" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)"><summary class="sys-hd">📖 Справка по вкладкам</summary>' + _tabHelpHtml() + '</details>';
   html += _systemFoldStart('system-update', '↻ Обновление') + '<div class="sys-ts">Обновлено: ' + escHtml(d.ts || '') +
     ' · <a href="#" onclick="event.preventDefault();loadSystem()">Обновить</a></div></details>';
   return html;

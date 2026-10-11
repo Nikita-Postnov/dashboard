@@ -8,6 +8,41 @@ const recordsSource = fs.readFileSync(__dirname+'/miniapp_records.js','utf8');
 const htmlSource = fs.readFileSync(__dirname+'/miniapp.html','utf8');
 const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
 const defaults = () => ({today:{order:[],hidden:[],compact:false},version:'one',ok:true});
+test('details can toggle before the late save helper loads, then persist user changes',async()=>{
+  // Use the actual static markup and generated System markup, without the later scripts.
+  const tags=[...new Set(htmlSource.match(/<details\b[^>]*\bontoggle="[^"]*"[^>]*>/g))];
+  assert.ok(tags.length>=8);
+  const errors=[],writes=[],fx=[];
+  const vc=new VirtualConsole();vc.on('jsdomError',error=>errors.push(error.message));
+  const dom=new JSDOM('<!doctype html><body>'+tags.map(tag=>tag+'<summary>Раздел</summary></details>').join(''),{
+    url:'https://miniapp.test/miniapp',runScripts:'dangerously',virtualConsole:vc
+  });
+  const w=dom.window;
+  try {
+    assert.equal(typeof w._todayDetailsSave,'undefined');
+    assert.equal(w.document.getElementById('shared-widget').open,true);
+    await delay(20); // Native initial toggle fires before the save helper is available.
+    for(const el of w.document.querySelectorAll('details'))el.dispatchEvent(new w.Event('toggle'));
+    assert.deepEqual(errors,[]);
+    assert.equal(w.localStorage.length,0);
+    w.fetch=async(url,opt)=>{writes.push([url,JSON.parse(opt.body)]);return new Response('{}');};
+    w.fxLoad=force=>fx.push(force);
+    const start=htmlSource.indexOf('window._todayDetailsSave = function');
+    const end=htmlSource.indexOf('window._TODAY_DETAILS =',start);
+    assert.ok(start>0 && end>start);w.eval(htmlSource.slice(start,end));
+    for(const el of w.document.querySelectorAll('details')) {
+      const before=writes.length;
+      el.open=!el.open;await delay(10);
+      assert.equal(w.localStorage.getItem('det_'+el.id),el.open?'1':'0');
+      assert.equal(writes.length,before+1);
+      assert.deepEqual(writes.at(-1),['/api/ui_prefs/details',{id:el.id,open:el.open}]);
+      el.dispatchEvent(new w.Event('toggle'));await delay(5);
+      assert.equal(writes.length,before+1); // Restoring the same state does not write again.
+    }
+    assert.deepEqual(fx,[false,false]);
+    assert.deepEqual(errors,[]);
+  } finally {w.close();}
+});
 function state() { return {notes:[],todos:[],shop:[],revision:'one',prefs:defaults(),uiPrefs:{personal:{hidden_tabs:[],rest_seconds:90},details:{}},receipts:new Map(),id:0,requests:[],loseReply:false,status:0,waitShop:null}; }
 async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=state(),offline=false,viewport=false}={}) {
   const errors = [], toasts=[];
