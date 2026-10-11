@@ -190,7 +190,8 @@ def fake_network(monkeypatch, responses, addresses=None):
     connections = []
     addresses = addresses or {'example.org': '93.184.216.34'}
     monkeypatch.setattr(M.socket, 'getaddrinfo', lambda host, port, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (addresses[host], port))])
-    monkeypatch.setattr(M.socket, 'create_connection', lambda target, **kwargs: connections.append(target) or object())
+    monkeypatch.setattr(M.socket, 'create_connection', lambda target, **kwargs:
+                        connections.append(target) or SimpleNamespace(settimeout=lambda value: None))
     monkeypatch.setattr(M.ssl, 'create_default_context', lambda: SimpleNamespace(wrap_socket=lambda sock, **kwargs: sock))
     class Connection:
         def __init__(self, *args, **kwargs):
@@ -198,9 +199,13 @@ def fake_network(monkeypatch, responses, addresses=None):
         def request(self, method, path, headers):
             assert headers['Accept-Encoding'] == 'identity'
         def getresponse(self):
-            status, headers, raw = responses.pop(0)
-            body = io.BytesIO(raw)
-            return SimpleNamespace(status=status, getheader=lambda key, default=None: headers.get(key, default), read=body.read)
+            response = responses.pop(0)
+            if isinstance(response, Exception):
+                raise response
+            status, headers, raw = response
+            body = raw if hasattr(raw, 'read') else io.BytesIO(raw)
+            return SimpleNamespace(status=status, getheader=lambda key, default=None: headers.get(key, default),
+                                   read=body.read, isclosed=lambda: False, close=lambda: None)
         def close(self):
             pass
     monkeypatch.setattr(M.http.client, 'HTTPConnection', Connection)
@@ -228,3 +233,135 @@ def test_a_redirect_to_private_network_is_rejected_without_connecting(monkeypatc
 def test_invalid_remote_urls_are_rejected(url):
     with pytest.raises(ValueError):
         M.web_url(url)
+
+
+@pytest.mark.parametrize('first', [
+    (503, {}, b'unavailable'), (502, {}, b'unavailable'),
+    ConnectionResetError('connection lost'), M.http.client.RemoteDisconnected('disconnected'),
+])
+def test_media_route_recovers_once_from_transient_source_failure(attachment_client, monkeypatch, first):
+    client, *_ = attachment_client
+    responses = [first, (200, {'Content-Type': 'image/png'}, b'picture')]
+    connections = fake_network(monkeypatch, responses)
+    monkeypatch.setattr(M.time, 'sleep', lambda _: None)
+    response = client.get('/api/memes/online/media', params={
+        'token': M.sign(111, 'https://example.org/a.png', 'image')})
+    assert response.status_code == 200 and response.content == b'picture'
+    assert response.headers['cache-control'] == 'no-store, private'
+    assert len(connections) == 2 and not responses
+
+
+def test_repeated_transient_failure_stops_after_two_attempts(attachment_client, monkeypatch):
+    client, *_ = attachment_client
+    connections = fake_network(monkeypatch, [(503, {}, b''), (503, {}, b''), (200, {}, b'unused')])
+    monkeypatch.setattr(M.time, 'sleep', lambda _: None)
+    response = client.get('/api/memes/online/media', params={
+        'token': M.sign(111, 'https://example.org/a.png', 'image')})
+    assert response.status_code == 422 and 'HTTP 503' in response.json()['detail']
+    assert len(connections) == 2
+
+
+def test_retry_discards_a_partial_body_before_reading_the_complete_file(monkeypatch):
+    class BrokenBody:
+        reads = 0
+        def read(self, size):
+            self.reads += 1
+            if self.reads == 1:
+                return b'partial'
+            raise M.http.client.IncompleteRead(b'', 10)
+    connections = fake_network(monkeypatch, [
+        (200, {'Content-Type': 'image/png'}, BrokenBody()),
+        (200, {'Content-Type': 'image/png'}, b'complete picture')])
+    monkeypatch.setattr(M.time, 'sleep', lambda _: None)
+    raw, mime, _ = M.fetch_remote('https://example.org/a.png', 1024)
+    assert raw == b'complete picture' and mime == 'image/png'
+    assert len(connections) == 2
+
+
+@pytest.mark.parametrize('first_status,first_body', [(503, b'picture'), (200, b'part')])
+def test_real_http_connection_close_response_survives_retry(monkeypatch, first_status, first_body):
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import threading
+    requests = []
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1'
+        def do_GET(self):
+            requests.append(self.path)
+            self.send_response(first_status if len(requests) == 1 else 200)
+            self.send_header('Content-Type', 'image/png')
+            self.send_header('Content-Length', '7')
+            self.send_header('Connection', 'close')
+            self.end_headers()
+            self.wfile.write(first_body if len(requests) == 1 else b'picture')
+        def log_message(self, *args):
+            pass
+    server = HTTPServer(('127.0.0.1', 0), Handler)
+    thread = threading.Thread(target=lambda: server.serve_forever(poll_interval=0.01), daemon=True)
+    thread.start()
+    connect = M.socket.create_connection
+    # Only this transport test maps the checked address to our loopback fixture.
+    monkeypatch.setattr(M, 'public_address', lambda *args: '93.184.216.34')
+    monkeypatch.setattr(M.socket, 'create_connection', lambda target, **kwargs:
+                        connect(server.server_address, **kwargs))
+    try:
+        assert M.fetch_remote('http://example.org/a.png', 100)[:2] == (b'picture', 'image/png')
+        assert requests == ['/a.png', '/a.png']
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+@pytest.mark.parametrize('status', [400, 401, 403, 404, 429])
+def test_permanent_http_errors_and_rate_limits_are_not_retried(monkeypatch, status):
+    connections = fake_network(monkeypatch, [(status, {}, b'')])
+    with pytest.raises(ValueError, match='не отдаёт файл'):
+        M.fetch_remote('https://example.org/a.png', 4)
+    assert len(connections) == 1
+
+
+def test_retry_rechecks_dns_and_never_connects_to_a_private_address(monkeypatch):
+    connections = fake_network(monkeypatch, [(503, {}, b'')])
+    addresses = iter(['93.184.216.34', '127.0.0.1'])
+    monkeypatch.setattr(M.socket, 'getaddrinfo', lambda host, port, **kwargs:
+        [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (next(addresses), port))])
+    monkeypatch.setattr(M.time, 'sleep', lambda _: None)
+    with pytest.raises(ValueError, match='адрес недоступен'):
+        M.fetch_remote('https://example.org/a.png', 4)
+    assert connections == [('93.184.216.34', 443)]
+
+
+def test_retry_does_not_restart_the_total_time_budget(monkeypatch):
+    clock = [100.0]
+    attempts = []
+    monkeypatch.setattr(M.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(M.time, 'sleep', lambda delay: clock.__setitem__(0, clock[0] + delay))
+    def fetch(url, limit, deadline):
+        attempts.append(deadline)
+        if len(attempts) == 1:
+            clock[0] = 134.0
+            raise ConnectionResetError()
+        assert M.remaining_timeout(deadline) == 0.75
+        clock[0] = 135.0
+        M.remaining_timeout(deadline)
+    monkeypatch.setattr(M, '_fetch_once', fetch)
+    with pytest.raises(ValueError, match='слишком долго'):
+        M.fetch_remote('https://example.org/a.png', 4)
+    assert attempts == [135.0, 135.0]
+
+
+def test_invalid_tokens_never_start_a_media_fetch(attachment_client, monkeypatch):
+    client, *_ = attachment_client
+    monkeypatch.setattr(M, 'fetch_remote', lambda *args: pytest.fail('Invalid token must not fetch'))
+    assert client.get('/api/memes/online/media', params={'token': 'invalid'}).status_code == 422
+
+
+def test_invalid_certificates_are_not_retried(monkeypatch):
+    calls = []
+    def fetch(*args):
+        calls.append(args)
+        raise M.ssl.SSLCertVerificationError('invalid certificate')
+    monkeypatch.setattr(M, '_fetch_once', fetch)
+    with pytest.raises(M.ssl.SSLCertVerificationError):
+        M.fetch_remote('https://example.org/a.png', 4)
+    assert len(calls) == 1

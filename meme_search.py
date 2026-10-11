@@ -52,54 +52,90 @@ def public_address(host, port):
     return addresses[0][4][0]
 
 
+class TemporarySourceError(ValueError):
+    """A source HTTP failure for which a single GET retry is appropriate."""
+
+
+def remaining_timeout(deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise ValueError('Источник отвечает слишком долго')
+    return min(8, remaining)
+
+
 def fetch_remote(url, limit):
-    """Pin each connection to a checked IP, including every redirect."""
+    """Retry one transient failure within one budget; recheck every IP/redirect."""
     with SLOTS:
         deadline = time.monotonic() + 35
-        for _ in range(4):
-            parsed = urlsplit(web_url(url))
-            host = parsed.hostname.encode('idna').decode('ascii')
-            port = 443 if parsed.scheme == 'https' else 80
-            address = public_address(host, port)
-            connection = http.client.HTTPConnection(host, port, timeout=8)
+        for attempt in range(2):
+            remaining_timeout(deadline)
             try:
-                connection.sock = socket.create_connection((address, port), timeout=8)
-                if parsed.scheme == 'https':
-                    connection.sock = ssl.create_default_context().wrap_socket(connection.sock, server_hostname=host)
-                target = quote(parsed.path or '/', safe='/%:@!$&\'()*+,;=-_~')
-                if parsed.query:
-                    target += '?' + quote(parsed.query, safe='/%?:@!$&\'()*+,;=-_~')
-                connection.request('GET', target, headers={'User-Agent': 'NPCore-MiniApp/1.0',
-                    'Accept': 'image/*,video/*,text/html;q=0.5', 'Accept-Encoding': 'identity'})
-                response = connection.getresponse()
-                if response.status in (301, 302, 303, 307, 308):
-                    location = response.getheader('Location')
-                    if not location:
-                        raise ValueError('Источник вернул пустую ссылку')
-                    url = urljoin(url, location)
-                    continue
-                if response.status != 200:
-                    raise ValueError('Источник не отдаёт файл. Открыть оригинал')
-                length = response.getheader('Content-Length', '')
-                if length.isdigit() and int(length) > limit:
+                return _fetch_once(url, limit, deadline)
+            except ssl.SSLCertVerificationError:
+                raise  # An invalid certificate is not a temporary network outage.
+            except (TemporarySourceError, OSError, http.client.HTTPException):
+                if attempt or deadline - time.monotonic() <= 0.25:
+                    raise
+                time.sleep(0.25)
+
+
+def _fetch_once(url, limit, deadline):
+    for _ in range(4):
+        parsed = urlsplit(web_url(url))
+        host = parsed.hostname.encode('idna').decode('ascii')
+        port = 443 if parsed.scheme == 'https' else 80
+        address = public_address(host, port)
+        timeout = remaining_timeout(deadline)
+        connection = http.client.HTTPConnection(host, port, timeout=timeout)
+        response = None
+        try:
+            connection.sock = socket.create_connection((address, port), timeout=timeout)
+            if parsed.scheme == 'https':
+                connection.sock = ssl.create_default_context().wrap_socket(connection.sock, server_hostname=host)
+            # getresponse() can detach connection.sock for Connection: close.
+            # The response's file object still owns this socket until it closes.
+            transport = connection.sock
+            transport.settimeout(remaining_timeout(deadline))
+            target = quote(parsed.path or '/', safe='/%:@!$&\'()*+,;=-_~')
+            if parsed.query:
+                target += '?' + quote(parsed.query, safe='/%?:@!$&\'()*+,;=-_~')
+            connection.request('GET', target, headers={'User-Agent': 'NPCore-MiniApp/1.0',
+                'Accept': 'image/*,video/*,text/html;q=0.5', 'Accept-Encoding': 'identity'})
+            transport.settimeout(remaining_timeout(deadline))
+            response = connection.getresponse()
+            if response.status in (301, 302, 303, 307, 308):
+                location = response.getheader('Location')
+                if not location:
+                    raise ValueError('Источник вернул пустую ссылку')
+                url = urljoin(url, location)
+                continue
+            if response.status in (408, 500, 502, 503, 504):
+                raise TemporarySourceError(f'Источник временно недоступен (HTTP {response.status}). Открыть оригинал')
+            if response.status != 200:
+                raise ValueError('Источник не отдаёт файл. Открыть оригинал')
+            length = response.getheader('Content-Length', '')
+            if length.isdigit() and int(length) > limit:
+                raise ValueError('Файл слишком большой. Скачать у источника')
+            chunks, total = [], 0
+            while not response.isclosed():
+                transport.settimeout(remaining_timeout(deadline))
+                chunk = response.read(min(65536, limit - total + 1))
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > limit:
                     raise ValueError('Файл слишком большой. Скачать у источника')
-                chunks, total = [], 0
-                while True:
-                    if time.monotonic() > deadline:
-                        raise ValueError('Источник отвечает слишком долго')
-                    chunk = response.read(min(65536, limit - total + 1))
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    if total > limit:
-                        raise ValueError('Файл слишком большой. Скачать у источника')
-                    chunks.append(chunk)
-                if not total:
-                    raise ValueError('Источник вернул пустой файл')
-                return b''.join(chunks), response.getheader('Content-Type', '').split(';')[0].lower(), url
-            finally:
-                connection.close()
-        raise ValueError('Слишком много перенаправлений у источника')
+                chunks.append(chunk)
+            if length.isdigit() and total != int(length):
+                raise http.client.IncompleteRead(b'', int(length) - total)
+            if not total:
+                raise ValueError('Источник вернул пустой файл')
+            return b''.join(chunks), response.getheader('Content-Type', '').split(';')[0].lower(), url
+        finally:
+            if response is not None:
+                response.close()
+            connection.close()
+    raise ValueError('Слишком много перенаправлений у источника')
 
 
 def sign(uid, url, purpose):
