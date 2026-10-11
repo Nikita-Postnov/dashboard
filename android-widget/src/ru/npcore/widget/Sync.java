@@ -10,6 +10,7 @@ import org.json.JSONObject;
 
 final class Sync {
     static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
+    static final int MAX_MEMBERS = 50;
     static boolean refresh(Context context, int id, Intent action) {
         JSONObject config = Store.get(context, id);
         if (config == null) { Widget.render(context, id); return false; }
@@ -30,6 +31,9 @@ final class Sync {
             JSONObject data = Api.call(config.getString("origin"), config.getString("token"), "/api/widget/list", "GET", null);
             if (data.getLong("id") != config.getLong("list_id") || data.getJSONArray("items").length() > 300)
                 throw new IllegalStateException("Неверный список");
+            // Older servers omit members; a malformed value is dropped instead of failing the refresh.
+            if (data.has("members") && (data.optJSONArray("members") == null || data.getJSONArray("members").length() > MAX_MEMBERS))
+                data.remove("members");
             config.put("snapshot", data).put("title", data.getString("title")).put("status", warning)
                     .put("seen", System.currentTimeMillis());
             saved = Store.saveCurrent(context, id, generation, config);
