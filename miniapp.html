@@ -197,6 +197,9 @@
   }
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+/* Native select menus must use the app theme, including in a light OS theme. */
+select { color-scheme: var(--tg-color-scheme, dark); }
+select option, select optgroup { background: var(--input-bg); color: var(--text); }
 body {
   margin: 0; padding: max(12px, var(--safe-top, env(safe-area-inset-top))) 12px 12px 12px; background: var(--bg); color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
