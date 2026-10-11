@@ -176,7 +176,7 @@ def test_authentication_required(workspace,url):
     assert response.status_code == 403
 
 
-@pytest.mark.parametrize('name',['workspace','devtools','qa-tools'])
+@pytest.mark.parametrize('name',['workspace','devtools','qa-tools','receipts'])
 def test_public_modules_have_etags_and_gzip(workspace,name):
     (client,*_), _, _ = workspace
     client.headers.clear(); url = '/miniapp/'+name+'.js'
@@ -189,7 +189,7 @@ def test_public_modules_have_etags_and_gzip(workspace,name):
 def test_module_hash_is_part_of_html_version():
     root = Path(__file__).parent
     value = hashlib.sha256()
-    for name in ('miniapp_workspace.js','miniapp_records.js','miniapp_devtools.js','miniapp_qa_tools.js'):
+    for name in ('miniapp_workspace.js','miniapp_records.js','miniapp_devtools.js','miniapp_qa_tools.js','miniapp_receipts.js'):
         value.update(name.encode()); value.update((root/name).read_bytes())
     assert 'WORKSPACE-ASSETS:'+value.hexdigest() in (root/'miniapp.html').read_text()
 
