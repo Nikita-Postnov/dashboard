@@ -5414,6 +5414,7 @@ def _exp_db():
               "amount REAL NOT NULL, category TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', day TEXT NOT NULL, "
               "created_ts INTEGER NOT NULL)")
     c.execute("CREATE INDEX IF NOT EXISTS ix_expenses_user_day ON expenses(user_id, day)")
+    receipt_expenses.ensure_schema(c)
     return c
 
 
@@ -5444,9 +5445,15 @@ def _exp_month_payload(uid, month=None):
         prev_total = c.execute("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE user_id=? AND day>=? AND day<?",
                                (uid, prev.isoformat(), cut.isoformat())).fetchone()[0]
         oldest = c.execute("SELECT MIN(day) FROM expenses WHERE user_id=?", (uid,)).fetchone()[0]
+        receipt_ids = {r[0] for r in c.execute("SELECT r.expense_id FROM expense_receipts r JOIN expenses e "
+            "ON e.id=r.expense_id AND e.user_id=r.user_id WHERE r.user_id=? AND e.day>=? AND e.day<?",
+            (uid, first.isoformat(), nxt.isoformat()))}
     finally:
         c.close()
     items = [_exp_pub(r) for r in rows]
+    for item in items:
+        if item['id'] in receipt_ids:
+            item['receipt'] = True
     total = round(sum(r[1] for r in rows), 2)
     by = {}
     for r in rows:
@@ -5543,6 +5550,8 @@ async def api_expenses_edit(eid: int, body: dict, request: Request = None):
         return {"ok": False, "error": err}
     c = _exp_db()
     try:
+        if c.execute("SELECT 1 FROM expense_receipts WHERE expense_id=? AND user_id=?", (eid, uid)).fetchone():
+            raise HTTPException(409, "Открыть чек для изменения суммы и позиций вместе")
         n = c.execute("UPDATE expenses SET amount=?, category=?, note=?, day=? WHERE id=? AND user_id=?",
                       (it["amount"], it["category"], it["note"], it["day"], eid, uid)).rowcount
         c.commit()
@@ -5558,6 +5567,8 @@ async def api_expenses_del(eid: int, request: Request = None):
     try:
         r = c.execute("SELECT id, amount, category, note, day FROM expenses WHERE id=? AND user_id=?", (eid, uid)).fetchone()
         if r:
+            c.execute("UPDATE expense_receipts SET details='{}',file_hash='',version=version+1 "
+                      "WHERE expense_id=? AND user_id=?", (eid, uid))
             c.execute("DELETE FROM expenses WHERE id=? AND user_id=?", (eid, uid))
             c.commit()
     finally:
@@ -10479,3 +10490,5 @@ import widget_push
 widget_push.register(app, globals())
 import yandex_disk
 yandex_disk.register(app, globals())
+import receipt_expenses
+receipt_expenses.register(app, globals())
