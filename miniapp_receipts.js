@@ -8,21 +8,26 @@
   const bootUID = owner();
   const owned = () => Number.isSafeInteger(bootUID) && bootUID > 0 && owner() === bootUID;
   let state = null, file = null, preview = '', busy = false, generation = 0, savingBody = null, baseline = null;
+  let cameraStream = null, cameraPending = false, cameraCapturing = false, cameraGeneration = 0, cameraTimer = 0;
   const draftKey = () => key + ':' + (state?.id || 'new');
   R.isBusy = () => busy || $('receipt-overlay').classList.contains('show');
-  R.inFlight = () => busy;
+  R.inFlight = () => busy || cameraPending || cameraCapturing || !!cameraStream;
   function token() { return crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2,'0')).join(''); }
   function status(text) { $('receipt-status').textContent = text || ''; }
   function controls() {
-    $('receipt-save').disabled = busy || !state || !!state.blocked;
-    $('receipt-recognize').disabled = busy || !file;
+    const locked = busy || cameraPending || cameraCapturing || !!cameraStream;
+    $('receipt-save').disabled = locked || !state || !!state.blocked;
+    $('receipt-recognize').disabled = locked || !file;
     $('receipt-close').disabled = busy;
-    $('receipt-delete').disabled = busy;
-    $('receipt-form').querySelectorAll('input,select,textarea,button').forEach(el => { el.disabled = busy; });
-    $('receipt-file').disabled = busy; $('receipt-camera').disabled = busy;
-    $('receipt-start').disabled = busy; $('receipt-end').disabled = busy;
-    $('receipt-reset').disabled = busy;
-    $('receipt-source-buttons').querySelectorAll('button').forEach(el => { el.disabled = busy; });
+    $('receipt-delete').disabled = locked;
+    $('receipt-form').querySelectorAll('input,select,textarea,button').forEach(el => { el.disabled = locked; });
+    $('receipt-file').disabled = locked; $('receipt-camera').disabled = locked;
+    $('receipt-start').disabled = locked; $('receipt-end').disabled = locked;
+    $('receipt-reset').disabled = locked;
+    $('receipt-source-buttons').querySelectorAll('button').forEach(el => { el.disabled = locked; });
+    if($('receipt-camera-native'))$('receipt-camera-native').disabled = locked;
+    const video = $('receipt-camera-video');
+    if($('receipt-camera-snap'))$('receipt-camera-snap').disabled = busy || cameraPending || !cameraStream || cameraCapturing || !video?.videoWidth || video.readyState < 2;
     $('receipt-save').textContent = busy ? 'Подождать…' : 'Сохранить';
   }
   function money(value) {
@@ -66,7 +71,7 @@
     if(mismatch) warnings.push('Позиции и итог не совпадают. Проверить скидки и итог');
     if(state.blocked)warnings.push(state.blocked);
     $('receipt-warnings').textContent=[...new Set(warnings)].join('\n');
-    $('receipt-save').disabled=busy || !!state.blocked || total===null || total<=0 || needsReview && !state.reviewed;
+    $('receipt-save').disabled=busy || cameraPending || cameraCapturing || !!cameraStream || !!state.blocked || total===null || total<=0 || needsReview && !state.reviewed;
   }
   function addRow(item) {
     const row=document.createElement('div'); row.className='receipt-item';
@@ -95,6 +100,90 @@
     controls();warning();
   }
   function release() { if(preview)URL.revokeObjectURL(preview);preview='';$('receipt-preview').removeAttribute('src');$('receipt-preview').hidden=true; }
+  function stopStream(stream) { stream?.getTracks().forEach(track=>{try{track.stop();}catch(_){}}); }
+  function stopCamera() {
+    cameraGeneration++;clearTimeout(cameraTimer);cameraTimer=0;
+    const previous=cameraStream;cameraStream=null;cameraPending=false;cameraCapturing=false;
+    const video=$('receipt-camera-video');if(video){try{video.pause();}catch(_){}video.srcObject=null;}
+    if($('receipt-camera-view'))$('receipt-camera-view').hidden=true;stopStream(previous);controls();warning();
+  }
+  function cameraAccountChanged() {
+    stopCamera();state=null;file=null;savingBody=null;baseline=null;release();
+    $('receipt-overlay').classList.remove('show');render();status('Аккаунт изменился. Открыть приложение заново');
+  }
+  R.cameraCancel=function(){stopCamera();status('');};
+  R.nativeCamera=function(){
+    if(busy || cameraPending || cameraCapturing || cameraStream || !owned())return;
+    const input=$('receipt-camera');input.value='';
+    // This picker must be called synchronously from a fresh user gesture, never after await.
+    try{if(typeof input.showPicker==='function')input.showPicker();else input.click();}
+    catch(_){try{input.click();}catch(_){status('Сделать фото в камере телефона и нажать «Выбрать файл»');}}
+  };
+  R.camera=async function(){
+    if(busy || cameraPending || cameraCapturing || cameraStream || !owned() || !$('receipt-overlay').classList.contains('show'))return;
+    if(!$('receipt-camera-view')){R.nativeCamera();return;}
+    $('receipt-camera-native').hidden=true;
+    if(!navigator.mediaDevices?.getUserMedia){
+      $('receipt-camera-native').hidden=false;status('Если камера не открылась — сделать фото и нажать «Выбрать файл»');R.nativeCamera();return;
+    }
+    const turn=++cameraGeneration;cameraPending=true;$('receipt-camera-view').hidden=false;controls();status('Открываю камеру…');
+    cameraTimer=setTimeout(()=>{
+      if(turn!==cameraGeneration || !cameraPending)return;
+      stopCamera();$('receipt-camera-native').hidden=false;
+      status('Камера не ответила. Разрешить доступ и повторить или открыть камеру телефона');
+    },30000);
+    try{
+      const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:4096},height:{ideal:3072}}});
+      if(turn!==cameraGeneration || !owned() || document.hidden || !$('receipt-overlay').classList.contains('show')){
+        stopStream(stream);if(turn===cameraGeneration){if(!owned())cameraAccountChanged();else stopCamera();}return;
+      }
+      cameraStream=stream;
+      const video=$('receipt-camera-video');video.muted=true;video.playsInline=true;video.srcObject=stream;await video.play();
+      if(turn!==cameraGeneration)return;
+      if(!owned()){cameraAccountChanged();return;}
+      clearTimeout(cameraTimer);cameraTimer=0;cameraPending=false;
+      stream.getVideoTracks().forEach(track=>track.addEventListener?.('ended',()=>{
+        if(cameraStream!==stream)return;stopCamera();status('Камера отключилась. Нажать «Снять чек» снова');
+      }));
+      controls();status('Навести камеру на чек и нажать «Сделать снимок»');
+    }catch(error){
+      if(turn!==cameraGeneration)return;
+      stopCamera();$('receipt-camera-native').hidden=false;
+      const message=error.name==='NotAllowedError' || error.name==='SecurityError'?
+        'Разрешить доступ к камере для Telegram или браузера и повторить. Можно открыть камеру телефона':
+        error.name==='NotFoundError'?'Камера не найдена. Выбрать фото чека из файлов':
+        error.name==='NotReadableError'?'Камера занята. Закрыть другое приложение с камерой и повторить':
+        'Не удалось открыть камеру. Повторить или открыть камеру телефона';
+      status(message);
+    }
+  };
+  R.cameraSnap=function(){
+    if(!owned()){cameraAccountChanged();return;}
+    const video=$('receipt-camera-video');
+    if(busy || cameraPending || cameraCapturing || !cameraStream || !video?.videoWidth || !video.videoHeight || video.readyState<2)return;
+    cameraCapturing=true;controls();status('Готовлю снимок…');
+    const turn=cameraGeneration;
+    try{
+      const canvas=document.createElement('canvas');
+      const scale=Math.min(1,Math.sqrt(12000000/(video.videoWidth*video.videoHeight)));
+      canvas.width=Math.max(1,Math.floor(video.videoWidth*scale));canvas.height=Math.max(1,Math.floor(video.videoHeight*scale));
+      const context=canvas.getContext('2d');if(!context)throw Error('canvas unavailable');
+      context.drawImage(video,0,0,canvas.width,canvas.height);
+      canvas.toBlob(blob=>{
+        if(turn!==cameraGeneration)return;
+        if(!owned()){cameraAccountChanged();return;}
+        if(!blob || !blob.size || blob.size>20*1024*1024){
+          cameraCapturing=false;controls();status('Не удалось получить снимок до 20 МБ. Повторить или выбрать файл');return;
+        }
+        try{
+          const snapshot=new File([blob],'receipt-'+Date.now()+'.jpg',{type:'image/jpeg'});
+          stopCamera();status('');R.pick({files:[snapshot]});
+        }catch(_){cameraCapturing=false;controls();warning();status('Не удалось подготовить снимок. Повторить или выбрать файл');}
+      },'image/jpeg',.95);
+    }catch(_){
+      if(turn===cameraGeneration){cameraCapturing=false;controls();status('Не удалось сделать снимок. Повторить или выбрать файл');}
+    }
+  };
   async function api(url,options={}) {
     if(!owned())throw Error('Открыть приложение заново для входа');
     const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),url.endsWith('/recognize')?300000:30000);
@@ -116,6 +205,7 @@
   R.open=async function(id) {
     if(!owned()){toast('Открыть приложение заново для входа');return;}
     if(busy)return;
+    stopCamera();if($('receipt-camera-native'))$('receipt-camera-native').hidden=true;
     if(typeof hideFabPopover==='function')hideFabPopover();
     const turn=++generation;
     remember();file=null;release();$('receipt-pages').hidden=true;$('receipt-existing').hidden=true;
@@ -134,15 +224,15 @@
       finally{busy=false;render();}
     }
   };
-  R.close=function(){if(busy)return;remember();$('receipt-overlay').classList.remove('show');release();loadExpenses();};
+  R.close=function(){if(busy)return;stopCamera();remember();$('receipt-overlay').classList.remove('show');release();loadExpenses();};
   R.reset=function(){
     if(busy)return;
     if(state && !confirm('Убрать незавершённый чек?'))return;
-    const previousKey=draftKey();state=null;file=null;savingBody=null;release();$('receipt-file').value='';$('receipt-camera').value='';
+    stopCamera();const previousKey=draftKey();state=null;file=null;savingBody=null;release();$('receipt-file').value='';$('receipt-camera').value='';
     if(owned())_personalLocal.removeItem(previousKey);baseline=null;$('receipt-existing').hidden=true;status('');render();
   };
   R.pick=function(input){
-    if(busy || !owned())return;
+    if(busy || cameraPending || cameraCapturing || cameraStream || !owned())return;
     const next=input.files?.[0];if(!next)return;
     if(next.size>20*1024*1024 || !next.size){status('Чек до 20 МБ');input.value='';return;}
     if(!next.type.startsWith('image/') && next.type!=='application/pdf' && !/\.pdf$/i.test(next.name)){status('Выбрать фотографию или PDF');input.value='';return;}
@@ -154,7 +244,7 @@
     if(owned())_personalLocal.removeItem(previousKey);$('receipt-existing').hidden=true;status('');render();
   };
   R.recognize=async function(){
-    if(busy || !file || !owned())return;
+    if(busy || cameraPending || cameraCapturing || cameraStream || !file || !owned())return;
     busy=true;controls();status('Распознаю чек…');
     const turn=generation;const body=new FormData();body.append('file',file);
     body.append('start',$('receipt-start').value || '1');body.append('end',$('receipt-end').value || '1');
@@ -167,7 +257,7 @@
   };
   R.add=function(){if(busy || !state)return;if($('receipt-items').children.length>=100){status('До 100 позиций');return;}addRow({name:'',quantity:'1',price:'',amount:''});changed();_focusField($('receipt-items').lastChild.querySelector('input'));};
   R.save=async function(){
-    if(busy || !state || !owned() || $('receipt-save').disabled)return;
+    if(busy || cameraPending || cameraCapturing || cameraStream || !state || !owned() || $('receipt-save').disabled)return;
     fields();remember();
     if(!savingBody)savingBody=JSON.stringify(state);
     busy=true;controls();status('Сохраняю…');
@@ -185,7 +275,7 @@
     }finally{busy=false;controls();warning();}
   };
   R.remove=async function(){
-    if(busy || !state?.id || !owned() || !confirm('Удалить чек и эту трату?'))return;
+    if(busy || cameraPending || cameraCapturing || cameraStream || !state?.id || !owned() || !confirm('Удалить чек и эту трату?'))return;
     busy=true;controls();
     try{await api('/api/expenses/'+state.id,{method:'DELETE'});_personalLocal.removeItem(draftKey());state=null;savingBody=null;baseline=null;release();$('receipt-overlay').classList.remove('show');loadExpenses();toast('Чек удалён');}
     catch(error){status(error.message);}finally{busy=false;controls();}
@@ -195,6 +285,7 @@
   overlay.addEventListener('change',event=>{if(event.target.id==='receipt-category')changed();});
   overlay.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();R.close();}});
   // Backdrop taps never dismiss a receipt or erase its review.
-  window.addEventListener('pagehide',()=>{remember();release();});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)remember();});
+  $('receipt-camera-video')?.addEventListener('loadeddata',()=>{controls();warning();});
+  window.addEventListener('pagehide',()=>{stopCamera();remember();release();});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden){const active=cameraStream || cameraPending || cameraCapturing;stopCamera();remember();if(active)status('Камера выключена. Нажать «Снять чек» снова');}});
 })();
