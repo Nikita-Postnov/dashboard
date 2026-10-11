@@ -571,11 +571,11 @@
     const entries=(await transaction('readonly',store=>store.getAll())).filter(e=>e.uid===bootUID&&e.kind==='read-cache').sort((a,b)=>b.updated-a.updated);
     if(entries.length>80)await transaction('readwrite',store=>entries.slice(80).forEach(e=>store.delete(e.id)));
   }
-  W.readJson = async function (input) {
+  W.readJson = async function (input, options) {
     const url=new URL(input,location.href);
-    if(!owned() || !cacheable(url)) { const r=await fetch(input);if(!r.ok)throw Error('Данные недоступны');return r.json(); }
+    if(!owned() || !cacheable(url)) { const r=await fetch(input,options);if(!r.ok)throw Error('Данные недоступны');return r.json(); }
     try {
-      const response=await window.fetch(input);
+      const response=await window.fetch(input,options);
       if(!owned())throw Error('Пользователь изменился');
       if(response.status===401 || response.status===403) {readAuthBlocked=true;await W.clearReadCache().catch(()=>{});const failure=Error('Открыть приложение заново для входа');failure.noCache=true;throw failure;}
       const data=await response.json();

@@ -130,6 +130,7 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
         body.ids.forEach((id,index)=>{server.todos.find(t=>t.id===id).position=index;});server.revision='ordered';return json({ok:true});
       }
       if(path==='/api/todos')return json(server.todos);
+      if(path==='/api/checks')return server.checksTransport ? server.checksTransport(opt,w,json) : json(server.checks || []);
       if(path==='/api/todos/lists')return json(server.todoLists ? await server.todoLists() : ['default']);
       if(path==='/api/shop') { if(server.waitShop) await server.waitShop; return json({ok:true,items:server.shop}); }
       if(path==='/api/reminders')return json({ok:true,items:[]});
@@ -160,6 +161,66 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
   return {w,W:w.NPWorkspace,$,type,saved,errors,toasts,server,db,close};
 }
 const post=(f,path,body)=>f.w.fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+
+const trainingCheck=name=>({name,kind:'sport',done:0,total:1,items:[{t:'Приседания x3',d:false}]});
+function stallChecks(f) {
+ const real=f.w.setTimeout;
+ f.w.setTimeout=(callback,ms,...args)=>real(callback,ms===20000?15:ms,...args);
+ f.server.checksTransport=opt=>new Promise((resolve,reject)=>{
+   assert.ok(opt.signal,'checks fetch must have an abort signal');
+   opt.signal.addEventListener('abort',()=>{f.server.checksAborted=true;reject(new f.w.DOMException('Timed out','AbortError'));},{once:true});
+ });
+}
+test('training and ordinary checklists load separately, including empty lists',async()=>{
+ const f=await fixture();try {
+  f.server.checks=[trainingCheck('Зал'),{...trainingCheck('Дела'),kind:'general'}];
+  await f.w.loadChecks('sport','checks-list');await f.w.loadChecks('general','checks2-list');
+  assert.match(f.$('checks-list').textContent,/Зал/);assert.doesNotMatch(f.$('checks-list').textContent,/Дела/);
+  assert.match(f.$('checks2-list').textContent,/Дела/);assert.doesNotMatch(f.$('checks2-list').textContent,/Зал/);
+  f.server.checks=[];await f.w.loadChecks('sport','checks-list');assert.match(f.$('checks-list').textContent,/Чек-листов нет/);
+  assert.equal(f.$('checks-list').querySelector('.loading'),null);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('a hung training request is aborted and leaves a finished error state',async()=>{
+ const f=await fixture();try {
+  stallChecks(f);await f.w.loadChecks('sport','checks-list');
+  assert.equal(f.server.checksAborted,true);
+  assert.equal(f.$('checks-list').querySelector('.loading'),null);assert.match(f.$('checks-list').textContent,/Ошибка загрузки/);
+  assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('a training timeout restores saved checklists and keeps their approach counters',async()=>{
+ const f=await fixture();try {
+  f.server.checks=[trainingCheck('Моя тренировка')];f.w._repsSet('Моя тренировка','Приседания x3',2);
+  await f.w.loadChecks('sport','checks-list');stallChecks(f);await f.w.loadChecks('sport','checks-list');
+  assert.equal(f.server.checksAborted,true);
+  assert.match(f.$('checks-list').textContent,/Моя тренировка/);assert.match(f.$('checks-list').textContent,/\[2\/3\]/);
+  assert.equal(f.$('checks-list').querySelector('.loading'),null);assert.ok(f.$('offline-bar'));
+  assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('training timeout also covers a stalled response body, not just the headers',async()=>{
+ const f=await fixture();try {
+  const real=f.w.setTimeout;f.w.setTimeout=(callback,ms,...args)=>real(callback,ms===20000?15:ms,...args);
+  f.server.checksTransport=opt=>new Response(new ReadableStream({start(controller){
+    opt.signal.addEventListener('abort',()=>{f.server.checksBodyAborted=true;controller.error(new f.w.DOMException('Timed out','AbortError'));},{once:true});
+  }}),{headers:{'Content-Type':'application/json'}});
+  await f.w.loadChecks('sport','checks-list');assert.equal(f.server.checksBodyAborted,true);
+  assert.equal(f.$('checks-list').querySelector('.loading'),null);assert.match(f.$('checks-list').textContent,/Ошибка загрузки/);
+  assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});
+test('training loading finishes on malformed responses and recovers on the next request',async()=>{
+ for(const outcome of ['network','html','server']) {
+  const f=await fixture();try {
+   f.server.checksTransport=()=>{if(outcome==='network')throw Error('Network failure');return new Response(outcome==='html'?'<html>Proxy error</html>':'{}',{status:502});};
+   await f.w.loadChecks('sport','checks-list');assert.equal(f.$('checks-list').querySelector('.loading'),null);
+   assert.match(f.$('checks-list').textContent,/Ошибка загрузки/);
+   f.server.checksTransport=null;f.server.checks=[trainingCheck('После повтора')];await f.w.loadChecks('sport','checks-list');
+   assert.match(f.$('checks-list').textContent,/После повтора/);assert.deepEqual(f.errors,[]);
+  }finally{f.close();}
+ }
+});
 
 test('QR in quick input and both Today scanners previews data without any automatic parse or save',async()=>{
  for(const route of ['quick','camera','gallery']) {
