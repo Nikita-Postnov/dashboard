@@ -10528,3 +10528,6 @@ receipt_expenses.register(app, globals())
 # Private, manually maintained colleague contacts.
 import colleagues
 colleagues.register(app, lambda: DB_PATH, _shared_uid)
+
+import colleague_import
+colleague_import.register(app, lambda: DB_PATH, _shared_uid, globals())
