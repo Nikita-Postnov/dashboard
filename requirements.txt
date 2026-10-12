@@ -14,3 +14,7 @@ Pillow==12.3.0
 
 # OAuth credentials for Android widget change notifications.
 google-auth[requests]==2.61.0
+
+# Colleague spreadsheet import.
+openpyxl==3.1.5
+xlrd==2.0.1
