@@ -56,3 +56,26 @@ def test_bad_ids_cannot_write_preferences(cl, ids):
     before = open(D._UI_PREFS_PATH).read()
     assert cl(111,'PUT','/api/shared/order',{'ids':ids,'expected':[]})[0] == 422
     assert open(D._UI_PREFS_PATH).read() == before
+
+
+def test_item_order_is_shared_persistent_guarded_and_appends_new_items(cl):
+    lid = setup(cl)[0]
+    ids = cl(111, 'POST', f'/api/shared/{lid}/items', {'text': 'Первый, Второй, Третий'})[1]['ids']
+    detail = cl(222, 'GET', f'/api/shared/{lid}')[1]
+    desired = ids[::-1]
+    route = f'/api/shared/{lid}/items/order'
+    assert cl(333, 'PUT', route, {'ids': desired, 'expected_rev': detail['rev']})[0] == 403
+    assert cl(222, 'PUT', route, {'ids': desired, 'expected_rev': detail['rev']})[1]['ok']
+    D._shared_mod = None
+    changed = cl(111, 'GET', f'/api/shared/{lid}')[1]
+    assert [item['id'] for item in changed['items']] == desired
+    assert changed['rev'] > detail['rev']
+    assert cl(111, 'PUT', route, {'ids': ids, 'expected_rev': detail['rev']})[0] == 409
+    assert cl(111, 'PUT', route, {'ids': desired[:-1], 'expected_rev': changed['rev']})[0] == 409
+    assert cl(111, 'PUT', route, {'ids': [True], 'expected_rev': changed['rev']})[0] == 422
+    added = cl(111, 'POST', f'/api/shared/{lid}/items', {'text': 'Новый'})[1]['ids'][0]
+    assert [item['id'] for item in cl(222, 'GET', f'/api/shared/{lid}')[1]['items']] == desired + [added]
+    cl(111, 'PATCH', f'/api/shared/items/{desired[0]}', {'done': True})
+    finished = cl(111, 'GET', f'/api/shared/{lid}')[1]
+    assert finished['items'][-1]['id'] == desired[0]
+    assert cl(111, 'PUT', route, {'ids': [item['id'] for item in finished['items']][::-1], 'expected_rev': finished['rev']})[0] == 422
