@@ -214,7 +214,7 @@ def observe(W, token, payload, allowed, now=None):
         if message:
             label = "с банками-партнёрами" if w["price_kind"] == "card" else "с другими банками"
             c.execute("INSERT INTO watch_events(watcher_id,uid,text,ts) VALUES(?,?,?,?)",
-                      (wid, uid, message + "\nЦена: " + label, now))
+                      (wid, uid, message + "\nВид цены: " + label, now))
     return {"ok": True, "changed": changed}
 
 
