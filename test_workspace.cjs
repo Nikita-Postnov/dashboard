@@ -1,6 +1,8 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const test = require('node:test');
+const {File} = require('node:buffer');
+globalThis.File ??= File;
 const {JSDOM,VirtualConsole} = require('jsdom');
 const {IDBFactory} = require('fake-indexeddb');
 const moduleSource = fs.readFileSync(__dirname+'/miniapp_workspace.js','utf8');
