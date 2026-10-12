@@ -40,7 +40,7 @@ def api(tmp_path, monkeypatch):
           '_OWNER_ONLY_PREFIXES': ('/api/system',), '_verify_init_data': lambda s: {'one': 1, 'two': 2, 'three': 3, 'four': 4}.get(s),
           '_gate_uid_ok': lambda u: u in (1, 2, 3, 4), '_verify_vk_sign': lambda _: None}
     names = {'_admin_gate', '_shared_uid', '_shared_call', 'api_shared_personal_reminders',
-             'api_shared_personal_reminder_create', 'api_shared_personal_reminder_cancel', 'api_shared_remind_all'}
+             'api_shared_personal_reminder_update', 'api_shared_personal_reminder_create', 'api_shared_personal_reminder_cancel', 'api_shared_remind_all'}
     tree = ast.parse((Path(__file__).parent / 'dashboard.py').read_text())
     nodes = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in names]
     exec(compile(ast.Module(body=nodes, type_ignores=[]), 'dashboard.py', 'exec'), ns)
@@ -128,3 +128,22 @@ def test_only_signed_active_members_can_remind_all(api, headers):
     response = client.post(f'/api/shared/{lid}/remind-all', json={'request_id':'b'*32}, headers=headers)
     assert response.status_code == 403
     with core._connect() as db: assert db.execute('SELECT count(*) FROM shared_broadcasts').fetchone()[0] == 0
+
+
+def test_update_uses_author_and_checks_original_values(api):
+    client, core, lid, item = api
+    url = f'/api/shared/{lid}/reminders'
+    rid = client.post(url, json=payload(item_id=item), headers=signed('two')).json()['id']
+    body = dict(due_at=1200, text='Правка', item_id=None,
+                expected={'due_at':1100,'text':'Напомнить мне','item_id':item})
+    assert client.patch(f'{url}/{rid}', json=body, headers=signed('one')).json()['ok'] is False
+    result = client.patch(f'{url}/{rid}', json=body, headers=signed('two')).json()
+    assert result['ok'] and result['changed']
+    assert client.patch(f'{url}/{rid}', json=body, headers=signed('two')).json()['changed'] is False
+    body['text'] = 'Устаревшая правка'
+    assert client.patch(f'{url}/{rid}', json=body, headers=signed('two')).json()['conflict']
+    own = core.lists_for(2)['lists'][0]['personal_reminder_summary']
+    assert own[0]['text'] == 'Правка'
+    assert core.lists_for(1)['lists'][0]['personal_reminder_summary'] == []
+    client.delete(f'{url}/{rid}', headers=signed('two'))
+    assert core.list_detail(lid, 2)['personal_reminder_summary'] == []
