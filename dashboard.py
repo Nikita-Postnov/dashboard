@@ -3714,6 +3714,34 @@ async def api_shared_item_order(list_id: int, body: dict, request: Request):
     return {'ok': True, **result}
 
 
+@app.post('/api/shared/{list_id}/groups')
+async def api_shared_group_create(list_id: int, body: dict, request: Request):
+    return await _save_shared_group(list_id, None, body, request)
+
+
+@app.put('/api/shared/{list_id}/groups/{group_id}')
+async def api_shared_group_edit(list_id: int, group_id: int, body: dict, request: Request):
+    return await _save_shared_group(list_id, group_id, body, request)
+
+
+async def _save_shared_group(list_id, group_id, body, request):
+    uid = _shared_uid(request)
+    ok, result = await _shared_call(_shared().save_item_group, list_id, uid, body.get('title'),
+                                   body.get('item_ids'), body.get('expected_rev'), group_id, body.get('request_id'))
+    if not ok:
+        return JSONResponse(result, status_code=409 if result.get('conflict') else 422)
+    return {'ok': True, **result}
+
+
+@app.delete('/api/shared/{list_id}/groups/{group_id}')
+async def api_shared_group_delete(list_id: int, group_id: int, body: dict, request: Request):
+    uid = _shared_uid(request)
+    ok, result = await _shared_call(_shared().delete_item_group, list_id, uid, group_id, body.get('expected_rev'))
+    if not ok:
+        return JSONResponse(result, status_code=409 if result.get('conflict') else 422)
+    return {'ok': True}
+
+
 @app.get("/api/shared")
 async def api_shared_lists(request: Request = None):
     uid = _shared_uid(request)

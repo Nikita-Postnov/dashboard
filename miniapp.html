@@ -1137,6 +1137,15 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
 #colleagues-list button:disabled {opacity:.55;cursor:wait;}
 #colleagues-list .workspace-card .colleague-actions {margin-bottom:0;}
 #colleagues-list button, #colleagues-sheet button { min-height:44px; padding:8px 14px; }
+.sh-item-group {margin:14px 0;border:1px solid var(--border);border-radius:12px;padding:10px;}
+.sh-group-head {display:flex;align-items:center;gap:8px;}
+.sh-group-head h3 {flex:1;min-width:0;overflow-wrap:anywhere;font-size:15px;margin:4px 0 10px;}
+.sh-group-count,.sh-group-empty {color:var(--hint);font-size:13px;}
+.sh-completed-title {margin:24px 0 8px;font-size:16px;color:var(--hint);}
+#shared-group-sheet #sh-group-name {display:block;width:100%;box-sizing:border-box;margin:6px 0 12px;padding:10px;border:1px solid var(--border);border-radius:9px;background:var(--input-bg);color:var(--text);font:inherit;}
+.sh-group-choice {display:flex;gap:10px;align-items:flex-start;margin:8px 0;padding:10px;background:var(--secondary);border-radius:9px;}
+.sh-group-choice input {width:auto;flex-shrink:0;}
+.sh-group-choice span {overflow-wrap:anywhere;min-width:0;}
 .sh-item-order {display:flex;flex-direction:column;gap:2px;flex-shrink:0;}
 .sh-item-move:disabled {opacity:.25;cursor:default;}
 #colleagues-list .colleague-details { white-space:pre-wrap; overflow-wrap:anywhere; }
@@ -5084,8 +5093,8 @@ function _shRenderList(box, d, people) {
       (d.kind === 'todo' ? 'Записать, что сделать (через запятую — несколько)' : 'Записать, что купить (через запятую — несколько)') +
       '" onkeydown="if(event.key===\'Enter\')shAdd()"><button onclick="shAdd()" aria-label="Добавить">+</button></div>';
   if (!d.items.length) html += '<div class="empty">Пусто</div>';
-  html += open.concat(done).map(function (it) {
-    var group = it.done ? done : open, index = group.indexOf(it);
+  function renderItem(it) {
+    var group = (it.done ? done : open).filter(value=>(value.group_id || null)===(it.group_id || null)), index = group.indexOf(it);
     return '<div class="shop-item' + (it.done ? ' done' : '') + '">' +
       '<div class="shop-check' + (it.done ? ' done' : '') + '" onclick="shDone(' + it.id + ',' + (!it.done) + ')"></div>' +
       '<div class="shop-text" onclick="shDone(' + it.id + ',' + (!it.done) + ')">' + escHtml(it.text) +
@@ -5094,8 +5103,30 @@ function _shRenderList(box, d, people) {
       '<button class="icon-btn sh-item-move" onclick="shMoveItem(' + it.id + ',1)" aria-label="Переместить пункт вниз"' + (index === group.length - 1 ? ' disabled' : '') + '>↓</button></div>' +
       '<button class="icon-btn" onclick="shEdit(' + it.id + ')" aria-label="Изменить пункт">✎</button>' +
       '<button class="icon-btn del" onclick="shDel(' + it.id + ')">' + _icon('trash') + '</button></div>';
-  }).join('');
+  }
+  var groups = d.groups || [];
+  if (!groups.length) html += open.concat(done).map(renderItem).join('');
+  else {
+    var sections = [{id:null,title:'Без группы'}].concat(groups);
+    sections.forEach(function(group) {
+      var entries=open.filter(item=>(item.group_id || null)===group.id);
+      if (!group.id && !entries.length) return;
+      html += '<section class="sh-item-group"><div class="sh-group-head"><h3>' + escHtml(group.title) + '</h3>' +
+        '<span class="sh-group-count">' + entries.length + '</span>' +
+        (group.id ? '<button class="icon-btn" onclick="shGroupEdit(' + group.id + ')" aria-label="Изменить группу">✎</button>' +
+        '<button class="icon-btn del" onclick="shGroupDelete(' + group.id + ')" aria-label="Удалить группу">' + _icon('trash') + '</button>' : '') + '</div>' +
+        (entries.length ? entries.map(renderItem).join('') : '<p class="sh-group-empty">Нет открытых пунктов</p>') + '</section>';
+    });
+    if (done.length) {
+      html += '<h3 class="sh-completed-title">Выполнено</h3>';
+      sections.forEach(function(group) {
+        var entries=done.filter(item=>(item.group_id || null)===group.id);if(!entries.length)return;
+        html += '<section class="sh-item-group"><div class="sh-group-head"><h3>' + escHtml(group.title) + '</h3></div>' + entries.map(renderItem).join('') + '</section>';
+      });
+    }
+  }
   html += '<div class="sh-tools">' +
+    '<button onclick="shGroupEdit()">📁 Создать группу</button>' +
     '<button onclick="NPWorkspace.showSharedHistory(' + d.id + ')">🕘 История</button>' +
     '<button onclick="shPersonalReminders(' + d.id + ')">🔔 Напомнить мне</button>' +
     '<button onclick="shRemindAll(' + d.id + ')">📣 Напомнить всем</button>' +
@@ -5310,12 +5341,69 @@ window.shAdd = async function () {
   if (again) try { again.focus(); } catch (e) {}
 };
 
+window.shGroupEdit = function (groupId) {
+  var detail=window._shCurrentDetail;if(!detail || detail.id!==_shOpen)return;
+  var group=(detail.groups || []).find(value=>value.id===groupId);
+  if(groupId && !group){toast('Группа недоступна. Черновик остаётся в «Мои черновики»');return;}
+  window.NPWorkspace?.captureAll();document.getElementById('shared-group-sheet')?.remove();
+  var overlay=document.createElement('div');overlay.id='shared-group-sheet';overlay.className='workspace-sheet';
+  overlay.dataset.list=String(detail.id);overlay.dataset.record=group ? String(group.id) : 'new';
+  var box=document.createElement('div');box.className='workspace-sheet-box';box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-label',group?'Изменить группу':'Создать группу');
+  var heading=document.createElement('h2');heading.textContent=group?'Изменить группу':'Создать группу';
+  var form=document.createElement('form'),name=document.createElement('input'),label=document.createElement('label');
+  name.id='sh-group-name';name.maxLength=60;name.required=true;name.value=group?.title || '';name.placeholder='Например, Продукты';label.htmlFor=name.id;label.textContent='Название группы';
+  var hint=document.createElement('p');hint.textContent='Выбираю пункты для группы. Снятая отметка вернёт её пункт в «Без группы». Выбранные пункты из других групп будут перенесены сюда.';
+  var rows=document.createElement('div'),checks=[];rows.className='sh-group-choices';
+  detail.items.forEach(function(item) {
+    var row=document.createElement('label'),check=document.createElement('input'),text=document.createElement('span');row.className='sh-group-choice';
+    check.type='checkbox';check.id='sh-group-item-'+item.id;check.checked=!!group && item.group_id===group.id;
+    var previous=(detail.groups || []).find(value=>value.id===item.group_id);
+    text.textContent=(item.done?'✓ ':'')+item.text+(previous?' · '+previous.title:' · Без группы');row.append(check,text);rows.append(row);checks.push({item:item,check:check});
+  });
+  var error=document.createElement('p');error.setAttribute('role','alert');
+  var save=document.createElement('button');save.type='submit';save.textContent='Сохранить группу';
+  var close=document.createElement('button');close.type='button';close.textContent='Закрыть';
+  var busy=false;
+  function lock(value) {busy=value;save.disabled=close.disabled=value;name.disabled=value || !!overlay._groupIntent?.uncertain;checks.forEach(entry=>entry.check.disabled=name.disabled);}
+  overlay._applyGroupIntent=function(){lock(false);};
+  close.onclick=function(){if(!busy){window.NPWorkspace?.snapshot(overlay);overlay.remove();}};
+  form.onsubmit=async function(event) {
+    event.preventDefault();if(busy)return;
+    var title=name.value.trim();if(!title){error.textContent='Указать название группы';return;}
+    var selected=checks.filter(entry=>entry.check.checked).map(entry=>entry.item.id);
+    var intent=overlay._groupIntent;
+    if(!intent?.uncertain) {
+      var bytes=new Uint8Array(16);crypto.getRandomValues(bytes);
+      intent={body:{title:title,item_ids:selected,expected_rev:detail.rev,request_id:Array.from(bytes,value=>value.toString(16).padStart(2,'0')).join('')},uncertain:true};
+      overlay._groupIntent=intent;
+    }
+    window.NPWorkspace?.snapshot(overlay,true);lock(true);error.textContent='Сохраняю…';
+    var controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
+    try {
+      var response=await fetch('/api/shared/'+detail.id+'/groups'+(group?'/'+group.id:''),{method:group?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(intent.body),signal:controller.signal});
+      var result=await response.json();
+      if(!response.ok || !result.ok){if(response.status>=400 && response.status<500)intent.uncertain=false;if(response.status===409 && _shOpen===detail.id)await _shLoadList(true);throw Error(result.error || result.detail || 'Не удалось сохранить группу');}
+      window.NPWorkspace?.clearContext('shared-group-sheet');overlay.remove();toast('Группа сохранена');if(_shOpen===detail.id)await _shLoadList(true);
+    } catch(failure) {error.textContent=failure.name==='AbortError'?'Нет ответа. Повторить сохранение группы':failure.message;window.NPWorkspace?.snapshot(overlay,true);}
+    finally {clearTimeout(timer);lock(false);}
+  };
+  form.append(label,name,hint,rows,error,save,close);box.append(heading,form);overlay.append(box);document.body.append(overlay);
+  overlay.addEventListener('keydown',event=>{if(event.key==='Escape'&&!busy){window.NPWorkspace?.snapshot(overlay);overlay.remove();}});
+  window.NPWorkspace?.formOpened('shared-group-sheet');lock(false);if(!name.disabled){if(window._focusField)window._focusField(name);else name.focus();}
+};
+window.shGroupDelete = async function (groupId) {
+  var detail=window._shCurrentDetail,group=detail?.groups?.find(value=>value.id===groupId);
+  if(!group || detail.id!==_shOpen || !confirm('Удалить группу «'+group.title+'»? Пункты останутся в «Без группы».'))return;
+  var result=await _shPost('/api/shared/'+detail.id+'/groups/'+groupId,'DELETE',{expected_rev:detail.rev});
+  if(_shOpen===detail.id)await _shLoadList(true);
+};
+
 var _shItemMoving = false;
 window.shMoveItem = async function (iid, direction) {
   var detail = window._shCurrentDetail;
   if (_shItemMoving || !detail || detail.id !== _shOpen || ![-1,1].includes(direction)) return;
   var item = detail.items.find(value=>value.id===iid); if (!item) return;
-  var group = detail.items.filter(value=>value.done===item.done), index=group.indexOf(item), next=index+direction;
+  var group = detail.items.filter(value=>value.done===item.done && (value.group_id || null)===(item.group_id || null)), index=group.indexOf(item), next=index+direction;
   if (next<0 || next>=group.length) return;
   var ordered=detail.items.filter(value=>!value.done).concat(detail.items.filter(value=>value.done));
   var first=ordered.indexOf(item),second=ordered.indexOf(group[next]); [ordered[first],ordered[second]]=[ordered[second],ordered[first]];
@@ -5326,7 +5414,7 @@ window.shMoveItem = async function (iid, direction) {
     var result=await response.json();if(!response.ok||!result.ok)throw Error(result.error||result.detail||'Не удалось сохранить порядок');
     if(_shOpen===detail.id)await _shLoadList(true);
   } catch(error) {toast(error.message||'Нет связи. Повторить перемещение');}
-  finally {clearTimeout(timer);_shItemMoving=false;var latest=window._shCurrentDetail;if(_shOpen===detail.id && latest?.id===detail.id)document.querySelectorAll('.sh-item-move').forEach(button=>{var id=Number(button.getAttribute('onclick').match(/shMoveItem\((\d+)/)[1]);var group=latest.items.filter(value=>value.done===latest.items.find(item=>item.id===id)?.done);var index=group.findIndex(item=>item.id===id);button.disabled=button.textContent==='↑'?index===0:index===group.length-1;});}
+  finally {clearTimeout(timer);_shItemMoving=false;var latest=window._shCurrentDetail;if(_shOpen===detail.id && latest?.id===detail.id)document.querySelectorAll('.sh-item-move').forEach(button=>{var id=Number(button.getAttribute('onclick').match(/shMoveItem\((\d+)/)[1]);var original=latest.items.find(item=>item.id===id);var group=latest.items.filter(value=>value.done===original?.done && (value.group_id || null)===(original?.group_id || null));var index=group.findIndex(item=>item.id===id);button.disabled=button.textContent==='↑'?index===0:index===group.length-1;});}
 };
 
 window.shEdit = async function(iid) {
@@ -5408,11 +5496,12 @@ function _shStartPoll() {
     if (!detail) { box.innerHTML = ''; box._markup = null; return; }
     var items = detail.items || [], open = items.filter(function (it) { return !it.done; });
     var done = items.filter(function (it) { return it.done; });
+    var groupNames = Object.fromEntries((detail.groups || []).map(group=>[group.id,group.title]));
     var markup = open.concat(done).map(function (it) {
       return '<label class="shop-item' + (it.done ? ' done' : '') + '">' +
         '<input type="checkbox" style="width:18px;height:18px;flex-shrink:0;accent-color:var(--btn);"' + (it.done ? ' checked' : '') + (mutating ? ' disabled' : '') +
         ' onchange="shWidgetDone(' + Number(it.id) + ',this.checked)" aria-label="Отметить пункт">' +
-        '<span class="shop-text">' + escHtml(it.text) + '</span></label>';
+        '<span class="shop-text">' + escHtml(it.text) + (groupNames[it.group_id] ? '<span class="sh-by">📁 ' + escHtml(groupNames[it.group_id]) + '</span>' : '') + '</span></label>';
     }).join('') || '<div class="empty">Список пуст</div>';
     if (box._markup !== markup) { box.innerHTML = markup; box._markup = markup; }
     status('Осталось: ' + open.length + ' из ' + items.length + ' · обновление каждые 15 с');
@@ -15546,7 +15635,7 @@ window._TAB_HELP = [
   ['shop', '🛒 Купить', 'Мои покупки. Записываю, что купить; нажатием отмечаю купленное. ✏️ меняю текст, 🧹 убираю отмеченные покупки.'],
   ['subs', '💳 Подписки', 'Мои регулярные платежи. Сверху вижу ближайшее списание и сумму за 30 дней. Могу написать «яндекс плюс 399 каждый месяц 15-го». «Оплачено до» заполняю, если заплатил наперёд. Выбираю, за сколько дней бот должен напомнить.'],
   ['colleagues', '👔 Коллеги', 'Импортирую XLSX, XLS, CSV, TSV, TXT, DOCX, PDF и фотографии через «Импорт списка · ИИ». Проверяю распознанные ФИО, должности, контакты и другие данные; сохраняю выбранных коллег. Несохранённые поля и правки распознанных карточек остаются в «Мои черновики» на этом устройстве. Мои рабочие контакты. Добавляю имя, должность, контакт и заметку; редактирую и удаляю карточки. Список доступен только моему аккаунту.'],
-  ['shared', '👥 Общие', 'Мои списки вместе с другими. Создаю список, приглашаю участников, отмечаю выполненное; вижу, кто добавил запись. «🕘 История» показывает действия участников и время по МСК. На карточке списка вижу дату ближайшего моего напоминания. Через «Напомнить мне» меняю дату, время, текст и пункт или удаляю напоминание. Здесь же ставлю личное напоминание на список или пункт — сообщение приходит только мне в ЛС. «Напомнить всем» отправляет участникам сообщение о списке после моего подтверждения; учитывает выключенные уведомления. Бот собирает чужие изменения в сводку после 5 секунд паузы; при непрерывных правках — за 30 секунд, плюс проверка очереди раз в 5 секунд и доставка Telegram. Нужный список вывожу на «Сегодня» или на рабочий стол Android: открываю список → «На рабочий стол Android», устанавливаю приложение и подключаю виджет по коду.'],
+  ['shared', '👥 Общие', 'Мои списки вместе с другими. Через «📁 Создать группу» объединяю выбранные пункты под общим названием. Кнопкой ✎ у группы меняю название и состав; при удалении группы её пункты остаются в «Без группы». Стрелки ↑ и ↓ меняют порядок внутри группы. Название и выбранные пункты сохраняются в «Мои черновики» на этом устройстве. Создаю список, приглашаю участников, отмечаю выполненное; вижу, кто добавил запись. «🕘 История» показывает действия участников и время по МСК. На карточке списка вижу дату ближайшего моего напоминания. Через «Напомнить мне» меняю дату, время, текст и пункт или удаляю напоминание. Здесь же ставлю личное напоминание на список или пункт — сообщение приходит только мне в ЛС. «Напомнить всем» отправляет участникам сообщение о списке после моего подтверждения; учитывает выключенные уведомления. Бот собирает чужие изменения в сводку после 5 секунд паузы; при непрерывных правках — за 30 секунд, плюс проверка очереди раз в 5 секунд и доставка Telegram. Нужный список вывожу на «Сегодня» или на рабочий стол Android: открываю список → «На рабочий стол Android», устанавливаю приложение и подключаю виджет по коду.'],
   ['watch', '👁 Слежение', 'Мои наблюдения за ценой или текстом страницы. Задаю условие, например «ниже 5000», и частоту проверки. Бот сообщает об изменении. Ozon проверяю через расширение в моём браузере: выбираю цену с другими банками или с банками-партнёрами. Компьютер и браузер должны работать; кнопка «Проверить» ставит товар в очередь. Установка — в раскрывающемся пункте «Ozon через мой браузер». Яндекс Маркет — только цена. Ссылку могу взять из QR камерой или из галереи.'],
   ['words', '📚 Словарь', 'Мой словарь, общий с /word в боте. ＋ нахожу значение в Викисловаре: значения, пометы, пример, синонимы и источник 📚. Опечатки исправляются автоматически. Если слова нет в словаре, ответ ИИ помечен 🤖 — стоит проверить. 📖 сверяю старые слова; ✍️ записываю своё определение, 🎤 надиктовываю, ✏️ правлю. 🎯 проверяю себя.', 1],
   ['spell', '✍️ Правописание', 'Проверяю слово или короткую фразу, смотрю исправления и правило. Если написание зависит от смысла («в течение дня» / «в течении реки», «также» / «так же»), сравниваю варианты с примерами 📖. Мат тоже проверяется (🔞). Нажатием копирую вариант, в «Недавних» проверяю снова.'],
