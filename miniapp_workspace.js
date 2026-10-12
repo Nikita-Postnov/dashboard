@@ -4,9 +4,10 @@
   const W = window.NPWorkspace = {};
   const BLOCKS = ['reminders','todos','birthdays','weather','shared','quiet','countdown','fx','time','qr'];
   const LABELS = ['Напоминания','Задачи','Дни рождения','Погода','Общий список','Тихие часы','Отсчёты','Валюты','Расчёт времени','QR'];
-  const ROOTS = ['colleagues-sheet','colleague-import-sheet','qc-overlay','modal-overlay','rec-overlay','bday-overlay','subs-overlay','exp-overlay','mtr-add-overlay','mtr-overlay','shop-edit-overlay','wd-ed-ov','qadd-ov','notes-list','todos-list','shop-list','shared-list','cd-box','watch-list','expenses-list','subs-list','birthdays-list','checks-list','checks2-list','translator-list','gpt-list','recall-list','words-list','qa-list','dev-list'];
+  const ROOTS = ['shared-group-sheet','colleagues-sheet','colleague-import-sheet','qc-overlay','modal-overlay','rec-overlay','bday-overlay','subs-overlay','exp-overlay','mtr-add-overlay','mtr-overlay','shop-edit-overlay','wd-ed-ov','qadd-ov','notes-list','todos-list','shop-list','shared-list','cd-box','watch-list','expenses-list','subs-list','birthdays-list','checks-list','checks2-list','translator-list','gpt-list','recall-list','words-list','qa-list','dev-list'];
   // Dates, currencies and other form defaults are not unfinished records.
   const CONTENT = {
+    'shared-group-sheet': /^sh-group-name$/ ,
     'colleagues-sheet': /^colleague-(name|position|contact|notes)$/ ,
     'qc-overlay': /^(qc-text|qc-tags|qc-list-custom)$/,
     'modal-overlay': /^(rem-text|rem-geo-coords|rem-geo-name)$/,
@@ -89,6 +90,7 @@
     });
   }
   function hasContent(rootID, id, value) {
+    if (rootID === 'shared-group-sheet' && Object.entries(value).some(([key,checked])=>key.startsWith('sh-group-item-') && checked===true)) return true;
     return contentEntries(rootID,value).length > 0 || rootID === 'qc-overlay' && id.startsWith('qc-overlay:todo:') &&
       (Boolean(value['qc-subtasks']?.trim()) || Boolean(value['qc-deadline']) || Boolean(value['qc-priority'] && value['qc-priority'] !== 'normal'));
   }
@@ -110,6 +112,7 @@
     for (const [id,draft] of Object.entries(all)) {
       const rootID = draft.root || id.split(':')[0];
       if (!ROOTS.includes(rootID)) continue;
+      if (rootID === 'shared-group-sheet' && draft.groupIntent?.uncertain) continue;
       if (editContext(id)) {
         const value = draft.fields || {}, baseline = draft.baseline;
         // Preserve deletions and changed companion fields, but not a saved copy of
@@ -131,6 +134,7 @@
     return all;
   };
   function context(root) {
+    if (root.id === 'shared-group-sheet') return root.id + ':' + root.dataset.list + ':' + root.dataset.record;
     if (root.id === 'colleagues-sheet') return root.id + ':' + (root.dataset.record || 'new');
     if (root.id === 'qc-overlay') return root.id + ':' + (window._qcMode || 'note') + ':' + (window._qcEditNoteId || window._qcEditTodoId || 'new');
     if (root.id === 'modal-overlay') return root.id + ':' + (typeof editingRemId !== 'undefined' && editingRemId || 'new');
@@ -146,7 +150,7 @@
   }
   function visible(root) {
     if (!root || root.style.display === 'none') return false;
-    if (root.id === 'colleagues-sheet' || root.id === 'colleague-import-sheet') return root.isConnected;
+    if (root.id === 'shared-group-sheet' || root.id === 'colleagues-sheet' || root.id === 'colleague-import-sheet') return root.isConnected;
     if (root.id === 'recall-list') return typeof currentTab !== 'undefined' && currentTab === 'search';
     if (root.id.endsWith('-list')) return typeof currentTab !== 'undefined' && root.id === currentTab + '-list';
     if (root.id === 'cd-box') return typeof currentTab !== 'undefined' && currentTab === 'today';
@@ -169,6 +173,7 @@
       const el = $(id); if (!el || !root.contains(el)) return;
       if (typeof value === 'boolean') el.checked = value; else el.value = value;
     });
+    if (root.id === 'shared-group-sheet') {root._groupIntent=data.groupIntent;root._applyGroupIntent?.();}
     if (root.id === 'qadd-ov' && data.items && typeof _qaItems !== 'undefined') {
       _qaItems = data.items.map((it,i) => Object.assign({},it,{files:_qaItems[i]?.files || []}));
       window._qaNoAi = data.noAi || false; _qaRender();
@@ -195,14 +200,16 @@
     if (!typed && root.querySelector('[data-restore-draft]')) return;
     const unchangedEdit = editContext(id) && JSON.stringify(value) === JSON.stringify(baseline);
     const emptyNew = !editContext(id) && !hasContent(root.id,id,value);
-    if (!hasFiles && (unchangedEdit || emptyNew)) {
+    const pendingGroup = root.id === 'shared-group-sheet' && root._groupIntent?.uncertain;
+    if (!hasFiles && !pendingGroup && (unchangedEdit || emptyNew)) {
       if (previous && !((root.id === 'qc-overlay' || root.id === 'qadd-ov') && !filesRestored)) { delete all[id]; try { write('drafts',all); } catch (_) {} badge(); }
       return;
     }
-    if (!typed && !previous && !hasFiles && JSON.stringify(value) === JSON.stringify(root._workspaceBaseline)) return;
-    if (previous && JSON.stringify(value) === JSON.stringify(previous.fields) && (root.id !== 'qadd-ov' || JSON.stringify(metadata()) === JSON.stringify(previous.items))) return;
+    if (!typed && !previous && !hasFiles && !pendingGroup && JSON.stringify(value) === JSON.stringify(root._workspaceBaseline)) return;
+    if (previous && (root.id !== 'shared-group-sheet' || JSON.stringify(previous.groupIntent) === JSON.stringify(root._groupIntent)) && JSON.stringify(value) === JSON.stringify(previous.fields) && (root.id !== 'qadd-ov' || JSON.stringify(metadata()) === JSON.stringify(previous.items))) return;
     all[id] = {fields:value,baseline:previous?.baseline || root._workspaceBaseline,updated:Date.now(),root:root.id,title:root.querySelector('h2,h3')?.textContent || root.id,items:root.id === 'qadd-ov' ? metadata() : undefined,noAi:window._qaNoAi};
     if(root.id==='qc-overlay' && window._qcMode==='todo'){try{all[id].subtasks=window.NPRecords?.stepsFields();all[id].subtasksBaseline=previous?.subtasksBaseline || root._recordSubtasks;}catch(_) {}}
+    if (root.id === 'shared-group-sheet') all[id].groupIntent = root._groupIntent;
     try { write('drafts',all); } catch (_) {} badge();
   };
   W.formOpened = function (id) { const root = $(id); if (root) { window.hideFabPopover?.(); root._workspaceContext = null; root._workspaceField = null; activate(root); } };
@@ -225,7 +232,7 @@
       if (!root.querySelector('[data-restore-draft]')) {
         const button = document.createElement('button'); button.type = 'button'; button.dataset.restoreDraft = '1'; button.textContent = 'Вернуть мой черновик';
         button.onclick = () => { draft.baseline = root._workspaceBaseline; const all = W.drafts(); all[id] = draft; write('drafts',all); apply(root,draft); button.remove(); };
-        (root.querySelector('.modal') || root).appendChild(button);
+        (root.querySelector('.modal,.workspace-sheet-box') || root).appendChild(button);
       }
       return;
     }
@@ -416,7 +423,7 @@
   };
   function busy() {
     const a = document.activeElement;
-    return W.isWriting() || window.NPReceipts?.isBusy() || window._selMode || window.NPRecords?.isMutating() || !!(a && (['INPUT','TEXTAREA','SELECT'].includes(a.tagName) || a.isContentEditable)) || !!document.querySelector('#workspace-sheet,#records-sheet,#colleague-import-sheet,#colleagues-sheet') || ROOTS.some(id => id.endsWith('-overlay') || id === 'qadd-ov' || id === 'wd-ed-ov' ? visible($(id)) : false) || window._qcSaving || window._voiceBusy || window._qcAttachBusy || window._mediaRec?.state === 'recording' || window._qaRec?.state === 'recording';
+    return W.isWriting() || window.NPReceipts?.isBusy() || window._selMode || window.NPRecords?.isMutating() || !!(a && (['INPUT','TEXTAREA','SELECT'].includes(a.tagName) || a.isContentEditable)) || !!document.querySelector('#workspace-sheet,#records-sheet,#colleague-import-sheet,#colleagues-sheet,#shared-group-sheet') || ROOTS.some(id => id.endsWith('-overlay') || id === 'qadd-ov' || id === 'wd-ed-ov' ? visible($(id)) : false) || window._qcSaving || window._voiceBusy || window._qcAttachBusy || window._mediaRec?.state === 'recording' || window._qaRec?.state === 'recording';
   }
   W.isRefreshing = () => refreshing;
   W.refreshFailed = () => { if (refreshing) { deferred = true; refreshSkipped = true; } };
@@ -511,7 +518,8 @@
     const draft = W.drafts()[id]; if (!draft) return; $('workspace-sheet')?.remove();
     const parts = id.split(':'), rootID = parts[0], record = parts.at(-1), editing = /^[0-9]+$/.test(record);
     try {
-      if (rootID === 'colleagues-sheet') { showTab('colleagues'); if (editing) await loadColleagues(); colleagueEdit(editing ? Number(record) : undefined); }
+      if (rootID === 'shared-group-sheet') { showTab('shared'); await shOpen(Number(parts[1])); shGroupEdit(editing ? Number(record) : undefined); }
+      else if (rootID === 'colleagues-sheet') { showTab('colleagues'); if (editing) await loadColleagues(); colleagueEdit(editing ? Number(record) : undefined); }
       else if (rootID === 'colleague-import-sheet') { showTab('colleagues'); colleagueImport(); }
       else if (rootID === 'qc-overlay') { showTab(parts[1] === 'meme' ? 'memes' : parts[1] === 'todo' ? 'todos' : 'notes'); if (editing) { if(parts[1] === 'meme'){const response=await nativeFetch('/api/memes',{cache:'no-store'});if(!response.ok)throw Error('Мем недоступен');window._notesCache=await response.json();}else await (parts[1] === 'todo' ? loadTodos() : loadNotes()); const records = parts[1] === 'todo' ? window._todosCache : window._notesCache; if (!records?.some(x => x.id === Number(record))) throw Error('Запись удалена. Черновик можно скопировать'); await (parts[1] === 'todo' ? editTodo(Number(record)) : editNote(Number(record))); } else await qcOpen(parts[1]); }
       else if (rootID === 'qadd-ov') qaddOpen();
@@ -679,7 +687,7 @@
     const heading=document.createElement('h2');heading.textContent='История списка';box.append(heading);
     const rows=document.createElement('div'),message=document.createElement('p');box.append(message,rows);
     let before=0,busy=false;const seen=new Set();
-    const labels={create:'создал список',add:'добавил пункт',edit:'изменил пункт',done:'отметил выполненным',undone:'вернул в работу',del:'удалил пункт',clear:'убрал выполненные пункты',rename:'переименовал список',invite:'пригласил участника',join:'присоединился к списку',leave:'вышел из списка',kick:'удалил участника'};
+    const labels={group:'изменил группу',ungroup:'удалил группу',create:'создал список',add:'добавил пункт',edit:'изменил пункт',done:'отметил выполненным',undone:'вернул в работу',del:'удалил пункт',clear:'убрал выполненные пункты',rename:'переименовал список',invite:'пригласил участника',join:'присоединился к списку',leave:'вышел из списка',kick:'удалил участника'};
     const more=button('Загрузить ещё',load),close=button('Закрыть',()=>overlay.remove());box.append(more,close);overlay.append(box);document.body.append(overlay);close.focus();
     async function load(){if(busy || !owned())return;busy=true;more.disabled=true;message.textContent='Загружаю историю…';
       try{const data=await W.readJson('/api/shared/'+listId+'/history'+(before?'?before='+before:''));if(!overlay.isConnected || !owned())return;
