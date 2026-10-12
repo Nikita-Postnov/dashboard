@@ -1473,6 +1473,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
     <button id="shared-widget-open" type="button" class="sys-btn" onclick="shWidgetOpen()">Открыть</button>
   </div>
   <select id="shared-widget-select" aria-label="Общий список для виджета" onchange="shWidgetSelect(this.value)" style="width:100%;margin-bottom:8px;padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--input-bg);color:var(--text);"></select>
+  <div id="shared-widget-members" style="margin-bottom:8px;font-size:13px;overflow-wrap:anywhere;" hidden></div>
   <div id="shared-widget-items" style="max-height:240px;overflow:auto;"></div>
   <button id="shared-widget-status" type="button" onclick="loadSharedWidget(true)" style="border:0;background:none;color:var(--hint);font-size:12px;text-align:left;padding:6px 0 0;">Загрузка…</button>
   </div>
@@ -5261,7 +5262,13 @@ function _shStartPoll() {
   function save() { try { localStorage.setItem(key, String(selected || '')); } catch (e) {} }
   function visible() { return currentTab === 'today' && !document.hidden; }
   function status(text) { if (el('status')) el('status').textContent = text; }
+  function membersText(list) {
+    var names = (list.members || []).filter(function (member) { return !member.me && member.status === 'active'; }).map(function (member) { return member.name; });
+    return names.length ? names.join(', ') : 'Только я';
+  }
   function render() {
+    var people = el('members');
+    if (people) { people.textContent = detail ? '👥 ' + membersText(detail) : ''; people.hidden = !detail; }
     var box = el('items');
     if (!box) return;
     if (!detail) { box.innerHTML = ''; box._markup = null; return; }
@@ -5308,7 +5315,7 @@ function _shStartPoll() {
         selected = lists.length ? lists[0].id : null; detail = null; save(); render();
       }
       var options = lists.map(function (list) {
-        return '<option value="' + Number(list.id) + '">' + escHtml(list.title) + '</option>';
+        return '<option value="' + Number(list.id) + '">' + escHtml(list.title + ' · ' + membersText(list)) + '</option>';
       }).join('') || '<option value="">Нет общих списков</option>';
       // Не перестраиваем открытый select при каждом тике.
       if (picker._options !== options) { picker.innerHTML = options; picker._options = options; }
@@ -5320,6 +5327,7 @@ function _shStartPoll() {
       var d = await get('/api/shared/' + id + (!force && detail ? '?rev=' + detail.rev : ''));
       if (request !== sequence || key !== settingsKey() || selected !== id) return;
       if (!d.unchanged) detail = d;
+      else if (detail) { var currentList = lists.find(function (list) { return list.id === id; }); if (currentList) detail.members = currentList.members; }
       render();
     } catch (e) {
       if (request !== sequence) return;

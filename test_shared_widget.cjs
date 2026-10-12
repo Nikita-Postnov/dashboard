@@ -11,7 +11,7 @@ const lists = [{id: 1, title: '<Продукты>'}, {id: 2, title: 'Дела'}]
 const detail = (id = 1, rev = 3) => ({ok: true, id, rev, items: [{id: id * 10, text: '<молоко>', done: false}]});
 function fixture(handler, storage = new Map(), uid = 111) {
   const elements = new Map(), calls = [], intervals = [], listeners = {};
-  for (const name of ['items', 'select', 'open', 'status']) elements.set('shared-widget-' + name, {innerHTML: '', value: '', disabled: false, textContent: ''});
+  for (const name of ['items', 'select', 'open', 'status', 'members']) elements.set('shared-widget-' + name, {innerHTML: '', value: '', disabled: false, textContent: ''});
   const runtime = {currentTab: 'today', _shOpen: null, _shRev: 7, _shPicker: false,
     Telegram: {WebApp: {initDataUnsafe: {user: {id: uid}}}},
     document: {hidden: false, getElementById: id => elements.get(id), addEventListener(name, fn) {listeners[name] = fn;}},
@@ -135,3 +135,28 @@ test('Today integration starts loading and hides widget on other tabs', () => {
   assert.match(html, /id="shared-widget"/);
 });
 
+
+
+test('Today shows participants in duplicate-title options and refreshes their names even with unchanged items', async()=>{
+  let names=['Мама <img>','Соня'];
+  const overview=()=>({ok:true,lists:names.map((name,index)=>({id:index+1,title:'Покупки',members:[{name:'Я',me:true,status:'active'},{name,me:false,status:'active'},{name:'Ожидает',me:false,status:'invited'}]}))});
+  let first=true;
+  const f=fixture(url=>{if(url==='/api/shared')return response(overview());if(first){first=false;return response({...detail(1),members:overview().lists[0].members});}return response({ok:true,unchanged:true,rev:3});});
+  await f.runtime.loadSharedWidget(false);
+  assert.match(f.el('select').innerHTML,/Покупки · Мама &lt;img&gt;/);
+  assert.match(f.el('select').innerHTML,/Покупки · Соня/);
+  assert.equal(f.el('members').textContent,'👥 Мама <img>');
+  assert.ok(!f.el('select').innerHTML.includes('Ожидает'));
+  names[0]='Анна';await f.runtime.loadSharedWidget(false);
+  assert.equal(f.el('members').textContent,'👥 Анна');
+  names=[];await f.runtime.loadSharedWidget(false);
+  assert.equal(f.el('members').textContent,'');assert.equal(f.el('members').hidden,true);
+});
+
+test('Today explicitly labels a list without other active participants',async()=>{
+  const only=[{name:'Я',me:true,status:'active'}];
+  const f=fixture(url=>response(url==='/api/shared'?{ok:true,lists:[{id:1,title:'Дела',members:only}]}:{...detail(),members:only}));
+  await f.runtime.loadSharedWidget(false);
+  assert.match(f.el('select').innerHTML,/Дела · Только я/);
+  assert.equal(f.el('members').textContent,'👥 Только я');
+});
