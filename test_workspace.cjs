@@ -9,6 +9,14 @@ const moduleSource = fs.readFileSync(__dirname+'/miniapp_workspace.js','utf8');
 const recordsSource = fs.readFileSync(__dirname+'/miniapp_records.js','utf8');
 const htmlSource = fs.readFileSync(__dirname+'/miniapp.html','utf8');
 const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
+async function waitFor(condition, message, timeout=10000) {
+  const deadline=Date.now()+timeout;
+  while(!await condition()) {
+    if(Date.now()>=deadline)assert.fail(message);
+    await delay(10);
+  }
+}
+
 const defaults = () => ({today:{order:[],hidden:[],compact:false},version:'one',ok:true});
 test('details can toggle before the late save helper loads, then persist user changes',async()=>{
   // Use the actual static markup and generated System markup, without the later scripts.
@@ -47,7 +55,8 @@ test('details can toggle before the late save helper loads, then persist user ch
 });
 function state() { return {notes:[],todos:[],shop:[],revision:'one',prefs:defaults(),uiPrefs:{personal:{hidden_tabs:[],rest_seconds:90},details:{}},receipts:new Map(),id:0,requests:[],loseReply:false,status:0,waitShop:null}; }
 async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=state(),offline=false,viewport=false}={}) {
-  const errors = [], toasts=[];
+  const errors = [], toasts=[], pending=new Set(), lifecycle=new AbortController();
+  function track(task) { const promise=Promise.resolve(task).finally(()=>pending.delete(promise));pending.add(promise);return promise; }
   const vc = new VirtualConsole(); vc.on('jsdomError',e => errors.push(e.message));
   const html = htmlSource.replace(/<script\b[^>]*\bsrc=[^>]*>\s*<\/script>/g,'').replace('</body>','<script>'+recordsSource+'</script><script>'+moduleSource+'</script></body>');
   const dom = new JSDOM(html,{url:'https://miniapp.test/miniapp',runScripts:'dangerously',pretendToBeVisual:true,virtualConsole:vc,beforeParse(w) {
@@ -61,7 +70,7 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
     if(viewport){const vv=new w.EventTarget();vv.height=800;Object.defineProperty(w,'visualViewport',{value:vv});}
     w.Telegram={WebApp:{initData:'signed',initDataUnsafe:{user:{id:uid}},platform:'tdesktop',themeParams:{},colorScheme:'dark',ready(){},expand(){},onEvent(){},offEvent(){},isVersionAtLeast:()=>false,HapticFeedback:{impactOccurred(){},notificationOccurred(){}},BackButton:{show(){},hide(){},onClick(){}}}};
     Object.defineProperty(w.navigator,'onLine',{value:!offline,writable:true});
-    w.fetch=async (input,opt={})=>{
+    const fetchMock=async (input,opt={})=>{
       const url = new URL(typeof input==='string'?input:input.url,'https://miniapp.test'), path=url.pathname;
       server.requests.push([path,opt.method || 'GET']);
       const json=(d,status=200)=>new Response(JSON.stringify(d),{status,headers:{'Content-Type':'application/json',...(status===403?{'X-NPCore-Auth':'reopen'}:{})}});
@@ -156,16 +165,45 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
       if(path==='/api/meters')return json({ok:true,meters:[]});
       return json({ok:true,items:[],notes:[],todos:[],order:[],blocks:[],lists:[],channels:[],kind:'sport'});
     };
+    w.fetch=(...args)=>track(new Promise((resolve,reject)=>{
+      const abort=()=>reject(new w.DOMException('Test window closed','AbortError'));
+      if(lifecycle.signal.aborted){abort();return;}
+      lifecycle.signal.addEventListener('abort',abort,{once:true});
+      Promise.resolve(fetchMock(...args)).then(value=>{
+        lifecycle.signal.removeEventListener('abort',abort);resolve(value);
+      },error=>{lifecycle.signal.removeEventListener('abort',abort);reject(error);});
+    }));
   }});
   const w=dom.window;
+  for(const name of Object.getOwnPropertyNames(w)) {
+    const value=Object.getOwnPropertyDescriptor(w,name)?.value;
+    if(typeof value==='function' && value.constructor?.name==='AsyncFunction')w[name]=function(...args){return track(value.apply(this,args));};
+  }
+  const workspaceSync=w.NPWorkspace.sync;
+  w.NPWorkspace.sync=(...args)=>track(workspaceSync(...args));
   await delay(50);w.toast=s=>toasts.push(s);await delay(20);
   // Tests interact with a loaded app, after IndexedDB restoration and initial sync.
   await w.NPWorkspace.ready;
-  for(let i=0;i<100 && w.NPWorkspace.isRefreshing();i++)await delay(10);
+  await waitFor(()=>pending.size===0 && !w.NPWorkspace.isWriting() && !w.NPWorkspace.isRefreshing(),'Initial workspace sync did not finish');
   const $=id=>w.document.getElementById(id);
   const saved=()=>Object.fromEntries(Array.from({length:w.localStorage.length},(_,i)=>{const k=w.localStorage.key(i);return[k,w.localStorage.getItem(k)];}));
   const type=(id,text)=>{$(id).value=text;$(id).dispatchEvent(new w.Event('input',{bubbles:true}));};
-  const close=()=>{dom.window.dispatchEvent(new dom.window.Event('pagehide'));dom.window.close();};
+  let closed=false;
+  const close=async()=>{
+    if(closed)return;closed=true;
+    const closingTasks=Promise.allSettled([...pending]);
+    dom.window.dispatchEvent(new dom.window.Event('pagehide'));
+    lifecycle.abort();
+    w.document.querySelectorAll('script[src]').forEach(script=>script.dispatchEvent(new w.Event('error')));
+    try {
+      await waitFor(async()=>{
+        await w.NPWorkspace.operations();
+        return pending.size===0 && !w.NPWorkspace.isWriting() && !w.NPWorkspace.isRefreshing();
+      },'Background work did not finish before closing the test window');
+      await closingTasks;
+      await new Promise(resolve=>setImmediate(resolve));
+    } finally {dom.window.close();}
+  };
   return {w,W:w.NPWorkspace,$,type,saved,errors,toasts,server,db,close};
 }
 const post=(f,path,body)=>f.w.fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -180,7 +218,7 @@ test('all-participant reminder uses signed fetch after confirmation without crea
   assert.equal(requests.length,1);assert.equal(requests[0].auth,'signed');assert.equal(requests[0].path,'/api/shared/42/remind-all');
   assert.deepEqual(Object.keys(requests[0].body),['request_id']);assert.equal((await f.W.operations()).length,0);
   assert.equal(Object.keys(f.W.drafts()).length,0);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('personal shared-reminder form uses signed fetch, keeps focus and creates no phantom draft or offline operation',async()=>{
@@ -202,7 +240,7 @@ test('personal shared-reminder form uses signed fetch, keeps focus and creates n
   assert.equal(f.$('sh-reminder-text').value,'');assert.match(f.$('records-sheet').textContent,/Проверить покупки/);
   f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);assert.equal((await f.W.operations()).length,0);
   assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('Ozon price settings and pairing codes alone never create drafts',async()=>{
@@ -219,7 +257,7 @@ test('Ozon price settings and pairing codes alone never create drafts',async()=>
   assert.equal(draft.fields['wt-url'],'https://www.ozon.ru/product/1658345589/');
   assert.equal(draft.fields['wt-kind'],'card');assert.equal(draft.fields['wt-browser-secret'],undefined);
   assert.doesNotMatch(JSON.stringify(f.saved()),/private-one-time-code/);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 const trainingCheck=name=>({name,kind:'sport',done:0,total:1,items:[{t:'Приседания x3',d:false}]});
@@ -239,7 +277,7 @@ test('training and ordinary checklists load separately, including empty lists',a
   assert.match(f.$('checks2-list').textContent,/Дела/);assert.doesNotMatch(f.$('checks2-list').textContent,/Зал/);
   f.server.checks=[];await f.w.loadChecks('sport','checks-list');assert.match(f.$('checks-list').textContent,/Чек-листов нет/);
   assert.equal(f.$('checks-list').querySelector('.loading'),null);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('a hung training request is aborted and leaves a finished error state',async()=>{
  const f=await fixture();try {
@@ -247,7 +285,7 @@ test('a hung training request is aborted and leaves a finished error state',asyn
   assert.equal(f.server.checksAborted,true);
   assert.equal(f.$('checks-list').querySelector('.loading'),null);assert.match(f.$('checks-list').textContent,/Ошибка загрузки/);
   assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('a training timeout restores saved checklists and keeps their approach counters',async()=>{
  const f=await fixture();try {
@@ -257,7 +295,7 @@ test('a training timeout restores saved checklists and keeps their approach coun
   assert.match(f.$('checks-list').textContent,/Моя тренировка/);assert.match(f.$('checks-list').textContent,/\[2\/3\]/);
   assert.equal(f.$('checks-list').querySelector('.loading'),null);assert.ok(f.$('offline-bar'));
   assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('training timeout also covers a stalled response body, not just the headers',async()=>{
  const f=await fixture();try {
@@ -268,7 +306,7 @@ test('training timeout also covers a stalled response body, not just the headers
   await f.w.loadChecks('sport','checks-list');assert.equal(f.server.checksBodyAborted,true);
   assert.equal(f.$('checks-list').querySelector('.loading'),null);assert.match(f.$('checks-list').textContent,/Ошибка загрузки/);
   assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('training loading finishes on malformed responses and recovers on the next request',async()=>{
  for(const outcome of ['network','html','server']) {
@@ -279,7 +317,7 @@ test('training loading finishes on malformed responses and recovers on the next 
    assert.match(f.$('checks-list').textContent,/Ошибка загрузки/);
    f.server.checksTransport=null;f.server.checks=[trainingCheck('После повтора')];await f.w.loadChecks('sport','checks-list');
    assert.match(f.$('checks-list').textContent,/После повтора/);assert.deepEqual(f.errors,[]);
-  }finally{f.close();}
+  }finally{await f.close();}
  }
 });
 
@@ -300,7 +338,7 @@ test('QR in quick input and both Today scanners previews data without any automa
    f.w.qaddClose();f.w.qaddOpen();assert.equal(f.$('qadd-in').value,text);
    await f.w.qaddGo();assert.equal(f.server.requests.filter(([path])=>path==='/api/quick_parse').length,1);
    assert.deepEqual(f.errors,[]);
-  }finally{f.close();}
+  }finally{await f.close();}
  }
 });
 
@@ -316,7 +354,7 @@ test('Today QR restores a closed text draft before appending and preserves parse
   assert.equal(f.w._qaItems[0].text,'Правил разобранную запись');
   assert.equal(f.$('qadd-in').value,'Моя заметка\nс продолжением\nhttps://example.test/full/url');
   assert.equal(f.server.requests.filter(([path])=>path==='/api/quick_parse').length,0);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('Disk storage is optional, remembers its backend and creates no service draft',async()=>{
@@ -330,7 +368,7 @@ test('Disk storage is optional, remembers its backend and creates no service dra
   assert.equal(f.saved()['npcore.storage.backend'],'server');
   f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);
   assert.deepEqual(f.errors,[]);
- } finally {f.close();}
+ } finally {await f.close();}
 });
 
 test('a late storage list cannot overwrite the selected backend; Disk pages retain their path',async()=>{
@@ -357,7 +395,7 @@ test('a late storage list cannot overwrite the selected backend; Disk pages reta
   f.w._storageSetBackend('server');await delay(20);
   f.w._storageSetBackend('yandex');await delay(20);
   assert.equal(new URL(f.server.storageRequests.at(-1).url).searchParams.get('path'),'Фото & архив');
- } finally {release?.();f.close();}
+ } finally {release?.();await f.close();}
 });
 
 test('multiple uploads keep their original backend and folder while navigation changes',async()=>{
@@ -385,7 +423,7 @@ test('multiple uploads keep their original backend and folder while navigation c
   assert.match(f.$('storage-list').textContent,/Другие/);
   assert.equal(f.$('storage-list').querySelector('button[disabled]'),null);
   f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);
- }finally{release?.();f.close();}
+ }finally{release?.();await f.close();}
 });
 
 test('storage preview download retains its backend and stale text cannot replace a new preview',async()=>{
@@ -407,7 +445,7 @@ test('storage preview download retains its backend and stale text cannot replace
   assert.equal(f.$('storage-preview-body').querySelector('img').getAttribute('src').split('?')[0],'/api/storage/raw');
   assert.doesNotMatch(f.$('storage-preview-body').textContent,/old preview/);
   f.w._storageClosePreview();assert.equal(f.$('storage-preview-body').textContent,'');
- }finally{release?.();f.close();}
+ }finally{release?.();await f.close();}
 });
 
 test('storage gives a readable error when the reverse proxy rejects a large upload with HTML',async()=>{
@@ -421,7 +459,7 @@ test('storage gives a readable error when the reverse proxy rejects a large uplo
   await f.w._storageUpload([new File(['a'],'a.txt')]);
   assert.ok(f.toasts.some(t=>t.includes('лимит загрузки сервера')));
   await delay(20);assert.equal(f.$('storage-list').querySelector('button[disabled]'),null);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('My Today screen saves from a separate full-width final button below the compact option',async()=>{
@@ -442,7 +480,7 @@ test('My Today screen saves from a separate full-width final button below the co
   assert.equal(updated.querySelectorAll('.workspace-row')[1].querySelector('input').checked,false);
   assert.equal(updated.querySelector('.workspace-compact-toggle input').checked,true);
   assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('shared help is available to owners and guests only on Shared, with its reading position preserved',async()=>{
@@ -460,7 +498,7 @@ test('shared help is available to owners and guests only on Shared, with its rea
    f.w.showTab('notes');assert.equal(help.style.display,'none');
    f.w.showTab('shared');await delay(20);
    assert.equal(help.style.display,'');assert.equal(help.open,true);assert.equal(topic.open,true);
-  } finally {f.close();}
+  } finally {await f.close();}
  }
 });
 
@@ -477,7 +515,7 @@ test('shared help survives list navigation, input refresh and a failed request w
   f.$('sh-add-in').blur();f.w.shBack();await delay(20);
   f.w.fetch=async()=>{throw Error('offline');};await f.w.loadShared();
   assert.equal(f.$('shared-help'),help);assert.equal(help.style.display,'');assert.equal(help.open,true);
- } finally {f.close();}
+ } finally {await f.close();}
 });
 
 test('unified search has one query, legacy navigation and one entry in saved tab order',async()=>{
@@ -493,7 +531,7 @@ test('unified search has one query, legacy navigation and one entry in saved tab
   assert.ok(tabs.indexOf('search')<tabs.indexOf('shop'));
   assert.equal(f.w._TAB_HELP.some(row=>row[0]==='recall'),false);
   assert.match(f.w._tabHelpHtml(),/Спросить ИИ/);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('one query runs text search and AI answer with safe highlights and clickable sources',async()=>{
  const server=state();let asked;
@@ -511,7 +549,7 @@ test('one query runs text search and AI answer with safe highlights and clickabl
   f.$('rc-feed').querySelector('.rc-s').click();assert.deepEqual(opened,['notes','7']);
   f.w.rcRef(0,1);assert.ok(f.$('rc-s-0-1').classList.contains('hl'));
   f.w.rcClear();assert.equal(f.$('rc-feed').textContent,'');assert.equal(f.$('rc-in').value,'VPS');
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('a late search reply cannot overwrite a newer query',async()=>{
  const server=state();let release;
@@ -520,7 +558,7 @@ test('a late search reply cannot overwrite a newer query',async()=>{
   f.w.showTab('search');f.type('rc-in','старое');const pending=f.w.doSearch();await delay(10);
   f.type('rc-in','новое');await f.w.doSearch();release();await pending;
   assert.match(f.$('search-results').textContent,/новый результат/);assert.doesNotMatch(f.$('search-results').textContent,/старый результат/);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('switching to AI hides late search replies and retains input typed during AI request',async()=>{
  const server=state();let releaseSearch,releaseAI;
@@ -533,7 +571,7 @@ test('switching to AI hides late search replies and retains input typed during A
   assert.equal(f.$('rc-in').value,'новый вопрос');assert.equal(f.$('search-results').style.display,'none');
   assert.match(f.$('rc-feed').textContent,/Ответ на первый запрос/);assert.equal(f.$('rc-btn').disabled,false);
   assert.doesNotMatch(f.$('search-results').textContent,/старый поиск/);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('AI fallback and failures preserve query and allow retry',async()=>{
  const server=state();server.recall=async()=>({ok:false,error:'Бот недоступен'});
@@ -542,17 +580,17 @@ test('AI fallback and failures preserve query and allow retry',async()=>{
   assert.match(f.$('rc-feed').textContent,/Бот недоступен/);assert.equal(f.$('rc-in').value,'подписки');assert.equal(f.$('rc-btn').disabled,false);
   server.recall=async()=>({ok:true,ai:false,answer:'Найдено\nДлинный список',sources:[{n:1,id:'sub:1',label:'Подписка',snippet:'Истекает завтра'}]});
   await f.w.rcAsk();assert.match(f.$('rc-feed').textContent,/Истекает завтра/);assert.ok(f.$('rc-feed').querySelector('.rc-a.noai'));
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('legacy question drafts restore in unified search, reopen from drawer and stay account-isolated',async()=>{
  const storage={'npcore_workspace_v1:507121583:drafts':JSON.stringify({'recall-list':{root:'recall-list',fields:{'rc-in':'Мой старый вопрос'},baseline:{'rc-in':''},updated:1}})};
  const f=await fixture({storage});f.w.showTab('search');await delay(30);assert.equal(f.$('rc-in').value,'Мой старый вопрос');
- f.type('rc-in','Продолжить вопрос');const saved=f.saved();f.close();
- const other=await fixture({uid:333,storage:saved});other.w.showTab('search');await delay(20);assert.equal(other.$('rc-in').value,'');other.close();
+ f.type('rc-in','Продолжить вопрос');const saved=f.saved();await f.close();
+ const other=await fixture({uid:333,storage:saved});other.w.showTab('search');await delay(20);assert.equal(other.$('rc-in').value,'');await other.close();
  const reopened=await fixture({storage:saved});try{
   await reopened.W.openDraft('recall-list');await delay(20);assert.equal(reopened.$('rc-in').value,'Продолжить вопрос');assert.equal(reopened.w.document.querySelector('.tab.active').dataset.tab,'search');
   reopened.type('rc-in','');assert.equal(reopened.W.drafts()['recall-list'],undefined);
- }finally{reopened.close();}
+ }finally{await reopened.close();}
 });
 test('keyboard, sample question and AI mode never send an automatic AI request while typing',async()=>{
  const f=await fixture();try{
@@ -565,33 +603,33 @@ test('keyboard, sample question and AI mode never send an automatic AI request w
   f.type('rc-in','Дополнить вопрос');await delay(400);assert.equal(f.server.requests.filter(([path])=>path==='/api/recall').length,calls);
   f.w.rcChip(0);await delay(20);assert.equal(f.server.requests.filter(([path])=>path==='/api/recall').length,calls+1);
   assert.equal(f.$('rc-in').value,'Что я писал про VPS?');
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('full application boots with original tabs and no favorite-tab settings',async()=>{
- const f=await fixture();try {assert.deepEqual(f.errors,[]);assert.ok(f.w.document.querySelectorAll('.tabs .tab').length>20);assert.ok(f.$('workspace-drafts'));assert.ok(f.$('workspace-today-settings'));assert.equal(f.w.document.querySelector('[data-favorite-tab]'),null);assert.equal(f.W.preferences().favorites,undefined);}finally{f.close();}
+ const f=await fixture();try {assert.deepEqual(f.errors,[]);assert.ok(f.w.document.querySelectorAll('.tabs .tab').length>20);assert.ok(f.$('workspace-drafts'));assert.ok(f.$('workspace-today-settings'));assert.equal(f.w.document.querySelector('[data-favorite-tab]'),null);assert.equal(f.W.preferences().favorites,undefined);}finally{await f.close();}
 });
 test('note draft survives reopening and is isolated from another account',async()=>{
- const f=await fixture();await f.w.qcOpen('note');await delay(15);f.type('qc-text','Записать важное');f.w.qcClose();const storage=f.saved();f.close();
- const other=await fixture({uid:333,storage});await other.w.qcOpen('note');await delay(20);assert.equal(other.$('qc-text').value,'');other.close();
- const restored=await fixture({storage});try{await restored.w.qcOpen('note');await delay(20);assert.equal(restored.$('qc-text').value,'Записать важное');}finally{restored.close();}
+ const f=await fixture();await f.w.qcOpen('note');await delay(15);f.type('qc-text','Записать важное');f.w.qcClose();const storage=f.saved();await f.close();
+ const other=await fixture({uid:333,storage});await other.w.qcOpen('note');await delay(20);assert.equal(other.$('qc-text').value,'');await other.close();
+ const restored=await fixture({storage});try{await restored.w.qcOpen('note');await delay(20);assert.equal(restored.$('qc-text').value,'Записать важное');}finally{await restored.close();}
 });
 test('offline creation is durable, sends after reopening, and has no null shop card',async()=>{
  const f=await fixture({offline:true});f.w.showTab('shop');await f.w.loadShop();await delay(10);
  // Offline GET has no previous snapshot; build the standard add form.
  f.$('shop-list').innerHTML='<input id="shop-in">';f.type('shop-in','Купить молоко');await f.w.shopAdd();
- assert.equal((await f.W.operations()).length,1);assert.equal(f.$('shop-null'),null);assert.equal(f.$('shop-in').value,'');const storage=f.saved(),db=f.db,server=f.server;f.close();
- const r=await fixture({storage,db,server});try{await r.W.flush();assert.equal((await r.W.operations()).length,0);assert.equal(server.shop.length,1);}finally{r.close();}
+ assert.equal((await f.W.operations()).length,1);assert.equal(f.$('shop-null'),null);assert.equal(f.$('shop-in').value,'');const storage=f.saved(),db=f.db,server=f.server;await f.close();
+ const r=await fixture({storage,db,server});try{await r.W.flush();await waitFor(async()=>(await r.W.operations()).length===0,'Reopened offline queue did not finish');assert.equal((await r.W.operations()).length,0);assert.equal(server.shop.length,1);}finally{await r.close();}
 });
 test('lost reply creates one record when the same operation is retried',async()=>{
- const f=await fixture();try{f.server.loseReply=true;const r=await post(f,'/api/notes',{text:'Не дублировать'});assert.equal(r.status,202);assert.equal(f.server.notes.length,1);assert.equal((await f.W.operations()).length,1);await f.W.flush();assert.equal(f.server.notes.length,1);assert.equal((await f.W.operations()).length,0);}finally{f.close();}
+ const f=await fixture();try{f.server.loseReply=true;const r=await post(f,'/api/notes',{text:'Не дублировать'});assert.equal(r.status,202);assert.equal(f.server.notes.length,1);assert.equal((await f.W.operations()).length,1);await f.W.flush();assert.equal(f.server.notes.length,1);assert.equal((await f.W.operations()).length,0);}finally{await f.close();}
 });
 test('server validation remains an error and uncertain server failure is queued',async()=>{
- const f=await fixture();try{const invalid=await post(f,'/api/notes',{text:'INVALID'});assert.equal(invalid.status,422);assert.equal((await f.W.operations())[0].state,'error');f.server.status=503;const uncertain=await post(f,'/api/notes',{text:'Проверить отправку'});assert.equal(uncertain.status,202);assert.ok((await f.W.operations()).some(x=>x.state==='waiting'));}finally{f.close();}
+ const f=await fixture();try{const invalid=await post(f,'/api/notes',{text:'INVALID'});assert.equal(invalid.status,422);assert.equal((await f.W.operations())[0].state,'error');f.server.status=503;const uncertain=await post(f,'/api/notes',{text:'Проверить отправку'});assert.equal(uncertain.status,202);assert.ok((await f.W.operations()).some(x=>x.state==='waiting'));}finally{await f.close();}
 });
 test('expired authentication keeps one operation and retries after reopening',async()=>{
- const f=await fixture();f.server.status=403;assert.equal((await post(f,'/api/notes',{text:'Не терять'})).status,202);assert.equal((await f.W.operations())[0].state,'auth');const db=f.db,server=f.server,storage=f.saved();f.close();server.status=0;
- const r=await fixture({db,server,storage});try{await r.W.flush();assert.equal(server.notes.length,1);assert.equal((await r.W.operations()).length,0);}finally{r.close();}
+ const f=await fixture();f.server.status=403;assert.equal((await post(f,'/api/notes',{text:'Не терять'})).status,202);assert.equal((await f.W.operations())[0].state,'auth');const db=f.db,server=f.server,storage=f.saved();await f.close();server.status=0;
+ const r=await fixture({db,server,storage});try{await r.W.flush();assert.equal(server.notes.length,1);assert.equal((await r.W.operations()).length,0);}finally{await r.close();}
 });
 test('storage failure rejects before transmitting and preserves the field',async()=>{
  const f=await fixture();try{f.w.showTab('shop');await f.w.loadShop();f.type('shop-in','Не потерять');const before=f.server.requests.length;f.w.indexedDB={open(){throw Error('storage unavailable');}};
@@ -599,35 +637,35 @@ test('storage failure rejects before transmitting and preserves the field',async
  const db=await new Promise((resolve,reject)=>{const r=f.db.open('npcore_workspace_v1');r.onsuccess=()=>resolve(r.result);r.onerror=reject;});
  const prototype=Object.getPrototypeOf(db),original=prototype.transaction;prototype.transaction=function(){throw Error('quota');};
  try{await f.w.shopAdd();assert.equal(f.$('shop-in').value,'Не потерять');assert.equal(f.server.requests.slice(before).filter(x=>x[0]==='/api/workspace/create').length,0);}finally{prototype.transaction=original;db.close();}
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('file bytes and original request ID survive a durable offline queue',async()=>{
- const f=await fixture({offline:true});try{const fd=new f.w.FormData();fd.append('record',JSON.stringify({type:'note',text:'',request_id:'files-original-0001'}));fd.append('files',new File(['exact bytes'],'a.txt',{type:'text/plain'}));const r=await f.w.fetch('/api/records/with-attachments',{method:'POST',body:fd});assert.equal(r.status,202);const op=(await f.W.operations())[0];assert.equal(op.token,'files-original-0001');assert.equal(await op.files[0].file.text(),'exact bytes');f.w.navigator.onLine=true;await f.W.flush();assert.equal(f.server.notes.length,1);}finally{f.close();}
+ const f=await fixture({offline:true});try{const fd=new f.w.FormData();fd.append('record',JSON.stringify({type:'note',text:'',request_id:'files-original-0001'}));fd.append('files',new File(['exact bytes'],'a.txt',{type:'text/plain'}));const r=await f.w.fetch('/api/records/with-attachments',{method:'POST',body:fd});assert.equal(r.status,202);const op=(await f.W.operations())[0];assert.equal(op.token,'files-original-0001');assert.equal(await op.files[0].file.text(),'exact bytes');f.w.navigator.onLine=true;await f.W.flush();assert.equal(f.server.notes.length,1);}finally{await f.close();}
 });
 test('draft attachments survive reopening and deleting removes persisted files',async()=>{
- const f=await fixture();await f.w.qcOpen('note');await delay(10);f.type('qc-text','Файл');f.w._qcQueueFiles([new File(['draft bytes'],'a.txt',{type:'text/plain'})]);await f.W.persistFiles();const db=f.db,storage=f.saved();f.close();
- const r=await fixture({db,storage});try{await r.w.qcOpen('note');await delay(20);assert.equal(await r.w._qcDrafts.note.files[0].file.text(),'draft bytes');await r.W.deleteDraft('qc-overlay:note:new');await delay(20);assert.equal(r.w._qcDrafts.note,undefined);}finally{r.close();}
+ const f=await fixture();await f.w.qcOpen('note');await delay(10);f.type('qc-text','Файл');f.w._qcQueueFiles([new File(['draft bytes'],'a.txt',{type:'text/plain'})]);await f.W.persistFiles();const db=f.db,storage=f.saved();await f.close();
+ const r=await fixture({db,storage});try{await r.w.qcOpen('note');await delay(20);assert.equal(await r.w._qcDrafts.note.files[0].file.text(),'draft bytes');await r.W.deleteDraft('qc-overlay:note:new');await delay(20);assert.equal(r.w._qcDrafts.note,undefined);}finally{await r.close();}
 });
 test('offline quick capture offers a manual type and persists the parsed draft',async()=>{
- const f=await fixture({offline:true});try{f.w.qaddOpen();await delay(10);f.type('qadd-in','Записать как задачу');await f.w.qaddGo();await delay(20);assert.equal(f.w.eval('_qaItems')[0].text,'Записать как задачу');assert.equal(f.w.eval('_qaItems')[0].type,'note');assert.equal(f.w._qaNoAi,true);assert.ok(f.W.drafts()['qadd-ov']);}finally{f.close();}
+ const f=await fixture({offline:true});try{f.w.qaddOpen();await delay(10);f.type('qadd-in','Записать как задачу');await f.w.qaddGo();await delay(20);assert.equal(f.w.eval('_qaItems')[0].text,'Записать как задачу');assert.equal(f.w.eval('_qaItems')[0].type,'note');assert.equal(f.w._qaNoAi,true);assert.ok(f.W.drafts()['qadd-ov']);}finally{await f.close();}
 });
 test('today blocks can be hidden, reordered, compacted and shared across devices',async()=>{
- const f=await fixture();try{f.w.showTab('today');await f.w.loadToday();await delay(15);await f.W.saveToday({order:['qr','shared'],hidden:['weather','countdown'],compact:true});assert.equal(f.$('cd-box').hidden,true);assert.equal(f.$('today-qr').style.order,'0');assert.ok(f.$('workspace-today').classList.contains('workspace-compact'));const r=await fixture({server:f.server});try{assert.deepEqual(Array.from(r.W.preferences().today.hidden),['weather','countdown']);}finally{r.close();}}finally{f.close();}
+ const f=await fixture();try{f.w.showTab('today');await f.w.loadToday();await delay(15);await f.W.saveToday({order:['qr','shared'],hidden:['weather','countdown'],compact:true});assert.equal(f.$('cd-box').hidden,true);assert.equal(f.$('today-qr').style.order,'0');assert.ok(f.$('workspace-today').classList.contains('workspace-compact'));const r=await fixture({server:f.server});try{assert.deepEqual(Array.from(r.W.preferences().today.hidden),['weather','countdown']);}finally{await r.close();}}finally{await f.close();}
 });
 test('offline today settings stay pending and a version conflict adopts the latest server settings',async()=>{
- const f=await fixture();try{f.w.navigator.onLine=false;await f.W.saveToday({order:[],hidden:['weather'],compact:false});assert.ok(f.saved()['npcore_workspace_v1:507121583:pending-today']);f.server.prefs={ok:true,today:{order:['qr'],hidden:['shared'],compact:true},version:'changed'};f.w.navigator.onLine=true;f.w.dispatchEvent(new f.w.Event('online'));await delay(50);assert.deepEqual(Array.from(f.W.preferences().today.hidden),['shared']);}finally{f.close();}
+ const f=await fixture();try{f.w.navigator.onLine=false;await f.W.saveToday({order:[],hidden:['weather'],compact:false});assert.ok(f.saved()['npcore_workspace_v1:507121583:pending-today']);f.server.prefs={ok:true,today:{order:['qr'],hidden:['shared'],compact:true},version:'changed'};f.w.navigator.onLine=true;f.w.dispatchEvent(new f.w.Event('online'));await waitFor(()=>f.W.preferences().today.hidden.includes('shared'),'Latest Today preferences did not load');assert.deepEqual(Array.from(f.W.preferences().today.hidden),['shared']);}finally{await f.close();}
 });
 test('foreground sync defers during typing and preserves scroll after it resumes',async()=>{
- const f=await fixture();try{f.w.showTab('shop');await f.w.loadShop();await delay(20);f.$('shop-in').focus();f.type('shop-in','Набираю');f.server.shop.push({id:44,text:'С другого устройства'});f.server.revision='changed';await f.W.sync();assert.equal(f.$('shop-in').value,'Набираю');assert.equal(f.$('shop-44'),null);f.$('shop-in').blur();await f.W.sync();await delay(10);assert.equal(f.$('shop-in').value,'Набираю');assert.ok(f.$('shop-44'));}finally{f.close();}
+ const f=await fixture();try{f.w.showTab('shop');await f.w.loadShop();await delay(20);f.$('shop-in').focus();f.type('shop-in','Набираю');f.server.shop.push({id:44,text:'С другого устройства'});f.server.revision='changed';await f.W.sync();assert.equal(f.$('shop-in').value,'Набираю');assert.equal(f.$('shop-44'),null);f.$('shop-in').blur();await f.W.sync();await delay(10);assert.equal(f.$('shop-in').value,'Набираю');assert.ok(f.$('shop-44'));}finally{await f.close();}
 });
 test('typing that begins while refresh waits for HTTP is not overwritten',async()=>{
- const f=await fixture();try{f.w.showTab('shop');await f.w.loadShop();await delay(20);f.server.revision='changed';let resolve;f.server.waitShop=new Promise(r=>resolve=r);const updating=f.W.sync();await delay(10);f.$('shop-in').focus();f.type('shop-in','Начал во время запроса');resolve();await updating;assert.equal(f.$('shop-in').value,'Начал во время запроса');}finally{f.close();}
+ const f=await fixture();try{f.w.showTab('shop');await f.w.loadShop();await delay(20);f.server.revision='changed';let resolve;f.server.waitShop=new Promise(r=>resolve=r);const updating=f.W.sync();await delay(10);f.$('shop-in').focus();f.type('shop-in','Начал во время запроса');resolve();await updating;assert.equal(f.$('shop-in').value,'Начал во время запроса');}finally{await f.close();}
 });
 test('passwords and vault fields never enter local drafts or queue',async()=>{
- const f=await fixture();try{f.w.showTab('qa');f.$('qa-list').innerHTML='<input id="secret" type="password"><input id="vault-key"><input id="visible-note">';f.type('secret','do-not-store');f.type('vault-key','also-secret');f.type('visible-note','памятка');const serialized=JSON.stringify(f.W.drafts());assert.ok(!serialized.includes('do-not-store'));assert.ok(!serialized.includes('also-secret'));assert.equal(f.W.canQueue('/api/vault/items',{}),false);assert.equal(f.W.canQueue('/api/countdowns',{id:1}),false);assert.equal(f.W.canQueue('/api/reminders',{kind:'geo'}),false);}finally{f.close();}
+ const f=await fixture();try{f.w.showTab('qa');f.$('qa-list').innerHTML='<input id="secret" type="password"><input id="vault-key"><input id="visible-note">';f.type('secret','do-not-store');f.type('vault-key','also-secret');f.type('visible-note','памятка');const serialized=JSON.stringify(f.W.drafts());assert.ok(!serialized.includes('do-not-store'));assert.ok(!serialized.includes('also-secret'));assert.equal(f.W.canQueue('/api/vault/items',{}),false);assert.equal(f.W.canQueue('/api/countdowns',{id:1}),false);assert.equal(f.W.canQueue('/api/reminders',{kind:'geo'}),false);}finally{await f.close();}
 });
 test('birthday index zero and subscription draft reopen in their own forms',async()=>{
- const f=await fixture();try{f.w.showTab('birthdays');await f.w.loadBirthdays();f.w.editBirthday(0);await delay(15);f.type('bday-name','Моё исправление');f.W.captureAll();f.w.closeBdayModal();await f.W.openDraft('bday-overlay:0');await delay(15);assert.equal(f.$('bday-name').value,'Моё исправление');f.w.closeBdayModal();f.w.subsOpenForm();await delay(15);f.type('subs-f-name','Подписка черновик');f.W.captureAll();f.w.subsCloseForm();await f.W.openDraft('subs-overlay:new');await delay(15);assert.equal(f.$('subs-f-name').value,'Подписка черновик');}finally{f.close();}
+ const f=await fixture();try{f.w.showTab('birthdays');await f.w.loadBirthdays();f.w.editBirthday(0);await delay(15);f.type('bday-name','Моё исправление');f.W.captureAll();f.w.closeBdayModal();await f.W.openDraft('bday-overlay:0');await delay(15);assert.equal(f.$('bday-name').value,'Моё исправление');f.w.closeBdayModal();f.w.subsOpenForm();await delay(15);f.type('subs-f-name','Подписка черновик');f.W.captureAll();f.w.subsCloseForm();await f.W.openDraft('subs-overlay:new');await delay(15);assert.equal(f.$('subs-f-name').value,'Подписка черновик');}finally{await f.close();}
 });
 test('empty form defaults never become drafts after change events or reopening',async()=>{
  const f=await fixture();try{
@@ -637,7 +675,7 @@ test('empty form defaults never become drafts after change events or reopening',
   await f.w.qcOpen('todo');f.$('qc-list').dispatchEvent(new f.w.Event('change',{bubbles:true}));f.W.captureAll();assert.equal(f.W.drafts()['qc-overlay:todo:new'],undefined);f.w.qcClose();
   for(let i=0;i<3;i++){f.w.subsOpenForm();f.W.captureAll();f.w.subsCloseForm();await f.W.showDrafts();assert.equal(Object.keys(f.W.drafts()).length,0);f.$('workspace-sheet').remove();}
   assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('clearing the last content removes drafts even when dates and settings remain',async()=>{
  const f=await fixture();try{
@@ -646,7 +684,7 @@ test('clearing the last content removes drafts even when dates and settings rema
   f.w.openRecurringModal();f.type('rec-text','Повтор');assert.ok(f.W.drafts()['rec-overlay']);f.type('rec-text','');assert.equal(f.W.drafts()['rec-overlay'],undefined);f.w.closeRecurringModal();
   await f.w.qcOpen('todo');f.type('qc-text','Задача');assert.ok(f.W.drafts()['qc-overlay:todo:new']);f.type('qc-text','');assert.equal(f.W.drafts()['qc-overlay:todo:new'],undefined);
   f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('legacy settings-only drafts are cleaned without deleting numeric text, amounts or edit work',async()=>{
  const key='npcore_workspace_v1:507121583:drafts';
@@ -664,14 +702,14 @@ test('legacy settings-only drafts are cleaned without deleting numeric text, amo
   assert.equal(all['qc-overlay:note:new'].fields['qc-text'],'2');assert.equal(all['exp-overlay:new'].fields['exp-f-amount'],'2');
   assert.equal(JSON.parse(f.w.localStorage.getItem(key))['subs-overlay:new'],undefined);await f.W.showDrafts();f.$('workspace-sheet').remove();
   f.w.subsOpenForm();f.W.captureAll();assert.equal(f.W.drafts()['subs-overlay:new'],undefined);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('only content appears in draft previews while companion settings still restore',async()=>{
  const f=await fixture();try{
   f.w.subsOpenForm();f.type('subs-f-name','Моя подписка');f.type('subs-f-amount','399');f.type('subs-f-rb','2');f.w.subsCloseForm();await f.W.showDrafts();
   assert.equal(f.$('workspace-sheet').querySelector('.workspace-card p').textContent,'Моя подписка · 399');
   await f.W.openDraft('subs-overlay:new');assert.equal(f.$('subs-f-rb').value,'2');assert.equal(f.$('subs-f-name').value,'Моя подписка');assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('legacy list settings and untouched edit snapshots are removed before any tab opens',async()=>{
  const key='npcore_workspace_v1:507121583:drafts';
@@ -691,7 +729,7 @@ test('legacy list settings and untouched edit snapshots are removed before any t
   for(let i=0;i<3;i++){f.w.showTab('shared');await f.w.loadShared();await f.W.showDrafts();assert.equal(f.$('workspace-sheet').querySelectorAll('.workspace-card').length,0);f.$('workspace-sheet').remove();}
   f.w.showTab('todos');await f.w.loadTodos();f.$('todos-autoclean-days').value='2';f.$('todos-autoclean-days').dispatchEvent(new f.w.Event('change',{bubbles:true}));await delay(50);
   f.W.captureAll();assert.deepEqual(Object.keys(f.W.drafts()),[]);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('settings cleanup preserves numeric content and explicit edits including emptied text',async()=>{
  const key='npcore_workspace_v1:507121583:drafts';
@@ -711,22 +749,22 @@ test('settings cleanup preserves numeric content and explicit edits including em
   await f.W.ready;assert.deepEqual(Object.keys(f.W.drafts()).sort(),Object.keys(retained).sort());
   for(const [id,draft] of Object.entries(retained))assert.deepEqual(JSON.parse(JSON.stringify(f.W.drafts()[id].fields)),draft.fields);
   await f.W.showDrafts();assert.equal(f.$('workspace-sheet').querySelectorAll('.workspace-card').length,Object.keys(retained).length);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('returning an edit to its original fields clears the draft but deadline-only work survives',async()=>{
  const server=state();server.todos=[{id:7,text:'Моя задача',list:'default',priority:'normal'}];const f=await fixture({server});try{
   f.w.showTab('todos');await f.w.loadTodos();await f.w.editTodo(7);f.type('qc-deadline','2026-12-01T12:00');assert.ok(f.W.drafts()['qc-overlay:todo:7']);
   f.type('qc-deadline','');assert.equal(f.W.drafts()['qc-overlay:todo:7'],undefined);f.type('qc-text','');assert.ok(f.W.drafts()['qc-overlay:todo:7']);
   f.type('qc-text','Моя задача');assert.equal(f.W.drafts()['qc-overlay:todo:7'],undefined);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('a file-only meme draft survives startup cleanup and is removed after its last attachment',async()=>{
- const f=await fixture();await f.w.qcOpen('meme');f.w._qcQueueFiles([new File(['meme bytes'],'meme.png',{type:'image/png'})]);await f.W.persistFiles();const storage=f.saved(),db=f.db;f.close();
+ const f=await fixture();await f.w.qcOpen('meme');f.w._qcQueueFiles([new File(['meme bytes'],'meme.png',{type:'image/png'})]);await f.W.persistFiles();const storage=f.saved(),db=f.db;await f.close();
  const r=await fixture({storage,db});try{
   await r.W.ready;assert.ok(r.W.drafts()['qc-overlay:meme:new']);await r.W.openDraft('qc-overlay:meme:new');
   assert.equal(await r.w._qcDrafts.meme.files[0].file.text(),'meme bytes');r.w._qcRemoveDraftFile(r.w._qcDrafts.meme.files[0].key);await r.W.persistFiles();
   assert.equal(r.W.drafts()['qc-overlay:meme:new'],undefined);assert.deepEqual(r.errors,[]);
- }finally{r.close();}
+ }finally{await r.close();}
 });
 test('real numeric input and task planning survive while tool selectors alone do not create drafts',async()=>{
  const f=await fixture();try{
@@ -736,7 +774,7 @@ test('real numeric input and task planning survive while tool selectors alone do
   f.w.showTab('qa');f.$('qa-list').innerHTML='<select id="ec-type"><option>number</option><option>string</option></select><input id="ec-min">';
   f.$('ec-type').value='string';f.$('ec-type').dispatchEvent(new f.w.Event('change',{bubbles:true}));assert.equal(f.W.drafts()['qa-list'],undefined);
   f.type('ec-min','2');assert.equal(f.W.drafts()['qa-list'].fields['ec-min'],'2');f.type('ec-min','');assert.equal(f.W.drafts()['qa-list'],undefined);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('opening the draft drawer cannot overwrite an edit waiting for explicit restoration',async()=>{
  const server=state();server.notes=[{id:8,text:'Исходный текст',tags:[],user_id:507121583}];const f=await fixture({server});try{
@@ -744,61 +782,61 @@ test('opening the draft drawer cannot overwrite an edit waiting for explicit res
   server.notes[0].text='Новая версия с другого устройства';await f.W.openDraft('qc-overlay:note:8');f.W.captureAll();await f.W.showDrafts();
   assert.equal(f.$('qc-text').value,'Новая версия с другого устройства');assert.equal(f.W.drafts()['qc-overlay:note:8'].fields['qc-text'],'Мой незаконченный вариант');
   f.$('workspace-sheet').remove();f.$('qc-overlay').querySelector('[data-restore-draft]').click();assert.equal(f.$('qc-text').value,'Мой незаконченный вариант');assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('QA and developer tools stay out of initial HTML and are loaded only when needed',async()=>{
  assert.ok(!htmlSource.includes('var ABOUT = {'));assert.ok(!htmlSource.includes('function _pwParse(text)'));assert.ok(htmlSource.includes('/miniapp/devtools.js'));assert.ok(htmlSource.includes('/miniapp/qa-tools.js'));
- const f=await fixture();try{assert.equal(f.w.document.querySelector('script[src="/miniapp/qa-tools.js"]'),null);f.w.loadQA();assert.ok(f.w.document.querySelector('script[src="/miniapp/qa-tools.js"]'));}finally{f.close();}
+ const f=await fixture();try{assert.equal(f.w.document.querySelector('script[src="/miniapp/qa-tools.js"]'),null);f.w.loadQA();assert.ok(f.w.document.querySelector('script[src="/miniapp/qa-tools.js"]'));}finally{await f.close();}
 });
 
 test('new reminder draft restores when reopening the same form',async()=>{
- const f=await fixture();try{f.w.openCreateModal();await delay(10);f.type('rem-text','Позвонить завтра');f.W.captureAll();f.w.closeModal();await delay(10);f.w.openCreateModal();await delay(10);assert.equal(f.$('rem-text').value,'Позвонить завтра');}finally{f.close();}
+ const f=await fixture();try{f.w.openCreateModal();await delay(10);f.type('rem-text','Позвонить завтра');f.W.captureAll();f.w.closeModal();await delay(10);f.w.openCreateModal();await delay(10);assert.equal(f.$('rem-text').value,'Позвонить завтра');}finally{await f.close();}
 });
 test('a changed server record needs explicit restoration of an old edit draft',async()=>{
  const server=state();server.notes=[{id:8,text:'Старая версия',tags:[],user_id:507121583}];const f=await fixture({server});try{
  f.w.showTab('notes');await f.w.loadNotes();f.w.editNote(8);await delay(10);f.type('qc-text','Мой незаконченный вариант');f.W.captureAll();f.w.qcClose();await delay(10);server.notes[0].text='Сохранено на другом устройстве';await f.W.openDraft('qc-overlay:note:8');await delay(10);
  assert.equal(f.$('qc-text').value,'Сохранено на другом устройстве');const recover=f.$('qc-overlay').querySelector('[data-restore-draft]');assert.ok(recover);recover.click();assert.equal(f.$('qc-text').value,'Мой незаконченный вариант');
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('a deleted record stays a recoverable draft and never opens as a new record',async()=>{
- const server=state();server.notes=[{id:8,text:'Исходная запись',tags:[],user_id:507121583}];const f=await fixture({server});try{f.w.showTab('notes');await f.w.loadNotes();f.w.editNote(8);await delay(10);f.type('qc-text','Не потерять после удаления');f.W.captureAll();f.w.qcClose();await delay(10);server.notes=[];await f.W.openDraft('qc-overlay:note:8');assert.ok(f.W.drafts()['qc-overlay:note:8']);assert.equal(f.$('qc-overlay').classList.contains('show'),false);assert.equal(server.id,0);assert.ok(f.toasts.some(s=>s.includes('удалена')));}finally{f.close();}
+ const server=state();server.notes=[{id:8,text:'Исходная запись',tags:[],user_id:507121583}];const f=await fixture({server});try{f.w.showTab('notes');await f.w.loadNotes();f.w.editNote(8);await delay(10);f.type('qc-text','Не потерять после удаления');f.W.captureAll();f.w.qcClose();await delay(10);server.notes=[];await f.W.openDraft('qc-overlay:note:8');assert.ok(f.W.drafts()['qc-overlay:note:8']);assert.equal(f.$('qc-overlay').classList.contains('show'),false);assert.equal(server.id,0);assert.ok(f.toasts.some(s=>s.includes('удалена')));}finally{await f.close();}
 });
 test('shared-list add drafts stay with the list they belong to',async()=>{
- const f=await fixture();try{f.w.showTab('shared');f.w.shOpen(21);await delay(15);f.$('sh-add-in').focus();f.type('sh-add-in','Для списка 21');f.W.captureAll();f.w.shOpen(22);await delay(15);assert.equal(f.$('sh-add-in').value,'');f.type('sh-add-in','Для списка 22');f.W.captureAll();f.w.shOpen(21);await delay(15);assert.equal(f.$('sh-add-in').value,'Для списка 21');}finally{f.close();}
+ const f=await fixture();try{f.w.showTab('shared');await f.w.shOpen(21);await waitFor(()=>f.$('sh-add-in'),'Shared list form did not load');f.$('sh-add-in').focus();f.type('sh-add-in','Для списка 21');f.W.captureAll();await f.w.shOpen(22);await delay(15);assert.equal(f.$('sh-add-in').value,'');f.type('sh-add-in','Для списка 22');f.W.captureAll();await f.w.shOpen(21);await delay(15);assert.equal(f.$('sh-add-in').value,'Для списка 21');}finally{await f.close();}
 });
 test('a file-only draft appears in the drafts drawer',async()=>{
- const f=await fixture();try{await f.w.qcOpen('note');await delay(10);f.w._qcQueueFiles([new File(['image bytes'],'image.png',{type:'image/png'})]);await f.W.persistFiles();assert.ok(f.W.drafts()['qc-overlay:note:new']);f.w.qcClose();await f.W.showDrafts();assert.ok(f.$('workspace-sheet').textContent.includes('Продолжить'));}finally{f.close();}
+ const f=await fixture();try{await f.w.qcOpen('note');await delay(10);f.w._qcQueueFiles([new File(['image bytes'],'image.png',{type:'image/png'})]);await f.W.persistFiles();assert.ok(f.W.drafts()['qc-overlay:note:new']);f.w.qcClose();await f.W.showDrafts();assert.ok(f.$('workspace-sheet').textContent.includes('Продолжить'));}finally{await f.close();}
 });
 test('simultaneous clicks share one creation intent and return independently readable responses',async()=>{
- const f=await fixture();try{const responses=await Promise.all([post(f,'/api/notes',{text:'Одна запись'}),post(f,'/api/notes',{text:'Одна запись'})]);assert.equal((await responses[0].json()).ok,true);assert.equal((await responses[1].json()).ok,true);assert.equal(f.server.notes.length,1);}finally{f.close();}
+ const f=await fixture();try{const responses=await Promise.all([post(f,'/api/notes',{text:'Одна запись'}),post(f,'/api/notes',{text:'Одна запись'})]);assert.equal((await responses[0].json()).ok,true);assert.equal((await responses[1].json()).ok,true);assert.equal(f.server.notes.length,1);}finally{await f.close();}
 });
 test('unknown results cannot be changed into another operation; known rejection can be corrected atomically',async()=>{
  const f=await fixture();try{f.server.loseReply=true;await post(f,'/api/notes',{text:'Ответ потерян'});const waiting=(await f.W.operations())[0];await assert.rejects(f.W.correctRejected(waiting.id,{text:'Не отправлять второй'}),/Сначала проверить/);assert.equal((await f.W.operations()).length,1);await f.W.flush();assert.equal(f.server.notes.length,1);
- await post(f,'/api/notes',{text:'INVALID'});const invalid=(await f.W.operations())[0];const fixed=await f.W.correctRejected(invalid.id,{text:'Исправление'});assert.notEqual(fixed.token,invalid.token);assert.equal((await f.W.operations()).length,1);await f.W.flush();assert.equal(f.server.notes.length,2);assert.equal((await f.W.operations()).length,0);}finally{f.close();}
+ await post(f,'/api/notes',{text:'INVALID'});const invalid=(await f.W.operations())[0];const fixed=await f.W.correctRejected(invalid.id,{text:'Исправление'});assert.notEqual(fixed.token,invalid.token);assert.equal((await f.W.operations()).length,1);await f.W.flush();assert.equal(f.server.notes.length,2);assert.equal((await f.W.operations()).length,0);}finally{await f.close();}
 });
 test('malformed cached preferences do not break boot or original navigation',async()=>{
- const f=await fixture({storage:{'npcore_workspace_v1:507121583:preferences':'{"today":{"order":42,"hidden":"bad","compact":"yes"}}'}});try{assert.deepEqual(f.errors,[]);assert.ok(f.$('workspace-today'));assert.ok(f.w.document.querySelector('.tabs .tab'));}finally{f.close();}
+ const f=await fixture({storage:{'npcore_workspace_v1:507121583:preferences':'{"today":{"order":42,"hidden":"bad","compact":"yes"}}'}});try{assert.deepEqual(f.errors,[]);assert.ok(f.$('workspace-today'));assert.ok(f.w.document.querySelector('.tabs .tab'));}finally{await f.close();}
 });
 test('same-device HTTP cache is separate for accounts and never bypasses rejected authentication',async()=>{
- const server=state();server.notes=[{id:1,text:'Запись первого',user_id:507121583}];const first=await fixture({server});await first.w._cachedJson('/api/notes');const storage=first.saved();first.close();
- const other=await fixture({uid:333,offline:true,storage});try{await assert.rejects(other.w._cachedJson('/api/notes'));}finally{other.close();}
- const reopened=await fixture({storage,server});try{const previous=reopened.w.fetch;reopened.w.fetch=async()=>new Response(JSON.stringify({detail:'expired'}),{status:403});await assert.rejects(reopened.w._cachedJson('/api/notes'),/входа/);reopened.w.fetch=previous;}finally{reopened.close();}
+ const server=state();server.notes=[{id:1,text:'Запись первого',user_id:507121583}];const first=await fixture({server});await first.w._cachedJson('/api/notes');const storage=first.saved();await first.close();
+ const other=await fixture({uid:333,offline:true,storage});try{await assert.rejects(other.w._cachedJson('/api/notes'));}finally{await other.close();}
+ const reopened=await fixture({storage,server});try{const previous=reopened.w.fetch;reopened.w.fetch=async()=>new Response(JSON.stringify({detail:'expired'}),{status:403});await assert.rejects(reopened.w._cachedJson('/api/notes'),/входа/);reopened.w.fetch=previous;}finally{await reopened.close();}
 });
 test('lazy QA helpers load once and their real parser remains functional',async()=>{
- const f=await fixture();try{const first=f.w._loadQaTools(),second=f.w._loadQaTools();assert.equal(f.w.document.querySelectorAll('script[src="/miniapp/qa-tools.js"]').length,1);f.w.eval(fs.readFileSync(__dirname+'/miniapp_qa_tools.js','utf8'));f.w.document.querySelector('script[src="/miniapp/qa-tools.js"]').dispatchEvent(new f.w.Event('load'));await Promise.all([first,second]);assert.equal(typeof f.w._pwParse,'function');const parsed=f.w._pwParse('Color: red, blue\nSize: S, M');assert.ok(parsed);}finally{f.close();}
+ const f=await fixture();try{const first=f.w._loadQaTools(),second=f.w._loadQaTools();assert.equal(f.w.document.querySelectorAll('script[src="/miniapp/qa-tools.js"]').length,1);f.w.eval(fs.readFileSync(__dirname+'/miniapp_qa_tools.js','utf8'));f.w.document.querySelector('script[src="/miniapp/qa-tools.js"]').dispatchEvent(new f.w.Event('load'));await Promise.all([first,second]);assert.equal(typeof f.w._pwParse,'function');const parsed=f.w._pwParse('Color: red, blue\nSize: S, M');assert.ok(parsed);}finally{await f.close();}
 });
 
 test('the actual ordinary reminder form queues offline even with null geo fields',async()=>{
- const f=await fixture({offline:true});try{f.w.openCreateModal();await delay(10);f.type('rem-text','Позвонить');f.$('rem-datetime').value=new Date(Date.now()+3600000).toISOString().slice(0,16);await f.w.saveReminder();assert.equal((await f.W.operations()).length,1);assert.equal((await f.W.operations())[0].path,'/api/reminders');assert.equal(f.$('modal-overlay').classList.contains('show'),false);}finally{f.close();}
+ const f=await fixture({offline:true});try{f.w.openCreateModal();await delay(10);f.type('rem-text','Позвонить');f.$('rem-datetime').value=new Date(Date.now()+3600000).toISOString().slice(0,16);await f.w.saveReminder();assert.equal((await f.W.operations()).length,1);assert.equal((await f.W.operations())[0].path,'/api/reminders');assert.equal(f.$('modal-overlay').classList.contains('show'),false);}finally{await f.close();}
 });
 test('own dictionary entry queues offline without expecting a server item in the local acknowledgement',async()=>{
- const f=await fixture();try{f.w.showTab('words');await f.w.loadWords();f.w.wdOwnOpen();await delay(10);f.type('wd-ed-w','слово');f.type('wd-ed-d','Моё определение');f.w.navigator.onLine=false;await f.w.wdOwnSave();assert.equal((await f.W.operations()).length,1);assert.equal(f.$('wd-ed-ov').classList.contains('show'),false);assert.equal(f.toasts.at(-1),'Сохранено на устройстве · ждёт отправки');}finally{f.close();}
+ const f=await fixture();try{f.w.showTab('words');await f.w.loadWords();f.w.wdOwnOpen();await delay(10);f.type('wd-ed-w','слово');f.type('wd-ed-d','Моё определение');f.w.navigator.onLine=false;await f.w.wdOwnSave();assert.equal((await f.W.operations()).length,1);assert.equal(f.$('wd-ed-ov').classList.contains('show'),false);assert.equal(f.toasts.at(-1),'Сохранено на устройстве · ждёт отправки');}finally{await f.close();}
 });
 test('recurring draft restores its fields and selected recurrence mode',async()=>{
- const f=await fixture();try{f.w.openRecurringModal();await delay(10);f.type('rec-text','Пить воду');f.$('rec-kind').value='weekly';f.$('rec-kind').dispatchEvent(new f.w.Event('change',{bubbles:true}));f.$('rec-time').value='12:35';f.W.captureAll();f.w.closeRecurringModal();await delay(10);await f.W.openDraft('rec-overlay');await delay(10);assert.equal(f.$('rec-text').value,'Пить воду');assert.equal(f.$('rec-kind').value,'weekly');assert.equal(f.$('rec-time').value,'12:35');assert.equal(f.$('rec-f-weekly').style.display,'block');}finally{f.close();}
+ const f=await fixture();try{f.w.openRecurringModal();await delay(10);f.type('rec-text','Пить воду');f.$('rec-kind').value='weekly';f.$('rec-kind').dispatchEvent(new f.w.Event('change',{bubbles:true}));f.$('rec-time').value='12:35';f.W.captureAll();f.w.closeRecurringModal();await delay(10);await f.W.openDraft('rec-overlay');await delay(10);assert.equal(f.$('rec-text').value,'Пить воду');assert.equal(f.$('rec-kind').value,'weekly');assert.equal(f.$('rec-time').value,'12:35');assert.equal(f.$('rec-f-weekly').style.display,'block');}finally{await f.close();}
 });
 test('countdown draft can resume from the drafts drawer and queue a new countdown',async()=>{
- const f=await fixture();try{f.w.showTab('today');await f.w.cdLoad();f.w.cdForm(0);await delay(10);f.type('cd-title','Отпуск');f.$('cd-date').value='2027-01-01';f.W.captureAll();f.w.cdForm(0);await f.W.openDraft('cd-box:new');await delay(10);assert.equal(f.$('cd-title').value,'Отпуск');f.w.navigator.onLine=false;await f.w.cdSave(0);assert.equal((await f.W.operations()).length,1);assert.equal(f.$('cd-title'),null);assert.equal(f.W.drafts()['cd-box:new'],undefined);}finally{f.close();}
+ const f=await fixture();try{f.w.showTab('today');await f.w.cdLoad();f.w.cdForm(0);await delay(10);f.type('cd-title','Отпуск');f.$('cd-date').value='2027-01-01';f.W.captureAll();f.w.cdForm(0);await f.W.openDraft('cd-box:new');await delay(10);assert.equal(f.$('cd-title').value,'Отпуск');f.w.navigator.onLine=false;await f.w.cdSave(0);assert.equal((await f.W.operations()).length,1);assert.equal(f.$('cd-title'),null);assert.equal(f.W.drafts()['cd-box:new'],undefined);}finally{await f.close();}
 });
 
 test('task deadline and importance survive form close, switch to note and durable offline creation',async()=>{
@@ -807,43 +845,43 @@ test('task deadline and importance survive form close, switch to note and durabl
   f.w.qcClose();await f.w.qcOpen('note');assert.equal(f.$('qc-planning').hidden,true);f.w.qcClose();await f.w.qcOpen('todo');
   assert.equal(f.$('qc-priority').value,'high');assert.equal(f.$('qc-deadline').value,'2026-10-20T12:30');await f.w.qcSave();
   const operations=await f.W.operations();assert.equal(operations.length,1);assert.equal(operations[0].body.priority,'high');assert.equal(operations[0].body.deadline_at,'2026-10-20T12:30');assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('planning sort, overdue marker, completed tasks and malicious text render safely',async()=>{
  const server=state();server.todos=[{id:1,text:'<img src=x onerror=alert(1)>',done:false,list:'default',priority:'high',deadline_at:Math.floor(Date.now()/1000)-60},{id:2,text:'Позже',done:false,list:'default',priority:'normal',deadline_at:Math.floor(Date.now()/1000)+3600},{id:3,text:'Готово',done:true,list:'default',priority:'high'}];
- const f=await fixture({server});try{f.w.localStorage.setItem('todos_plan_sort','plan');f.w.showTab('todos');await f.w.loadTodos();assert.ok(f.$('todos-list').querySelector('.card'),f.$('todos-list').textContent);assert.equal(f.$('todos-list').querySelector('.card').id,'todo-1');assert.ok(f.$('todo-1').querySelector('.record-overdue'));assert.equal(f.$('todo-3').querySelector('.record-overdue'),null);assert.equal(f.$('todos-list').querySelector('img'),null);await f.w.editTodo(1);assert.equal(f.$('qc-priority').value,'high');assert.ok(f.$('qc-deadline').value);assert.deepEqual(f.errors,[]);}finally{f.close();}
+ const f=await fixture({server});try{f.w.localStorage.setItem('todos_plan_sort','plan');f.w.showTab('todos');await f.w.loadTodos();assert.ok(f.$('todos-list').querySelector('.card'),f.$('todos-list').textContent);assert.equal(f.$('todos-list').querySelector('.card').id,'todo-1');assert.ok(f.$('todo-1').querySelector('.record-overdue'));assert.equal(f.$('todo-3').querySelector('.record-overdue'),null);assert.equal(f.$('todos-list').querySelector('img'),null);await f.w.editTodo(1);assert.equal(f.$('qc-priority').value,'high');assert.ok(f.$('qc-deadline').value);assert.deepEqual(f.errors,[]);}finally{await f.close();}
 });
 test('semantic search submits filters explicitly, never while typing, and ignores outdated replies',async()=>{
  const server=state();let requests=[],release;server.meaning=async body=>{requests.push(body);if(body.q==='Первый')await new Promise(r=>release=r);return {q:body.q,notes:[{id:1,text:body.q}],todos:[],checks:[],reminders:[],semantic:true};};
- const f=await fixture({server});try{f.w.showTab('search');f.type('rc-in','Первый');f.$('search-kind').value='note';f.$('search-files').value='yes';const pending=f.w.doSearch('meaning');await delay(10);assert.equal(requests[0].kind,'note');assert.equal(requests[0].attachments,'yes');f.type('rc-in','Второй');await delay(400);assert.equal(requests.length,1);await f.w.doSearch('meaning');release();await pending;assert.match(f.$('search-results').textContent,/Второй/);assert.doesNotMatch(f.$('search-results').textContent,/Первый/);assert.equal(f.$('search-meaning-btn').getAttribute('aria-pressed'),'true');assert.deepEqual(f.errors,[]);}finally{f.close();}
+ const f=await fixture({server});try{f.w.showTab('search');f.type('rc-in','Первый');f.$('search-kind').value='note';f.$('search-files').value='yes';const pending=f.w.doSearch('meaning');await delay(10);assert.equal(requests[0].kind,'note');assert.equal(requests[0].attachments,'yes');f.type('rc-in','Второй');await delay(400);assert.equal(requests.length,1);await f.w.doSearch('meaning');release();await pending;assert.match(f.$('search-results').textContent,/Второй/);assert.doesNotMatch(f.$('search-results').textContent,/Первый/);assert.equal(f.$('search-meaning-btn').getAttribute('aria-pressed'),'true');assert.deepEqual(f.errors,[]);}finally{await f.close();}
 });
 test('ordinary search supports filter-only queries and rejects inverted dates before HTTP',async()=>{
  const server=state();let captured;server.search=async(q,options)=>{captured=options;return{q,notes:[],todos:[],checks:[],reminders:[]};};
- const f=await fixture({server});try{f.w.showTab('search');f.$('search-kind').value='todo';f.$('search-status').value='active';await f.w.doSearch();assert.equal(captured.kind,'todo');assert.equal(captured.status,'active');assert.equal(captured.q,'');captured=null;f.$('search-after').value='2026-10-20';f.$('search-before').value='2026-10-01';await f.w.doSearch();assert.equal(captured,null);assert.match(f.$('search-results').textContent,/позже/);}finally{f.close();}
+ const f=await fixture({server});try{f.w.showTab('search');f.$('search-kind').value='todo';f.$('search-status').value='active';await f.w.doSearch();assert.equal(captured.kind,'todo');assert.equal(captured.status,'active');assert.equal(captured.q,'');captured=null;f.$('search-after').value='2026-10-20';f.$('search-before').value='2026-10-01';await f.w.doSearch();assert.equal(captured,null);assert.match(f.$('search-results').textContent,/позже/);}finally{await f.close();}
 });
 test('persistent read cache survives reopening, filters offline records and is isolated by account',async()=>{
  const server=state();server.notes=[{id:1,text:'Моя подписка',tags:['дом'],user_id:507121583,created_at:'2026-10-01 09:00'}];server.todos=[{id:1,text:'Купить лампу',list:'Дом',done:false,attachments:[{id:'x',name:'фото.png',mime:'image/png'}]}];
- const first=await fixture({server});await first.w._cachedJson('/api/notes');await first.w._cachedJson('/api/todos');const saved=first.saved(),db=first.db;first.close();
- const next=await fixture({server,db,storage:saved,offline:true});try{next.w.showTab('notes');await next.w.loadNotes();assert.match(next.$('notes-list').textContent,/Моя подписка/);assert.match(next.$('offline-bar').textContent,/Сохранённая копия/);assert.ok(/\d{2}\.\d{2}\.\d{4}/.test(next.$('offline-bar').textContent));next.w.showTab('search');next.type('rc-in','лампу');next.$('search-files').value='yes';await next.w.doSearch();assert.match(next.$('search-results').textContent,/Купить лампу/);await next.w.doSearch('meaning');assert.match(next.$('search-results').textContent,/нужна связь/);assert.deepEqual(next.errors,[]);}finally{next.close();}
- const other=await fixture({uid:333,server,db,storage:saved,offline:true});try{await assert.rejects(other.W.readJson('/api/notes'));await assert.rejects(other.W.searchOffline('подписка'));}finally{other.close();}
+ const first=await fixture({server});await first.w._cachedJson('/api/notes');await first.w._cachedJson('/api/todos');const saved=first.saved(),db=first.db;await first.close();
+ const next=await fixture({server,db,storage:saved,offline:true});try{next.w.showTab('notes');await next.w.loadNotes();assert.match(next.$('notes-list').textContent,/Моя подписка/);assert.match(next.$('offline-bar').textContent,/Сохранённая копия/);assert.ok(/\d{2}\.\d{2}\.\d{4}/.test(next.$('offline-bar').textContent));next.w.showTab('search');next.type('rc-in','лампу');next.$('search-files').value='yes';await next.w.doSearch();assert.match(next.$('search-results').textContent,/Купить лампу/);await next.w.doSearch('meaning');assert.match(next.$('search-results').textContent,/нужна связь/);assert.deepEqual(next.errors,[]);}finally{await next.close();}
+ const other=await fixture({uid:333,server,db,storage:saved,offline:true});try{await assert.rejects(other.W.readJson('/api/notes'));await assert.rejects(other.W.searchOffline('подписка'));}finally{await other.close();}
 });
 test('rejected authentication clears read snapshots and never falls back after a later network loss',async()=>{
- const server=state();server.notes=[{id:1,text:'Закрытые данные',user_id:507121583}];const f=await fixture({server});try{await f.W.readJson('/api/notes');const previous=f.w.fetch;f.w.fetch=async()=>new Response('{}',{status:403});await assert.rejects(f.W.readJson('/api/notes'),/входа/);f.w.fetch=previous;f.w.navigator.onLine=false;await assert.rejects(f.W.readJson('/api/notes'));await assert.rejects(f.W.searchOffline('данные'));}finally{f.close();}
+ const server=state();server.notes=[{id:1,text:'Закрытые данные',user_id:507121583}];const f=await fixture({server});try{await f.W.readJson('/api/notes');const previous=f.w.fetch;f.w.fetch=async()=>new Response('{}',{status:403});await assert.rejects(f.W.readJson('/api/notes'),/входа/);f.w.fetch=previous;f.w.navigator.onLine=false;await assert.rejects(f.W.readJson('/api/notes'));await assert.rejects(f.W.searchOffline('данные'));}finally{await f.close();}
 });
 test('clearing offline record cache preserves unsent creation and drafts',async()=>{
- const f=await fixture({offline:true});try{await f.w.qcOpen('todo');f.type('qc-text','Новая задача');await f.w.qcSave();await f.w.qcOpen('note');f.type('qc-text','Мой черновик');await f.W.clearReadCache();assert.equal((await f.W.operations()).length,1);assert.ok(Object.values(f.W.drafts()).some(x=>x.fields['qc-text']==='Мой черновик'));}finally{f.close();}
+ const f=await fixture({offline:true});try{await f.w.qcOpen('todo');f.type('qc-text','Новая задача');await f.w.qcSave();await f.w.qcOpen('note');f.type('qc-text','Мой черновик');await f.W.clearReadCache();assert.equal((await f.W.operations()).length,1);assert.ok(Object.values(f.W.drafts()).some(x=>x.fields['qc-text']==='Мой черновик'));}finally{await f.close();}
 });
 test('link sheet can open exact source, add and remove relationships',async()=>{
- const server=state();server.notes=[{id:1,text:'Моя заметка',user_id:507121583}];server.todos=[{id:2,text:'Моя задача'}];server.linked=[{type:'todo',id:2,text:'Моя задача'}];const f=await fixture({server});try{await f.w.NPRecords.open('note',1);assert.match(f.$('records-sheet').textContent,/Моя задача/);const remove=[...f.$('records-sheet').querySelectorAll('button')].find(x=>x.textContent==='Убрать связь');await remove.onclick();assert.deepEqual(server.linkActions[0],['note',1,'DELETE',{type:'todo',id:2}]);await f.w.NPRecords.open('note',1);[...f.$('records-sheet').querySelectorAll('button')].find(x=>x.textContent==='Связать с записью').click();await delay(20);const select=[...f.$('records-sheet').querySelectorAll('button')].find(x=>x.textContent.includes('Моя задача'));await select.onclick();assert.deepEqual(server.linkActions[1],['note',1,'POST',{type:'todo',id:2}]);assert.deepEqual(f.errors,[]);}finally{f.close();}
+ const server=state();server.notes=[{id:1,text:'Моя заметка',user_id:507121583}];server.todos=[{id:2,text:'Моя задача'}];server.linked=[{type:'todo',id:2,text:'Моя задача'}];const f=await fixture({server});try{await f.w.NPRecords.open('note',1);assert.match(f.$('records-sheet').textContent,/Моя задача/);const remove=[...f.$('records-sheet').querySelectorAll('button')].find(x=>x.textContent==='Убрать связь');await remove.onclick();assert.deepEqual(server.linkActions[0],['note',1,'DELETE',{type:'todo',id:2}]);await f.w.NPRecords.open('note',1);[...f.$('records-sheet').querySelectorAll('button')].find(x=>x.textContent==='Связать с записью').click();await delay(20);const select=[...f.$('records-sheet').querySelectorAll('button')].find(x=>x.textContent.includes('Моя задача'));await select.onclick();assert.deepEqual(server.linkActions[1],['note',1,'POST',{type:'todo',id:2}]);assert.deepEqual(f.errors,[]);}finally{await f.close();}
 });
 test('reminder source identity survives close and reopen without leaking its key into draft preview',async()=>{
- const server=state();server.todos=[{id:4,text:'Сделать отчет'}];const f=await fixture({server});try{await f.w.NPRecords.remind('todo',4,'Сделать отчет');f.type('rem-text','Вернуться к отчету');assert.equal(f.$('rem-link-kind').value,'todo');f.w.closeModal();f.w.openCreateModal();assert.equal(f.$('rem-link-id').value,'4');assert.equal(f.$('rem-link-key').value,'todo:4:stable');f.w.closeModal();await f.W.showDrafts();assert.doesNotMatch(f.$('workspace-sheet').textContent,/todo:4:stable/);f.$('workspace-sheet').remove();f.w.openCreateModal();f.w.navigator.onLine=false;await f.w.saveReminder();const op=(await f.W.operations())[0];assert.equal(op.body.link_to.key,'todo:4:stable');assert.deepEqual(f.errors,[]);}finally{f.close();}
+ const server=state();server.todos=[{id:4,text:'Сделать отчет'}];const f=await fixture({server});try{await f.w.NPRecords.remind('todo',4,'Сделать отчет');f.type('rem-text','Вернуться к отчету');assert.equal(f.$('rem-link-kind').value,'todo');f.w.closeModal();f.w.openCreateModal();assert.equal(f.$('rem-link-id').value,'4');assert.equal(f.$('rem-link-key').value,'todo:4:stable');f.w.closeModal();await f.W.showDrafts();assert.doesNotMatch(f.$('workspace-sheet').textContent,/todo:4:stable/);f.$('workspace-sheet').remove();f.w.openCreateModal();f.w.navigator.onLine=false;await f.w.saveReminder();const op=(await f.W.operations())[0];assert.equal(op.body.link_to.key,'todo:4:stable');assert.deepEqual(f.errors,[]);}finally{await f.close();}
 });
 test('OCR preview preserves source and creates an editable task only after choosing that action',async()=>{
- const server=state();server.notes=[{id:1,text:'Оригинал',user_id:507121583,attachments:[{id:'abc',name:'чек.png',mime:'image/png'}]}];const f=await fixture({server});try{f.w.NPRecords.ocr('note',1,'abc','чек.png');const run=[...f.$('records-sheet').querySelectorAll('button')].find(x=>x.textContent==='Распознать');await run.onclick();const area=f.$('records-sheet').querySelector('textarea');assert.equal(area.value,'Распознанный текст');assert.equal(server.notes[0].text,'Оригинал');assert.equal(server.envelopes,undefined);area.value='Проверенный текст';await [...f.$('records-sheet').querySelectorAll('button')].find(x=>x.textContent==='В задачу').onclick();assert.equal(f.$('qc-text').value,'Проверенный текст');assert.equal(f.w._qcMode,'todo');assert.equal(server.envelopes,undefined);assert.deepEqual(f.errors,[]);}finally{f.close();}
+ const server=state();server.notes=[{id:1,text:'Оригинал',user_id:507121583,attachments:[{id:'abc',name:'чек.png',mime:'image/png'}]}];const f=await fixture({server});try{f.w.NPRecords.ocr('note',1,'abc','чек.png');const run=[...f.$('records-sheet').querySelectorAll('button')].find(x=>x.textContent==='Распознать');await run.onclick();const area=f.$('records-sheet').querySelector('textarea');assert.equal(area.value,'Распознанный текст');assert.equal(server.notes[0].text,'Оригинал');assert.equal(server.envelopes,undefined);area.value='Проверенный текст';await [...f.$('records-sheet').querySelectorAll('button')].find(x=>x.textContent==='В задачу').onclick();assert.equal(f.$('qc-text').value,'Проверенный текст');assert.equal(f.w._qcMode,'todo');assert.equal(server.envelopes,undefined);assert.deepEqual(f.errors,[]);}finally{await f.close();}
 });
 test('OCR page-range validation prevents oversized request and errors preserve the sheet',async()=>{
- const server=state();server.notes=[{id:1,text:'PDF',user_id:507121583}];let calls=0;server.ocr=body=>{calls++;return{ok:true,text:'Текст',total_pages:10,pages:[],truncated:true};};const f=await fixture({server});try{f.w.NPRecords.ocr('note',1,'abc','документ.pdf');const sheet=f.$('records-sheet'),run=[...sheet.querySelectorAll('button')].find(x=>x.textContent==='Распознать');const range=sheet.querySelectorAll('input');range[1].value='4';await run.onclick();assert.equal(calls,0);range[1].value='3';await run.onclick();assert.equal(calls,1);assert.match(sheet.textContent,/обрезан/);assert.deepEqual(f.errors,[]);}finally{f.close();}
+ const server=state();server.notes=[{id:1,text:'PDF',user_id:507121583}];let calls=0;server.ocr=body=>{calls++;return{ok:true,text:'Текст',total_pages:10,pages:[],truncated:true};};const f=await fixture({server});try{f.w.NPRecords.ocr('note',1,'abc','документ.pdf');const sheet=f.$('records-sheet'),run=[...sheet.querySelectorAll('button')].find(x=>x.textContent==='Распознать');const range=sheet.querySelectorAll('input');range[1].value='4';await run.onclick();assert.equal(calls,0);range[1].value='3';await run.onclick();assert.equal(calls,1);assert.match(sheet.textContent,/обрезан/);assert.deepEqual(f.errors,[]);}finally{await f.close();}
 });
 
 test('linked reminder retains its source through recurring conversion and offline reopening',async()=>{
@@ -854,39 +892,39 @@ test('linked reminder retains its source through recurring conversion and offlin
   f.w.closeRecurringModalToOnce();assert.equal(f.$('rem-link-key').value,'todo:4:stable');
   f.w.closeRemModalToRecurring();f.w.navigator.onLine=false;await f.w.saveRecurring();
   const op=(await f.W.operations())[0];assert.equal(op.path,'/api/reminders/recurring');assert.equal(op.body.link_to.key,'todo:4:stable');assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('OCR controls handle quoted attachment names and MIME-only PDFs without executing metadata',async()=>{
  const f=await fixture();try{
   const holder=f.w.document.createElement('div');holder.innerHTML=f.w.NPRecords.ocrButton('/api/notes',1,{id:"x');window.pwned=true;//",name:'<img src=x onerror="window.pwned=true">',mime:'application/pdf'});f.w.document.body.append(holder);
   holder.querySelector('button').click();assert.equal(f.w.pwned,undefined);assert.equal(f.$('records-sheet').querySelectorAll('input').length,2);assert.equal(f.$('records-sheet').querySelector('p').textContent,'<img src=x onerror="window.pwned=true">');assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('server deletion cannot be replaced by an older cached record detail',async()=>{
  const server=state();server.notes=[{id:1,text:'Удалённая запись'}];const f=await fixture({server});try{
   await f.W.readJson('/api/records/note/1');server.notes=[];await assert.rejects(f.W.readJson('/api/records/note/1'),/недоступна/);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('ordinary search falls back after network failure even while navigator reports online',async()=>{
  const server=state();server.notes=[{id:1,text:'Найти сохранённый чек'}];const f=await fixture({server});try{
   await f.W.readJson('/api/notes');server.search=()=>{throw Error('network lost');};f.w.showTab('search');f.type('rc-in','чек');await f.w.doSearch();assert.match(f.$('search-results').textContent,/сохранённый чек/);assert.match(f.$('search-results').textContent,/сохранённых на устройстве/);assert.equal(f.w.navigator.onLine,true);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('opening an older linked note survives list loading and current tag filters',async()=>{
  const server=state();server.notes=[{id:9,text:'Старая связанная заметка',tags:['старое']}];const f=await fixture({server});try{
   const previous=f.w.fetch;f.w.fetch=async(input,opt)=>input==='/api/notes'?new Response(JSON.stringify([{id:10,text:'Последняя заметка',tags:['новое']}])):previous(input,opt);
   await f.w.showTab('notes');[...f.$('notes-chips').querySelectorAll('.note-chip')].find(x=>x.dataset.tag==='новое').click();
   await f.w.NPRecords.goto('note',9);await delay(100);assert.match(f.$('note-9').textContent,/Старая связанная заметка/);assert.ok(f.$('note-10'));assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('OCR image dialog shows an authenticated thumbnail instead of the filename',async()=>{
  const server=state();server.notes=[{id:1,text:'',attachments:[{id:'abc',name:'image.png',mime:'image/png'}]}];const f=await fixture({server});try{
   await f.w.showTab('notes');f.$('note-1').querySelector('.record-ocr-btn').click();await delay(30);const sheet=f.$('records-sheet'),preview=sheet.querySelector('img');
   assert.ok(preview);const url=new URL(preview.src);assert.equal(url.pathname,'/api/notes/1/attach/abc');assert.equal(url.searchParams.get('tgauth'),'signed');assert.doesNotMatch(sheet.textContent,/image\.png/);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('OCR translation initializes the real input before insertion and survives tab reopening',async()=>{
  const server=state();server.notes=[{id:1,text:'Источник'}];const f=await fixture({server});try{
@@ -896,34 +934,34 @@ test('OCR translation initializes the real input before insertion and survives t
   assert.equal(f.$('translator-input').value,text);assert.equal(f.$('translator-count').textContent,Array.from(text).length+' / 8000');assert.equal(f.$('translator-go').disabled,false);assert.equal(f.$('records-sheet'),null);
   assert.deepEqual(Object.keys(f.W.drafts()['translator-list'].fields),['translator-input']);assert.equal(f.W.drafts()['translator-list'].fields['translator-input'],text);
   f.w.showTab('notes');f.w.showTab('translator');await delay(30);assert.equal(f.$('translator-input').value,text);assert.equal(server.requests.filter(([p,m])=>p==='/api/translator'&&m==='POST').length,0);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('changing translator languages with an empty input saves preferences without creating a draft',async()=>{
  const f=await fixture();try{
   f.w.showTab('translator');await f.w.loadTranslator();await delay(30);
   for(const [id,value] of [['translator-from','en'],['translator-to','ja']]){f.$(id).value=value;f.$(id).dispatchEvent(new f.w.Event('change',{bubbles:true}));}
   f.W.captureAll();assert.equal(f.W.drafts()['translator-list'],undefined);assert.deepEqual(JSON.parse(f.w.localStorage.getItem('translator_languages_v1:507121583')),{from:'English',to:'Japanese'});assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('legacy language-only drafts are removed while other drafts remain intact',async()=>{
  const key='npcore_workspace_v1:507121583:drafts';const other={root:'qc-overlay',fields:{'qc-text':'Важная заметка'},updated:1};const storage={[key]:JSON.stringify({'translator-list':{root:'translator-list',fields:{'translator-from':'en','translator-to':'ja','translator-input':'','translator-to-custom':'English'},updated:2},'qc-overlay:note:new':other})};
  const f=await fixture({storage});try{
   assert.equal(f.W.drafts()['translator-list'],undefined);assert.equal(f.W.drafts()['qc-overlay:note:new'].fields['qc-text'],'Важная заметка');assert.equal(JSON.parse(f.w.localStorage.getItem(key))['translator-list'],undefined);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('legacy translator text is restored with correct counters and independent saved languages',async()=>{
  const text='Мой незаконченный перевод';const storage={'npcore_workspace_v1:507121583:drafts':JSON.stringify({'translator-list':{root:'translator-list',fields:{'translator-input':text,'translator-from':'en','translator-to':'ja'},baseline:{'translator-input':''},updated:1}}),'translator_languages_v1:507121583':JSON.stringify({from:'English',to:'Russian'})};
  const f=await fixture({storage});try{
   f.w.showTab('translator');await f.w.loadTranslator();await delay(30);
   assert.equal(f.$('translator-input').value,text);assert.equal(f.$('translator-count').textContent,Array.from(text).length+' / 8000');assert.equal(f.$('translator-from').value,'en');assert.equal(f.$('translator-to').value,'ru');assert.deepEqual(Object.keys(f.W.drafts()['translator-list'].fields),['translator-input']);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('OCR transfer keeps the result and existing translator draft when replacement is declined',async()=>{
  const server=state();server.notes=[{id:1,text:'Источник'}];const f=await fixture({server});try{
   f.w.showTab('translator');await f.w.loadTranslator();await delay(20);f.type('translator-input','Мой прежний текст');f.w.showTab('notes');f.w.NPRecords.ocr('note',1,'abc','image.png');const sheet=f.$('records-sheet');await [...sheet.querySelectorAll('button')].find(b=>b.textContent==='Распознать').onclick();sheet.querySelector('textarea').value='Проверенный результат';
   const transfer=[...sheet.querySelectorAll('button')].find(b=>b.textContent==='Перевести');let asked=0;f.w.confirm=()=>{asked++;return false;};transfer.click();await delay(30);assert.equal(asked,1);assert.equal(f.$('translator-input').value,'Мой прежний текст');assert.ok(f.$('records-sheet'));assert.equal(f.W.drafts()['translator-list'].fields['translator-input'],'Мой прежний текст');
   f.w.confirm=()=>true;transfer.click();await delay(30);assert.equal(f.$('translator-input').value,'Проверенный результат');assert.equal(f.$('records-sheet'),null);assert.equal(f.W.drafts()['translator-list'].fields['translator-input'],'Проверенный результат');assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('holding the create button on tasks and notes cannot cover the editor with a reminder menu',async()=>{
@@ -936,7 +974,7 @@ test('holding the create button on tasks and notes cannot cover the editor with 
    assert.equal(f.$('fab-popover').style.display,'none');
    assert.equal(f.w.document.activeElement,f.$('qc-text'));f.w.qcClose();
   }assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('opening any input form dismisses the create-menu backdrop before focusing',async()=>{
@@ -946,7 +984,7 @@ test('opening any input form dismisses the create-menu backdrop before focusing'
    f.$('fab-popover-backdrop').style.display='block';f.$('fab-popover').style.display='block';
    open();assert.equal(f.$('fab-popover-backdrop').style.display,'none');assert.equal(f.$('fab-popover').style.display,'none');assert.equal(f.w.document.activeElement,f.$(id));close();await delay(30);
   }assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('focusing an already active field retries native focus without resetting the caret or selection',async()=>{
@@ -956,7 +994,7 @@ test('focusing an already active field retries native focus without resetting th
   input.focus=options=>{calls++;native(options);};f.w._focusField(input);
   assert.equal(calls,1);assert.equal(input.selectionStart,2);assert.equal(input.selectionEnd,8);assert.equal(input.selectionDirection,'backward');assert.equal(input.scrollTop,17);
   f.$('qc-priority').focus();await delay(300);assert.equal(f.w.document.activeElement,f.$('qc-priority'));assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('reopening a form while the keyboard stays open preserves its geometry before native focus',async()=>{
@@ -966,7 +1004,7 @@ test('reopening a form while the keyboard stays open preserves its geometry befo
   f.w.qcOpen('todo');assert.deepEqual(before,[true]);assert.equal(f.$('qc-overlay').classList.contains('kb-open'),true);
   f.w._kbReset();assert.equal(f.$('qc-overlay').classList.contains('kb-open'),true);
   f.w.visualViewport.height=800;f.w.visualViewport.dispatchEvent(new f.w.Event('resize'));assert.equal(f.$('qc-overlay').classList.contains('kb-open'),false);await delay(30);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('the reminder hold menu still opens and its timers cannot cover a newer editor',async()=>{
@@ -976,7 +1014,7 @@ test('the reminder hold menu still opens and its timers cannot cover a newer edi
   const template=f.$('fab-row-soon').querySelector('button');template.click();assert.equal(f.$('fab-popover-backdrop').style.display,'none');assert.equal(f.w.document.activeElement,f.$('rem-text'));f.w.closeModal();
   fab.dispatchEvent(new f.w.MouseEvent('mousedown',{bubbles:true,button:0}));await delay(100);f.w.qcOpen('todo');await delay(540);
   assert.equal(f.$('fab-popover-backdrop').style.display,'none');assert.equal(f.w.document.activeElement,f.$('qc-text'));assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('new and existing tasks open and focus synchronously while list loading is stalled',async()=>{
@@ -985,7 +1023,7 @@ test('new and existing tasks open and focus synchronously while list loading is 
   f.w._todosCache=server.todos;f.w.editTodo(4);
   assert.ok(f.$('qc-overlay').classList.contains('show'));assert.equal(f.w.document.activeElement,f.$('qc-text'));assert.equal(f.$('qc-text').value,'Старая задача');assert.equal(f.$('qc-list').value,'Работа');
   f.w.qcClose();f.w.qcOpen('todo');assert.equal(f.w.document.activeElement,f.$('qc-text'));assert.equal(f.$('qc-text').value,'');assert.equal(f.$('qc-list').value,'default');assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('list refresh preserves a changed selection, custom text and input focus',async()=>{
  const server=state();let resolve;server.todos=[{id:4,text:'Задача',list:'Работа'}];server.todoLists=()=>new Promise(r=>{resolve=r;});
@@ -994,7 +1032,7 @@ test('list refresh preserves a changed selection, custom text and input focus',a
   assert.equal(f.w.document.activeElement,f.$('qc-list-custom'));f.type('qc-list-custom','Новый список');
   resolve(['default','Работа','Дом']);await delay(180);
   assert.equal(f.$('qc-list').value,'__custom');assert.equal(f.$('qc-list-custom').value,'Новый список');assert.equal(f.w.document.activeElement,f.$('qc-list-custom'));assert.ok([...f.$('qc-list').options].some(o=>o.value==='Дом'));assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('late list requests cannot overwrite a reopened task or a note form',async()=>{
  const server=state(),pending=[];server.todos=[{id:4,text:'Задача',list:'Работа'}];server.todoLists=()=>new Promise(r=>pending.push(r));
@@ -1004,7 +1042,7 @@ test('late list requests cannot overwrite a reopened task or a note form',async(
   assert.equal(f.$('qc-list').value,'Работа');assert.ok([...f.$('qc-list').options].some(o=>o.value==='Новый'));assert.ok(![...f.$('qc-list').options].some(o=>o.value==='Устаревший'));
   f.w.qcClose();f.w.qcOpen('todo');f.w.qcOpen('note');f.$('qc-tags').focus();pending[2](['default','Поздний']);await delay(180);
   assert.equal(f.w._qcMode,'note');assert.equal(f.w.document.activeElement,f.$('qc-tags'));assert.ok(![...f.$('qc-list').options].some(o=>o.value==='Поздний'));assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('opening forms never steals focus later or resets the user selection',async()=>{
  const f=await fixture();try{
@@ -1012,14 +1050,14 @@ test('opening forms never steals focus later or resets the user selection',async
   f.$('qc-tags').focus();await delay(300);assert.equal(f.w.document.activeElement,f.$('qc-tags'));
   f.w.qcClose();f.w.openCreateModal();assert.equal(f.w.document.activeElement,f.$('rem-text'));f.$('rem-time').focus();await delay(180);assert.equal(f.w.document.activeElement,f.$('rem-time'));
   f.w.closeModal();f.w.qaddOpen();assert.equal(f.w.document.activeElement,f.$('qadd-in'));f.w.qaddClose();f.w.openCreateModal();await delay(180);assert.equal(f.w.document.activeElement,f.$('rem-text'));assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('existing notes and purchases receive focus before their click handler returns',async()=>{
  const server=state();server.notes=[{id:1,text:'Заметка',tags:[]}];server.shop=[{id:2,text:'Хлеб',done:false}];const f=await fixture({server});try{
   f.w._notesCache=server.notes;f.w.editNote(1);assert.equal(f.w.document.activeElement,f.$('qc-text'));f.w.qcClose();
   await f.w.showTab('shop');await delay(30);f.w.shopEdit(2);assert.equal(f.w.document.activeElement,f.$('shop-edit-text'));f.w.shopEditClose();
   f.w.openCreateModal();await delay(180);assert.equal(f.w.document.activeElement,f.$('rem-text'));assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('OCR to note and task removes the covering sheet and focuses before returning',async()=>{
  const server=state();server.notes=[{id:1,text:'Источник'}];server.todoLists=()=>new Promise(()=>{});const f=await fixture({server});try{
@@ -1028,20 +1066,20 @@ test('OCR to note and task removes the covering sheet and focuses before returni
    [...sheet.querySelectorAll('button')].find(b=>b.textContent===action).click();assert.equal(f.$('records-sheet'),null);assert.equal(f.w._qcMode,mode);assert.equal(f.w.document.activeElement,f.$('qc-text'));assert.equal(f.$('qc-text').value,'Проверенный текст '+mode);
    f.w.qcClose();
   }assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('declining OCR insertion retains text and focus in the covering dialog',async()=>{
  const server=state();server.notes=[{id:1,text:'Источник'}];const f=await fixture({server});try{
   f.w.qcOpen('note');f.type('qc-text','Свой черновик');f.w.qcClose();f.w.NPRecords.ocr('note',1,'abc','image.png');const sheet=f.$('records-sheet');await [...sheet.querySelectorAll('button')].find(b=>b.textContent==='Распознать').onclick();const area=sheet.querySelector('textarea');area.focus();f.w.confirm=()=>false;
   [...sheet.querySelectorAll('button')].find(b=>b.textContent==='В заметку').click();assert.equal(f.w.document.activeElement,area);assert.equal(f.$('qc-text').value,'Свой черновик');assert.ok(f.$('records-sheet'));await delay(180);assert.equal(f.w.document.activeElement,area);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('ordinary desktop focus keeps modal geometry stable and stale scrolling is ignored',async()=>{
  const f=await fixture();try{
   f.w.qcOpen('note');assert.equal(f.$('qc-overlay').classList.contains('kb-open'),false);
   let scrolled=0;const field=f.$('qc-text');field.getBoundingClientRect=()=>({top:-50,bottom:1000});field.scrollIntoView=()=>{scrolled++;};f.$('qc-tags').focus();await delay(300);assert.equal(scrolled,0);assert.equal(f.$('qc-overlay').classList.contains('kb-open'),false);
   f.w.qcClose();f.w.openCreateModal();f.w._focusField('qc-text');assert.equal(f.w.document.activeElement,f.$('rem-text'));assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('visible viewport changes still adapt the modal to the screen keyboard',async()=>{
@@ -1050,7 +1088,7 @@ test('visible viewport changes still adapt the modal to the screen keyboard',asy
   f.w.visualViewport.height=500;f.w.visualViewport.dispatchEvent(new f.w.Event('resize'));assert.equal(f.$('qc-overlay').classList.contains('kb-open'),true);
   f.w.qcClose();f.w.openCreateModal();assert.equal(f.$('modal-overlay').classList.contains('kb-open'),true);
   f.w.visualViewport.height=800;f.w.visualViewport.dispatchEvent(new f.w.Event('resize'));assert.equal(f.$('modal-overlay').classList.contains('kb-open'),false);assert.equal(f.w.document.activeElement,f.$('rem-text'));assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('dictionary, expense and meter forms focus immediately without delayed overrides',async()=>{
@@ -1058,13 +1096,13 @@ test('dictionary, expense and meter forms focus immediately without delayed over
   f.w.wdOwnOpen();assert.equal(f.w.document.activeElement,f.$('wd-ed-w'));f.$('wd-ed-d').focus();await delay(160);assert.equal(f.w.document.activeElement,f.$('wd-ed-d'));f.w.wdOwnClose();
   f.w.expEdit();assert.equal(f.w.document.activeElement,f.$('exp-f-amount'));f.$('exp-f-note').focus();await delay(160);assert.equal(f.w.document.activeElement,f.$('exp-f-note'));f.w.expClose();
   f.w._mtrData={today:'2026-10-10',meters:[{id:1,name:'Вода',emoji:'💧'}]};f.w.mtrEnter();assert.equal(f.w.document.activeElement,f.$('mtr-r-1'));f.w.mtrEnterClose();f.w.openCreateModal();await delay(160);assert.equal(f.w.document.activeElement,f.$('rem-text'));assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('vault decryption does not steal focus from the selected field',async()=>{
  const f=await fixture();try{
   await f.w.showTab('vault');await delay(30);let resolve;f.w._vaultDecrypt=()=>new Promise(r=>{resolve=r;});f.w.eval("_vaultKey={};_vaultItems=[{id:1,title:'Аккаунт',nonce:'AA==',blob:'AA=='}]");
   f.w.vaultForm(1);assert.equal(f.w.document.activeElement,f.$('vf-title'));f.$('vf-login').focus();resolve('login|password');await delay(160);assert.equal(f.w.document.activeElement,f.$('vf-login'));assert.equal(f.$('vf-login').value,'login');assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 function onlineMeme(id=1,kind='image') { return {id:String(id),title:'Мем '+id,kind,url:'https://example.org/meme.'+(kind==='video'?'mp4':kind==='gif'?'gif':'png'),source:'https://example.org/source',token:'token-'+id,preview_token:'preview-'+id,direct:true}; }
@@ -1078,7 +1116,7 @@ test('online Memes has internet search, safe thumbnails and no upload or editing
   assert.equal(f.$('memes-list').querySelector('[onclick="NPMemes.open()"]'),null);assert.ok(f.$('memes-kind'));assert.match(f.w._tabHelpHtml(),/Ищу мемы в интернете/);
   card.querySelector('img').click();assert.ok(f.$('online-meme-view'));assert.equal(f.w.document.activeElement.textContent,'Закрыть');await delay(10);
   f.w.document.dispatchEvent(new f.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal(f.$('online-meme-view'),null);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('internet queries and media types use server search without saving drafts, results or operations',async()=>{
  const server=state();server.internetMemes=[onlineMeme()];const f=await fixture({server});try{
@@ -1087,7 +1125,7 @@ test('internet queries and media types use server search without saving drafts, 
   f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).some(k=>k.includes('memes')),false);assert.equal((await f.W.operations()).length,0);
   const entries=await workspaceEntries(f);assert.equal(entries.some(e=>e.id.includes('/api/memes')),false);assert.equal(entries.some(e=>JSON.stringify(e).includes('token-1')),false);
   assert.equal(JSON.stringify(f.saved()).includes('кот пересыпал приправу'),false);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('meme and note drafts stay separate including files and reopen from the drafts drawer',async()=>{
  const f=await fixture();try{
@@ -1095,13 +1133,13 @@ test('meme and note drafts stay separate including files and reopen from the dra
   f.w.NPMemes.open();assert.equal(f.w._qcMode,'meme');assert.equal(f.w.document.activeElement,f.$('qc-text'));f.type('qc-text','Подпись к мему');const paste=new f.w.Event('paste',{bubbles:true,cancelable:true});Object.defineProperty(paste,'clipboardData',{value:{items:[{type:'image/gif',getAsFile:()=>new File(['gif'],'cat.gif',{type:'image/gif'})}]}});f.$('qc-text').dispatchEvent(paste);assert.equal(paste.defaultPrevented,true);await f.W.persistFiles();f.w.qcClose();
   f.w.qcOpen('note');assert.equal(f.$('qc-text').value,'Мой обычный черновик');assert.equal(f.w._qcNewDraft().files.length,0);assert.equal(f.$('qc-attach-input').accept,'');f.w.qcClose();
   await f.W.openDraft('qc-overlay:meme:new');await delay(30);assert.equal(f.w.document.querySelector('.tab.active').dataset.tab,'memes');assert.equal(f.$('qc-text').value,'Подпись к мему');assert.equal(f.w._qcNewDraft().files[0].file.name,'cat.gif');assert.equal(f.$('qc-voice-btn').style.display,'none');assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('attachment-only meme creation uses the durable outbox and the meme collection',async()=>{
  const f=await fixture({offline:true});try{
   f.w.NPMemes.open();f.w._qcQueueFiles([new File(['png'],'meme.png',{type:'image/png'})]);await f.w.qcSave();
   const op=(await f.W.operations())[0];assert.equal(op.path,'/api/records/with-attachments');assert.equal(op.body.type,'note');assert.equal(op.body.collection,'memes');assert.equal(op.body.text,'');assert.equal(op.files[0].name,'meme.png');assert.equal(f.W.drafts()['qc-overlay:meme:new'],undefined);await delay(40);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('legacy unfinished meme uploads can still finish and keep existing record identity',async()=>{
  const server=state();server.id=10;server.notes=[{id:1,text:'Старый мем',collection:'memes',attachments:[{id:'a',name:'m.png',mime:'image/png'}]}];const f=await fixture({server});try{
@@ -1109,14 +1147,14 @@ test('legacy unfinished meme uploads can still finish and keep existing record i
   assert.equal(server.notes.at(-1).collection,'memes');assert.equal(server.notes.at(-1).text,'Новый текстовый мем');assert.equal(f.w._qcMode,null);
   f.w._notesCache=server.notes;f.w.editNote(1);assert.equal(f.w._qcMode,'meme');assert.equal(f.$('qc-tags-wrap').style.display,'none');assert.equal(f.w._qcAttachTarget().rec.id,1);f.type('qc-text','Исправленная подпись');await f.w.qcSave();await delay(30);
   assert.equal(server.notes[0].collection,'memes');assert.equal(server.notes[0].text,'Исправленная подпись');assert.equal(server.notes[0].attachments.length,1);assert.equal(f.$('meme-1'),null);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('image clipboard receives a promised PNG blob during the click and never copies a URL as an image',async()=>{
  const f=await fixture();try{
   let written;f.w.ClipboardItem=class {constructor(data){this.data=data;}};Object.defineProperty(f.w.navigator,'clipboard',{value:{write:async values=>{written=values;}},configurable:true});
   await f.w.NPMemes.copy(onlineMeme());assert.ok(written);assert.deepEqual(Object.keys(written[0].data),['image/png']);const blob=await written[0].data['image/png'];assert.equal(blob.type,'image/png');
   assert.equal(f.server.mediaRequests.at(-1).params.as_png,'true');assert.equal(f.server.mediaRequests.at(-1).cache,'no-store');assert.ok(f.toasts.includes('Картинка скопирована'));assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('an opened image warms one real PNG and the first copy click writes the ready Blob immediately',async()=>{
  const server=state();server.internetMemes=[onlineMeme()];const f=await fixture({server});try{
@@ -1128,7 +1166,7 @@ test('an opened image warms one real PNG and the first copy click writes the rea
   assert.equal(calls,1);assert.equal(f.w.document.activeElement,button);await pending;
   assert.equal(written.type,'image/png');assert.equal(await written.text(),'media bytes');
   assert.equal(server.mediaRequests.length,1);assert.equal(button.disabled,false);assert.ok(f.toasts.includes('Картинка скопирована'));assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('slow image copying has one request and one clipboard write despite repeated taps',async()=>{
  const server=state();server.internetMemes=[onlineMeme()];let release;
@@ -1140,7 +1178,7 @@ test('slow image copying has one request and one clipboard write despite repeate
   const first=button.onclick(),second=button.onclick();assert.equal(first,second);assert.equal(writes,1);
   assert.equal(button.disabled,true);assert.equal(button.textContent,'Копирую…');await delay(5);assert.equal(server.mediaRequests.length,1);
   release();await first;assert.equal(button.disabled,false);assert.equal(button.textContent,'Копировать картинку');assert.equal(f.toasts.filter(x=>x==='Картинка скопирована').length,1);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('first-click clipboard permission completion retries once with real bytes and denial never claims success',async()=>{
  const server=state();server.internetMemes=[onlineMeme()];const f=await fixture({server});try{
@@ -1150,7 +1188,7 @@ test('first-click clipboard permission completion retries once with real bytes a
   await f.w.showTab('memes');await f.$('meme-1').querySelector('[data-meme-copy]').onclick();assert.equal(calls,2);assert.ok(f.toasts.includes('Картинка скопирована'));
   f.toasts.length=0;calls=0;Object.defineProperty(f.w.navigator,'permissions',{value:{query:async()=>({state:'denied'})},configurable:true});
   await f.$('meme-1').querySelector('[data-meme-copy]').onclick();assert.equal(calls,1);assert.equal(f.toasts.some(x=>x==='Картинка скопирована'),false);assert.ok(f.toasts.some(x=>x.includes('Доступ к буферу закрыт')));assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('video page previews use allowlisted players on demand and release them on hide or a new player',async()=>{
  const server=state();server.internetMemes=[{...onlineMeme(2,'video'),direct:false,embed_url:'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?playsinline=1&tgauth=leak'},onlineMeme(3,'video')];const f=await fixture({server});try{
@@ -1162,7 +1200,7 @@ test('video page previews use allowlisted players on demand and release them on 
   await f.w.NPMemes.play(f.w.NPMemes.items[1],f.$('meme-3'));assert.equal(f.$('memes-gallery').querySelector('iframe'),null);assert.equal(frame.hasAttribute('src'),false);assert.ok(f.$('meme-2').querySelector('img'));assert.ok(f.$('meme-3').querySelector('video'));
   const video=f.$('meme-3').querySelector('video');video.dispatchEvent(new f.w.Event('error'));assert.match(f.$('meme-3').querySelector('.meme-status').textContent,/не загрузилось/);
   await f.w.showTab('notes');assert.equal(video.hasAttribute('src'),false);assert.equal(f.$('memes-gallery').children.length,0);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('late video resolution cannot replace a newer player and untrusted frame URLs are refused',async()=>{
  const server=state();server.internetMemes=[{...onlineMeme(2,'video'),direct:false},{...onlineMeme(3,'video'),direct:false,embed_url:'https://player.vimeo.com/video/76979871?playsinline=1'}];let release;
@@ -1170,14 +1208,14 @@ test('late video resolution cannot replace a newer player and untrusted frame UR
   await f.w.showTab('memes');const pending=f.w.NPMemes.play(f.w.NPMemes.items[0],f.$('meme-2'));await delay(5);await f.w.NPMemes.play(f.w.NPMemes.items[1],f.$('meme-3'));release();await pending;
   assert.equal(f.$('meme-2').querySelector('video'),null);assert.ok(f.$('meme-3').querySelector('iframe'));
   await f.w.NPMemes.play({...onlineMeme(4,'video'),embed_url:'https://evil.example/player'},f.$('meme-2'));assert.equal(f.$('memes-gallery').querySelector('iframe'),null);assert.match(f.$('meme-2').querySelector('.meme-status').textContent,/не поддерживает/);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('unsupported video clipboard reports the limitation and link copying contains no Telegram credentials',async()=>{
  const f=await fixture();try{
   let written,files=0;f.w.ClipboardItem=class {static supports(){return false;}};Object.defineProperty(f.w.navigator,'clipboard',{value:{write:async()=>files++,writeText:async text=>{written=text;}},configurable:true});
   const item=onlineMeme(2,'video');await f.w.NPMemes.copy(item);assert.equal(files,0);assert.ok(f.toasts.some(x=>x.includes('не копирует видеофайлы')));
   await f.w.NPMemes.copyLink(item);assert.equal(written,item.url);assert.doesNotMatch(written,/tgauth|signed|token=/);assert.ok(f.toasts.includes('Ссылка скопирована'));assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('video file clipboard is offered only when supported and receives actual video bytes',async()=>{
  const server=state();server.internetMemes=[onlineMeme(2,'video')];server.mediaMime='video/mp4';const f=await fixture({server});try{
@@ -1185,7 +1223,7 @@ test('video file clipboard is offered only when supported and receives actual vi
   let written;f.w.ClipboardItem=class {constructor(data){this.data=data;}static supports(mime){return mime==='video/mp4';}};Object.defineProperty(f.w.navigator,'clipboard',{value:{write:async values=>{written=values;await values[0].data['video/mp4'];}},configurable:true});
   f.w.NPMemes.render();const copy=[...f.$('meme-2').querySelectorAll('button')].find(b=>b.textContent==='Копировать видео');assert.ok(copy);await copy.onclick();
   const blob=await written[0].data['video/mp4'];assert.equal(blob.type,'video/mp4');assert.equal(await blob.text(),'media bytes');assert.ok(f.toasts.includes('Видео скопировано'));assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('original GIF/video downloads preserve media type and temporary blob URLs are revoked',async()=>{
  const f=await fixture();try{
@@ -1193,44 +1231,44 @@ test('original GIF/video downloads preserve media type and temporary blob URLs a
   f.server.mediaMime='image/gif';await f.w.NPMemes.download(onlineMeme(1,'gif'));assert.equal(filename,'meme.gif');assert.equal(f.server.mediaRequests.at(-1).params.download,'true');
   f.server.mediaMime='video/webm';await f.w.NPMemes.download(onlineMeme(2,'video'));assert.equal(filename,'meme.webm');await delay(1100);assert.equal(revoked,2);
   assert.equal((await f.W.operations()).length,0);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('mobile Telegram uses native download with an authenticated local URL',async()=>{
  const f=await fixture();try{
   let downloaded;f.w.Telegram.WebApp.platform='android';f.w.Telegram.WebApp.downloadFile=(data)=>{downloaded=data;};
   await f.w.NPMemes.download(onlineMeme(2,'video'));assert.equal(downloaded.file_name,'meme.mp4');const url=new URL(downloaded.url);assert.equal(url.origin,'https://miniapp.test');assert.equal(url.searchParams.get('tgauth'),'signed');
   assert.equal(f.server.mediaRequests,undefined);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('video media is requested only after play and unavailable source pages report a real failure',async()=>{
  const server=state();server.internetMemes=[{...onlineMeme(2,'video'),direct:false}];const f=await fixture({server});try{
   await f.w.showTab('memes');assert.equal(f.$('meme-2').querySelector('video'),null);const button=[...f.$('meme-2').querySelectorAll('button')].find(b=>b.textContent==='Смотреть');await button.onclick();
   const video=f.$('meme-2').querySelector('video');assert.ok(video);assert.equal(video.preload,'metadata');assert.equal(video.controls,true);assert.equal(new URL(video.src).searchParams.get('token'),'resolved-video');
   server.resolveMeme=()=>({ok:false,error:'Источник не отдаёт видеофайлом'});await f.w.NPMemes.download({...onlineMeme(3,'video'),direct:false});assert.ok(f.toasts.some(x=>x.includes('не отдаёт видеофайлом')));assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('online results are released when leaving the tab and do not reopen offline',async()=>{
  const server=state();server.internetMemes=[onlineMeme()];const f=await fixture({server});await f.w.showTab('memes');const storage=f.saved(),db=f.db;
- await f.w.showTab('notes');assert.equal(f.w.NPMemes.items.length,0);assert.equal(f.$('memes-gallery').children.length,0);const count=server.onlineRequests.length;await f.w.loadMemes();assert.equal(server.onlineRequests.length,count);f.close();
- const r=await fixture({server,storage,db,offline:true});try{await r.w.showTab('memes');assert.equal(r.$('meme-1'),null);assert.match(r.$('memes-status').textContent,/нужна связь/);assert.deepEqual(r.errors,[]);}finally{r.close();}
+ await f.w.showTab('notes');assert.equal(f.w.NPMemes.items.length,0);assert.equal(f.$('memes-gallery').children.length,0);const count=server.onlineRequests.length;await f.w.loadMemes();assert.equal(server.onlineRequests.length,count);await f.close();
+ const r=await fixture({server,storage,db,offline:true});try{await r.w.showTab('memes');assert.equal(r.$('meme-1'),null);assert.match(r.$('memes-status').textContent,/нужна связь/);assert.deepEqual(r.errors,[]);}finally{await r.close();}
 });
 test('old meme metadata caches are removed without touching unsent uploads or ordinary record caches',async()=>{
  const f=await fixture();const prefix='npcore_workspace_v1:507121583:';await workspaceEntries(f,{id:prefix+'cache:/api/memes',uid:507121583,kind:'read-cache',data:[{collection:'memes',text:'Старый кэш'}]});
  await workspaceEntries(f,{id:prefix+'cache:/api/notes',uid:507121583,kind:'read-cache',data:[{id:1,text:'Моя заметка'}]});
  await workspaceEntries(f,{id:prefix+'files',uid:507121583,kind:'draft-files',qc:{},items:[],files:[]});
- await f.W.clearLegacyMemeCache();const entries=await workspaceEntries(f);assert.equal(entries.some(e=>e.id===prefix+'cache:/api/memes'),false);assert.equal(entries.some(e=>e.id===prefix+'cache:/api/notes'),true);assert.equal(entries.some(e=>e.kind==='draft-files'),true);f.close();
+ await f.W.clearLegacyMemeCache();const entries=await workspaceEntries(f);assert.equal(entries.some(e=>e.id===prefix+'cache:/api/memes'),false);assert.equal(entries.some(e=>e.id===prefix+'cache:/api/notes'),true);assert.equal(entries.some(e=>e.kind==='draft-files'),true);await f.close();
 });
 test('late search, changed query and leaving the tab cannot restore stale internet results',async()=>{
  const server=state();let resolve;const f=await fixture({server});try{
   server.onlineSearch=()=>new Promise(r=>{resolve=r;});const first=f.w.showTab('memes');server.onlineSearch=()=>({ok:true,items:[onlineMeme(2)]});await f.w.NPMemes.search(1);resolve({ok:true,items:[onlineMeme(1)]});await first;assert.ok(f.$('meme-2'));assert.equal(f.$('meme-1'),null);
   server.onlineSearch=()=>new Promise(r=>{resolve=r;});const late=f.w.NPMemes.search(1);await f.w.showTab('notes');resolve({ok:true,items:[onlineMeme(3)]});await late;assert.equal(f.w.NPMemes.items.length,0);assert.equal(f.$('meme-3'),null);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 test('pagination replaces one page of results and server errors clear previous results',async()=>{
  const server=state();server.onlineSearch=params=>({ok:true,items:Array.from({length:24},(_,i)=>onlineMeme(Number(params.page)*100+i))});const f=await fixture({server});try{
   await f.w.showTab('memes');assert.equal(f.$('memes-next').disabled,false);await f.w.NPMemes.search(2);assert.equal(f.w.NPMemes.items.length,24);assert.equal(f.$('memes-gallery').children.length,24);assert.equal(f.$('meme-100'),null);assert.equal(f.$('memes-prev').disabled,false);
   server.onlineSearch=()=>({ok:false,error:'Поиск недоступен'});await f.w.NPMemes.search(1);assert.equal(f.w.NPMemes.items.length,0);assert.match(f.$('memes-status').textContent,/Поиск недоступен/);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('system groups polling failures with their cause and safe wrapping',async()=>{
@@ -1246,7 +1284,7 @@ test('system groups polling failures with their cause and safe wrapping',async()
   assert.match(row.textContent,/NetworkError: <proxy refused>/);
   assert.equal(row.querySelector('proxy'),null);assert.equal(row.style.overflowWrap,'anywhere');
   assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('foreground retry reaches the server despite a stale browser offline flag',async()=>{
@@ -1257,7 +1295,7 @@ test('foreground retry reaches the server despite a stale browser offline flag',
   assert.equal((await f.W.operations()).length,0);assert.equal(f.server.shop.length,1);
   assert.equal(f.server.envelopes[0].request_id,token);
   assert.match(f.$('workspace-drafts').textContent,/Мои черновики/);assert.doesNotMatch(f.$('workspace-drafts').textContent,/очередь/);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('one invalid queued record cannot block the next independent record',async()=>{
@@ -1266,7 +1304,7 @@ test('one invalid queued record cannot block the next independent record',async(
   f.w.navigator.onLine=true;await f.W.flush();
   const remaining=await f.W.operations();assert.equal(remaining.length,1);assert.equal(remaining[0].state,'error');
   assert.equal(f.server.shop.length,1);assert.equal(f.server.shop[0].text,'Купить хлеб');
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('send now retries the chosen record instead of a failing head of the queue',async()=>{
@@ -1280,7 +1318,7 @@ test('send now retries the chosen record instead of a failing head of the queue'
   await row.querySelector('[data-retry]').onclick();
   assert.deepEqual((await f.W.operations()).map(x=>x.token),[ops[0].token]);assert.equal(row.isConnected,false);
   assert.ok(f.toasts.includes('Запись отправлена'));
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('queue removal confirms inside the app, preserves cancellation and needs no native confirm',async()=>{
@@ -1294,7 +1332,7 @@ test('queue removal confirms inside the app, preserves cancellation and needs no
   remove.click();await row.querySelector('[data-remove-operation]').onclick();
   assert.equal(confirms,0);assert.equal(row.isConnected,false);assert.equal((await f.W.operations()).length,1);assert.match(f.$('workspace-drafts').textContent,/очередь 1/);
   f.w.navigator.onLine=true;await f.W.flush();assert.deepEqual(f.server.shop.map(x=>x.text),['Оставить']);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('removing an attachment request releases its persisted file bytes without affecting drafts',async()=>{
@@ -1304,7 +1342,7 @@ test('removing an attachment request releases its persisted file bytes without a
   await f.w.fetch('/api/records/with-attachments',{method:'POST',body:fd});const op=(await f.W.operations())[0];assert.equal(await op.files[0].file.text(),'saved bytes');
   await f.W.removeOperation(op.id);assert.equal((await f.W.operations()).length,0);assert.match(JSON.stringify(f.W.drafts()),/Мой отдельный черновик/);
   f.w.navigator.onLine=true;await f.W.flush();assert.equal(f.server.notes.length,0);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 for(const outcome of ['failure','success'])test('late '+outcome+' cannot restore a removed in-flight request',async()=>{
@@ -1315,7 +1353,7 @@ for(const outcome of ['failure','success'])test('late '+outcome+' cannot restore
   const flush=f.W.flush();const signal=await began;await f.W.showDrafts();await f.W.removeOperation(op.id);assert.equal(signal.aborted,true);
   release();await flush;assert.equal((await f.W.operations()).length,0);assert.equal(f.w.document.querySelector('[data-operation-id]'),null);
   f.server.workspaceTransport=null;await f.W.flush();assert.equal(f.server.shop.length,0);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('automatic and repeated manual sends share a single request with the original receipt key',async()=>{
@@ -1326,7 +1364,7 @@ test('automatic and repeated manual sends share a single request with the origin
   const flush=f.W.flush();await began;await f.W.showDrafts();assert.equal(f.w.document.querySelector('[data-retry]').disabled,true);
   const one=f.W.retryOperation(op.id),two=f.W.retryOperation(op.id);await delay(10);assert.equal(calls,1);
   release();await Promise.all([flush,one,two]);assert.equal((await f.W.operations()).length,0);assert.equal(calls,1);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('queue removal cannot delete another account operation or non-operation draft files',async()=>{
@@ -1339,7 +1377,7 @@ test('queue removal cannot delete another account operation or non-operation dra
   const saved=await new Promise((resolve,reject)=>{const tx=db.transaction('entries');const r=tx.objectStore('entries').getAll();r.onsuccess=()=>resolve(r.result);r.onerror=reject;});db.close();
   assert.ok(saved.some(x=>x.id===other.id));assert.ok(saved.some(x=>x.kind==='draft-files'));assert.equal((await f.W.operations()).length,1);
   f.w.Telegram.WebApp.initDataUnsafe.user.id=333;await assert.rejects(f.W.removeOperation(mine.id),/Открыть приложение/);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('an active server receipt does not block subsequent records and keeps its original key',async()=>{
@@ -1352,7 +1390,7 @@ test('an active server receipt does not block subsequent records and keeps its o
   await f.W.showDrafts();await f.W.flush();assert.deepEqual(keys,[first.token,second.token]);
   const remaining=await f.W.operations();assert.equal(remaining.length,1);assert.equal(remaining[0].token,first.token);assert.equal(remaining[0].state,'waiting');
   assert.equal(f.w.document.querySelectorAll('[data-operation-id]').length,1);assert.match(f.w.document.querySelector('[data-operation-summary]').textContent,/Запрос обрабатывается/);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('queue drawer updates correction controls after an automatic server rejection',async()=>{
@@ -1361,7 +1399,7 @@ test('queue drawer updates correction controls after an automatic server rejecti
   f.w.navigator.onLine=true;await f.W.flush();assert.equal(row.querySelector('[data-correct]').hidden,false);await row.querySelector('[data-correct]').onclick();
   const input=row.querySelector('textarea');assert.ok(input);input.value='Исправлено';const save=Array.from(row.querySelectorAll('button')).find(x=>x.textContent==='Сохранить исправление');await save.onclick();
   assert.equal((await f.W.operations()).length,0);assert.equal(f.server.shop[0].text,'Исправлено');assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('personal tabs hide only requested buttons, skip swipes and keep System accessible',async()=>{
@@ -1371,7 +1409,7 @@ test('personal tabs hide only requested buttons, skip swipes and keep System acc
   assert.equal(f.w.eval('currentTab'),'system');assert.equal(f.w.document.querySelector('[data-tab="notes"]').classList.contains('np-tab-hidden'),true);assert.equal(f.w.document.querySelector('[data-tab="system"]').classList.contains('np-tab-hidden'),false);
   assert.deepEqual(f.server.uiPrefs.personal.hidden_tabs,['notes','memes']);f.w.showTab('reminders');f.w._switchTabBy(1);assert.equal(f.w.eval('currentTab'),'todos');
   f.w.showTab('system');await delay(20);f.$('personal-tabs').querySelector('button').click();await delay(20);assert.equal(f.w.document.querySelectorAll('.np-tab-hidden').length,0);assert.equal(f.errors.length,0);
- }finally{await delay(50);f.close();}
+ }finally{await delay(50);await f.close();}
 });
 test('personal settings merge fields, restore on another device and retain guest permissions',async()=>{
  const server=state(),f=await fixture({server});let second,guest;try {
@@ -1379,15 +1417,15 @@ test('personal settings merge fields, restore on another device and retain guest
   second=await fixture({server});assert.equal(second.w.document.querySelector('[data-tab="map"]').classList.contains('np-tab-hidden'),true);assert.equal(second.$('rest-seconds').value,'45');
   guest=await fixture({uid:333,server,storage:f.saved()});assert.equal(guest.w.document.querySelectorAll('.np-tab-hidden').length,0);assert.equal(guest.w.document.querySelector('[data-tab="system"]').style.display,'none');
   guest.w._switchTabBy(1);assert.equal(guest.w.eval('currentTab'),'reminders');guest.W.captureAll();assert.equal(Object.keys(guest.W.drafts()).length,0);
- }finally{await delay(50);f.close();second?.close();guest?.close();}
+ }finally{await delay(50);await f.close();second?.close();guest?.close();}
 });
 test('personal offline preferences survive reopening and stale reads cannot revert local edits',async()=>{
  const server=state(),f=await fixture({server});let reopened;try {
-  f.w.navigator.onLine=false;f.w.NPPersonal.change({hidden_tabs:['memes']});const saved=f.saved();f.close();reopened=await fixture({server,storage:saved,offline:true});assert.equal(reopened.w.document.querySelector('[data-tab="memes"]').classList.contains('np-tab-hidden'),true);
+  f.w.navigator.onLine=false;f.w.NPPersonal.change({hidden_tabs:['memes']});const saved=f.saved();await f.close();reopened=await fixture({server,storage:saved,offline:true});assert.equal(reopened.w.document.querySelector('[data-tab="memes"]').classList.contains('np-tab-hidden'),true);
   reopened.w.navigator.onLine=true;await reopened.w.NPPersonal.sync();assert.deepEqual(server.uiPrefs.personal.hidden_tabs,['memes']);
   let resolve;server.uiPrefsRead=()=>new Promise(r=>{resolve=r;});const reading=reopened.w.NPPersonal.sync();await delay(10);reopened.w.NPPersonal.change({hidden_tabs:['map']});await delay(10);resolve({personal:{hidden_tabs:['memes'],rest_seconds:90},details:{}});await reading;
   assert.equal(reopened.w.document.querySelector('[data-tab="map"]').classList.contains('np-tab-hidden'),true);assert.equal(reopened.w.document.querySelector('[data-tab="memes"]').classList.contains('np-tab-hidden'),false);
- }finally{await delay(50);f.close();reopened?.close();}
+ }finally{await delay(50);await f.close();reopened?.close();}
 });
 test('rest timer pauses exactly, uses a deadline, signals once and creates no drafts or reminders',async()=>{
  const f=await fixture();try {
@@ -1395,33 +1433,33 @@ test('rest timer pauses exactly, uses a deadline, signals once and creates no dr
   now+=3250;f.$('rest-pause').click();assert.equal(f.$('rest-countdown').textContent,'00:07');now+=60000;f.w.NPPersonal.tick();assert.equal(f.$('rest-countdown').textContent,'00:07');f.w.showTab('notes');assert.equal(f.$('rest-timer').style.display,'none');f.w.showTab('checks');assert.equal(f.$('rest-countdown').textContent,'00:07');
   f.$('rest-start').click();now+=6750;f.w.NPPersonal.tick();f.w.NPPersonal.tick();assert.equal(f.$('rest-countdown').textContent,'Отдых закончен');assert.equal(f.toasts.filter(x=>x.includes('Отдых закончен')).length,1);f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);
   f.$('rest-start').click();now+=10000;f.w.NPPersonal.tick();assert.equal(f.toasts.filter(x=>x.includes('Отдых закончен')).length,2);f.$('rest-reset').click();assert.equal(f.$('rest-countdown').textContent,'Готов к отдыху');assert.equal(f.$('rest-pause').disabled,true);assert.equal(f.server.requests.some(([url,m])=>url==='/api/reminders'&&m==='POST'),false);
- }finally{await delay(50);f.close();}
+ }finally{await delay(50);await f.close();}
 });
 test('rest pause restores after reopening and invalid durations do not start a timer',async()=>{
  const server=state(),f=await fixture({server});let reopened;try {
   f.$('rest-minutes').value='0';f.$('rest-seconds').value='0';f.$('rest-start').click();assert.equal(f.$('rest-countdown').textContent,'Готов к отдыху');f.$('rest-seconds').value='60';f.$('rest-start').click();assert.equal(f.$('rest-countdown').textContent,'Готов к отдыху');
   f.$('rest-seconds').value='35';f.$('rest-start').click();f.$('rest-pause').click();await delay(20);reopened=await fixture({server,storage:f.saved()});assert.equal(reopened.$('rest-start').textContent,'Продолжить');assert.equal(reopened.$('rest-countdown').textContent,'00:35');assert.equal(reopened.$('rest-seconds').value,'35');
- }finally{await delay(50);f.close();reopened?.close();}
+ }finally{await delay(50);await f.close();reopened?.close();}
 });
 test('Today shared list collapses and remembers state through refresh and another device',async()=>{
  const server=state(),f=await fixture({server});let second;try {
   const box=f.$('shared-widget');assert.equal(box.tagName,'DETAILS');assert.equal(box.open,true);box.open=false;await delay(20);await f.w.loadToday();assert.equal(f.$('shared-widget'),box);assert.equal(box.open,false);assert.equal(server.uiPrefs.details['shared-widget'],false);
   second=await fixture({server});assert.equal(second.$('shared-widget').open,false);second.w.showTab('notes');second.w.showTab('today');assert.equal(second.$('shared-widget').open,false);
- }finally{await delay(50);f.close();second?.close();}
+ }finally{await delay(50);await f.close();second?.close();}
 });
 test('public transport sends selected coordinates to transit maps and never requests car routing',async()=>{
  const f=await fixture();try {
   f.w.loadMap();assert.deepEqual(Array.from(f.$('map-prof').options,o=>o.value),['driving-car','foot-walking','public-transport']);f.$('map-prof').value='public-transport';f.w.eval('_mapPts=[{lat:55.75,lon:37.61},{lat:55.8,lon:37.7}];');await f.w.mapRoute();assert.match(f.$('map-info').textContent,/Остановки и пересадки/);
   const links=[];f.w.Telegram.WebApp.openLink=url=>links.push(new URL(url));f.$('map-info').querySelectorAll('button').forEach(b=>b.click());assert.equal(links[0].searchParams.get('rtt'),'mt');assert.equal(links[0].searchParams.get('rtext'),'55.75,37.61~55.8,37.7');assert.equal(links[1].searchParams.get('travelmode'),'transit');assert.equal(f.server.requests.some(([url])=>url==='/api/map/route'),false);
   f.w.eval('_mapPts.push({lat:56,lon:38});');await f.w.mapRoute();assert.match(f.$('map-info').textContent,/две точки/);
- }finally{await delay(50);f.close();}
+ }finally{await delay(50);await f.close();}
 });
 test('image viewer puts Close after Download and removes copy on Desktop and Android',async()=>{
  for(const platform of ['tdesktop','android']) {const f=await fixture();try {
   f.w.Telegram.WebApp.platform=platform;f.w.ClipboardItem=class{};Object.defineProperty(f.w.navigator,'clipboard',{value:{write(){},writeText(){}}});f.w.openAttachLightbox('/api/attachments/test.png','test.png');const viewer=f.$('attach-lightbox'),buttons=Array.from(viewer.querySelectorAll('button'));
   assert.equal(buttons.length,4);assert.match(buttons[2].textContent,/Скачать/);assert.match(buttons[3].textContent,/Закрыть/);assert.equal(buttons[2].parentNode,buttons[3].parentNode);assert.doesNotMatch(viewer.textContent,/Копировать|Ссылка/);
   let download;f.w._attachSaveBlob=(...args)=>{download=args;};buttons[2].click();assert.deepEqual(download,['/api/attachments/test.png','test.png']);buttons[3].click();assert.equal(f.$('attach-lightbox'),null);
- }finally{await delay(50);f.close();}}
+ }finally{await delay(50);await f.close();}}
 });
 
 
@@ -1434,7 +1472,7 @@ test('Today restores from legacy local and server hidden settings without losing
   assert.equal(f.w.document.querySelector('[data-tab="map"]').classList.contains('np-tab-hidden'),true);
   assert.equal(f.$('rest-seconds').value,'45');
   const cached=JSON.parse(f.saved()['np-personal-v1:507121583']);assert.deepEqual(cached.prefs.hidden_tabs,['map']);
- }finally{await delay(50);f.close();}
+ }finally{await delay(50);await f.close();}
 });
 
 
@@ -1450,7 +1488,7 @@ test('System tab settings collapse, remember state through refresh and restore o
   section.querySelector('summary').click();await delay(20);await f.w.loadSystem();assert.equal(f.$('personal-tabs-section').open,false);assert.equal(server.uiPrefs.details['personal-tabs-section'],false);
   f.w.showTab('notes');f.w.showTab('system');await delay(30);assert.equal(f.$('personal-tabs-section').open,false);
   f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);
- }finally{await delay(50);f.close();second?.close();}
+ }finally{await delay(50);await f.close();second?.close();}
 });
 
 
@@ -1460,7 +1498,7 @@ test('System owner badge uses the IT emoji while retaining owner and admin contr
   f.w.showTab('system');await delay(30);
   const rows=f.$('users-box').querySelectorAll('.sys-row');assert.match(rows[0].textContent,/👨‍💻 владелец/);assert.doesNotMatch(f.$('users-box').textContent,/👑/);
   assert.equal(rows[0].querySelector('button'),null);assert.match(rows[1].textContent,/админ/);assert.ok(rows[1].querySelector('button'));
- }finally{await delay(50);f.close();}
+ }finally{await delay(50);await f.close();}
 });
 
 test('System help folds independently from tab settings and restores after refresh and on another device',async()=>{
@@ -1472,7 +1510,7 @@ test('System help folds independently from tab settings and restores after refre
   second=await fixture({server});second.w.showTab('system');await delay(30);assert.equal(second.$('system-tab-help').open,true);assert.equal(second.$('personal-tabs-section').open,false);
   help=f.$('system-tab-help');help.querySelector('summary').click();await delay(20);await f.w.loadSystem();assert.equal(f.$('system-tab-help').open,false);
   assert.equal(server.uiPrefs.details['system-tab-help'],false);f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);
- }finally{await delay(50);f.close();second?.close();}
+ }finally{await delay(50);await f.close();second?.close();}
 });
 
 
@@ -1490,7 +1528,7 @@ test('incoming private message monitoring is rendered and requested only for the
    assert.equal(requests.length,uid===507121583?3:0);
    assert.equal((f.server.monitorWrites||[]).length,uid===507121583?1:0);
    assert.deepEqual(f.errors,[]);
-  }finally{f.close();}
+  }finally{await f.close();}
  }
 });
 
@@ -1507,7 +1545,7 @@ test('System requested sections contain their content in independent collapsible
   assert.ok(f.$('metrics-chart').querySelector('svg'));assert.match(f.$('system-users').textContent,/👨‍💻 владелец/);assert.match(f.$('system-update').textContent,/Обновлено: 2026-10-10 17:55/);
   assert.doesNotMatch(f.$('system-cache').textContent,/Порядок вкладок|Как было/);assert.equal(f.$('system-list').querySelector('[onclick="tabOrderReset()"]'),null);assert.ok(f.$('system-cache').querySelector('button'));
   assert.equal(f.errors.length,0);
- }finally{await delay(50);f.close();}
+ }finally{await delay(50);await f.close();}
 });
 
 test('System fold states remain independent across refresh and devices, including user reload',async()=>{
@@ -1519,7 +1557,7 @@ test('System fold states remain independent across refresh and devices, includin
   second=await fixture({server});second.w.showTab('system');await delay(40);for(const id of systemSections)assert.equal(second.$(id).open,opened.includes(id),id);
   f.$('system-users').querySelector('summary').click();await delay(20);await f.w.loadUsers();assert.equal(users.open,false);assert.equal(server.uiPrefs.details['system-users'],false);
   f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);
- }finally{await delay(50);f.close();second?.close();}
+ }finally{await delay(50);await f.close();second?.close();}
 });
 
 test('System controls and timestamp refresh stay functional inside collapsed sections',async()=>{
@@ -1532,7 +1570,7 @@ test('System controls and timestamp refresh stay functional inside collapsed sec
   f.$('system-users').querySelector('summary').click();f.$('user-id').value='444';f.$('user-name').value='Участник';f.$('users-box').querySelector('button').click();await delay(20);assert.deepEqual(server.usersWrites,[{id:'444',name:'Участник'}]);assert.equal(f.$('system-users').open,true);
   f.$('system-cache').querySelector('summary').click();await delay(20);f.$('system-cache').querySelector('button').click();await delay(40);assert.equal(actions.at(-1),'cache');assert.equal(f.$('system-cache').open,true);
   f.$('system-update').querySelector('summary').click();await delay(20);server.system={ts:'2026-10-10 18:00',errors:[]};f.$('system-update').querySelector('a').click();await delay(40);assert.match(f.$('system-update').textContent,/Обновлено: 2026-10-10 18:00/);assert.equal(f.$('system-update').open,true);assert.equal(f.errors.length,0);
- }finally{await delay(50);f.close();}
+ }finally{await delay(50);await f.close();}
 });
 
 const taskCards=f=>[...f.$('todos-list').querySelectorAll('.card')].map(card=>Number(card.id.slice(5)));
@@ -1548,7 +1586,7 @@ test('completed tasks are below ALL open lists in both created directions and pl
    assert.equal(f.$('todo-'+cards[3]).querySelector('[data-direction="1"]').disabled,true);
   }
   assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('vertical movement switches to saved manual order and survives fresh session/device, completion and new records',async()=>{
@@ -1563,12 +1601,12 @@ test('vertical movement switches to saved manual order and survives fresh sessio
   await f.w.NPRecords.moveTask(1,1);assert.equal(server.orderWrites.length,2); // completion boundary
   const event=new f.w.Event('touchstart',{bubbles:true});Object.defineProperty(event,'touches',{value:[{clientX:50,clientY:50}]});f.$('todo-1').querySelector('.todo-move').dispatchEvent(event);await delay(520);assert.equal(!!f.w._selMode,false);
   saved=f.saved();assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
  for(const storage of [saved,{}]){
-  const fresh=await fixture({server,storage});try{await fresh.w.loadTodos();assert.deepEqual(taskCards(fresh),[2,1,4,3]);assert.equal(fresh.w.NPRecords.taskOrderMode(server.todos),'manual');}finally{fresh.close();}
+  const fresh=await fixture({server,storage});try{await fresh.w.loadTodos();assert.deepEqual(taskCards(fresh),[2,1,4,3]);assert.equal(fresh.w.NPRecords.taskOrderMode(server.todos),'manual');}finally{await fresh.close();}
  }
  server.todos.find(t=>t.id===2).done=true;server.todos.push({id:5,text:'Новая',list:'default'});
- const fresh=await fixture({server,storage:saved});try{await fresh.w.loadTodos();assert.deepEqual(taskCards(fresh),[5,1,2,4,3]);}finally{fresh.close();}
+ const fresh=await fixture({server,storage:saved});try{await fresh.w.loadTodos();assert.deepEqual(taskCards(fresh),[5,1,2,4,3]);}finally{await fresh.close();}
 });
 
 test('failed, offline and overlapping moves never claim a saved order or create a draft',async()=>{
@@ -1582,7 +1620,7 @@ test('failed, offline and overlapping moves never claim a saved order or create 
   const moving=f.w.NPRecords.moveTask(before[0],1);await delay(10);assert.ok([...f.$('todos-list').querySelectorAll('.todo-move')].every(b=>b.disabled));
   await f.w.NPRecords.moveTask(before[1],-1);assert.equal(server.orderWrites.length,2);release();await moving;
   assert.deepEqual(taskCards(f),before.slice().reverse());f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('late task order save never takes focus from a newly opened editor or another tab',async()=>{
@@ -1592,7 +1630,7 @@ test('late task order save never takes focus from a newly opened editor or anoth
    await f.w.showTab('todos');await f.w.loadTodos();const moving=f.w.NPRecords.moveTask(2,1);await delay(10);
    if(otherTab)await f.w.showTab('notes');await f.w.qcOpen('note');f.type('qc-text','Моя новая заметка');f.$('qc-text').focus();
    release();await moving;assert.equal(f.w.document.activeElement,f.$('qc-text'));assert.equal(f.$('qc-text').value,'Моя новая заметка');assert.deepEqual(server.orderWrites[0].ids,[1,2]);assert.deepEqual(f.errors,[]);
-  }finally{f.close();}
+  }finally{await f.close();}
  }
 });
 
@@ -1603,14 +1641,14 @@ test('task steps survive offline creation and reopening with stable IDs, edits r
   f.w.qcClose();await f.w.qcOpen('todo');assert.equal(f.$('qc-subtasks').value,'Документы\nБилеты');assert.deepEqual(JSON.parse(JSON.stringify(f.w.NPRecords.taskFields().subtasks)),JSON.parse(JSON.stringify(steps)));
   await f.w.qcSave();await delay(20);const queue=await f.W.operations();assert.deepEqual(JSON.parse(JSON.stringify(queue[0].body.subtasks)),JSON.parse(JSON.stringify(steps)));
   assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
  const server=state();server.todos=[{id:1,text:'Задача',list:'default',done:false,_revision:'r1',subtasks:[{id:'a'.repeat(32),text:'Готовый шаг',done:true},{id:'b'.repeat(32),text:'Открытый шаг',done:false}]}];
  const g=await fixture({server});try {
   g.w.showTab('todos');await g.w.loadTodos();assert.match(g.$('todo-1').textContent,/1 из 2/);await g.w.editTodo(1);
   g.type('qc-subtasks','Готовый шаг с новым названием\nОткрытый шаг');const fields=g.w.NPRecords.taskFields();assert.equal(fields.subtasks[0].id,'a'.repeat(32));assert.equal(fields.subtasks[0].done,true);
-  const saved=g.saved();const h=await fixture({server,storage:saved});try{await h.w.loadTodos();await h.w.editTodo(1);assert.equal(h.$('qc-subtasks').value,'Готовый шаг с новым названием\nОткрытый шаг');assert.equal(h.w.NPRecords.taskFields().subtasks[0].done,true);assert.deepEqual(h.errors,[]);}finally{h.close();}
+  const saved=g.saved();const h=await fixture({server,storage:saved});try{await h.w.loadTodos();await h.w.editTodo(1);assert.equal(h.$('qc-subtasks').value,'Готовый шаг с новым названием\nОткрытый шаг');assert.equal(h.w.NPRecords.taskFields().subtasks[0].done,true);assert.deepEqual(h.errors,[]);}finally{await h.close();}
   assert.deepEqual(g.errors,[]);
- }finally{g.close();}
+ }finally{await g.close();}
 });
 
 test('step checkbox sends desired state once, preserves progress and never steals a newer input focus',async()=>{
@@ -1620,7 +1658,7 @@ test('step checkbox sends desired state once, preserves progress and never steal
   f.w.showTab('todos');await f.w.loadTodos();assert.equal(f.$('todo-1').querySelector('img'),null);const node=f.$('todo-1').querySelector('[data-task-step]');node.focus();node.checked=true;const request=f.w.NPRecords.setStep(node);await delay(10);
   assert.equal(node.disabled,true);await f.w.qcOpen('note');f.type('qc-text','Продолжаю писать');f.$('qc-text').focus();release();await request;
   assert.deepEqual(writes,[['/api/todos/1/subtasks/'+sid,{done:true,expected:'r1'}]]);assert.equal(f.w.document.activeElement.id,'qc-text');assert.match(f.$('todo-1').textContent,/1 из 1/);assert.equal(f.$('todo-1').querySelector('[data-task-step]').checked,true);assert.equal(f.$('qc-text').value,'Продолжаю писать');assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('history safely previews text, cancellation saves nothing and restore uses the displayed revision',async()=>{
@@ -1630,7 +1668,7 @@ test('history safely previews text, cancellation saves nothing and restore uses 
   await f.w.loadNotes();await f.w.NPRecords.history('note',1);assert.equal(f.$('records-sheet').querySelector('img'),null);assert.match(f.$('records-sheet').textContent,/<img/);assert.equal(Object.keys(f.W.drafts()).length,0);
   f.w.confirm=()=>false;f.$('records-sheet').querySelector('[data-restore-version]').click();await delay(10);assert.equal(calls.length,1);
   f.w.confirm=()=>true;f.$('records-sheet').querySelector('[data-restore-version]').click();await delay(40);assert.deepEqual(calls[1],['/api/records/note/1/restore','POST',{version:'old',expected:'r1'}]);assert.equal(f.$('records-sheet'),null);assert.equal(Object.keys(f.W.drafts()).length,0);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('batch selection retains revisions through refresh, cancel is inert and conflict requires new selection',async()=>{
@@ -1642,7 +1680,7 @@ test('batch selection retains revisions through refresh, cancel is inert and con
   f.w.confirm=()=>false;apply.click();await delay(10);assert.equal(writes.length,0);assert.equal(f.w._selIds.size,2);
   f.$('record-bulk-action').value='priority';f.$('record-bulk-action').dispatchEvent(new f.w.Event('change'));f.$('record-bulk-value').value='high';f.w.confirm=()=>true;apply.click();apply.click();await delay(40);
   assert.equal(writes.length,1);assert.deepEqual(writes[0],{type:'todo',ids:[1,2],expected:[{id:1,revision:'r1'},{id:2,revision:'r2'}],action:'priority',value:'high'});assert.equal(f.w._selMode,false);assert.equal(f.$('records-sheet'),null);assert.equal(Object.keys(f.W.drafts()).length,0);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('note batch tag action reviews the chosen records and leaves selection only after a successful commit',async()=>{
@@ -1651,7 +1689,7 @@ test('note batch tag action reviews the chosen records and leaves selection only
  const f=await fixture({server});try{
   await f.w.loadNotes();f.w.enterSelMode('note',1);f.w.toggleSel('note',2);f.w.NPRecords.bulk();f.$('record-bulk-value').value='дом, работа';const apply=f.$('records-sheet').querySelector('[data-record-bulk-apply]');apply.click();await delay(10);assert.equal(f.w._selMode,true);assert.equal(apply.disabled,true);assert.equal(f.w.NPRecords.isMutating(),true);
   release();for(let i=0;i<100 && f.w.NPRecords.isMutating();i++) await delay(10);assert.equal(writes.length,1);assert.deepEqual(writes[0].value,['дом','работа']);assert.equal(f.w._selMode,false);assert.equal(f.$('records-sheet'),null);assert.equal(f.w.NPRecords.isMutating(),false);assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
 
 test('the selection Delete button opens review, sends guarded batch and offers the existing undo action',async()=>{
@@ -1661,5 +1699,6 @@ test('the selection Delete button opens review, sends guarded batch and offers t
   await f.w.loadNotes();f.w.enterSelMode('note',1);f.$('sel-actions').querySelector('.sel-del').click();await delay(10);assert.equal(writes.length,0);assert.equal(f.$('record-bulk-action').value,'delete');
   f.$('records-sheet').querySelector('[data-record-bulk-apply]').click();await delay(40);assert.deepEqual(writes,[['/api/records/bulk',{type:'note',ids:[1],expected:[{id:1,revision:'r1'}],action:'delete',value:null}]]);
   assert.equal(f.w._selMode,false);assert.ok(f.$('undo-bar').classList.contains('show'));assert.deepEqual(f.errors,[]);
- }finally{f.close();}
+ }finally{await f.close();}
 });
+
