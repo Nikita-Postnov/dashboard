@@ -225,6 +225,73 @@ def register(app, env):
         except ValueError as error:
             return JSONResponse({'ok': False, 'error': str(error)}, status_code=422)
 
+    @app.post('/api/workspace/update')
+    async def update(body: dict, request: Request):
+        try:
+            path, value, token, method, base = (body.get(key) for key in ('path', 'body', 'request_id', 'method', 'base'))
+            if not isinstance(path, str) or not isinstance(value, dict) or not isinstance(base, dict) or len(json.dumps(body)) > 131072:
+                raise ValueError('Нужна исходная версия записи')
+            personal = re.fullmatch(r'/api/(notes|todos|reminders|shop)/([1-9][0-9]*)', path)
+            shared = re.fullmatch(r'/api/shared/items/([1-9][0-9]*)', path)
+            if not personal and not shared:
+                raise ValueError('Это действие требует связи')
+            expected_method = 'PUT' if personal and personal[1] in ('notes', 'todos') else 'PATCH'
+            if method != expected_method:
+                raise ValueError('Неверное действие')
+            async def invoke():
+                nonlocal value
+                uid = request.state.uid
+                if shared:
+                    version = base.get('version')
+                    if type(version) is not int or version < 1 or set(value) not in ({'text'}, {'done'}):
+                        raise ValueError('Нужна версия пункта')
+                    core = env['_shared']()
+                    if 'done' in value:
+                        if type(value['done']) is not bool:
+                            raise ValueError('Неверная отметка')
+                        ok, result = await env['_shared_call'](core.set_done, int(shared[1]), uid, value['done'], version)
+                        return {'ok': True, **result} if ok else JSONResponse(result, status_code=409 if result.get('conflict') else 422)
+                    ok, result = await env['_shared_call'](core.edit_item, int(shared[1]), uid, value['text'], version)
+                    return {'ok': True, 'version': result} if ok else JSONResponse(result, status_code=409 if result.get('conflict') else 422)
+                kind, rid = personal[1], int(personal[2])
+                if kind == 'shop':
+                    current = next((item for item in env['_shop_load']() if item.get('id') == rid and env['_shop_owned'](item, uid)), None)
+                    if current is None:
+                        raise HTTPException(404, 'Покупка удалена или недоступна')
+                    fields = ('text', 'done')
+                else:
+                    current = env['_record_features'].get(uid, {'notes':'note','todos':'todo','reminders':'reminder'}[kind], rid)
+                    fields = {'notes': ('text','tags'), 'todos': ('text','list','done','priority','deadline_at','subtasks'),
+                              'reminders': ('text','next_run_utc_ts','kind')}[kind]
+                if 'text' not in base or any(key not in fields for key in base):
+                    raise ValueError('Неверная исходная запись')
+                defaults = {'tags': [], 'subtasks': [], 'done': False, 'priority': 'normal', 'deadline_at': None}
+                if any(base[key] != current.get(key, defaults.get(key)) for key in base):
+                    return JSONResponse({'ok':False, 'conflict':True, 'review':True,
+                        'error':'Запись изменена на другом устройстве. Моя правка сохранена в очереди'}, status_code=409)
+                value = dict(value, expected_text=base['text'])
+                if kind == 'notes':
+                    if set(value) - {'text','tags','expected_text','expected_tags'}:
+                        raise ValueError('Это действие требует связи')
+                    value['expected_tags'] = base.get('tags', current.get('tags', []))
+                    return await env['api_note_update'](rid, value, request)
+                if kind == 'todos':
+                    value.update(expected_list=base.get('list', current['list']),
+                                 expected_done=base.get('done', bool(current.get('done'))))
+                    return await env['api_todo_update'](rid, value, request)
+                if kind == 'shop':
+                    if set(value) - {'text','expected_text','expected_done'}:
+                        raise ValueError('Это действие требует связи')
+                    value['expected_done'] = base.get('done', bool(current.get('done')))
+                    return await env['api_shop_toggle'](rid, request, value)
+                if current.get('kind') != 'once' or set(value) - {'text','datetime','expected_text'}:
+                    raise ValueError('Для правки повторяющегося или геонапоминания нужна связь')
+                value['expected_next_run_utc_ts'] = base.get('next_run_utc_ts', current.get('next_run_utc_ts'))
+                return await env['api_reminders_patch'](rid, env['_RemPatchBody'](**value), request)
+            return await receipt(path, [method, value, base], token, request, invoke)
+        except ValueError as error:
+            return JSONResponse({'ok':False, 'error':str(error)}, status_code=422)
+
     @app.post('/api/workspace/attachments')
     async def attachments(request: Request):
         try:
@@ -258,3 +325,4 @@ def register(app, env):
                     media_type='application/javascript; charset=utf-8', cache='no-cache')
             return asset
         app.add_api_route('/miniapp/' + name + '.js', asset_handler(name), methods=['GET'])
+

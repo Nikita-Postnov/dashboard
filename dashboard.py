@@ -3367,6 +3367,8 @@ async def api_shop_toggle(item_id: int, request: Request = None, body: dict | No
     for i in items:
         if isinstance(i, dict) and i.get("id") == item_id and _shop_owned(i, _uid):
             if body is not None:
+                if ("expected_text" in body and body["expected_text"] != i.get("text", "")) or ("expected_done" in body and body["expected_done"] != bool(i.get("done"))):
+                    return JSONResponse({"ok":False, "conflict":True, "error":"Покупка изменена. Правка сохранена в очереди"}, status_code=409)
                 text = body.get("text")
                 if not isinstance(text, str) or not text.strip():
                     return {"ok": False, "error": "empty text"}
@@ -3729,7 +3731,11 @@ async def api_shared_detail(list_id: int, rev: int = -1, request: Request = None
     if not ok:
         return cur
     if rev == cur:
-        return {"ok": True, "unchanged": True, "rev": cur}
+        ok, reminders = await _shared_call(S.personal_reminders, list_id, uid)
+        if not ok:
+            return reminders
+        return {"ok": True, "unchanged": True, "rev": cur,
+                "personal_reminder_summary": [{key: row[key] for key in ('id', 'due_at', 'text', 'item_id')} for row in reminders]}
     ok, r = await _shared_call(S.list_detail, list_id, uid)
     return {"ok": True, **r} if ok else r
 
@@ -3771,6 +3777,12 @@ async def api_shared_clear(list_id: int, request: Request = None):
     return {"ok": True, "count": r} if ok else r
 
 
+@app.get("/api/shared/{list_id}/history")
+async def api_shared_history(list_id: int, before: int = 0, request: Request = None):
+    ok, result = await _shared_call(_shared().list_history, list_id, _shared_uid(request), before)
+    return {"ok": True, **result} if ok else result
+
+
 @app.get("/api/shared/{list_id}/reminders")
 async def api_shared_personal_reminders(list_id: int, request: Request = None):
     uid = _shared_uid(request)
@@ -3796,6 +3808,14 @@ async def api_shared_personal_reminder_create(list_id: int, body: dict, request:
     uid = _shared_uid(request)
     ok, result = await _shared_call(_shared().create_personal_reminder, list_id, uid,
                                    body.get("due_at"), body.get("text", ""), body.get("item_id"), body.get("request_id"))
+    return {"ok": True, **result} if ok else result
+
+
+@app.patch("/api/shared/{list_id}/reminders/{reminder_id}")
+async def api_shared_personal_reminder_update(list_id: int, reminder_id: int, body: dict, request: Request = None):
+    ok, result = await _shared_call(_shared().update_personal_reminder, list_id, _shared_uid(request),
+                                   reminder_id, body.get("due_at"), body.get("text", ""),
+                                   body.get("item_id"), body.get("expected"))
     return {"ok": True, **result} if ok else result
 
 
@@ -4915,7 +4935,7 @@ def _ui_prefs_update(uid, key, value):
 
 
 _HIDEABLE_TABS = frozenset(("reminders", "notes", "memes", "todos", "map", "shop", "subs",
-                          "expenses", "meters", "shared", "watch", "words", "spell", "translator", "checks",
+                          "expenses", "meters", "shared", "colleagues", "watch", "words", "spell", "translator", "checks",
                           "checks2", "calendar", "birthdays", "search", "help", "qa", "dev", "vault", "gpt",
                           "storage", "game"))
 
@@ -6907,7 +6927,7 @@ async def api_todo_update(todo_id: int, payload: dict, request: Request = None):
         return {"ok": False, "error": "not found"}
     if not text and not found_todo.get("attachments"):
         return {"ok": False, "error": "empty text"}
-    if ("expected_text" in payload and payload["expected_text"] != found_todo.get("text", "")) or ("expected_list" in payload and payload["expected_list"] != found_list):
+    if ("expected_done" in payload and payload["expected_done"] != bool(found_todo.get("done"))) or ("expected_text" in payload and payload["expected_text"] != found_todo.get("text", "")) or ("expected_list" in payload and payload["expected_list"] != found_list):
         return JSONResponse({"ok": False, "conflict": True, "error": "Задача изменена на другом устройстве. Черновик сохранён"}, status_code=409)
     if "expected_planning" in payload and payload["expected_planning"] != {
             "priority": found_todo.get("priority", "normal"), "deadline_at": found_todo.get("deadline_at")} :
@@ -7811,6 +7831,7 @@ class _RemCreateBody(_RemBaseModel):
 
 class _RemPatchBody(_RemBaseModel):
     expected_text: _RemOptional[str] = None
+    expected_next_run_utc_ts: _RemOptional[int] = None
     text: _RemOptional[str] = None
     datetime: _RemOptional[str] = None  # "YYYY-MM-DDTHH:MM" local
     geo_lat: _RemOptional[float] = None
@@ -8366,6 +8387,9 @@ async def api_reminders_patch(rid: int, body: _RemPatchBody, request: Request = 
     if body.expected_text is not None:
         condition = " AND text = ?"
         params.append(body.expected_text)
+    if body.expected_next_run_utc_ts is not None:
+        condition += " AND next_run_utc_ts = ? AND kind = 'once'"
+        params.append(body.expected_next_run_utc_ts)
     conn = sqlite3.connect(DB_PATH)
     try:
         cur = conn.execute(
@@ -10498,3 +10522,9 @@ import yandex_disk
 yandex_disk.register(app, globals())
 import receipt_expenses
 receipt_expenses.register(app, globals())
+
+
+
+# Private, manually maintained colleague contacts.
+import colleagues
+colleagues.register(app, lambda: DB_PATH, _shared_uid)
