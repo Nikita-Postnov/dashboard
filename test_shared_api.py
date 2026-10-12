@@ -71,7 +71,7 @@ def test_full_flow(cl):
     assert [i["text"] for i in det["items"]] == ["хлеб", "молоко"] and det["items"][1]["done_by"] == "Никита"
 
     st, d = cl(M, "GET", f"/api/shared/{lid}?rev={det['rev']}")
-    assert d == {"ok": True, "unchanged": True, "rev": det["rev"]}    # опрос без изменений — коротко
+    assert d == {"ok": True, "unchanged": True, "rev": det["rev"], "personal_reminder_summary": []}    # опрос без изменений — коротко
 
     bread = det["items"][0]
     st, d = cl(O, "PATCH", f"/api/shared/items/{bread['id']}", {"text": "хлеб бородинский", "version": bread["version"]})

@@ -24,6 +24,7 @@ function fixture() {
       reminders.push({id:7,...body,status:'scheduled'});
       return {ok:true,json:async()=>({ok:true,id:7,status:'scheduled'})};
     }
+    if(opt.method==='PATCH') {reminders=reminders.map(r=>r.id===7?{...r,...body}:r);return {ok:true,json:async()=>({ok:true,id:7,status:'scheduled'})};}
     reminders=[];
     return {ok:true,json:async()=>({ok:true,changed:true})};
   };
@@ -62,7 +63,7 @@ test('date is sent as epoch, selected item and text go to scoped API and cancell
     assert.equal(req.body.due_at,stamp);assert.equal(req.body.item_id,10);
     assert.equal(req.body.text,'Проверить хлеб');assert.match(req.body.request_id,/^[a-f0-9]{32}$/);
     assert.equal(f.el('text').value,'');assert.match(f.w.document.body.textContent,/Проверить хлеб/);
-    f.el('text').value='Следующий текст';f.btn('Отменить').click();await flush();
+    f.el('text').value='Следующий текст';f.btn('Удалить').click();await flush();
     assert.equal(f.requests.find(r=>r.method==='DELETE').url,'/api/shared/42/reminders/7');
     assert.equal(f.el('text').value,'Следующий текст');assert.match(f.w.document.body.textContent,/Напоминаний нет/);
   }finally{f.dom.window.close();}
@@ -130,5 +131,23 @@ test('late request from a closed dialog cannot overwrite the new dialog',async()
     f.w.shPersonalReminders(42);f.btn('Закрыть').click();
     f.w.fetch=fetch;await f.open();f.el('text').value='Не терять';release();await flush();
     assert.equal(f.el('text').value,'Не терять');
+  }finally{f.dom.window.close();}
+});
+
+
+test('editing preserves reminder identity and changes time, text and target through PATCH', async()=>{
+  const f=fixture();try{
+    f.setReminders([{id:7,due_at:Date.now()/1000+7200,text:'Исходный текст',item_id:10,status:'scheduled'}]);
+    await f.open(); f.btn('Изменить').click();
+    assert.equal(f.el('text').value,'Исходный текст'); assert.equal(f.el('target').value,'10');
+    f.el('text').value='Новый текст'; f.el('target').value=''; f.el('date').value='2099-04-05T12:30';
+    f.btn('Сохранить изменения').click(); await flush();
+    const req=f.requests.find(r=>r.method==='PATCH');
+    assert.equal(req.url,'/api/shared/42/reminders/7'); assert.equal(req.body.text,'Новый текст');
+    assert.equal(req.body.item_id,null); assert.equal(req.body.expected.text,'Исходный текст');
+    assert.equal(req.body.due_at,new Date('2099-04-05T12:30').getTime()/1000);
+    assert.equal(f.requests.filter(r=>r.method==='POST').length,0);
+    f.btn('Изменить').click(); f.btn('Новое напоминание').click();
+    assert.equal(f.el('text').value,''); assert.ok(f.btn('Сохранить напоминание'));
   }finally{f.dom.window.close();}
 });

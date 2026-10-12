@@ -263,6 +263,46 @@
     else status(navigator.onLine === false ? 'Нет связи · черновики на устройстве' : '');
   }
   W.canQueue = (path,body) => (CREATE.has(path) || /^\/api\/shared\/\d+\/items$/.test(path)) && !(path === '/api/countdowns' && body.id) && !(path === '/api/reminders' && (body.kind && body.kind !== 'once' || Object.keys(body).some(k => k.startsWith('geo_') && body[k] != null)));
+  function updatePath(path,method) {
+    return method === 'PUT' && /^\/api\/(notes|todos)\/[1-9]\d*$/.test(path) || method === 'PATCH' && /^\/api\/(reminders|shop|shared\/items)\/[1-9]\d*$/.test(path);
+  }
+  async function previewRead(path,data,selectedOperations) {
+    const value = structuredClone(data);
+    for (const op of selectedOperations || await operations()) {
+      if (!op.method || op.method === 'POST' || !['waiting','auth'].includes(op.state)) continue;
+      const id=Number(op.path.split('/').pop()), kind=op.path.split('/')[2];
+      let rows = Array.isArray(value) ? value : Array.isArray(value?.items) ? value.items : [];
+      if(kind==='todos' && !Array.isArray(value) && value && typeof value==='object') rows=Object.values(value).flat().filter(x=>x&&typeof x==='object');
+      const matches=kind==='shared' ? /^\/api\/shared\/\d+$/.test(path) : path==='/api/'+kind;
+      if(!matches)continue;
+      const item=rows.find(x=>x.id===id);if(!item)continue;
+      for(const key of ['text','tags','list','priority','deadline_at','subtasks','done'])if(key in op.body)item[key]=structuredClone(op.body[key]);
+      if(kind==='shared') {item.version=op.base.version+1;if('done' in op.body)item.done_by=op.body.done?'Я · ждёт отправки':'';}
+      if(kind==='reminders' && op.body.datetime){item.datetime_local=op.body.datetime;item.next_run_utc_ts=Math.floor(Date.parse(op.body.datetime+'+03:00')/1000);}
+      if(kind==='todos' && op.body.list && !Array.isArray(value) && Array.isArray(value[op.body.list]) && Object.values(value).some(v=>Array.isArray(v)&&v.includes(item))){for(const list of Object.values(value))if(Array.isArray(list)){const index=list.indexOf(item);if(index>=0)list.splice(index,1);}value[op.body.list].push(item);}
+      item.pending_sync=true;
+    }
+    return value;
+  }
+  async function mutationBase(path) {
+    const kind=path.split('/')[2],id=Number(path.split('/').pop());
+    const entries=(await transaction('readonly',store=>store.getAll())).filter(e=>e.uid===bootUID&&e.kind==='read-cache').sort((a,b)=>b.updated-a.updated);
+    for(const entry of entries){
+      const cachedPath=entry.id.slice((prefix+'cache:').length).split('?')[0];
+      if(kind==='shared' ? !/^\/api\/shared\/\d+$/.test(cachedPath) : cachedPath!=='/api/'+kind)continue;
+      const data=await previewRead(cachedPath,entry.data);
+      let rows=Array.isArray(data)?data:data?.items || [];
+      if(kind==='todos' && !Array.isArray(data))rows=Object.entries(data || {}).flatMap(([list,items])=>Array.isArray(items)?items.map(x=>({...x,list})):[]);
+      const item=rows.find(x=>x.id===id);if(!item)continue;
+      if(kind==='shared')return {version:item.version};
+      const keys={notes:['text','tags'],todos:['text','list','done','priority','deadline_at','subtasks'],reminders:['text','next_run_utc_ts','kind'],shop:['text','done']}[kind];
+      const defaults={tags:[],subtasks:[],done:false,priority:'normal',deadline_at:null};
+      const base={};for(const key of keys)if(key in item || key in defaults)base[key]=item[key] ?? defaults[key];
+      if(kind==='reminders' && (base.kind!=='once' || !Number.isSafeInteger(base.next_run_utc_ts)))return null;
+      return base;
+    }
+    return null;
+  }
   function cancelledResponse() { return new Response(JSON.stringify({ok:false,cancelled:true,error:'Запрос убран из очереди'}),{status:409,headers:{'Content-Type':'application/json'}}); }
   function transmit(op) {
     const running = sending.get(op.id); if (running) return running.promise;
@@ -280,13 +320,18 @@
     const timeout = setTimeout(() => controller.abort(),20000);
     badge();
     try {
-      let path = '/api/workspace/create', body;
+      let path = op.method && op.method !== 'POST' ? '/api/workspace/update' : '/api/workspace/create', body;
       if (op.files) { path = '/api/workspace/attachments'; body = new FormData(); body.append('record',JSON.stringify(op.body)); op.files.forEach(file => body.append('files',file.file,file.name)); }
-      else body = JSON.stringify({path:op.path,body:op.body,request_id:op.token});
+      else body = JSON.stringify({path:op.path,body:op.body,request_id:op.token,...(op.method && op.method!=='POST' ? {method:op.method,base:op.base} : {})});
       const response = await nativeFetch(path,{method:'POST',headers:op.files ? {} : {'Content-Type':'application/json'},body,signal:controller.signal});
       const value = await response.clone().json().catch(() => ({}));
       if (!owned()) throw Error('Пользователь изменился');
-      if (response.ok && value.ok === true) { window.NPRecords?.summaryDrop(); await del(op.id); deferred = true; W.refreshReadCache?.(op.path,op.body.type); return response; }
+      if (response.ok && value.ok === true) {
+        if(op.method && op.method!=='POST'){
+          const cached=(await transaction('readonly',store=>store.getAll())).filter(entry=>entry.uid===bootUID&&entry.kind==='read-cache');
+          for(const entry of cached){const path=entry.id.slice((prefix+'cache:').length).split('?')[0];const data=await previewRead(path,entry.data,[{...op,state:'waiting'}]);if(owned())await put({...entry,data});}
+        }
+        window.NPRecords?.summaryDrop(); await del(op.id); deferred = true; W.refreshReadCache?.(op.path,op.body.type); return response; }
       op.state = response.status === 401 || response.status === 403 && response.headers.get('X-NPCore-Auth') === 'reopen' ? 'auth' : value.review || response.status === 409 ? 'review' : value.processing || response.status >= 500 || response.ok && value.ok !== false ? 'waiting' : 'error';
       op.error = value.error || value.detail || 'Проверить отправку'; op.attempts = (op.attempts || 0)+1;
       return await updateOperation(op) ? response : cancelledResponse();
@@ -299,15 +344,15 @@
     finally { clearTimeout(timeout); }
   }
   function queued(op) { lastQueued = Date.now(); return new Response(JSON.stringify({ok:true,queued:true,id:null,request_id:op.token,items:[]}),{status:202,headers:{'Content-Type':'application/json'}}); }
-  async function enqueueOnce(path,body,files) {
+  async function enqueueOnce(path,body,files,method,base) {
     if (!owned()) throw Error('Открыть Mini App заново');
     W.captureAll(); await W.persistFiles();
     const contexts = {'/api/notes':['qadd-ov','qc-overlay','notes-list','qa-list','dev-list'],'/api/todos':['qadd-ov','qc-overlay','todos-list'],'/api/reminders':['qadd-ov','modal-overlay'],'/api/shop':['qadd-ov','shop-list'],'/api/expenses':['qadd-ov','exp-overlay','expenses-list'],'/api/subs':['subs-overlay','subs-list'],'/api/birthdays':['bday-overlay'],'/api/countdowns':['cd-box'],'/api/meters':['mtr-add-overlay'],'/api/watch':['watch-list'],'/api/words':['wd-ed-ov','words-list'],'/api/shared':['shared-list'],'/api/reminders/recurring':['rec-overlay']};
-    const allowed = path === '/api/records/with-attachments' ? ['qadd-ov','qc-overlay'] : contexts[path] || (/^\/api\/shared\/\d+\/items$/.test(path) ? ['qadd-ov','shared-list'] : ['checks-list','checks2-list']);
+    const allowed = method && method!=='POST' ? (path.startsWith('/api/shared/') ? ['shared-list'] : path.startsWith('/api/reminders/') ? ['modal-overlay'] : path.startsWith('/api/shop/') ? ['shop-edit-overlay'] : ['qc-overlay']) : path === '/api/records/with-attachments' ? ['qadd-ov','qc-overlay'] : contexts[path] || (/^\/api\/shared\/\d+\/items$/.test(path) ? ['qadd-ov','shared-list'] : ['checks-list','checks2-list']);
     const source = allowed.map(id => $(id)).find(visible);
     const sourceContext = source?._workspaceContext, sourceFields = source ? JSON.stringify(fields(source)) : '';
     const token = files ? body.request_id : key();
-    const op = {id:prefix+'op:'+token,uid:bootUID,kind:'operation',token,path,body,files,state:'waiting',created:Date.now()};
+    const op = {id:prefix+'op:'+token,uid:bootUID,kind:'operation',token,path,body,files,method,base,state:'waiting',created:Date.now()};
     await put(op); // A transaction commit, not request success, is the local acknowledgement.
     let response;
     if (navigator.onLine !== false) { try { response = await transmit(op); } catch (_) {} }
@@ -321,10 +366,10 @@
     }
     await badge(); return response;
   }
-  function enqueue(path,body,files) {
-    const signature = JSON.stringify([path,body,files?.map(f => [f.name,f.type,f.file.size])]);
+  function enqueue(path,body,files,method,base) {
+    const signature = JSON.stringify([path,method,base,body,files?.map(f => [f.name,f.type,f.file.size])]);
     const running = intents.get(signature); if (running) return running.then(r => r.clone());
-    const request = enqueueOnce(path,body,files); intents.set(signature,request);
+    const request = enqueueOnce(path,body,files,method,base); intents.set(signature,request);
     return request.then(r => r.clone()).finally(() => { if (intents.get(signature) === request) intents.delete(signature); });
   }
   W.flush = async function () {
@@ -365,7 +410,7 @@
   W.isRefreshing = () => refreshing;
   W.refreshFailed = () => { if (refreshing) { deferred = true; refreshSkipped = true; } };
   W.deferRender = function (tab) { if (!refreshing) return false; if (busy() || typeof currentTab !== 'undefined' && currentTab !== tab) { deferred = true; refreshSkipped = true; return true; } return false; };
-  const LOADERS = {today:'loadToday',notes:'loadNotes',todos:'loadTodos',reminders:'loadReminders',shop:'loadShop',birthdays:'loadBirthdays',shared:'loadShared',subs:'loadSubs',expenses:'loadExpenses',meters:'loadMeters',watch:'loadWatch',words:'loadWords',checks:'loadChecks',checks2:'loadChecks',calendar:'loadCalendar'};
+  const LOADERS = {today:'loadToday',notes:'loadNotes',todos:'loadTodos',reminders:'loadReminders',shop:'loadShop',birthdays:'loadBirthdays',shared:'loadShared',colleagues:'loadColleagues',subs:'loadSubs',expenses:'loadExpenses',meters:'loadMeters',watch:'loadWatch',words:'loadWords',checks:'loadChecks',checks2:'loadChecks',calendar:'loadCalendar'};
   async function sync() {
     if (!owned() || document.hidden) return;
     await W.flush(); if (!owned()) return; await loadPreferences(); if (!owned()) return;
@@ -511,7 +556,8 @@
       const row = document.createElement('div'); row.className = 'workspace-card'; row.dataset.operationId = op.id;
       const p = document.createElement('p'); p.dataset.operationSummary = '1'; p.textContent = operationSummary(op); row.appendChild(p);
       const help = document.createElement('p'); help.dataset.review = '1'; help.hidden = op.state !== 'review'; help.textContent = 'Итог отправки пока неизвестен. Сначала проверяю список записей, затем решаю, нужен ли новый запрос.'; row.appendChild(help);
-      const openList = button('Открыть список',() => { const tabs = {'/api/notes':'notes','/api/todos':'todos','/api/reminders':'reminders','/api/shop':'shop','/api/expenses':'expenses','/api/subs':'subs','/api/birthdays':'birthdays','/api/countdowns':'today','/api/meters':'meters','/api/watch':'watch','/api/words':'words','/api/shared':'shared','/api/reminders/recurring':'reminders'}; const tab = op.files ? {note:'notes',todo:'todos',reminder:'reminders'}[op.body.type] : tabs[op.path] || (op.path.startsWith('/api/shared/') ? 'shared' : 'checks'); $('workspace-sheet')?.remove(); showTab(tab); }); openList.dataset.review = '1'; openList.hidden = op.state !== 'review'; row.append(openList);
+      if(op.method && op.method!=='POST'){help.textContent='Правка сохранена. При конфликте открываю актуальную запись, сравниваю с моим текстом и сохраняю выбранный вариант.';row.append(button('Скопировать мою правку',()=>window.copyNoteText?.(op.body.text || JSON.stringify(op.body))));}
+      const openList = button('Открыть список',() => { const tabs = {'/api/notes':'notes','/api/todos':'todos','/api/reminders':'reminders','/api/shop':'shop','/api/expenses':'expenses','/api/subs':'subs','/api/birthdays':'birthdays','/api/countdowns':'today','/api/meters':'meters','/api/watch':'watch','/api/words':'words','/api/shared':'shared','/api/reminders/recurring':'reminders'}; const tab = op.method && op.method!=='POST' ? (op.path.startsWith('/api/shared/') ? 'shared' : op.path.split('/')[2]) : op.files ? {note:'notes',todo:'todos',reminder:'reminders'}[op.body.type] : tabs[op.path] || (op.path.startsWith('/api/shared/') ? 'shared' : 'checks'); $('workspace-sheet')?.remove(); showTab(tab); }); openList.dataset.review = '1'; openList.hidden = op.state !== 'review'; row.append(openList);
       const retry = button('Отправить сейчас',async () => {
         retry.disabled = true; retry.textContent = 'Отправляю…';
         try { await W.retryOperation(op.id); }
@@ -555,9 +601,9 @@
   const READ_PATHS = new Set(['/api/notes','/api/todos','/api/todos/lists','/api/reminders','/api/shop','/api/checks','/api/today','/api/counts','/api/records/candidates','/api/records/link-summary']);
   let readAuthBlocked = false;
   function cacheable(url) {
-    return url.origin === location.origin && (READ_PATHS.has(url.pathname) || /^\/api\/calendar\/\d{4}\/\d{1,2}$/.test(url.pathname) || /^\/api\/records\/(note|todo|reminder)\/\d+(?:\/links)?$/.test(url.pathname));
+    return url.origin === location.origin && (READ_PATHS.has(url.pathname) || /^\/api\/shared(?:\/\d+(?:\/history)?)?$/.test(url.pathname) || /^\/api\/calendar\/\d{4}\/\d{1,2}$/.test(url.pathname) || /^\/api\/records\/(note|todo|reminder)\/\d+(?:\/links)?$/.test(url.pathname));
   }
-  function cacheKey(url) { const params=new URLSearchParams(url.search);params.sort();return url.pathname+(params.size?'?'+params.toString():''); }
+  function cacheKey(url) { const params=new URLSearchParams(url.search);if(/^\/api\/shared\/\d+$/.test(url.pathname))params.delete('rev');params.sort();return url.pathname+(params.size?'?'+params.toString():''); }
   W.clearReadCache = async function () {
     const entries=await transaction('readonly',store=>store.getAll());
     await transaction('readwrite',store=>entries.filter(e=>e.uid===bootUID&&e.kind==='read-cache').forEach(e=>store.delete(e.id)));
@@ -568,7 +614,7 @@
       (e.id.startsWith(prefix+'cache:/api/memes') || e.data?.record?.collection==='memes')).forEach(e=>store.delete(e.id)));
   };
   async function saveRead(url,data) {
-    if(!owned() || readAuthBlocked || data?.record?.collection==='memes' || JSON.stringify(data).length>5000000)return;
+    if(!owned() || readAuthBlocked || data?.unchanged || data?.record?.collection==='memes' || JSON.stringify(data).length>5000000)return;
     await put({id:prefix+'cache:'+cacheKey(url),uid:bootUID,kind:'read-cache',data,updated:Date.now()});
     const entries=(await transaction('readonly',store=>store.getAll())).filter(e=>e.uid===bootUID&&e.kind==='read-cache').sort((a,b)=>b.updated-a.updated);
     if(entries.length>80)await transaction('readwrite',store=>entries.slice(80).forEach(e=>store.delete(e.id)));
@@ -583,12 +629,12 @@
       const data=await response.json();
       if(!response.ok || data?.ok===false){const failure=Error(data?.error || data?.detail || 'Данные недоступны');failure.noCache=response.status<500;throw failure;}
       if(!readAuthBlocked)await saveRead(url,data).catch(()=>{});
-      window._offlineBar?.(null);return data;
+      window._offlineBar?.(null);return previewRead(url.pathname,data);
     } catch(error) {
       if(error.noCache || !owned() || readAuthBlocked)throw error;
       const saved=await transaction('readonly',store=>store.get(prefix+'cache:'+cacheKey(url))).catch(()=>null);
       if(!owned() || !saved || saved.uid!==bootUID || saved.kind!=='read-cache')throw error;
-      window._offlineBar?.(saved.updated);return saved.data;
+      window._offlineBar?.(saved.updated);return previewRead(url.pathname,saved.data);
     }
   };
   W.searchOffline = async function (query,options={}) {
@@ -612,6 +658,25 @@
     }
     if(!found)throw Error('Для просмотра сначала открыть этот раздел при связи');
     window._offlineBar?.(updated);return result;
+  };
+  W.showSharedHistory = function(listId) {
+    $('records-sheet')?.remove();
+    const overlay=document.createElement('div');overlay.id='records-sheet';overlay.className='workspace-sheet';
+    const box=document.createElement('div');box.className='workspace-sheet-box';box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-label','История списка');
+    const heading=document.createElement('h2');heading.textContent='История списка';box.append(heading);
+    const rows=document.createElement('div'),message=document.createElement('p');box.append(message,rows);
+    let before=0,busy=false;const seen=new Set();
+    const labels={create:'создал список',add:'добавил пункт',edit:'изменил пункт',done:'отметил выполненным',undone:'вернул в работу',del:'удалил пункт',clear:'убрал выполненные пункты',rename:'переименовал список',invite:'пригласил участника',join:'присоединился к списку',leave:'вышел из списка',kick:'удалил участника'};
+    const more=button('Загрузить ещё',load),close=button('Закрыть',()=>overlay.remove());box.append(more,close);overlay.append(box);document.body.append(overlay);close.focus();
+    async function load(){if(busy || !owned())return;busy=true;more.disabled=true;message.textContent='Загружаю историю…';
+      try{const data=await W.readJson('/api/shared/'+listId+'/history'+(before?'?before='+before:''));if(!overlay.isConnected || !owned())return;
+        for(const event of data.items || []){if(seen.has(event.id))continue;seen.add(event.id);const row=document.createElement('div');row.className='workspace-card';
+          const text=document.createElement('p');text.textContent=event.actor+' · '+(labels[event.action] || event.action)+(event.target?' · '+event.target:'')+(event.text?' · '+event.text:'');
+          const time=document.createElement('small');time.textContent=new Date(event.ts*1000).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК';row.append(text,time);rows.append(row);}
+        before=data.next_before;more.hidden=!before;message.textContent=seen.size?'':'История пока пуста';
+      }catch(error){if(overlay.isConnected)message.textContent=error.message || 'Не удалось загрузить историю';}
+      finally{busy=false;more.disabled=false;}}
+    load();
   };
   function init() {
     bootUID = owner(); if (!bootUID) return; prefix = 'npcore_workspace_v1:'+bootUID+':'; nativeFetch = window.fetch.bind(window);
@@ -641,6 +706,21 @@
           options = Object.assign({},options,{body:JSON.stringify(body)});
         }
       }
+      if(body && updatePath(url.pathname,method)) {
+        const base=await mutationBase(url.pathname);
+        if(base){
+          if(typeof body.expected_text==='string')base.text=body.expected_text;
+          if(Array.isArray(body.expected_tags))base.tags=body.expected_tags;
+          if(typeof body.expected_list==='string')base.list=body.expected_list;
+          if(body.expected_planning){base.priority=body.expected_planning.priority;base.deadline_at=body.expected_planning.deadline_at;}
+          if(Array.isArray(body.expected_subtasks))base.subtasks=body.expected_subtasks;
+          // Existing editor guards stay attached; the durable envelope carries the original snapshot too.
+          const result=await enqueue(url.pathname,body,undefined,method,base);
+          if(root && result.ok && (await result.clone().json()).ok)W.clearContext(root.id);
+          return result;
+        }
+        if(navigator.onLine===false)throw Error('Для правки без связи сначала открыть запись при интернете');
+      }
       const response = await nativeFetch(input,options);
       if (root && response.ok && (await response.clone().json().catch(() => ({}))).ok === true) W.clearContext(root.id);
       if (method !== 'GET') window.NPRecords?.summaryDrop();
@@ -664,6 +744,7 @@
     W.refreshReadCache = function (path,type) {
       if(!owned() || readAuthBlocked || navigator.onLine===false)return;
       const target=type ? {note:'/api/notes',todo:'/api/todos',reminder:'/api/reminders'}[type] : /(?:todos|todo_done|todo\/)/.test(path)?'/api/todos':/notes|note\//.test(path)?'/api/notes':/reminders/.test(path)?'/api/reminders':/shop/.test(path)?'/api/shop':null;
+      if(path.startsWith('/api/shared/')){Promise.all([W.readJson('/api/shared'),...(/^\/api\/shared\/\d+\/items$/.test(path)?[W.readJson(path.replace('/items',''))]:[])]).catch(()=>{});if(typeof window.loadShared==='function')window.loadShared();}
       if(target) Promise.all([W.readJson(target),W.readJson('/api/today')]).catch(()=>{});
     };
     W.ready = restoreFiles().then(() => { filesRestored = true; }).catch(() => status('Файлы черновиков недоступны')).finally(async () => {
@@ -677,3 +758,4 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded',init); else init();
 })();
+
