@@ -4,9 +4,10 @@
   const W = window.NPWorkspace = {};
   const BLOCKS = ['reminders','todos','birthdays','weather','shared','quiet','countdown','fx','time','qr'];
   const LABELS = ['Напоминания','Задачи','Дни рождения','Погода','Общий список','Тихие часы','Отсчёты','Валюты','Расчёт времени','QR'];
-  const ROOTS = ['qc-overlay','modal-overlay','rec-overlay','bday-overlay','subs-overlay','exp-overlay','mtr-add-overlay','mtr-overlay','shop-edit-overlay','wd-ed-ov','qadd-ov','notes-list','todos-list','shop-list','shared-list','cd-box','watch-list','expenses-list','subs-list','birthdays-list','checks-list','checks2-list','translator-list','gpt-list','recall-list','words-list','qa-list','dev-list'];
+  const ROOTS = ['colleagues-sheet','colleague-import-sheet','qc-overlay','modal-overlay','rec-overlay','bday-overlay','subs-overlay','exp-overlay','mtr-add-overlay','mtr-overlay','shop-edit-overlay','wd-ed-ov','qadd-ov','notes-list','todos-list','shop-list','shared-list','cd-box','watch-list','expenses-list','subs-list','birthdays-list','checks-list','checks2-list','translator-list','gpt-list','recall-list','words-list','qa-list','dev-list'];
   // Dates, currencies and other form defaults are not unfinished records.
   const CONTENT = {
+    'colleagues-sheet': /^colleague-(name|position|contact|notes)$/ ,
     'qc-overlay': /^(qc-text|qc-tags|qc-list-custom)$/,
     'modal-overlay': /^(rem-text|rem-geo-coords|rem-geo-name)$/,
     'rec-overlay': /^rec-text$/,
@@ -130,6 +131,7 @@
     return all;
   };
   function context(root) {
+    if (root.id === 'colleagues-sheet') return root.id + ':' + (root.dataset.record || 'new');
     if (root.id === 'qc-overlay') return root.id + ':' + (window._qcMode || 'note') + ':' + (window._qcEditNoteId || window._qcEditTodoId || 'new');
     if (root.id === 'modal-overlay') return root.id + ':' + (typeof editingRemId !== 'undefined' && editingRemId || 'new');
     if (root.id === 'bday-overlay') return root.id + ':' + (typeof _editingBdayIdx !== 'undefined' && _editingBdayIdx !== null ? _editingBdayIdx : 'new');
@@ -144,6 +146,7 @@
   }
   function visible(root) {
     if (!root || root.style.display === 'none') return false;
+    if (root.id === 'colleagues-sheet' || root.id === 'colleague-import-sheet') return root.isConnected;
     if (root.id === 'recall-list') return typeof currentTab !== 'undefined' && currentTab === 'search';
     if (root.id.endsWith('-list')) return typeof currentTab !== 'undefined' && root.id === currentTab + '-list';
     if (root.id === 'cd-box') return typeof currentTab !== 'undefined' && currentTab === 'today';
@@ -183,6 +186,7 @@
   }
   W.snapshot = function (root, typed = false) {
     if (!owned() || !visible(root)) return;
+    if (root.id === 'colleague-import-sheet') { root._captureImport?.(); return; }
     activate(root);
     const id = root._workspaceContext, value = fields(root), all = W.drafts();
     if (!id || !Object.keys(value).length) return;
@@ -202,9 +206,16 @@
     try { write('drafts',all); } catch (_) {} badge();
   };
   W.formOpened = function (id) { const root = $(id); if (root) { window.hideFabPopover?.(); root._workspaceContext = null; root._workspaceField = null; activate(root); } };
+  W.saveColleagueImport = function (data) {
+    const all = W.drafts();
+    if (!data.items.length) return;
+    all['colleague-import-sheet'] = {root:'colleague-import-sheet',title:'Импорт коллег',fields:{},items:data.items,importData:data,updated:Date.now()};
+    write('drafts',all); badge();
+  };
   W.captureAll = () => ROOTS.forEach(id => { const root = $(id); if (root) W.snapshot(root); });
   function activate(root) {
     if (!owned() || !visible(root)) return;
+    if (root.id === 'colleague-import-sheet') return;
     const id = context(root), node = root.querySelector('input[id],textarea[id],select[id]');
     if (root._workspaceContext === id && root._workspaceField === node) return;
     root._workspaceContext = id; root._workspaceField = node; root._workspaceBaseline = fields(root);
@@ -221,7 +232,7 @@
     apply(root,draft);
   }
   async function clearDraft(id) { ROOTS.forEach(rootID => { const root = $(rootID); if (root?._workspaceContext === id) root._workspaceBaseline = fields(root); }); const all = W.drafts(); if (all[id]) { delete all[id]; write('drafts',all); } await badge(); }
-  W.clearContext = rootID => { const root = $(rootID); if (root?._workspaceContext) clearDraft(root._workspaceContext).catch(() => {}); };
+  W.clearContext = rootID => { const root = $(rootID); if (rootID === 'colleague-import-sheet') return clearDraft(rootID); if (root?._workspaceContext) clearDraft(root._workspaceContext).catch(() => {}); };
   function bundleFile(entry) { return {file:entry.file.slice(0,entry.file.size,entry.file.type),name:entry.file.name,type:entry.file.type,modified:entry.file.lastModified}; }
   function unpack(entry) { const file = new File([entry.file],entry.name,{type:entry.type,lastModified:entry.modified}); return {key:typeof _draftFileSequence !== 'undefined' ? ++_draftFileSequence : Date.now(),file,url:entry.type.startsWith('image/') ? URL.createObjectURL(file) : ''}; }
   W.persistFiles = function () {
@@ -405,7 +416,7 @@
   };
   function busy() {
     const a = document.activeElement;
-    return W.isWriting() || window.NPReceipts?.isBusy() || window._selMode || window.NPRecords?.isMutating() || !!(a && (['INPUT','TEXTAREA','SELECT'].includes(a.tagName) || a.isContentEditable)) || !!document.querySelector('#workspace-sheet,#records-sheet,#colleague-import-sheet') || ROOTS.some(id => id.endsWith('-overlay') || id === 'qadd-ov' || id === 'wd-ed-ov' ? visible($(id)) : false) || window._qcSaving || window._voiceBusy || window._qcAttachBusy || window._mediaRec?.state === 'recording' || window._qaRec?.state === 'recording';
+    return W.isWriting() || window.NPReceipts?.isBusy() || window._selMode || window.NPRecords?.isMutating() || !!(a && (['INPUT','TEXTAREA','SELECT'].includes(a.tagName) || a.isContentEditable)) || !!document.querySelector('#workspace-sheet,#records-sheet,#colleague-import-sheet,#colleagues-sheet') || ROOTS.some(id => id.endsWith('-overlay') || id === 'qadd-ov' || id === 'wd-ed-ov' ? visible($(id)) : false) || window._qcSaving || window._voiceBusy || window._qcAttachBusy || window._mediaRec?.state === 'recording' || window._qaRec?.state === 'recording';
   }
   W.isRefreshing = () => refreshing;
   W.refreshFailed = () => { if (refreshing) { deferred = true; refreshSkipped = true; } };
@@ -500,7 +511,9 @@
     const draft = W.drafts()[id]; if (!draft) return; $('workspace-sheet')?.remove();
     const parts = id.split(':'), rootID = parts[0], record = parts.at(-1), editing = /^[0-9]+$/.test(record);
     try {
-      if (rootID === 'qc-overlay') { showTab(parts[1] === 'meme' ? 'memes' : parts[1] === 'todo' ? 'todos' : 'notes'); if (editing) { if(parts[1] === 'meme'){const response=await nativeFetch('/api/memes',{cache:'no-store'});if(!response.ok)throw Error('Мем недоступен');window._notesCache=await response.json();}else await (parts[1] === 'todo' ? loadTodos() : loadNotes()); const records = parts[1] === 'todo' ? window._todosCache : window._notesCache; if (!records?.some(x => x.id === Number(record))) throw Error('Запись удалена. Черновик можно скопировать'); await (parts[1] === 'todo' ? editTodo(Number(record)) : editNote(Number(record))); } else await qcOpen(parts[1]); }
+      if (rootID === 'colleagues-sheet') { showTab('colleagues'); if (editing) await loadColleagues(); colleagueEdit(editing ? Number(record) : undefined); }
+      else if (rootID === 'colleague-import-sheet') { showTab('colleagues'); colleagueImport(); }
+      else if (rootID === 'qc-overlay') { showTab(parts[1] === 'meme' ? 'memes' : parts[1] === 'todo' ? 'todos' : 'notes'); if (editing) { if(parts[1] === 'meme'){const response=await nativeFetch('/api/memes',{cache:'no-store'});if(!response.ok)throw Error('Мем недоступен');window._notesCache=await response.json();}else await (parts[1] === 'todo' ? loadTodos() : loadNotes()); const records = parts[1] === 'todo' ? window._todosCache : window._notesCache; if (!records?.some(x => x.id === Number(record))) throw Error('Запись удалена. Черновик можно скопировать'); await (parts[1] === 'todo' ? editTodo(Number(record)) : editNote(Number(record))); } else await qcOpen(parts[1]); }
       else if (rootID === 'qadd-ov') qaddOpen();
       else if (rootID === 'modal-overlay') { showTab('reminders'); if (editing) { await loadReminders(); const item = (window._remsCache || []).find(x => x.id === Number(record)); if (!item) throw Error('Напоминание удалено. Черновик можно скопировать'); openEditModal(item); } else openCreateModal(); }
       else if (rootID === 'bday-overlay') { showTab('birthdays'); await loadBirthdays(); if (editing) { if (!_bdayCache.some(x => x.idx === Number(record))) throw Error('Запись удалена'); editBirthday(Number(record)); } else openBdayModal(); }
@@ -538,7 +551,7 @@
     }).catch(e => { if (rejected) throw Error('Сначала проверить отправку. Нельзя создать второй запрос с неизвестным результатом'); throw e; });
     return next;
   };
-  function draftValues(draft) { return contentEntries(draft.root,draft.fields).map(([,value])=>value); }
+  function draftValues(draft) { return draft.root === 'colleague-import-sheet' ? (draft.items || []).map(item=>item.name) : contentEntries(draft.root,draft.fields).map(([,value])=>value); }
   function operationSummary(op) {
     return (op.body.text || op.body.name || op.body.title || op.body.note || op.path) + ' · ' +
       (sending.has(op.id) ? 'Отправляю…' : {waiting:'Ждёт отправки',auth:'Открыть приложение заново',review:'Сначала проверить отправку',error:'Исправить запись'}[op.state] || 'Ждёт отправки') + (op.error ? ': '+op.error : '');

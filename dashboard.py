@@ -3705,6 +3705,15 @@ import shared_order
 shared_order.register(app, globals())
 
 
+@app.put('/api/shared/{list_id}/items/order')
+async def api_shared_item_order(list_id: int, body: dict, request: Request):
+    uid = _shared_uid(request)
+    ok, result = await _shared_call(_shared().reorder_items, list_id, uid, body.get('ids'), body.get('expected_rev'))
+    if not ok:
+        return JSONResponse(result, status_code=409 if result.get('conflict') else 422)
+    return {'ok': True, **result}
+
+
 @app.get("/api/shared")
 async def api_shared_lists(request: Request = None):
     uid = _shared_uid(request)
