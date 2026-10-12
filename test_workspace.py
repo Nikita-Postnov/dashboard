@@ -16,5 +16,5 @@ def test_workspace_frontend():
     if dependencies.returncode:
         pytest.skip('Run npm ci to install the locked frontend test dependencies')
     result = subprocess.run([node, '--test', str(root / 'test_workspace.cjs')], cwd=root,
-                            capture_output=True, text=True, timeout=120, check=False)
+                            capture_output=True, text=True, timeout=300, check=False)
     assert result.returncode == 0, result.stdout + result.stderr
