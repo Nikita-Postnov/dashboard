@@ -5039,12 +5039,12 @@ window.subsSave = async function () {
       if(!intent){intent={title:input.value.trim(),request_id:nonce()};if(capture)intent.expected_rev=seed.data.rev;else intent.version=seed.data.version;}
       uncertain=true;try{persist();}catch(failure){error.textContent=failure.message;return;}
       lock(true);error.textContent='Сохраняю…';
-      try{var url=capture?'/api/shared/'+seed.data.id+'/template':'/api/shared/templates/'+seed.data.id+'/create';var data=await request(url,'POST',intent);uncertain=false;window.NPWorkspace?.clearContext('shared-template-sheet');view.wrap.remove();
+      try{var url=capture?'/api/shared/'+seed.data.id+'/template':'/api/shared/templates/'+(seed.mode==='preset'?'presets/':'')+seed.data.id+'/create';var data=await request(url,'POST',intent);uncertain=false;window.NPWorkspace?.clearContext('shared-template-sheet');view.wrap.remove();
         if(capture){toast('Шаблон сохранён');}else{document.getElementById('shared-templates-sheet')?.remove();toast('Список создан из шаблона');await shOpen(data.id);}
       }catch(failure){if(failure.rejected){uncertain=false;intent=null;}error.textContent=failure.message;persist();}
       finally{if(view.wrap.isConnected)lock(false);}
     });save.className='btn-primary';
-    var refresh=button('Обновить данные',async()=>{if(busy||uncertain)return;lock(true);try{var result=await request(capture?'/api/shared/'+seed.data.id:'/api/shared/templates');var data=capture?result:result.templates.find(t=>t.id===seed.data.id);if(!data)throw Error('Шаблон удалён');seed={mode:seed.mode,data:data};intent=null;persist();var current={seed,title:input.value,intent:null,uncertain:false};view.wrap.remove();form(seed,current);}catch(failure){error.textContent=failure.message;}finally{if(view.wrap.isConnected)lock(false);}});refresh.disabled=uncertain;
+    var refresh=button('Обновить данные',async()=>{if(busy||uncertain)return;lock(true);try{var result=await request(capture?'/api/shared/'+seed.data.id:'/api/shared/templates');var data=capture?result:(seed.mode==='preset'?(result.presets||[]):result.templates).find(t=>t.id===seed.data.id);if(!data)throw Error('Шаблон удалён');seed={mode:seed.mode,data:data};intent=null;persist();var current={seed,title:input.value,intent:null,uncertain:false};view.wrap.remove();form(seed,current);}catch(failure){error.textContent=failure.message;}finally{if(view.wrap.isConnected)lock(false);}});refresh.disabled=uncertain;
     view.box.append(description,input,preview,error,save,refresh,close);
     view.wrap.addEventListener('keydown',e=>{if(e.key==='Escape'&&!busy){view.wrap._captureTemplate();view.wrap.remove();}});
     if(uncertain)input.disabled=true;else (window._focusField||function(e){e.focus();})(input);
@@ -5052,10 +5052,23 @@ window.subsSave = async function () {
   window.shTemplateResume=function(saved){if(saved)form(saved.seed,saved);};
   window.shSaveTemplate=function(){var d=window._shCurrentDetail;if(d)form({mode:'capture',data:d});};
   window.shTemplates=async function(){
-    var view=sheet('shared-templates-sheet','Мои шаблоны списков'),status=node('p','Загружаю…'),cards=node('div');view.box.append(status,cards,button('Закрыть',()=>view.wrap.remove()));
-    async function load(){try{var result=await request('/api/shared/templates');if(!view.wrap.isConnected)return;cards.replaceChildren();status.textContent=result.templates.length?'Выбираю шаблон для нового списка':'Шаблонов пока нет. Открыть общий список и нажать «Сохранить как шаблон».';
-      result.templates.forEach(template=>{var card=node('div');card.className='workspace-card';card.append(node('h3',template.title),node('p',(template.kind==='todo'?'Дела':'Покупки')+' · групп: '+template.groups.length+' · позиций: '+template.items.length));
-        card.append(button('Создать список',()=>form({mode:'use',data:template})),button('Удалить шаблон',async function(){if(!confirm('Удалить шаблон «'+template.title+'»?'))return;this.disabled=true;try{await request('/api/shared/templates/'+template.id,'DELETE',{version:template.version});await load();}catch(failure){status.textContent=failure.message;this.disabled=false;}}));cards.append(card);});
+    var view=sheet('shared-templates-sheet','Шаблоны списков'),status=node('p','Загружаю…'),cards=node('div');view.box.append(status,cards,button('Закрыть',()=>view.wrap.remove()));
+    function card(template,preset){
+      var card=node('div');card.className='workspace-card';card.dataset.templateKind=preset?'preset':'personal';
+      card.append(node('h3',template.title),node('p',(template.kind==='todo'?'Дела':'Покупки')+' · групп: '+template.groups.length+' · позиций: '+template.items.length));
+      if(template.description)card.append(node('p',template.description));
+      card.append(button('Создать список',()=>form({mode:preset?'preset':'use',data:template})));
+      if(!preset)card.append(button('Удалить шаблон',async function(){if(!confirm('Удалить шаблон «'+template.title+'»?'))return;this.disabled=true;try{await request('/api/shared/templates/'+template.id,'DELETE',{version:template.version});await load();}catch(failure){status.textContent=failure.message;this.disabled=false;}}));
+      return card;
+    }
+    async function load(){try{
+      var result=await request('/api/shared/templates');if(!view.wrap.isConnected)return;cards.replaceChildren();status.textContent='Выбираю шаблон, проверяю состав и создаю новый список.';
+      var presets=result.presets||[];
+      if(presets.length){var builtins=node('section');builtins.setAttribute('aria-label','Готовые шаблоны');builtins.append(node('h3','Готовые шаблоны'));presets.forEach(template=>builtins.append(card(template,true)));cards.append(builtins);}
+      var personal=node('section');personal.setAttribute('aria-label','Мои шаблоны');personal.append(node('h3','Мои шаблоны'));
+      if(result.templates.length)result.templates.forEach(template=>personal.append(card(template,false)));
+      else personal.append(node('p','Для своего шаблона открыть общий список и нажать «Сохранить как шаблон».'));
+      cards.append(personal);
     }catch(failure){if(view.wrap.isConnected)status.textContent=failure.message;}}
     view.box.append(button('Обновить',load));await load();
   };

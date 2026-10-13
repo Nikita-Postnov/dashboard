@@ -7,6 +7,60 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
 
+# Stable keys and versions keep saved previews and lost-reply retries valid.
+PRESET_SPECS = (
+    ('groceries-week', 'Продукты на неделю', 'shop', 'Базовые покупки. Количество меняю под свои потребности.', (
+        ('Овощи и фрукты', (('Картофель','2','кг'), ('Морковь','1','кг'), ('Помидоры','1','кг'), ('Яблоки','1','кг'))),
+        ('Молочное и яйца', (('Молоко','2','л'), ('Творог','2','упак'), ('Яйца','10','шт'))),
+        ('Мясо и рыба', (('Курица','1','кг'), ('Рыба','1','кг'))),
+        ('Бакалея', (('Крупа','1','упак'), ('Макароны','1','упак'), ('Хлеб','1','шт'), ('Растительное масло','1','л'))),
+    )),
+    ('trip', 'Поездка', 'todo', 'Чек-лист подготовки и вещей в дорогу.', (
+        ('Документы', ('Паспорт или удостоверение личности', 'Билеты и бронь жилья', 'Проверить необходимые документы для поездки')),
+        ('Одежда', ('Одежда по погоде', 'Сменное бельё и носки', 'Удобная обувь')),
+        ('Гигиена', ('Зубная щётка и паста', 'Средства личной гигиены', 'Полотенце')),
+        ('Техника', ('Телефон и зарядное устройство', 'Пауэрбанк', 'Наушники')),
+        ('Перед отъездом', ('Проверить время отправления', 'Скачать билеты и адрес жилья', 'Проверить окна, воду и электроприборы')),
+    )),
+    ('cleaning', 'Уборка дома', 'todo', 'Задачи по комнатам для совместной уборки.', (
+        ('Кухня', ('Помыть посуду', 'Протереть столешницу и плиту', 'Вынести мусор')),
+        ('Ванная', ('Помыть раковину и сантехнику', 'Протереть зеркало', 'Заменить полотенца')),
+        ('Комнаты', ('Разложить вещи по местам', 'Протереть пыль', 'Пропылесосить и помыть пол')),
+        ('Завершение', ('Запустить стирку', 'Проветрить комнаты', 'Проверить запасы средств для уборки')),
+    )),
+    ('workday', 'Рабочий день', 'todo', 'Планирование, основные задачи и итоги дня.', (
+        ('Планирование', ('Проверить календарь и встречи', 'Выбрать три приоритетные задачи', 'Ответить на важные сообщения')),
+        ('Основная работа', ('Выполнить первую приоритетную задачу', 'Выполнить вторую приоритетную задачу', 'Подготовить материалы к встречам')),
+        ('Завершение', ('Зафиксировать результаты дня', 'Обновить статусы общих задач', 'Составить план на завтра')),
+    )),
+    ('moving', 'Переезд', 'todo', 'От подготовки и упаковки до обустройства.', (
+        ('Подготовка', ('Выбрать дату переезда', 'Заказать транспорт', 'Подготовить коробки и упаковку')),
+        ('Упаковка', ('Разобрать ненужные вещи', 'Подписать коробки по комнатам', 'Собрать документы и вещи первой необходимости отдельно')),
+        ('Перевозка', ('Проверить время прибытия транспорта', 'Проверить старое жильё перед отъездом', 'Перевезти и проверить все коробки')),
+        ('На новом месте', ('Проверить воду и электричество', 'Разобрать вещи первой необходимости', 'Обновить адрес доставки')),
+    )),
+    ('celebration', 'Подготовка к празднику', 'todo', 'Гости, покупки, еда и организация.', (
+        ('Гости', ('Составить список гостей', 'Отправить приглашения', 'Уточнить число участников')),
+        ('Покупки', ('Составить список продуктов и напитков', 'Купить необходимые продукты', 'Подготовить посуду и салфетки')),
+        ('Еда', ('Согласовать меню', 'Распределить приготовление блюд', 'Подготовить место для подачи')),
+        ('Организация', ('Выбрать время и место', 'Подготовить украшения и музыку', 'Распределить уборку после праздника')),
+    )),
+)
+
+
+def preset_catalog():
+    result = []
+    for key, name, kind, description, groups in PRESET_SPECS:
+        items = []
+        for index, (_, entries) in enumerate(groups):
+            for entry in entries:
+                text, quantity, unit = entry if isinstance(entry, tuple) else (entry, '1', 'шт')
+                items.append({'text': text, 'quantity': quantity, 'unit': unit, 'group': index})
+        result.append({'id': key, 'title': name, 'version': 1, 'kind': kind,
+                       'description': description, 'groups': [{'title': group[0]} for group in groups], 'items': items})
+    return result
+
+
 def title(value):
     if not isinstance(value, str) or not value.strip() or len(value.strip()) > 60:
         raise HTTPException(422, 'Название: от 1 до 60 символов')
@@ -24,9 +78,9 @@ def execute(core, uid, action, rid=None, body=None):
             for row in db.execute('SELECT * FROM shared_list_templates WHERE uid=? ORDER BY title COLLATE NOCASE,id', (uid,)):
                 data = json.loads(row['payload'])
                 result.append({'id': row['id'], 'title': row['title'], 'version': row['version'], 'kind': data['kind'], 'groups': data['groups'], 'items': data['items']})
-            return {'ok': True, 'templates': result}
+            return {'ok': True, 'templates': result, 'presets': preset_catalog()}
         db.execute('BEGIN IMMEDIATE')
-        if action in ('capture', 'use'):
+        if action in ('capture', 'use', 'use-preset'):
             token = body.get('request_id')
             if not isinstance(token, str) or not re.fullmatch('[a-f0-9]{32}', token):
                 raise HTTPException(422, 'Обновить окно шаблона')
@@ -50,7 +104,10 @@ def execute(core, uid, action, rid=None, body=None):
             tid = db.execute('INSERT INTO shared_list_templates(uid,title,payload,created) VALUES(?,?,?,?)', (uid, title(body.get('title')), json.dumps(payload, ensure_ascii=False), core._now())).lastrowid
             result = {'ok': True, 'id': tid}
         else:
-            template = db.execute('SELECT * FROM shared_list_templates WHERE id=? AND uid=?', (rid, uid)).fetchone()
+            if action == 'use-preset':
+                template = next((preset for preset in preset_catalog() if preset['id'] == rid), None)
+            else:
+                template = db.execute('SELECT * FROM shared_list_templates WHERE id=? AND uid=?', (rid, uid)).fetchone()
             if not template:
                 raise HTTPException(404, 'Шаблон не найден')
             if type(body.get('version')) is not int or body['version'] != template['version']:
@@ -64,7 +121,8 @@ def execute(core, uid, action, rid=None, body=None):
             count = db.execute("SELECT count(*) FROM shared_members m JOIN shared_lists l ON l.id=m.list_id WHERE m.uid=? AND m.role='owner' AND l.archived=0", (uid,)).fetchone()[0]
             if count >= core.MAX_LISTS_PER_USER:
                 raise HTTPException(422, 'Достигнут лимит общих списков')
-            data = json.loads(template['payload']); now = core._now(); name = title(body.get('title'))
+            data = template if action == 'use-preset' else json.loads(template['payload'])
+            now = core._now(); name = title(body.get('title'))
             lid = db.execute('INSERT INTO shared_lists(owner_uid,title,kind,created_at) VALUES(?,?,?,?)', (uid, name, data['kind'], now)).lastrowid
             db.execute("INSERT INTO shared_members(list_id,uid,role,status,joined_at) VALUES(?,?,'owner','active',?)", (lid, uid, now))
             groups = [db.execute('INSERT INTO shared_item_groups(list_id,title) VALUES(?,?)', (lid, g['title'])).lastrowid for g in data['groups']]
@@ -96,6 +154,10 @@ def register(app, env):
     @app.post('/api/shared/{list_id}/template')
     async def capture(list_id: int, body: dict, request: Request):
         return await run(request, 'capture', list_id, body)
+
+    @app.post('/api/shared/templates/presets/{key}/create')
+    async def instantiate_preset(key: str, body: dict, request: Request):
+        return await run(request, 'use-preset', key, body)
 
     @app.post('/api/shared/templates/{tid}/create')
     async def instantiate(tid: int, body: dict, request: Request):
