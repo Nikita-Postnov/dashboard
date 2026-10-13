@@ -24,7 +24,7 @@ async function fixture({data=initial(),storage={},uid=111,receipts=new Map()}={}
   if(path.endsWith('/items/order')){requests.push({path,body:JSON.parse(opt.body)});return json({ok:true});}
   return json({ok:true,items:[],lists:[],revision:'one',today:{order:[],hidden:[],compact:false}});
  };
- w.eval(html.slice(html.indexOf('function _shRenderList('),html.indexOf('async function _shPost(')));
+ w.eval(html.slice(html.indexOf('function shQuantityValue('),html.indexOf('async function _shPost(')));
  w.eval(html.slice(html.indexOf('window.shGroupEdit ='),html.indexOf('window.shEdit =')));
  w._shLoadList=async()=>w._shRenderList(w.document.getElementById('shared-list'),data,null);w.loadShared=w._shLoadList;w.shOpen=async()=>w._shLoadList();w._shPost=async(url,method,body)=>{const r=await w.fetch(url,{method,body:JSON.stringify(body)});return r.json();};
  w.eval(workspace);await tick();await w.NPWorkspace.ready;await tick();await w._shLoadList();await tick();

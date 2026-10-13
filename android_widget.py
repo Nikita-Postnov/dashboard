@@ -180,9 +180,9 @@ def register(app, env):
         def read(s, db):
             row = device(s, db, request)
             meta = db.execute("SELECT id,title,kind,rev FROM shared_lists WHERE id=?", (row["list_id"],)).fetchone()
-            items = db.execute("SELECT id,text,done,version FROM shared_items WHERE list_id=? ORDER BY done,id",
+            items = db.execute("SELECT id,text,done,version,quantity,unit FROM shared_items WHERE list_id=? ORDER BY done,sort_order,created_at,id",
                                (row["list_id"],)).fetchall()
-            return {"ok": True, **dict(meta), "items": [dict(it) for it in items],
+            return {"ok": True, **dict(meta), "items": [dict(it, text=s.item_caption(dict(it), meta["kind"])) for it in items],
                     "members": _member_names(s, db, row["list_id"], row["uid"]), "updated": int(time.time())}
         return await run(read)
 
