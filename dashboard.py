@@ -3266,7 +3266,11 @@ async def api_counts(request: Request = None):
     """Сводка для бейджей вкладок."""
     _uid = getattr(request.state, "uid", ADMIN_USER_ID_FOR_REMINDERS) if request is not None else ADMIN_USER_ID_FOR_REMINDERS
     res = {"reminders": 0, "notes": 0, "memes": 0, "todos": 0,
-           "checks": 0, "birthdays": 0, "shop": 0}
+           "checks": 0, "birthdays": 0, "shop": 0, "colleagues": 0}
+    try:
+        res["colleagues"] = await asyncio.to_thread(colleagues.count_contacts, DB_PATH, _uid)
+    except Exception:
+        pass
     # Напоминания: как на вкладке — БЕЗ дней рождения (торт 🎂 в тексте).
     try:
         conn = sqlite3.connect(DB_PATH)
