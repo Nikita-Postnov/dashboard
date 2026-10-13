@@ -1,6 +1,9 @@
 """Account-scoped colleague contacts stored in the existing backed-up SQLite DB."""
 from contextlib import closing
 import sqlite3
+import re
+import hashlib
+import json
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
@@ -15,6 +18,7 @@ def connect(path):
                'name TEXT NOT NULL, position TEXT NOT NULL, contact TEXT NOT NULL, '
                'notes TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1)')
     db.execute('CREATE INDEX IF NOT EXISTS colleague_contacts_owner ON colleague_contacts(uid,id)')
+    db.execute('CREATE TABLE IF NOT EXISTS colleague_create_receipts (uid INTEGER NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(uid,request_id))')
     db.commit()
     return db
 
@@ -31,6 +35,22 @@ def validate(body):
     return values
 
 
+def identity_key(value):
+    return ' '.join(value.split()).casefold().replace('ё', 'е')
+
+
+def contact_key(value):
+    value = ' '.join(value.split()).casefold()
+    if re.fullmatch(r'[+0-9() .-]+', value) and len(re.sub(r'\D', '', value)) >= 7:
+        return re.sub(r'\D', '', value)
+    return value
+
+
+def matching_contacts(value, rows):
+    name, contact = identity_key(value['name']), contact_key(value['contact'])
+    return [row for row in rows if identity_key(row['name']) == name or contact and contact_key(row['contact']) == contact]
+
+
 def register(app, path, identity):
     @app.get('/api/colleagues')
     async def list_contacts(request: Request):
@@ -45,10 +65,29 @@ def register(app, path, identity):
     async def create_contact(body: dict, request: Request):
         uid = identity(request)
         values = validate(body)
+        token = body.get('request_id')
+        if token is not None and (not isinstance(token, str) or not re.fullmatch('[a-f0-9]{32}',token)):
+            raise HTTPException(422, 'Обновить окно добавления коллеги')
+        digest = hashlib.sha256(json.dumps(values,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
         with closing(connect(path())) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            if token:
+                previous = db.execute('SELECT digest,result FROM colleague_create_receipts WHERE uid=? AND request_id=?',(uid,token)).fetchone()
+                if previous:
+                    if previous['digest'] != digest:
+                        raise HTTPException(409, 'Эта попытка уже сохранена с другими данными')
+                    return json.loads(previous['result'])
+            own = [dict(row) for row in db.execute('SELECT id,name,position,contact,notes,version FROM colleague_contacts WHERE uid=? ORDER BY id',(uid,))]
+            matches = matching_contacts(values, own)
+            confirmation = [{'id':row['id'],'version':row['version']} for row in matches]
+            if matches and (body.get('allow_duplicate') is not True or body.get('duplicate_matches') != confirmation):
+                return JSONResponse({'ok':False,'duplicate':True,'matches':matches,'detail':'Есть совпадение по ФИО или контакту. Проверить существующие карточки.'},status_code=409,headers={'Cache-Control':'no-store'})
             rid = db.execute('INSERT INTO colleague_contacts(uid,name,position,contact,notes) VALUES(?,?,?,?,?)',
                              (uid, *values.values())).lastrowid
-        return {'ok': True, 'id': rid}
+            result = {'ok':True,'id':rid}
+            if token:
+                db.execute('INSERT INTO colleague_create_receipts VALUES(?,?,?,?)',(uid,token,digest,json.dumps(result)))
+        return result
 
     @app.put('/api/colleagues/{rid}')
     async def edit_contact(rid: int, body: dict, request: Request):
