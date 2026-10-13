@@ -1,0 +1,10 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><title>NPCore · Ozon</title>
+<style>body{font:16px system-ui;background:#12151d;color:#e8eaf2;max-width:640px;margin:48px auto;padding:20px}textarea{box-sizing:border-box;width:100%;padding:12px;background:#202636;color:inherit;border:1px solid #59617a;border-radius:10px}button{padding:10px 16px;margin:12px 8px 12px 0;border:0;border-radius:8px;cursor:pointer}p{line-height:1.5}#status{color:#b5c9ff;white-space:pre-line}</style>
+<h1>NPCore · Слежение за Ozon</h1>
+<p>В MiniApp открой «Слежение» → «Ozon через мой браузер» → «Получить код». Скопируй подключение и вставь сюда.</p>
+<textarea id="config" rows="4" placeholder='{"server":"https://…","code":"…"}' autocomplete="off" spellcheck="false"></textarea>
+<button id="connect">Подключить</button><button id="sync">Проверить очередь</button><button id="disconnect">Удалить подключение</button>
+<p id="status" role="status"></p>
+<p>Товары и выбранную цену добавляю в MiniApp. Браузер открывает по одной фоновой вкладке и закрывает её после проверки. Мои обычные вкладки остаются на месте.</p>
+<p>Проверки работают, пока включены компьютер и браузер. После сна или запуска очередь продолжится. При ошибке последняя цена сохраняется.</p>
+<script src="options.js"></script></html>
