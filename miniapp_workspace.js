@@ -114,6 +114,7 @@
     for (const [id,draft] of Object.entries(all)) {
       const rootID = draft.root || id.split(':')[0];
       if (!ROOTS.includes(rootID)) continue;
+      if (rootID === 'colleague-import-sheet' && draft.importData?.recognitionJob) continue;
       if (rootID === 'shared-group-sheet' && draft.groupIntent?.uncertain || rootID === 'shared-quantity-sheet' && draft.quantityIntent?.uncertain || rootID === 'colleagues-sheet' && draft.manualCreateIntent?.uncertain) continue;
       if (editContext(id)) {
         const value = draft.fields || {}, baseline = draft.baseline;
@@ -224,7 +225,7 @@
   W.formOpened = function (id) { const root = $(id); if (root) { window.hideFabPopover?.(); root._workspaceContext = null; root._workspaceField = null; activate(root); } };
   W.saveColleagueImport = function (data) {
     const all = W.drafts();
-    if (!data.items.length) return;
+    if (!data.items.length && !data.recognitionJob) {if(all['colleague-import-sheet']?.importData?.recognitionJob){delete all['colleague-import-sheet'];write('drafts',all);badge();}return;}
     all['colleague-import-sheet'] = {root:'colleague-import-sheet',title:'Импорт коллег',fields:{},items:data.items,importData:data,updated:Date.now()};
     write('drafts',all); badge();
   };
@@ -571,7 +572,7 @@
     }).catch(e => { if (rejected) throw Error('Сначала проверить отправку. Нельзя создать второй запрос с неизвестным результатом'); throw e; });
     return next;
   };
-  function draftValues(draft) { return draft.root === 'colleague-import-sheet' ? (draft.items || []).map(item=>item.name) : contentEntries(draft.root,draft.fields).map(([,value])=>value); }
+  function draftValues(draft) { return draft.root === 'colleague-import-sheet' ? (draft.items?.length ? draft.items.map(item=>item.name) : ['Распознавание списка коллег']) : contentEntries(draft.root,draft.fields).map(([,value])=>value); }
   function operationSummary(op) {
     return (('quantity' in op.body ? 'Количество: '+op.body.quantity+' '+op.body.unit : '') || op.body.text || op.body.name || op.body.title || op.body.note || op.path) + ' · ' +
       (sending.has(op.id) ? 'Отправляю…' : {waiting:'Ждёт отправки',auth:'Открыть приложение заново',review:'Сначала проверить отправку',error:'Исправить запись'}[op.state] || 'Ждёт отправки') + (op.error ? ': '+op.error : '');
