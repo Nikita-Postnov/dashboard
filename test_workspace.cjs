@@ -872,7 +872,20 @@ test('clearing offline record cache preserves unsent creation and drafts',async(
  const f=await fixture({offline:true});try{await f.w.qcOpen('todo');f.type('qc-text','Новая задача');await f.w.qcSave();await f.w.qcOpen('note');f.type('qc-text','Мой черновик');await f.W.clearReadCache();assert.equal((await f.W.operations()).length,1);assert.ok(Object.values(f.W.drafts()).some(x=>x.fields['qc-text']==='Мой черновик'));}finally{await f.close();}
 });
 test('link sheet can open exact source, add and remove relationships',async()=>{
- const server=state();server.notes=[{id:1,text:'Моя заметка',user_id:507121583}];server.todos=[{id:2,text:'Моя задача'}];server.linked=[{type:'todo',id:2,text:'Моя задача'}];const f=await fixture({server});try{await f.w.NPRecords.open('note',1);assert.match(f.$('records-sheet').textContent,/Моя задача/);const remove=[...f.$('records-sheet').querySelectorAll('button')].find(x=>x.textContent==='Убрать связь');await remove.onclick();assert.deepEqual(server.linkActions[0],['note',1,'DELETE',{type:'todo',id:2}]);await f.w.NPRecords.open('note',1);[...f.$('records-sheet').querySelectorAll('button')].find(x=>x.textContent==='Связать с записью').click();await delay(20);const select=[...f.$('records-sheet').querySelectorAll('button')].find(x=>x.textContent.includes('Моя задача'));await select.onclick();assert.deepEqual(server.linkActions[1],['note',1,'POST',{type:'todo',id:2}]);assert.deepEqual(f.errors,[]);}finally{await f.close();}
+ const server=state();server.notes=[{id:1,text:'Моя заметка',user_id:507121583}];server.todos=[{id:2,text:'Моя задача'}];server.linked=[{type:'todo',id:2,text:'Моя задача'}];
+ const f=await fixture({server});
+ const findButton=match=>[...f.$('records-sheet').querySelectorAll('button')].find(match);
+ try{
+  await f.w.NPRecords.open('note',1);assert.match(f.$('records-sheet').textContent,/Моя задача/);
+  await findButton(x=>x.textContent==='Убрать связь').onclick();
+  assert.deepEqual(server.linkActions[0],['note',1,'DELETE',{type:'todo',id:2}]);
+  // Removal already reloads the sheet. Await it instead of racing a second open.
+  await waitFor(()=>findButton(x=>x.textContent==='Связать с записью'),'Link sheet did not reload after removal');
+  findButton(x=>x.textContent==='Связать с записью').click();
+  await waitFor(()=>findButton(x=>x.textContent.includes('Моя задача')),'Link candidates did not load');
+  await findButton(x=>x.textContent.includes('Моя задача')).onclick();
+  assert.deepEqual(server.linkActions[1],['note',1,'POST',{type:'todo',id:2}]);assert.deepEqual(f.errors,[]);
+ }finally{await f.close();}
 });
 test('reminder source identity survives close and reopen without leaking its key into draft preview',async()=>{
  const server=state();server.todos=[{id:4,text:'Сделать отчет'}];const f=await fixture({server});try{await f.w.NPRecords.remind('todo',4,'Сделать отчет');f.type('rem-text','Вернуться к отчету');assert.equal(f.$('rem-link-kind').value,'todo');f.w.closeModal();f.w.openCreateModal();assert.equal(f.$('rem-link-id').value,'4');assert.equal(f.$('rem-link-key').value,'todo:4:stable');f.w.closeModal();await f.W.showDrafts();assert.doesNotMatch(f.$('workspace-sheet').textContent,/todo:4:stable/);f.$('workspace-sheet').remove();f.w.openCreateModal();f.w.navigator.onLine=false;await f.w.saveReminder();const op=(await f.W.operations())[0];assert.equal(op.body.link_to.key,'todo:4:stable');assert.deepEqual(f.errors,[]);}finally{await f.close();}
