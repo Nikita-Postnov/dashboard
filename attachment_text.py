@@ -3,6 +3,7 @@ import asyncio
 import base64
 import io
 import json
+import logging
 import os
 import re
 import subprocess
@@ -16,6 +17,21 @@ from fastapi.responses import JSONResponse
 MAX_PAGES = 3
 MAX_TEXT = 20000
 RUNNING = set()
+LOGGER = logging.getLogger(__name__)
+
+def _failure_code(error, response):
+    # Never expose provider response bodies, credentials or document contents.
+    if isinstance(error, httpx.HTTPStatusError):
+        return "HTTP " + str(error.response.status_code)
+    if isinstance(error, httpx.TimeoutException):
+        return "таймаут"
+    if isinstance(error, httpx.RequestError):
+        return "ошибка соединения"
+    if isinstance(error, OSError):
+        return "ключ недоступен"
+    if response is not None and response.status_code != 200:
+        return "HTTP " + str(response.status_code)
+    return "некорректный ответ"
 
 
 def prepare(path, start=1, end=1):
@@ -65,15 +81,18 @@ def complete(messages, env, *, parser=_content, max_tokens=8192):
     payload = {'model': os.getenv('NPCORE_OCR_MODEL', 'qwen/qwen3.8-27b'), 'messages': messages,
                'temperature': 0, 'max_completion_tokens': max_tokens, 'response_format': {'type': 'json_object'}}
     proxy = env['_groq_proxy_url']()
+    response = None
     try:
         key = Path(env['_GROQ_KEY_PATH']).read_text().strip()
         with httpx.Client(proxy=proxy, timeout=45, trust_env=False) as client:
             response = client.post('https://api.groq.com/openai/v1/chat/completions',
                 headers={'Authorization': 'Bearer ' + key}, json=payload)
         return parser(response), 'Groq'
-    except (OSError, ValueError, KeyError, IndexError, TypeError, httpx.HTTPError):
-        pass
+    except (OSError, ValueError, KeyError, IndexError, TypeError, httpx.HTTPError) as error:
+        groq_error = _failure_code(error, response)
+        LOGGER.warning('OCR Groq failed: %s', groq_error)
     # The application's generic fallback is text-only. Select an image-capable model explicitly.
+    response = None
     try:
         key = Path(env['_OR_KEY_PATH']).read_text().strip()
         with httpx.Client(proxy=proxy, timeout=45, trust_env=False) as client:
@@ -93,8 +112,10 @@ def complete(messages, env, *, parser=_content, max_tokens=8192):
             response = client.post('https://openrouter.ai/api/v1/chat/completions',
                 headers={'Authorization': 'Bearer ' + key}, json=payload)
         return parser(response), 'OpenRouter'
-    except (OSError, ValueError, KeyError, IndexError, TypeError, httpx.HTTPError):
-        raise ValueError('Распознавание сейчас недоступно. Повторить позже') from None
+    except (OSError, ValueError, KeyError, IndexError, TypeError, httpx.HTTPError) as error:
+        fallback_error = _failure_code(error, response)
+        LOGGER.warning('OCR OpenRouter failed: %s', fallback_error)
+        raise ValueError('Сервисы ИИ не выполнили распознавание: Groq — '+groq_error+'; OpenRouter — '+fallback_error+'.') from None
 
 
 def register(app, env, records):
