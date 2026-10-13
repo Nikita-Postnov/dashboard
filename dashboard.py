@@ -3683,6 +3683,9 @@ async def api_shared_item(item_id: int, body: dict, request: Request = None):
     """{"done": true|false} — явная отметка; {"text": "...", "version": N} — правка."""
     uid = _shared_uid(request)
     S = _shared()
+    if "quantity" in body or "unit" in body:
+        ok, result = await _shared_call(S.set_quantity, item_id, uid, body.get('quantity'), body.get('unit'), body.get('version'))
+        return {'ok': True, **result} if ok else JSONResponse(result, status_code=409 if result.get('conflict') else 422)
     if "done" in body:
         ok, r = await _shared_call(S.set_done, item_id, uid, bool(body.get("done")))
         return {"ok": True, **r} if ok else r
@@ -3805,7 +3808,9 @@ async def api_shared_archive(list_id: int, request: Request = None):
 @app.post("/api/shared/{list_id}/items")
 async def api_shared_add(list_id: int, body: dict, request: Request = None):
     uid = _shared_uid(request)
-    ok, r = await _shared_call(_shared().add_items, list_id, uid, [str(body.get("text") or "")])
+    args = [list_id, uid, [str(body.get("text") or "")]]
+    if "quantity" in body or "unit" in body: args.extend([body.get("quantity"), body.get("unit")])
+    ok, r = await _shared_call(_shared().add_items, *args)
     return {"ok": True, "ids": r} if ok else r
 
 

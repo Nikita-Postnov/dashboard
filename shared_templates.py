@@ -45,8 +45,8 @@ def execute(core, uid, action, rid=None, body=None):
                 raise HTTPException(422, 'Достигнут лимит шаблонов. Удалить ненужный шаблон')
             groups = db.execute('SELECT id,title FROM shared_item_groups WHERE list_id=? ORDER BY id', (rid,)).fetchall()
             indices = {g['id']: i for i, g in enumerate(groups)}
-            items = db.execute('SELECT text,group_id FROM shared_items WHERE list_id=? ORDER BY sort_order,created_at,id', (rid,)).fetchall()
-            payload = {'kind': source['kind'], 'groups': [{'title': g['title']} for g in groups], 'items': [{'text': i['text'], 'group': indices.get(i['group_id'])} for i in items]}
+            items = db.execute('SELECT text,group_id,quantity,unit FROM shared_items WHERE list_id=? ORDER BY sort_order,created_at,id', (rid,)).fetchall()
+            payload = {'kind': source['kind'], 'groups': [{'title': g['title']} for g in groups], 'items': [{'text': i['text'], 'group': indices.get(i['group_id']), 'quantity': i['quantity'], 'unit': i['unit']} for i in items]}
             tid = db.execute('INSERT INTO shared_list_templates(uid,title,payload,created) VALUES(?,?,?,?)', (uid, title(body.get('title')), json.dumps(payload, ensure_ascii=False), core._now())).lastrowid
             result = {'ok': True, 'id': tid}
         else:
@@ -70,7 +70,7 @@ def execute(core, uid, action, rid=None, body=None):
             groups = [db.execute('INSERT INTO shared_item_groups(list_id,title) VALUES(?,?)', (lid, g['title'])).lastrowid for g in data['groups']]
             for rank, item in enumerate(data['items']):
                 gid = None if item['group'] is None else groups[item['group']]
-                db.execute('INSERT INTO shared_items(list_id,text,added_by,created_at,updated_at,sort_order,group_id) VALUES(?,?,?,?,?,?,?)', (lid, item['text'], uid, now, now, rank, gid))
+                db.execute('INSERT INTO shared_items(list_id,text,added_by,created_at,updated_at,sort_order,group_id,quantity,unit) VALUES(?,?,?,?,?,?,?,?,?)', (lid, item['text'], uid, now, now, rank, gid, item.get('quantity','1'), item.get('unit','шт')))
             core._history(db, lid, uid, 'create', name)
             core._bump(db, lid)
             result = {'ok': True, 'id': lid}

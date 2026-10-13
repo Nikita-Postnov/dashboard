@@ -241,20 +241,9 @@ def fingerprint(value):
     return tuple(' '.join(value.get(key, '').split()).casefold() for key in colleagues.FIELDS)
 
 
-def identity_key(value):
-    return ' '.join(value.split()).casefold().replace('ё', 'е')
-
-
-def contact_key(value):
-    value = ' '.join(value.split()).casefold()
-    if re.fullmatch(r'[+0-9() .-]+', value) and len(re.sub(r'\D', '', value)) >= 7:
-        return re.sub(r'\D', '', value)
-    return value
-
-
-def matching_contacts(value, rows):
-    name, contact = identity_key(value['name']), contact_key(value['contact'])
-    return [row for row in rows if identity_key(row['name']) == name or contact and contact_key(row['contact']) == contact]
+identity_key = colleagues.identity_key
+contact_key = colleagues.contact_key
+matching_contacts = colleagues.matching_contacts
 
 
 def save(path, uid, body):

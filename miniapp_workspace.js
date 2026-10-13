@@ -4,9 +4,10 @@
   const W = window.NPWorkspace = {};
   const BLOCKS = ['reminders','todos','birthdays','weather','shared','quiet','countdown','fx','time','qr'];
   const LABELS = ['Напоминания','Задачи','Дни рождения','Погода','Общий список','Тихие часы','Отсчёты','Валюты','Расчёт времени','QR'];
-  const ROOTS = ['shared-template-sheet','shared-group-sheet','colleagues-sheet','colleague-import-sheet','qc-overlay','modal-overlay','rec-overlay','bday-overlay','subs-overlay','exp-overlay','mtr-add-overlay','mtr-overlay','shop-edit-overlay','wd-ed-ov','qadd-ov','notes-list','todos-list','shop-list','shared-list','cd-box','watch-list','expenses-list','subs-list','birthdays-list','checks-list','checks2-list','translator-list','gpt-list','recall-list','words-list','qa-list','dev-list'];
+  const ROOTS = ['shared-quantity-sheet','shared-template-sheet','shared-group-sheet','colleagues-sheet','colleague-import-sheet','qc-overlay','modal-overlay','rec-overlay','bday-overlay','subs-overlay','exp-overlay','mtr-add-overlay','mtr-overlay','shop-edit-overlay','wd-ed-ov','qadd-ov','notes-list','todos-list','shop-list','shared-list','cd-box','watch-list','expenses-list','subs-list','birthdays-list','checks-list','checks2-list','translator-list','gpt-list','recall-list','words-list','qa-list','dev-list'];
   // Dates, currencies and other form defaults are not unfinished records.
   const CONTENT = {
+    'shared-quantity-sheet': /^sh-quantity-(value|custom)$/ ,
     'shared-template-sheet': /^shared-template-title$/ ,
     'shared-group-sheet': /^sh-group-name$/ ,
     'colleagues-sheet': /^colleague-(name|position|contact|notes)$/ ,
@@ -25,7 +26,7 @@
     'translator-list': /^translator-input$/
   };
   // Static identifiers also classify old drafts before their controls are in the DOM.
-  const SETTINGS = /^(ec-type|td-cat|dr-f|.*-(sort|filter)|todos-autoclean-(on|days)|subs-f-(id|cur|period|day|month|n|next|rb)|wt-(int|kind)|gpt-model|sh-new-kind|remind-(dt|daily)-[0-9]+)$/;
+  const SETTINGS = /^(sh-add-(quantity|unit|unit-custom)|sh-quantity-unit|ec-type|td-cat|dr-f|.*-(sort|filter)|todos-autoclean-(on|days)|subs-f-(id|cur|period|day|month|n|next|rb)|wt-(int|kind)|gpt-model|sh-new-kind|remind-(dt|daily)-[0-9]+)$/;
   const CREATE = new Set(['/api/notes','/api/todos','/api/reminders','/api/shop','/api/expenses','/api/subs','/api/birthdays','/api/countdowns','/api/meters','/api/shared','/api/watch','/api/words','/api/reminders/recurring','/api/checks/create','/api/checks/add','/api/checks/sub_add','/api/checks/set_kind']);
   let stopped = false;
   let bootUID, prefix, nativeFetch, dbPromise, writes = 0, flushing = false, restoreTimer, filesTimer, filePending = 0, filesScheduled = false, filesReady = false, filesRestored = false;
@@ -113,7 +114,7 @@
     for (const [id,draft] of Object.entries(all)) {
       const rootID = draft.root || id.split(':')[0];
       if (!ROOTS.includes(rootID)) continue;
-      if (rootID === 'shared-group-sheet' && draft.groupIntent?.uncertain) continue;
+      if (rootID === 'shared-group-sheet' && draft.groupIntent?.uncertain || rootID === 'shared-quantity-sheet' && draft.quantityIntent?.uncertain || rootID === 'colleagues-sheet' && draft.manualCreateIntent?.uncertain) continue;
       if (editContext(id)) {
         const value = draft.fields || {}, baseline = draft.baseline;
         // Preserve deletions and changed companion fields, but not a saved copy of
@@ -135,6 +136,7 @@
     return all;
   };
   function context(root) {
+    if (root.id === 'shared-quantity-sheet') return root.id + ':' + root.dataset.list + ':' + root.dataset.record;
     if (root.id === 'shared-group-sheet') return root.id + ':' + root.dataset.list + ':' + root.dataset.record;
     if (root.id === 'colleagues-sheet') return root.id + ':' + (root.dataset.record || 'new');
     if (root.id === 'qc-overlay') return root.id + ':' + (window._qcMode || 'note') + ':' + (window._qcEditNoteId || window._qcEditTodoId || 'new');
@@ -151,7 +153,7 @@
   }
   function visible(root) {
     if (!root || root.style.display === 'none') return false;
-    if (root.id === 'shared-group-sheet' || root.id === 'colleagues-sheet' || root.id === 'colleague-import-sheet' || root.id === 'shared-template-sheet') return root.isConnected;
+    if (root.id === 'shared-group-sheet' || root.id === 'colleagues-sheet' || root.id === 'colleague-import-sheet' || root.id === 'shared-template-sheet' || root.id === 'shared-quantity-sheet') return root.isConnected;
     if (root.id === 'recall-list') return typeof currentTab !== 'undefined' && currentTab === 'search';
     if (root.id.endsWith('-list')) return typeof currentTab !== 'undefined' && root.id === currentTab + '-list';
     if (root.id === 'cd-box') return typeof currentTab !== 'undefined' && currentTab === 'today';
@@ -174,6 +176,9 @@
       const el = $(id); if (!el || !root.contains(el)) return;
       if (typeof value === 'boolean') el.checked = value; else el.value = value;
     });
+    if (root.id === 'colleagues-sheet') {root._manualCreateIntent=data.manualCreateIntent;root._applyManualIntent?.();}
+    if (root.id === 'shared-quantity-sheet') {root._quantityIntent=data.quantityIntent;root._applyQuantityIntent?.();}
+    if (root.id === 'shared-list') window.shAddUnit?.();
     if (root.id === 'shared-group-sheet') {root._groupIntent=data.groupIntent;root._applyGroupIntent?.();}
     if (root.id === 'qadd-ov' && data.items && typeof _qaItems !== 'undefined') {
       _qaItems = data.items.map((it,i) => Object.assign({},it,{files:_qaItems[i]?.files || []}));
@@ -202,15 +207,17 @@
     if (!typed && root.querySelector('[data-restore-draft]')) return;
     const unchangedEdit = editContext(id) && JSON.stringify(value) === JSON.stringify(baseline);
     const emptyNew = !editContext(id) && !hasContent(root.id,id,value);
-    const pendingGroup = root.id === 'shared-group-sheet' && root._groupIntent?.uncertain;
+    const pendingGroup = root.id === 'shared-group-sheet' && root._groupIntent?.uncertain || root.id === 'shared-quantity-sheet' && root._quantityIntent?.uncertain || root.id === 'colleagues-sheet' && root._manualCreateIntent?.uncertain;
     if (!hasFiles && !pendingGroup && (unchangedEdit || emptyNew)) {
       if (previous && !((root.id === 'qc-overlay' || root.id === 'qadd-ov') && !filesRestored)) { delete all[id]; try { write('drafts',all); } catch (_) {} badge(); }
       return;
     }
     if (!typed && !previous && !hasFiles && !pendingGroup && JSON.stringify(value) === JSON.stringify(root._workspaceBaseline)) return;
-    if (previous && (root.id !== 'shared-group-sheet' || JSON.stringify(previous.groupIntent) === JSON.stringify(root._groupIntent)) && JSON.stringify(value) === JSON.stringify(previous.fields) && (root.id !== 'qadd-ov' || JSON.stringify(metadata()) === JSON.stringify(previous.items))) return;
+    if (previous && (root.id !== 'colleagues-sheet' || JSON.stringify(previous.manualCreateIntent)===JSON.stringify(root._manualCreateIntent)) && (root.id !== 'shared-quantity-sheet' || JSON.stringify(previous.quantityIntent)===JSON.stringify(root._quantityIntent)) && (root.id !== 'shared-group-sheet' || JSON.stringify(previous.groupIntent) === JSON.stringify(root._groupIntent)) && JSON.stringify(value) === JSON.stringify(previous.fields) && (root.id !== 'qadd-ov' || JSON.stringify(metadata()) === JSON.stringify(previous.items))) return;
     all[id] = {fields:value,baseline:previous?.baseline || root._workspaceBaseline,updated:Date.now(),root:root.id,title:root.querySelector('h2,h3')?.textContent || root.id,items:root.id === 'qadd-ov' ? metadata() : undefined,noAi:window._qaNoAi};
     if(root.id==='qc-overlay' && window._qcMode==='todo'){try{all[id].subtasks=window.NPRecords?.stepsFields();all[id].subtasksBaseline=previous?.subtasksBaseline || root._recordSubtasks;}catch(_) {}}
+    if (root.id === 'colleagues-sheet') all[id].manualCreateIntent=root._manualCreateIntent;
+    if (root.id === 'shared-quantity-sheet') all[id].quantityIntent=root._quantityIntent;
     if (root.id === 'shared-group-sheet') all[id].groupIntent = root._groupIntent;
     try { write('drafts',all); } catch (_) {} badge();
   };
@@ -297,7 +304,7 @@
       const matches=kind==='shared' ? /^\/api\/shared\/\d+$/.test(path) : path==='/api/'+kind;
       if(!matches)continue;
       const item=rows.find(x=>x.id===id);if(!item)continue;
-      for(const key of ['text','tags','list','priority','deadline_at','subtasks','done'])if(key in op.body)item[key]=structuredClone(op.body[key]);
+      for(const key of ['text','tags','list','priority','deadline_at','subtasks','done','quantity','unit'])if(key in op.body)item[key]=structuredClone(op.body[key]);
       if(kind==='shared') {item.version=op.base.version+1;if('done' in op.body)item.done_by=op.body.done?'Я · ждёт отправки':'';}
       if(kind==='reminders' && op.body.datetime){item.datetime_local=op.body.datetime;item.next_run_utc_ts=Math.floor(Date.parse(op.body.datetime+'+03:00')/1000);}
       if(kind==='todos' && op.body.list && !Array.isArray(value) && Array.isArray(value[op.body.list]) && Object.values(value).some(v=>Array.isArray(v)&&v.includes(item))){for(const list of Object.values(value))if(Array.isArray(list)){const index=list.indexOf(item);if(index>=0)list.splice(index,1);}value[op.body.list].push(item);}
@@ -426,7 +433,7 @@
   };
   function busy() {
     const a = document.activeElement;
-    return W.isWriting() || window.NPReceipts?.isBusy() || window._selMode || window.NPRecords?.isMutating() || !!(a && (['INPUT','TEXTAREA','SELECT'].includes(a.tagName) || a.isContentEditable)) || !!document.querySelector('#workspace-sheet,#records-sheet,#colleague-import-sheet,#colleagues-sheet,#shared-group-sheet,#attach-lightbox') || ROOTS.some(id => id.endsWith('-overlay') || id === 'qadd-ov' || id === 'wd-ed-ov' ? visible($(id)) : false) || window._qcSaving || window._voiceBusy || window._qcAttachBusy || window._mediaRec?.state === 'recording' || window._qaRec?.state === 'recording';
+    return W.isWriting() || window.NPReceipts?.isBusy() || window._selMode || window.NPRecords?.isMutating() || !!(a && (['INPUT','TEXTAREA','SELECT'].includes(a.tagName) || a.isContentEditable)) || !!document.querySelector('#workspace-sheet,#records-sheet,#colleague-import-sheet,#colleagues-sheet,#shared-group-sheet,#shared-quantity-sheet,#attach-lightbox') || ROOTS.some(id => id.endsWith('-overlay') || id === 'qadd-ov' || id === 'wd-ed-ov' ? visible($(id)) : false) || window._qcSaving || window._voiceBusy || window._qcAttachBusy || window._mediaRec?.state === 'recording' || window._qaRec?.state === 'recording';
   }
   W.isRefreshing = () => refreshing;
   W.refreshFailed = () => { if (refreshing) { deferred = true; refreshSkipped = true; } };
@@ -521,7 +528,8 @@
     const draft = W.drafts()[id]; if (!draft) return; $('workspace-sheet')?.remove();
     const parts = id.split(':'), rootID = parts[0], record = parts.at(-1), editing = /^[0-9]+$/.test(record);
     try {
-      if (rootID === 'shared-template-sheet') {showTab('shared');window.shTemplateResume(draft.templateData);}
+      if (rootID === 'shared-quantity-sheet') {showTab('shared');await shOpen(Number(parts[1]));shQuantityEdit(Number(record));}
+      else if (rootID === 'shared-template-sheet') {showTab('shared');window.shTemplateResume(draft.templateData);}
       else if (rootID === 'shared-group-sheet') { showTab('shared'); await shOpen(Number(parts[1])); shGroupEdit(editing ? Number(record) : undefined); }
       else if (rootID === 'colleagues-sheet') { showTab('colleagues'); if (editing) await loadColleagues(); colleagueEdit(editing ? Number(record) : undefined); }
       else if (rootID === 'colleague-import-sheet') { showTab('colleagues'); colleagueImport(); }
@@ -565,7 +573,7 @@
   };
   function draftValues(draft) { return draft.root === 'colleague-import-sheet' ? (draft.items || []).map(item=>item.name) : contentEntries(draft.root,draft.fields).map(([,value])=>value); }
   function operationSummary(op) {
-    return (op.body.text || op.body.name || op.body.title || op.body.note || op.path) + ' · ' +
+    return (('quantity' in op.body ? 'Количество: '+op.body.quantity+' '+op.body.unit : '') || op.body.text || op.body.name || op.body.title || op.body.note || op.path) + ' · ' +
       (sending.has(op.id) ? 'Отправляю…' : {waiting:'Ждёт отправки',auth:'Открыть приложение заново',review:'Сначала проверить отправку',error:'Исправить запись'}[op.state] || 'Ждёт отправки') + (op.error ? ': '+op.error : '');
   }
   W.showDrafts = async function () {
@@ -734,6 +742,7 @@
       if(body && updatePath(url.pathname,method)) {
         const base=await mutationBase(url.pathname);
         if(base){
+          if(/^\/api\/shared\/items\//.test(url.pathname) && 'quantity' in body && Number.isInteger(body.version))base.version=body.version;
           if(typeof body.expected_text==='string')base.text=body.expected_text;
           if(Array.isArray(body.expected_tags))base.tags=body.expected_tags;
           if(typeof body.expected_list==='string')base.list=body.expected_list;

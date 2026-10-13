@@ -1262,6 +1262,16 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
 .attach-gallery-nav [data-gallery-counter] {min-width:56px;text-align:center;color:var(--text);font-size:14px;}
 .sp-hist-entry {display:inline-flex;gap:4px;align-items:center;}
 
+
+.sh-shop-entry {margin-bottom:10px;border:1px solid var(--border);border-radius:14px;overflow:hidden;background:var(--card)}
+.sh-shop-entry .shop-item {margin:0;border:0}
+.sh-quantity-controls {display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:0 12px 12px}
+.sh-add-quantity {display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0 16px}
+.sh-add-quantity label {flex-basis:100%;color:var(--hint)}
+.sh-add-quantity input,.sh-add-quantity select {padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--input-bg);color:var(--text);font:inherit;min-width:0;max-width:100%;box-sizing:border-box;flex:1 1 100px}
+#shared-quantity-sheet input,#shared-quantity-sheet select {display:block;width:100%;box-sizing:border-box;padding:10px;margin:6px 0 14px;background:var(--input-bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font:inherit}
+#shared-quantity-sheet input[hidden] {display:none}
+#shared-quantity-sheet button,#colleague-duplicates button {margin:4px;max-width:100%;white-space:normal}
 </style>
 <style>
 #__dbg__ {
@@ -1481,7 +1491,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 .meme-player{display:block;width:100%;min-height:200px;aspect-ratio:16/9;border:0;background:var(--bg)}.meme-status{font-size:13px;color:var(--hint);padding:0 12px;overflow-wrap:anywhere}.meme-actions button:disabled{opacity:.65;cursor:wait}
 #android-widget-panel{position:fixed;inset:0;z-index:99990;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;background:rgba(0,0,0,.65)}.android-widget-dialog{background:var(--secondary);color:var(--text);border-radius:16px;padding:20px;box-sizing:border-box;width:100%;max-width:430px;max-height:85dvh;overflow:auto;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}.android-widget-dialog h3{font-size:18px;margin:0 0 12px}.android-widget-dialog p{margin:12px 0}.android-widget-dialog .widget-hint{font-size:13px;color:var(--hint)}.android-widget-dialog button,.android-widget-dialog a{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:44px;border:1px solid var(--border);border-radius:9px;padding:10px 12px;font:inherit;cursor:pointer;background:var(--overlay);color:var(--text);text-decoration:none}.android-widget-dialog .btn-primary{background:var(--btn);color:var(--btn-text);border-color:transparent}.android-widget-dialog input{width:100%;box-sizing:border-box;margin:0 0 8px;min-height:44px;padding:10px;border-radius:9px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:inherit;overflow-wrap:anywhere}.android-widget-dialog [hidden]{display:none!important}.android-widget-dialog button:disabled{opacity:.6;cursor:wait}.android-widget-dialog [data-devices]{margin:16px 0}.android-widget-dialog [data-close]{margin-top:16px}.android-widget-dialog :focus-visible{outline:2px solid var(--link);outline-offset:2px}
 </style>
-<!-- WORKSPACE-ASSETS:176d293a46ed5d69ce71c53ed7f7b0a3774dbb8c19f7d1d25560d651d835f4b0 -->
+<!-- WORKSPACE-ASSETS:4aeacd8961552759dbeadcbc349204d173c51784c9b6367621443f24576897a3 -->
 </head>
 <body>
 
@@ -4790,7 +4800,7 @@ window.subsSave = async function () {
   async function request(suffix, method, body) {
     const response = await fetch('/api/colleagues' + suffix, {method:method || 'GET',headers:{'Content-Type':'application/json'},body:body ? JSON.stringify(body) : undefined});
     const data = await response.json();
-    if (!response.ok || !data.ok) throw Error(data.detail || data.error || 'Не удалось сохранить коллегу');
+    if (!response.ok || !data.ok) {const error=Error(data.detail || data.error || 'Не удалось сохранить коллегу');error.data=data;error.status=response.status;throw error;}
     return data;
   }
   window.loadColleagues = async function () {
@@ -4834,20 +4844,41 @@ window.subsSave = async function () {
       controls[field] = input; form.append(label,input);
     });
     const error = node('p'); error.setAttribute('role','alert');
-    const close = button('Закрыть', () => { if (!busy) overlay.remove(); });
+    const duplicates=node('div');duplicates.id='colleague-duplicates';
+    const close = button('Закрыть', () => { if (!busy) {window.NPWorkspace?.snapshot(overlay,true);overlay.remove();} });
     const save = button('Сохранить', () => form.requestSubmit());
-    form.onsubmit = async event => {
-      event.preventDefault(); if (busy) return;
+    overlay._applyManualIntent=()=>{const uncertain=!!overlay._manualCreateIntent?.uncertain;Object.values(controls).forEach(input=>input.disabled=busy||uncertain);save.textContent=uncertain?'Повторить сохранение':'Сохранить';};
+    async function submit(allowDuplicate=false,matches=[]) {
+      if (busy) return;
       const body = {}; Object.entries(controls).forEach(([key,input]) => body[key] = input.value.trim());
       if (!body.name) { error.textContent = 'Указать имя коллеги'; controls.name.focus(); return; }
       if (item) body.version = item.version;
+      else {
+        let intent=overlay._manualCreateIntent;
+        const key=JSON.stringify(body);
+        if(intent?.uncertain){if(JSON.stringify(intent.values)!==key){error.textContent='Повторить прежнее сохранение перед изменением данных';return;}}
+        else if(!intent||JSON.stringify(intent.values)!==key){const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);intent={values:{...body},request_id:Array.from(bytes,v=>v.toString(16).padStart(2,'0')).join('')};}
+        if(allowDuplicate){intent.confirmation=matches.map(value=>({id:value.id,version:value.version}));}
+        Object.assign(body,{request_id:intent.request_id});
+        if(intent.confirmation)Object.assign(body,{allow_duplicate:true,duplicate_matches:intent.confirmation});
+        intent.uncertain=true;overlay._manualCreateIntent=intent;
+      }
       window.NPWorkspace?.snapshot(overlay,true);
-      busy = true; save.disabled = close.disabled = true; Object.values(controls).forEach(input=>input.disabled=true); error.textContent = '';
+      busy = true; save.disabled = close.disabled = true;duplicates.querySelectorAll('button').forEach(b=>b.disabled=true);Object.values(controls).forEach(input=>input.disabled=true);error.textContent = '';
       try { await request(item ? '/' + item.id : '', item ? 'PUT' : 'POST',body); window.NPWorkspace?.clearContext('colleagues-sheet'); overlay.remove(); await loadColleagues(); }
-      catch (failure) { error.textContent = failure.message; }
-      finally { busy = false; save.disabled = close.disabled = false; Object.values(controls).forEach(input=>input.disabled=false); }
-    };
-    form.append(error,save,close); box.append(form); overlay.append(box); document.body.append(overlay);
+      catch (failure) {
+        if(!item && failure.status>=400 && failure.status<500){overlay._manualCreateIntent.uncertain=false;overlay._manualCreateIntent.confirmation=null;}
+        error.textContent = failure.message;
+        if(failure.data?.duplicate){const found=failure.data.matches||[];duplicates.replaceChildren(node('h3','Возможные совпадения'));
+          found.forEach(value=>{const card=node('div');card.className='workspace-card';card.append(node('p',value.name+(value.position?' · '+value.position:'')+(value.contact?' · '+value.contact:'')),button('Открыть существующую карточку',()=>{window.NPWorkspace?.snapshot(overlay,true);items=items.filter(old=>old.id!==value.id).concat(value);overlay.remove();colleagueEdit(value.id);}));duplicates.append(card);});
+          duplicates.append(button('Добавить отдельного коллегу',()=>submit(true,found)));
+        }
+        window.NPWorkspace?.snapshot(overlay,true);
+      }
+      finally { busy = false; save.disabled = close.disabled = false;duplicates.querySelectorAll('button').forEach(b=>b.disabled=false);overlay._applyManualIntent(); }
+    }
+    form.onsubmit=event=>{event.preventDefault();submit();};
+    form.append(error,duplicates,save,close); box.append(form); overlay.append(box); document.body.append(overlay);
     overlay.addEventListener('keydown', event => { if (event.key === 'Escape' && !busy) overlay.remove(); });
     window.NPWorkspace?.formOpened('colleagues-sheet');
     if (window._focusField) window._focusField(controls.name); else controls.name.focus();
@@ -4996,8 +5027,8 @@ window.subsSave = async function () {
     var description=node('p','Групп: '+(seed.data.groups||[]).length+' · позиций: '+(seed.data.items||[]).length+'. Отметки выполнения сбрасываются. Участников и напоминания добавляю отдельно.');
     var preview=node('details');preview.append(node('summary','Состав шаблона'));
     var groups=seed.data.groups||[],rows=seed.data.items||[];
-    groups.forEach((g,index)=>{preview.append(node('h3','📁 '+g.title));rows.filter(i=>capture?i.group_id===g.id:i.group===index).forEach(i=>preview.append(node('p',i.text)));});
-    var plain=rows.filter(i=>capture?i.group_id==null:i.group==null);if(plain.length&&groups.length)preview.append(node('h3','Без группы'));plain.forEach(i=>preview.append(node('p',i.text)));
+    groups.forEach((g,index)=>{preview.append(node('h3','📁 '+g.title));rows.filter(i=>capture?i.group_id===g.id:i.group===index).forEach(i=>preview.append(node('p',i.text+(seed.data.kind==='shop'?' — '+shQuantityCaption(i):''))));});
+    var plain=rows.filter(i=>capture?i.group_id==null:i.group==null);if(plain.length&&groups.length)preview.append(node('h3','Без группы'));plain.forEach(i=>preview.append(node('p',i.text+(seed.data.kind==='shop'?' — '+shQuantityCaption(i):''))));
     function persist(){window.NPWorkspace?.saveSharedTemplateDraft({seed,title:input.value,intent,uncertain});}
     view.wrap._captureTemplate=function(){if(intent||input.value!==seed.data.title)persist();};
     input.oninput=persist;
@@ -5275,8 +5306,28 @@ async function _shInvitable(id) {
   } catch (e) { return []; }
 }
 
+function shQuantityValue(value) {
+  var raw=String(value).trim().replace(',','.');
+  if(!/^[0-9]{1,9}(?:\.[0-9]{1,3})?$/.test(raw) || Number(raw)<=0) throw Error('Количество: положительное число, до трёх знаков после запятой');
+  return String(Number(raw));
+}
+function shQuantityUnit(select,custom) {
+  var unit=select.value==='custom'?custom.value.trim():select.value;
+  if(!unit || unit.length>20 || unit.includes('\0'))throw Error('Указать единицу измерения — до 20 символов');
+  return unit;
+}
+function shQuantityStep(item,direction) {
+  var value=Math.round(Number(item.quantity||1)*1000),step=['кг','л','м'].includes(item.unit)?100:1000;
+  return (value+step*direction)/1000;
+}
+function shQuantityCaption(item) {return String(item.quantity||1).replace('.',',')+' '+(item.unit||'шт');}
+window.shAddUnit=function(){var select=document.getElementById('sh-add-unit'),custom=document.getElementById('sh-add-unit-custom');if(custom&&select)custom.hidden=select.value!=='custom';};
+function shUnitOptions(unit) {return ['шт','кг','г','л','мл','упак','м','custom'].map(value=>'<option value="'+value+'"'+(value===unit?' selected':'')+'>'+(value==='custom'?'Своя единица':value)+'</option>').join('');}
+
+var _shQuantityBusy=new Set();
 function _shRenderList(box, d, people) {
-  var active = document.activeElement && document.activeElement.id === 'sh-add-in' && (!window.NPWorkspace || box._workspaceContext === 'shared-list:' + d.id);
+  var focused=document.activeElement,active=focused && /^sh-add-(in|quantity|unit|unit-custom)$/.test(focused.id) && (!window.NPWorkspace || box._workspaceContext === 'shared-list:' + d.id) ? focused.id : null;
+  var selection=active && typeof focused.selectionStart==='number' ? [focused.selectionStart,focused.selectionEnd] : null;
   window.NPWorkspace?.snapshot(box);
   var draft = document.getElementById('sh-add-in')?.value || '';
   var sameList = box._workspaceContext === 'shared-list:' + d.id || !window.NPWorkspace;
@@ -5304,10 +5355,11 @@ function _shRenderList(box, d, people) {
   html += '<div class="sh-add"><input id="sh-add-in" maxlength="600" placeholder="' +
       (d.kind === 'todo' ? 'Записать, что сделать (через запятую — несколько)' : 'Записать, что купить (через запятую — несколько)') +
       '" onkeydown="if(event.key===\'Enter\')shAdd()"><button onclick="shAdd()" aria-label="Добавить">+</button></div>';
+  if(d.kind==='shop')html+='<div class="sh-add-quantity"><label for="sh-add-quantity">Количество каждого пункта</label><input id="sh-add-quantity" inputmode="decimal" value="1" maxlength="13" aria-label="Количество каждого пункта"><select id="sh-add-unit" aria-label="Единица измерения" onchange="shAddUnit()">'+shUnitOptions('шт')+'</select><input id="sh-add-unit-custom" maxlength="20" placeholder="Своя единица" aria-label="Своя единица измерения" hidden></div>';
   if (!d.items.length) html += '<div class="empty">Пусто</div>';
   function renderItem(it) {
     var group = (it.done ? done : open).filter(value=>(value.group_id || null)===(it.group_id || null)), index = group.indexOf(it);
-    return '<div class="shop-item' + (it.done ? ' done' : '') + '">' +
+    var row='<div class="shop-item' + (it.done ? ' done' : '') + '">' +
       '<div class="shop-check' + (it.done ? ' done' : '') + '" onclick="shDone(' + it.id + ',' + (!it.done) + ')"></div>' +
       '<div class="shop-text" onclick="shDone(' + it.id + ',' + (!it.done) + ')">' + escHtml(it.text) +
         '<span class="sh-by">' + escHtml(it.done ? '✓ ' + it.done_by : it.added_by) + '</span></div>' +
@@ -5315,6 +5367,9 @@ function _shRenderList(box, d, people) {
       '<button class="icon-btn sh-item-move" onclick="shMoveItem(' + it.id + ',1)" aria-label="Переместить пункт вниз"' + (index === group.length - 1 ? ' disabled' : '') + '>↓</button></div>' +
       '<button class="icon-btn" onclick="shEdit(' + it.id + ')" aria-label="Изменить пункт">✎</button>' +
       '<button class="icon-btn del" onclick="shDel(' + it.id + ')">' + _icon('trash') + '</button></div>';
+    if(d.kind!=='shop')return row;
+    var locked=_shQuantityBusy.has(it.id)?' disabled':'';
+    return '<div class="sh-shop-entry">'+row+'<div class="sh-quantity-controls"><button data-quantity-item="'+it.id+'" data-direction="-1" onclick="shQuantityAdjust('+it.id+',-1)" aria-label="Уменьшить количество"'+(locked||shQuantityStep(it,-1)<=0?' disabled':'')+'>−</button><button data-quantity-item="'+it.id+'" onclick="shQuantityEdit('+it.id+')" aria-label="Изменить количество и единицу"'+locked+'>'+escHtml(shQuantityCaption(it))+'</button><button data-quantity-item="'+it.id+'" data-direction="1" onclick="shQuantityAdjust('+it.id+',1)" aria-label="Увеличить количество"'+locked+'>+</button></div></div>';
   }
   var groups = d.groups || [];
   if (!groups.length) html += open.concat(done).map(renderItem).join('');
@@ -5355,7 +5410,7 @@ function _shRenderList(box, d, people) {
   var inp = document.getElementById('sh-add-in');
   if (sameList) inp.value = draft;
   window.NPWorkspace?.formOpened('shared-list');
-  if (active) try { inp.focus(); } catch (e) {}
+  if (active) try { var field=document.getElementById(active);field.focus();if(selection)field.setSelectionRange(...selection); } catch (e) {}
 }
 
 async function _shPost(url, method, body) {
@@ -5541,11 +5596,60 @@ window.shPersonalReminders = function (listId) {
   load();
 };
 
+// Shared shopping quantities: absolute values make queued retries safe.
+window.shQuantityEdit=function(iid) {
+  var detail=window._shCurrentDetail,item=detail?.items.find(value=>value.id===iid);
+  if(!item||detail.id!==_shOpen||detail.kind!=='shop'){toast('Пункт недоступен. Черновик остаётся в «Мои черновики»');return;}
+  window.NPWorkspace?.captureAll();document.getElementById('shared-quantity-sheet')?.remove();
+  var root=document.createElement('div');root.id='shared-quantity-sheet';root.className='workspace-sheet';root.dataset.list=String(detail.id);root.dataset.record=String(iid);
+  var box=document.createElement('div');box.className='workspace-sheet-box';box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-label','Количество покупки');
+  var title=document.createElement('h2');title.textContent=item.text;
+  var form=document.createElement('form');form.innerHTML='<label for="sh-quantity-value">Количество</label><input id="sh-quantity-value" inputmode="decimal" required maxlength="13"><label for="sh-quantity-unit">Единица измерения</label><select id="sh-quantity-unit">'+shUnitOptions(item.unit||'шт')+'</select><input id="sh-quantity-custom" maxlength="20" placeholder="Своя единица" aria-label="Своя единица измерения">';
+  var value=form.querySelector('input'),unit=form.querySelector('select'),custom=form.querySelector('#sh-quantity-custom');value.value=String(item.quantity||1).replace('.',',');
+  if(!['шт','кг','г','л','мл','упак','м'].includes(item.unit||'шт')){unit.value='custom';custom.value=item.unit;}
+  var error=document.createElement('p');error.setAttribute('role','alert');
+  var save=document.createElement('button');save.type='submit';save.textContent='Сохранить количество';
+  var close=document.createElement('button');close.type='button';close.textContent='Закрыть';
+  var reload=document.createElement('button');reload.type='button';reload.textContent='Загрузить актуальное количество';reload.hidden=true;
+  var busy=false;root._quantityIntent={body:{version:item.version},uncertain:false};
+  root._applyQuantityIntent=function(){var uncertain=!!root._quantityIntent?.uncertain;[value,unit,custom].forEach(input=>input.disabled=busy||uncertain);custom.hidden=unit.value!=='custom';save.textContent=uncertain?'Повторить сохранение':'Сохранить количество';};
+  unit.onchange=()=>root._applyQuantityIntent();
+  function closing(){if(!busy){window.NPWorkspace?.snapshot(root,true);root.remove();}}
+  close.onclick=closing;root.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();closing();}});
+  reload.onclick=async()=>{if(busy)return;await _shLoadList(true);window.NPWorkspace?.clearContext('shared-quantity-sheet');root.remove();shQuantityEdit(iid);};
+  form.onsubmit=async event=>{
+    event.preventDefault();if(busy)return;
+    var intent=root._quantityIntent;
+    try{if(!intent?.uncertain){intent={body:{quantity:shQuantityValue(value.value),unit:shQuantityUnit(unit,custom),version:intent?.body.version??item.version},uncertain:true};root._quantityIntent=intent;}
+      window.NPWorkspace?.snapshot(root,true);
+    }catch(failure){error.textContent=failure.message;return;}
+    busy=true;save.disabled=close.disabled=reload.disabled=true;root._applyQuantityIntent();error.textContent='Сохраняю…';
+    var controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
+    try{var response=await fetch('/api/shared/items/'+iid,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(intent.body),signal:controller.signal});var result=await response.json();
+      if(!response.ok||!result.ok){if(response.status>=400&&response.status<500)intent.uncertain=false;reload.hidden=response.status!==409;throw Error(result.error||result.detail||'Не удалось сохранить количество');}
+      window.NPWorkspace?.clearContext('shared-quantity-sheet');root.remove();toast(result.queued?'Количество сохранено на устройстве · ждёт отправки':'Количество сохранено');if(_shOpen===detail.id)await _shLoadList(true);
+    }catch(failure){error.textContent=failure.name==='AbortError'?'Нет ответа. Повторить сохранение':failure.message;window.NPWorkspace?.snapshot(root,true);}
+    finally{clearTimeout(timer);busy=false;save.disabled=close.disabled=reload.disabled=false;root._applyQuantityIntent();}
+  };
+  form.append(error,save,reload,close);box.append(title,form);root.append(box);document.body.append(root);window.NPWorkspace?.formOpened('shared-quantity-sheet');root._applyQuantityIntent();if(!value.disabled)value.focus();
+};
+window.shQuantityAdjust=async function(iid,direction) {
+  var detail=window._shCurrentDetail,item=detail?.items.find(value=>value.id===iid);
+  if(_shQuantityBusy.has(iid)||!item||detail.id!==_shOpen||detail.kind!=='shop'||![-1,1].includes(direction))return;
+  var quantity=shQuantityStep(item,direction);if(quantity<=0)return;
+  try{shQuantityValue(quantity);}catch(error){toast(error.message);return;}
+  _shQuantityBusy.add(iid);document.querySelectorAll('[data-quantity-item="'+iid+'"]').forEach(button=>button.disabled=true);
+  try{var result=await _shPost('/api/shared/items/'+iid,'PATCH',{quantity:String(quantity),unit:item.unit||'шт',version:item.version});if(result?.queued)toast('Количество сохранено на устройстве · ждёт отправки');if(_shOpen===detail.id)await _shLoadList(true);}
+  finally{_shQuantityBusy.delete(iid);document.querySelectorAll('[data-quantity-item="'+iid+'"]').forEach(button=>button.disabled=button.dataset.direction==='-1'&&shQuantityStep(window._shCurrentDetail?.items.find(value=>value.id===iid)||item,-1)<=0);}
+};
+
 window.shAdd = async function () {
   var inp = document.getElementById('sh-add-in');
   var v = inp ? inp.value.trim() : '';
   if (!v || !_shOpen) return;
-  var d = await _shPost('/api/shared/' + _shOpen + '/items', 'POST', { text: v });
+  var body={text:v},quantity=document.getElementById('sh-add-quantity');
+  if(quantity){try{body.quantity=shQuantityValue(quantity.value);body.unit=shQuantityUnit(document.getElementById('sh-add-unit'),document.getElementById('sh-add-unit-custom'));}catch(error){toast(error.message);return;}}
+  var d = await _shPost('/api/shared/' + _shOpen + '/items', 'POST', body);
   if (!d) return;
   if (inp.value.trim() === v) inp.value = '';
   if (d.queued) { toast('Сохранено на устройстве · ждёт отправки'); return; }
@@ -5714,7 +5818,7 @@ function _shStartPoll() {
       return '<label class="shop-item' + (it.done ? ' done' : '') + '">' +
         '<input type="checkbox" style="width:18px;height:18px;flex-shrink:0;accent-color:var(--btn);"' + (it.done ? ' checked' : '') + (mutating ? ' disabled' : '') +
         ' onchange="shWidgetDone(' + Number(it.id) + ',this.checked)" aria-label="Отметить пункт">' +
-        '<span class="shop-text">' + escHtml(it.text) + (groupNames[it.group_id] ? '<span class="sh-by">📁 ' + escHtml(groupNames[it.group_id]) + '</span>' : '') + '</span></label>';
+        '<span class="shop-text">' + escHtml(it.text+(detail.kind==='shop'&&(String(it.quantity||1)!=='1'||(it.unit||'шт')!=='шт')?' — '+String(it.quantity||1).replace('.',',')+' '+(it.unit||'шт'):'')) + (groupNames[it.group_id] ? '<span class="sh-by">📁 ' + escHtml(groupNames[it.group_id]) + '</span>' : '') + '</span></label>';
     }).join('') || '<div class="empty">Список пуст</div>';
     if (box._markup !== markup) { box.innerHTML = markup; box._markup = markup; }
     status('Осталось: ' + open.length + ' из ' + items.length + ' · обновление каждые 15 с');
