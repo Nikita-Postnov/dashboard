@@ -4966,7 +4966,7 @@ window.subsSave = async function () {
         if(!response.ok||!data.ok){const failure=Error(data.detail||data.error||'Не удалось выполнить импорт');failure.rejected=[400,401,403,404,409,422].includes(response.status);throw failure;}
         return data;
       } catch (failure) {
-        if(controller.signal.aborted)throw Error('Сервер не ответил. Повторить попытку');
+        if(controller.signal.aborted)throw Error(url.endsWith('/recognize')?'Не удалось завершить передачу файла за 7 минут. Проверить соединение и получить результат; если попытка не найдена — отправить файл снова.':'Сервер не ответил. Повторить попытку');
         if(failure.name==='TypeError')throw Error('Связь прервалась. Повторить получение результата.');
         throw failure;
       } finally {clearTimeout(timer);controller=null;}
@@ -5007,7 +5007,7 @@ window.subsSave = async function () {
       try{persistImport();}catch(failure){recognitionJob=null;error.textContent=failure.message;return;}
       error.textContent='Передаю файл на распознавание…';lock(true);
       try{
-        let result=await call('/api/colleagues/import/recognize',body,45000,{'Prefer':'respond-async','X-NPCore-Import-Request':recognitionJob});
+        let result=await call('/api/colleagues/import/recognize',body,420000,{'Prefer':'respond-async','X-NPCore-Import-Request':recognitionJob});
         if(result.job){recognitionJob=result.job;persistImport();result=await pollRecognition();}
         await showRecognized(result);
       }catch(failure){if(failure.rejected){recognitionJob=null;persistImport();}if(alive())error.textContent=failure.message;}
