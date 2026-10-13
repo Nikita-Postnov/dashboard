@@ -330,10 +330,11 @@ test('QR in quick input and both Today scanners previews data without any automa
    if(route==='quick'){f.w.qrScan=callback=>accept=callback;f.w.qaddOpen();f.w.qaddQr();}
    else if(route==='camera'){f.w._qrOk=()=>true;f.w._qrCamera=callback=>accept=callback;f.w.todayQr();}
    else{f.w.qrPickImage=callback=>accept=callback;f.w.todayQrGallery();}
-   const before=f.server.requests.length;accept(text);await delay(20);
+   const before=f.server.requests.length;const refresh=f.w.loadNotes();accept(text);await refresh;await delay(20);
    assert.equal(f.$('qadd-in').value,text);assert.equal(f.$('qadd-go').textContent,'Разобрать');
    assert.equal(f.$('qadd-items').querySelector('img'),null);assert.equal(f.w.qrExecuted,undefined);
-   assert.equal(f.server.requests.slice(before).filter(([path])=>path==='/api/quick_parse'||path==='/api/notes'||path==='/api/workspace/create').length,0);
+   const changes=f.server.requests.slice(before).filter(([path,method])=>path==='/api/quick_parse'||(path==='/api/notes'||path==='/api/workspace/create')&&method!=='GET');
+   assert.deepEqual(changes,[]); // Background GET /api/notes is a read, never an automatic save.
    assert.equal(f.W.drafts()['qadd-ov'].fields['qadd-in'],text);
    f.w.qaddClose();f.w.qaddOpen();assert.equal(f.$('qadd-in').value,text);
    await f.w.qaddGo();assert.equal(f.server.requests.filter(([path])=>path==='/api/quick_parse').length,1);
