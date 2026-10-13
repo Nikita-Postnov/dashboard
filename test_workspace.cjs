@@ -1693,7 +1693,7 @@ test('batch selection retains revisions through refresh, cancel is inert and con
   f.w.showTab('todos');await f.w.loadTodos();f.w.enterSelMode('todo');f.w.toggleSel('todo',1);f.w.toggleSel('todo',2);
   assert.equal(f.w._selIds.size,2);server.todos[0]._revision='changed';await f.w.loadTodos();f.w.NPRecords.bulk();const apply=f.$('records-sheet').querySelector('[data-record-bulk-apply]');
   f.w.confirm=()=>false;apply.click();await delay(10);assert.equal(writes.length,0);assert.equal(f.w._selIds.size,2);
-  f.$('record-bulk-action').value='priority';f.$('record-bulk-action').dispatchEvent(new f.w.Event('change'));f.$('record-bulk-value').value='high';f.w.confirm=()=>true;apply.click();apply.click();await delay(40);
+  f.$('record-bulk-action').value='priority';f.$('record-bulk-action').dispatchEvent(new f.w.Event('change'));f.$('record-bulk-value').value='high';f.w.confirm=()=>true;apply.click();apply.click();await waitFor(()=>!f.w.NPRecords.isMutating(),'Batch conflict handling did not finish');
   assert.equal(writes.length,1);assert.deepEqual(writes[0],{type:'todo',ids:[1,2],expected:[{id:1,revision:'r1'},{id:2,revision:'r2'}],action:'priority',value:'high'});assert.equal(f.w._selMode,false);assert.equal(f.$('records-sheet'),null);assert.equal(Object.keys(f.W.drafts()).length,0);assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
@@ -1702,17 +1702,17 @@ test('note batch tag action reviews the chosen records and leaves selection only
  const server=state();server.notes=[{id:1,text:'A',tags:[],_revision:'r1'},{id:2,text:'B',tags:[],_revision:'r2'}];let release;const writes=[];
  server.managementTransport=async(path,opt,json)=>{writes.push(JSON.parse(opt.body));await new Promise(r=>release=r);return json({ok:true,count:2});};
  const f=await fixture({server});try{
-  await f.w.loadNotes();f.w.enterSelMode('note',1);f.w.toggleSel('note',2);f.w.NPRecords.bulk();f.$('record-bulk-value').value='дом, работа';const apply=f.$('records-sheet').querySelector('[data-record-bulk-apply]');apply.click();await delay(10);assert.equal(f.w._selMode,true);assert.equal(apply.disabled,true);assert.equal(f.w.NPRecords.isMutating(),true);
-  release();for(let i=0;i<100 && f.w.NPRecords.isMutating();i++) await delay(10);assert.equal(writes.length,1);assert.deepEqual(writes[0].value,['дом','работа']);assert.equal(f.w._selMode,false);assert.equal(f.$('records-sheet'),null);assert.equal(f.w.NPRecords.isMutating(),false);assert.deepEqual(f.errors,[]);
+  await f.w.loadNotes();f.w.enterSelMode('note',1);f.w.toggleSel('note',2);f.w.NPRecords.bulk();f.$('record-bulk-value').value='дом, работа';const apply=f.$('records-sheet').querySelector('[data-record-bulk-apply]');apply.click();await waitFor(()=>typeof release==='function','Batch tag request did not start');assert.equal(f.w._selMode,true);assert.equal(apply.disabled,true);assert.equal(f.w.NPRecords.isMutating(),true);
+  release();await waitFor(()=>!f.w.NPRecords.isMutating(),'Batch tag save did not finish');assert.equal(writes.length,1);assert.deepEqual(writes[0].value,['дом','работа']);assert.equal(f.w._selMode,false);assert.equal(f.$('records-sheet'),null);assert.equal(f.w.NPRecords.isMutating(),false);assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
 
 test('the selection Delete button opens review, sends guarded batch and offers the existing undo action',async()=>{
  const server=state();server.notes=[{id:1,text:'Удалить',tags:[],_revision:'r1'}];const writes=[];
- server.managementTransport=(path,opt,json)=>{writes.push([path,JSON.parse(opt.body)]);server.notes=[];return json({ok:true,count:1});};
+ server.managementTransport=async(path,opt,json)=>{writes.push([path,JSON.parse(opt.body)]);await delay(150);server.notes=[];return json({ok:true,count:1});};
  const f=await fixture({server});try{
   await f.w.loadNotes();f.w.enterSelMode('note',1);f.$('sel-actions').querySelector('.sel-del').click();await delay(10);assert.equal(writes.length,0);assert.equal(f.$('record-bulk-action').value,'delete');
-  f.$('records-sheet').querySelector('[data-record-bulk-apply]').click();await delay(40);assert.deepEqual(writes,[['/api/records/bulk',{type:'note',ids:[1],expected:[{id:1,revision:'r1'}],action:'delete',value:null}]]);
+  f.$('records-sheet').querySelector('[data-record-bulk-apply]').click();await waitFor(()=>!f.w.NPRecords.isMutating() && f.$('undo-bar').classList.contains('show'),'Batch deletion did not finish and show Undo');assert.deepEqual(writes,[['/api/records/bulk',{type:'note',ids:[1],expected:[{id:1,revision:'r1'}],action:'delete',value:null}]]);
   assert.equal(f.w._selMode,false);assert.ok(f.$('undo-bar').classList.contains('show'));assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
