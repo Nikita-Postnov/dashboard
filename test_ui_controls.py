@@ -16,6 +16,7 @@ def test_controls_gallery_and_spell_frontend():
     if dependencies.returncode:
         pytest.skip('Run npm ci to install the locked frontend test dependencies')
     result = subprocess.run([node, '--test', str(root / 'test_miniapp_controls.cjs'),
-                             str(root / 'test_record_gallery.cjs'), str(root / 'test_spell_verdicts.cjs')],
+                             str(root / 'test_record_gallery.cjs'), str(root / 'test_spell_verdicts.cjs'),
+                             str(root / 'test_button_layout.cjs')],
                             cwd=root, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
