@@ -238,6 +238,22 @@ def fingerprint(value):
     return tuple(' '.join(value.get(key, '').split()).casefold() for key in colleagues.FIELDS)
 
 
+def identity_key(value):
+    return ' '.join(value.split()).casefold().replace('ё', 'е')
+
+
+def contact_key(value):
+    value = ' '.join(value.split()).casefold()
+    if re.fullmatch(r'[+0-9() .-]+', value) and len(re.sub(r'\D', '', value)) >= 7:
+        return re.sub(r'\D', '', value)
+    return value
+
+
+def matching_contacts(value, rows):
+    name, contact = identity_key(value['name']), contact_key(value['contact'])
+    return [row for row in rows if identity_key(row['name']) == name or contact and contact_key(row['contact']) == contact]
+
+
 def save(path, uid, body):
     token = body.get('request_id')
     rows = body.get('items')
@@ -246,7 +262,16 @@ def save(path, uid, body):
     if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_CONTACTS or any(not isinstance(row, dict) for row in rows):
         raise HTTPException(422, 'Выбрать от одного до 100 коллег')
     values = [colleagues.validate(row) for row in rows]
-    digest = hashlib.sha256(json.dumps(values, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    plans = []
+    for row, value in zip(rows, values):
+        action = row.get('action', 'add')
+        if action not in ('add', 'update', 'skip'):
+            raise HTTPException(422, 'Выбрать добавление, обновление или пропуск')
+        if action == 'update' and (type(row.get('id')) is not int or type(row.get('version')) is not int or row['id'] < 1 or row['version'] < 1):
+            raise HTTPException(422, 'Выбрать существующую карточку для обновления')
+        plans.append({'values': value, 'action': action, 'id': row.get('id'), 'version': row.get('version'), 'separate': row.get('separate') is True})
+    payload = plans if any('action' in row for row in rows) else values
+    digest = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     with closing(colleagues.connect(path)) as db, db:
         db.execute('CREATE TABLE IF NOT EXISTS colleague_import_receipts ('
                    'uid INTEGER NOT NULL, request_id TEXT NOT NULL, payload_hash TEXT NOT NULL, '
@@ -257,17 +282,35 @@ def save(path, uid, body):
             if previous['payload_hash'] != digest:
                 raise HTTPException(409, 'Эта попытка уже сохранена с другими данными. Открыть импорт заново')
             return json.loads(previous['result'])
-        existing = {fingerprint(dict(row)) for row in db.execute('SELECT name,position,contact,notes FROM colleague_contacts WHERE uid=?', (uid,))}
-        identifiers, skipped = [], 0
-        for value in values:
-            key = fingerprint(value)
-            if key in existing:
+        current = [dict(row) for row in db.execute('SELECT * FROM colleague_contacts WHERE uid=?', (uid,))]
+        identifiers, updated_ids, skipped = [], [], 0
+        for plan in plans:
+            value, action = plan['values'], plan['action']
+            if action == 'skip':
                 skipped += 1
                 continue
-            identifiers.append(db.execute('INSERT INTO colleague_contacts(uid,name,position,contact,notes) VALUES(?,?,?,?,?)',
-                                          (uid, *value.values())).lastrowid)
-            existing.add(key)
-        result = {'ok':True,'added':len(identifiers),'skipped':skipped,'ids':identifiers}
+            if action == 'update':
+                if plan['id'] in updated_ids:
+                    raise HTTPException(409, 'Две строки обновляют одного коллегу. Оставить одну')
+                target = next((row for row in current if row['id'] == plan['id']), None)
+                if not target:
+                    raise HTTPException(404, 'Карточка коллеги удалена. Повторить сверку')
+                if target['version'] != plan['version']:
+                    raise HTTPException(409, 'Карточка изменилась. Повторить сверку перед сохранением')
+                if fingerprint(target) == fingerprint(value):
+                    skipped += 1
+                    continue
+                db.execute('UPDATE colleague_contacts SET name=?,position=?,contact=?,notes=?,version=version+1 WHERE id=? AND uid=? AND version=?', (*value.values(), target['id'], uid, plan['version']))
+                target.update(value); target['version'] += 1; updated_ids.append(target['id'])
+                continue
+            if any(fingerprint(row) == fingerprint(value) for row in current):
+                skipped += 1
+                continue
+            if matching_contacts(value, current) and not plan['separate']:
+                raise HTTPException(409, 'Есть совпадение по ФИО или контакту. Повторить сверку и выбрать действие')
+            rid = db.execute('INSERT INTO colleague_contacts(uid,name,position,contact,notes) VALUES(?,?,?,?,?)', (uid, *value.values())).lastrowid
+            identifiers.append(rid); current.append(dict(value, id=rid, version=1))
+        result = {'ok': True, 'added': len(identifiers), 'updated': len(updated_ids), 'skipped': skipped, 'ids': identifiers, 'updated_ids': updated_ids}
         db.execute('INSERT INTO colleague_import_receipts VALUES(?,?,?,?)', (uid,token,digest,json.dumps(result)))
         return result
 

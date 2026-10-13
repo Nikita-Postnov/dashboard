@@ -4,9 +4,10 @@
   const W = window.NPWorkspace = {};
   const BLOCKS = ['reminders','todos','birthdays','weather','shared','quiet','countdown','fx','time','qr'];
   const LABELS = ['Напоминания','Задачи','Дни рождения','Погода','Общий список','Тихие часы','Отсчёты','Валюты','Расчёт времени','QR'];
-  const ROOTS = ['shared-group-sheet','colleagues-sheet','colleague-import-sheet','qc-overlay','modal-overlay','rec-overlay','bday-overlay','subs-overlay','exp-overlay','mtr-add-overlay','mtr-overlay','shop-edit-overlay','wd-ed-ov','qadd-ov','notes-list','todos-list','shop-list','shared-list','cd-box','watch-list','expenses-list','subs-list','birthdays-list','checks-list','checks2-list','translator-list','gpt-list','recall-list','words-list','qa-list','dev-list'];
+  const ROOTS = ['shared-template-sheet','shared-group-sheet','colleagues-sheet','colleague-import-sheet','qc-overlay','modal-overlay','rec-overlay','bday-overlay','subs-overlay','exp-overlay','mtr-add-overlay','mtr-overlay','shop-edit-overlay','wd-ed-ov','qadd-ov','notes-list','todos-list','shop-list','shared-list','cd-box','watch-list','expenses-list','subs-list','birthdays-list','checks-list','checks2-list','translator-list','gpt-list','recall-list','words-list','qa-list','dev-list'];
   // Dates, currencies and other form defaults are not unfinished records.
   const CONTENT = {
+    'shared-template-sheet': /^shared-template-title$/ ,
     'shared-group-sheet': /^sh-group-name$/ ,
     'colleagues-sheet': /^colleague-(name|position|contact|notes)$/ ,
     'qc-overlay': /^(qc-text|qc-tags|qc-list-custom)$/,
@@ -150,7 +151,7 @@
   }
   function visible(root) {
     if (!root || root.style.display === 'none') return false;
-    if (root.id === 'shared-group-sheet' || root.id === 'colleagues-sheet' || root.id === 'colleague-import-sheet') return root.isConnected;
+    if (root.id === 'shared-group-sheet' || root.id === 'colleagues-sheet' || root.id === 'colleague-import-sheet' || root.id === 'shared-template-sheet') return root.isConnected;
     if (root.id === 'recall-list') return typeof currentTab !== 'undefined' && currentTab === 'search';
     if (root.id.endsWith('-list')) return typeof currentTab !== 'undefined' && root.id === currentTab + '-list';
     if (root.id === 'cd-box') return typeof currentTab !== 'undefined' && currentTab === 'today';
@@ -192,6 +193,7 @@
   W.snapshot = function (root, typed = false) {
     if (!owned() || !visible(root)) return;
     if (root.id === 'colleague-import-sheet') { root._captureImport?.(); return; }
+    if (root.id === 'shared-template-sheet') { root._captureTemplate?.(); return; }
     activate(root);
     const id = root._workspaceContext, value = fields(root), all = W.drafts();
     if (!id || !Object.keys(value).length) return;
@@ -219,10 +221,11 @@
     all['colleague-import-sheet'] = {root:'colleague-import-sheet',title:'Импорт коллег',fields:{},items:data.items,importData:data,updated:Date.now()};
     write('drafts',all); badge();
   };
+  W.saveSharedTemplateDraft = function(data) {const all=W.drafts();all['shared-template-sheet']={root:'shared-template-sheet',title:'Шаблон общего списка',fields:{'shared-template-title':data.title},templateData:data,updated:Date.now()};write('drafts',all);badge();};
   W.captureAll = () => ROOTS.forEach(id => { const root = $(id); if (root) W.snapshot(root); });
   function activate(root) {
     if (!owned() || !visible(root)) return;
-    if (root.id === 'colleague-import-sheet') return;
+    if (root.id === 'colleague-import-sheet' || root.id === 'shared-template-sheet') return;
     const id = context(root), node = root.querySelector('input[id],textarea[id],select[id]');
     if (root._workspaceContext === id && root._workspaceField === node) return;
     root._workspaceContext = id; root._workspaceField = node; root._workspaceBaseline = fields(root);
@@ -239,7 +242,7 @@
     apply(root,draft);
   }
   async function clearDraft(id) { ROOTS.forEach(rootID => { const root = $(rootID); if (root?._workspaceContext === id) root._workspaceBaseline = fields(root); }); const all = W.drafts(); if (all[id]) { delete all[id]; write('drafts',all); } await badge(); }
-  W.clearContext = rootID => { const root = $(rootID); if (rootID === 'colleague-import-sheet') return clearDraft(rootID); if (root?._workspaceContext) clearDraft(root._workspaceContext).catch(() => {}); };
+  W.clearContext = rootID => { const root = $(rootID); if (rootID === 'colleague-import-sheet' || rootID === 'shared-template-sheet') return clearDraft(rootID); if (root?._workspaceContext) clearDraft(root._workspaceContext).catch(() => {}); };
   function bundleFile(entry) { return {file:entry.file.slice(0,entry.file.size,entry.file.type),name:entry.file.name,type:entry.file.type,modified:entry.file.lastModified}; }
   function unpack(entry) { const file = new File([entry.file],entry.name,{type:entry.type,lastModified:entry.modified}); return {key:typeof _draftFileSequence !== 'undefined' ? ++_draftFileSequence : Date.now(),file,url:entry.type.startsWith('image/') ? URL.createObjectURL(file) : ''}; }
   W.persistFiles = function () {
@@ -518,7 +521,8 @@
     const draft = W.drafts()[id]; if (!draft) return; $('workspace-sheet')?.remove();
     const parts = id.split(':'), rootID = parts[0], record = parts.at(-1), editing = /^[0-9]+$/.test(record);
     try {
-      if (rootID === 'shared-group-sheet') { showTab('shared'); await shOpen(Number(parts[1])); shGroupEdit(editing ? Number(record) : undefined); }
+      if (rootID === 'shared-template-sheet') {showTab('shared');window.shTemplateResume(draft.templateData);}
+      else if (rootID === 'shared-group-sheet') { showTab('shared'); await shOpen(Number(parts[1])); shGroupEdit(editing ? Number(record) : undefined); }
       else if (rootID === 'colleagues-sheet') { showTab('colleagues'); if (editing) await loadColleagues(); colleagueEdit(editing ? Number(record) : undefined); }
       else if (rootID === 'colleague-import-sheet') { showTab('colleagues'); colleagueImport(); }
       else if (rootID === 'qc-overlay') { showTab(parts[1] === 'meme' ? 'memes' : parts[1] === 'todo' ? 'todos' : 'notes'); if (editing) { if(parts[1] === 'meme'){const response=await nativeFetch('/api/memes',{cache:'no-store'});if(!response.ok)throw Error('Мем недоступен');window._notesCache=await response.json();}else await (parts[1] === 'todo' ? loadTodos() : loadNotes()); const records = parts[1] === 'todo' ? window._todosCache : window._notesCache; if (!records?.some(x => x.id === Number(record))) throw Error('Запись удалена. Черновик можно скопировать'); await (parts[1] === 'todo' ? editTodo(Number(record)) : editNote(Number(record))); } else await qcOpen(parts[1]); }

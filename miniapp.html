@@ -1481,7 +1481,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 .meme-player{display:block;width:100%;min-height:200px;aspect-ratio:16/9;border:0;background:var(--bg)}.meme-status{font-size:13px;color:var(--hint);padding:0 12px;overflow-wrap:anywhere}.meme-actions button:disabled{opacity:.65;cursor:wait}
 #android-widget-panel{position:fixed;inset:0;z-index:99990;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;background:rgba(0,0,0,.65)}.android-widget-dialog{background:var(--secondary);color:var(--text);border-radius:16px;padding:20px;box-sizing:border-box;width:100%;max-width:430px;max-height:85dvh;overflow:auto;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}.android-widget-dialog h3{font-size:18px;margin:0 0 12px}.android-widget-dialog p{margin:12px 0}.android-widget-dialog .widget-hint{font-size:13px;color:var(--hint)}.android-widget-dialog button,.android-widget-dialog a{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:44px;border:1px solid var(--border);border-radius:9px;padding:10px 12px;font:inherit;cursor:pointer;background:var(--overlay);color:var(--text);text-decoration:none}.android-widget-dialog .btn-primary{background:var(--btn);color:var(--btn-text);border-color:transparent}.android-widget-dialog input{width:100%;box-sizing:border-box;margin:0 0 8px;min-height:44px;padding:10px;border-radius:9px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:inherit;overflow-wrap:anywhere}.android-widget-dialog [hidden]{display:none!important}.android-widget-dialog button:disabled{opacity:.6;cursor:wait}.android-widget-dialog [data-devices]{margin:16px 0}.android-widget-dialog [data-close]{margin-top:16px}.android-widget-dialog :focus-visible{outline:2px solid var(--link);outline-offset:2px}
 </style>
-<!-- WORKSPACE-ASSETS:d7009fba3319f3c20aef7b84b5c624be5ee3dbd33642319b55d90e4742e42e19 -->
+<!-- WORKSPACE-ASSETS:176d293a46ed5d69ce71c53ed7f7b0a3774dbb8c19f7d1d25560d651d835f4b0 -->
 </head>
 <body>
 
@@ -1814,6 +1814,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
     <p>Один список для всех участников: добавляем покупки или задачи и отмечаем сделанное. Изменения видны друг другу.</p>
     <details class="sh-help-topic">
       <summary>Создать список</summary>
+      <p>Готовый список сохраняю кнопкой «Сохранить как шаблон». В обзоре нажимаю «Шаблоны списков» и создаю новый список с теми же группами и позициями. Отметки выполнения сбрасываются; участников и напоминания добавляю отдельно. Мои шаблоны доступны только моему аккаунту.</p>
       <ol>
         <li>В поле <b>«Новый общий список»</b> ввести название. Например, «Покупки домой».</li>
         <li>Рядом выбрать <b>🛒 — покупки</b> или <b>✅ — задачи</b>.</li>
@@ -4856,7 +4857,7 @@ window.subsSave = async function () {
     const overlay = node('div'); overlay.id = 'colleague-import-sheet'; overlay.className = 'workspace-sheet';
     const box = node('div'); box.className = 'workspace-sheet-box'; box.setAttribute('role','dialog'); box.setAttribute('aria-modal','true'); box.setAttribute('aria-label','Импорт коллег');
     let busy = false, entries = [], token = null, tokenBody = '', uncertain = false, controller = null;
-    const caption = node('p','XLSX, XLS, CSV, TSV, TXT, DOCX, PDF, JPG, PNG, WEBP · до 20 МБ и 100 коллег за импорт. ИИ распределит данные по полям; затем проверяю и сохраняю выбранные карточки.');
+    const caption = node('p','XLSX, XLS, CSV, TSV, TXT, DOCX, PDF, JPG, PNG, WEBP · до 20 МБ и 100 коллег за импорт. ИИ распределит данные по полям. Сверяю ФИО и контакты с сохранёнными карточками, выбираю добавление, обновление или пропуск. Пустые поля файла сохраняют прежние данные; при необходимости очищаю их вручную.');
     const file = node('input'); file.type = 'file'; file.id = 'colleague-import-file'; file.accept = '.xlsx,.xls,.csv,.tsv,.txt,.docx,.pdf,.jpg,.jpeg,.png,.webp';
     const pages = node('div'); pages.hidden = true;
     const start = node('input'), end = node('input'); start.type = end.type = 'number'; start.min = end.min = '1'; start.value = end.value = '1'; start.id = 'colleague-import-start'; end.id = 'colleague-import-end';
@@ -4866,35 +4867,64 @@ window.subsSave = async function () {
     const warnings = node('div'), preview = node('div'); preview.id = 'colleague-import-preview';
     const close = button('Закрыть', () => { if (!busy) overlay.remove(); });
     function lock(value) {
-      busy = value; [file,start,end,read,saveButton,close].forEach(control => control.disabled = value);
-      preview.querySelectorAll('input,textarea').forEach(control => control.disabled = value);
+      busy = value; [file,start,end,read,saveButton,close,reconcile].forEach(control => control.disabled = value);
+      preview.querySelectorAll('input,textarea,select').forEach(control => control.disabled = value);
     }
     function alive() { return document.getElementById('colleague-import-sheet') === overlay; }
     function key(value) { return ['name','position','contact','notes'].map(field => (value[field] || '').trim().replace(/\s+/g,' ').toLowerCase()).join('\u0001'); }
+    function nameKey(value) {return String(value||'').trim().replace(/\s+/g,' ').toLowerCase().replace(/ё/g,'е');}
+    function contactKey(value) {value=String(value||'').trim().replace(/\s+/g,' ').toLowerCase();return /^[+0-9() .-]+$/.test(value)&&value.replace(/\D/g,'').length>=7 ? value.replace(/\D/g,'') : value;}
+    function candidates(value) {const name=nameKey(value.name),contact=contactKey(value.contact);return items.filter(item=>nameKey(item.name)===name || contact&&contactKey(item.contact)===contact);}
     function draw(result) {
       warnings.replaceChildren(); (result.warnings || []).forEach(value => warnings.append(node('p',value)));
       preview.replaceChildren(); entries = [];
-      const existing = new Set(items.map(key));
+      const existing = new Set(items.map(key)), incoming=[];
       result.items.forEach((value,index) => {
         const card = node('div'); card.className = 'workspace-card'; card.style.cssText = 'margin:12px 0;padding:12px;border:1px solid var(--border);border-radius:10px';
-        const include=node('input'); include.type='checkbox'; include.id='colleague-import-include-'+index; include.checked=value.included !== undefined ? value.included : !existing.has(key(value)) && !!value.name;
+        const matches=candidates(value), duplicate=incoming.some(item=>nameKey(item.name)===nameKey(value.name) || contactKey(value.contact)&&contactKey(item.contact)===contactKey(value.contact));incoming.push(value);
+        const unchanged=matches.some(item=>key(item)===key(value));
+        const action=node('select');action.id='colleague-import-action-'+index;action.setAttribute('aria-label','Действие для коллеги №'+(index+1));
+        function option(v,text){const o=node('option',text);o.value=v;action.append(o);}
+        option('skip','Пропустить');option('add',matches.length||duplicate?'Добавить отдельного коллегу':'Добавить нового');
+        matches.forEach(item=>option('update:'+item.id,'Обновить: '+item.name+(item.contact?' · '+item.contact:'')));
+        if(value.action==='update' && !matches.some(item=>item.id===value.id))option('update:'+value.id,'Обновить карточку №'+value.id);
+        action.value=value.action ? value.action==='update'?'update:'+value.id:value.action : unchanged||duplicate||matches.length>1?'skip':matches.length===1?'update:'+matches[0].id:'add';
+        const include=node('input'); include.type='checkbox'; include.id='colleague-import-include-'+index; include.checked=value.included !== undefined ? value.included : action.value!=='skip' && !!value.name;
         const includeLabel=node('label',' Сохранить коллегу №'+(index+1)); includeLabel.htmlFor=include.id;card.append(include,includeLabel);
-        if(existing.has(key(value)))card.append(node('p','Такая карточка уже есть. Повтор будет пропущен.'));
+        card.append(node('p',unchanged?'Карточка уже есть без изменений':matches.length>1?'Несколько совпадений. Выбрать нужную карточку':matches.length===1?'Есть совпадение — проверить изменения':duplicate?'Повтор ФИО или контакта внутри файла — проверить':'Новый коллега'),action);
+
         if(value.warning)card.append(node('p','Проверить: '+value.warning));
         if(!value.name)card.append(node('p','ФИО не распознано — заполнить вручную.'));
         if(value.source){const evidence=node('details');evidence.append(node('summary','Исходные данные'),node('p',value.source));card.append(evidence);}
         const inputs={};
         [['name','ФИО',150],['position','Должность',200],['contact','Контакты',500],['notes','Другие данные / заметка',2000]].forEach(([field,title,limit])=>{
-          const input=node(field==='notes'||field==='contact'?'textarea':'input'),label=node('label',title); input.id='colleague-import-'+index+'-'+field;label.htmlFor=input.id;input.maxLength=limit;input.value=value[field]||'';
+          const input=node(field==='notes'||field==='contact'?'textarea':'input'),label=node('label',title); input.id='colleague-import-'+index+'-'+field;label.htmlFor=input.id;input.maxLength=limit;input.value=value[field]||(!value.action&&value.included===undefined&&matches.length===1&&field!=='name'?matches[0][field]:'')||'';
           input.style.cssText='display:block;width:100%;box-sizing:border-box;margin:6px 0 12px;padding:9px;background:var(--input-bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font:inherit';
           inputs[field]=input;card.append(label,input);
         });
-        existing.add(key(value));entries.push({include,inputs,source:value.source,warning:value.warning});preview.append(card);
+        const comparison=node('div');card.append(comparison);
+        const entry={include,inputs,action,matches,duplicate,source:value.source,warning:value.warning,savedId:value.id,savedVersion:value.version,savedAction:value.action,savedSeparate:value.separate};
+        function compare(){comparison.replaceChildren();const id=Number(action.value.split(':')[1]),target=items.find(item=>item.id===id);if(!target)return;
+          Object.entries(inputs).forEach(([field,input])=>{if(input.value.trim()===(target[field]||''))return;const line=node('p');line.textContent=({name:'ФИО',position:'Должность',contact:'Контакты',notes:'Другие данные'}[field])+': было «'+(target[field]||'пусто')+'» → станет «'+(input.value.trim()||'пусто')+'»';comparison.append(line);});
+          if(!comparison.childNodes.length)comparison.append(node('p','Данные совпадают. Повтор будет пропущен.'));
+        }
+        action.onchange=()=>{include.checked=action.value!=='skip';compare();persistImport();};
+        include.onchange=()=>{if(include.checked&&action.value==='skip'){if(matches.length===1)action.value='update:'+matches[0].id;else if(!matches.length&&!duplicate)action.value='add';else{include.checked=false;error.textContent='Выбрать действие для неоднозначного совпадения';}}compare();persistImport();};
+        Object.values(inputs).forEach(input=>input.addEventListener('input',compare));
+        compare();existing.add(key(value));entries.push(entry);preview.append(card);
       });
       saveButton.hidden=!entries.length;
     }
+    function selectedValue(entry) {
+      const values=Object.fromEntries(Object.entries(entry.inputs).map(([field,input])=>[field,input.value.trim()]));
+      const choice=entry.action.value, id=Number(choice.split(':')[1]),target=items.find(item=>item.id===id);
+      values.action=choice.startsWith('update:')?'update':choice;
+      if(values.action==='update'){values.id=id;values.version=entry.savedId===id&&entry.savedVersion ? entry.savedVersion : target?.version;}
+      if(values.action==='add')values.separate=entry.savedAction==='add'?!!entry.savedSeparate:!!(entry.matches.length||entry.duplicate);
+      return values;
+    }
     function persistImport() {
-      window.NPWorkspace?.saveColleagueImport({items:entries.map(entry=>Object.assign(Object.fromEntries(Object.entries(entry.inputs).map(([field,input])=>[field,input.value])),{included:entry.include.checked,source:entry.source,warning:entry.warning})),token,tokenBody,uncertain});
+      window.NPWorkspace?.saveColleagueImport({items:entries.map(entry=>Object.assign(selectedValue(entry),{included:entry.include.checked,source:entry.source,warning:entry.warning})),token,tokenBody,uncertain});
     }
     overlay._captureImport = persistImport;
     async function call(url,body,timeout) {
@@ -4902,7 +4932,7 @@ window.subsSave = async function () {
       try {
         const response=await fetch(url,{method:'POST',body,signal:controller.signal,headers:body instanceof FormData?{}:{'Content-Type':'application/json'}});
         let data;try{data=await response.json();}catch(_){throw Error(response.status===413?'Файл превышает лимит загрузки':'Не удалось прочитать ответ сервера');}
-        if(!response.ok||!data.ok){const failure=Error(data.detail||data.error||'Не удалось выполнить импорт');failure.rejected=response.status===422||response.status===403||response.status===401;throw failure;}
+        if(!response.ok||!data.ok){const failure=Error(data.detail||data.error||'Не удалось выполнить импорт');failure.rejected=[400,401,403,404,409,422].includes(response.status);throw failure;}
         return data;
       } catch (failure) {
         if(controller.signal.aborted)throw Error('Сервер не ответил. Повторить попытку');
@@ -4919,13 +4949,14 @@ window.subsSave = async function () {
       if(!Number.isInteger(first)||!Number.isInteger(last)||first<1||last<first||last-first>=3){error.textContent='Выбрать от одной до трёх страниц PDF';return;}
       const body=new FormData();body.append('file',chosen);body.append('start',String(first));body.append('end',String(last));
       error.textContent='Распознаю список…';lock(true);
-      try{const result=await call('/api/colleagues/import/recognize',body,420000);if(!alive())return;draw(result);token=null;tokenBody='';persistImport();error.textContent='Распознано карточек: '+entries.length+'. Проверяю ФИО и контакты перед сохранением.';}
+      try{const result=await call('/api/colleagues/import/recognize',body,420000);if(!alive())return;draw(result);token=null;tokenBody='';persistImport();const latest=await request('','GET');if(!alive())return;items=latest.items||[];draw(result);persistImport();error.textContent='Распознано карточек: '+entries.length+'. Проверяю ФИО и контакты перед сохранением.';}
       catch(failure){if(alive())error.textContent=failure.message;}
       finally{if(alive())lock(false);}
     });
     const saveButton=button('Сохранить выбранных коллег',async()=>{
       if(busy)return;
-      const selected=entries.filter(entry=>entry.include.checked).map(entry=>Object.fromEntries(Object.entries(entry.inputs).map(([field,input])=>[field,input.value.trim()])));
+      let selected=entries.filter(entry=>entry.include.checked && entry.action.value!=='skip').map(selectedValue);
+      if(uncertain&&tokenBody){const previous=JSON.parse(tokenBody);if(previous.every(row=>!('action' in row)))selected=previous;}
       if(!selected.length){error.textContent='Выбрать хотя бы одного коллегу';return;}
       if(selected.some(row=>!row.name)){error.textContent='Заполнить ФИО выбранных коллег';return;}
       const bodyKey=JSON.stringify(selected);
@@ -4934,17 +4965,69 @@ window.subsSave = async function () {
       const body=JSON.stringify({request_id:token,items:selected});uncertain=true;
       try { persistImport(); } catch (failure) { error.textContent=failure.message; return; }
       lock(true);error.textContent='Сохраняю…';
-      try{const result=await call('/api/colleagues/import/save',body,30000);uncertain=false;window.NPWorkspace?.clearContext('colleague-import-sheet');overlay.remove();toast('Добавлено: '+result.added+' · повторов пропущено: '+result.skipped);await loadColleagues();}
+      try{const result=await call('/api/colleagues/import/save',body,30000);uncertain=false;window.NPWorkspace?.clearContext('colleague-import-sheet');overlay.remove();toast('Добавлено: '+result.added+' · обновлено: '+(result.updated||0)+' · пропущено: '+result.skipped);await loadColleagues();}
       catch(failure){if(failure.rejected)uncertain=false;if(alive()){error.textContent=failure.message;persistImport();}}
-      finally{if(alive()) {lock(false);if(uncertain)preview.querySelectorAll('input,textarea').forEach(control=>control.disabled=true);}}
+      finally{if(alive()) {lock(false);if(uncertain)preview.querySelectorAll('input,textarea,select').forEach(control=>control.disabled=true);}}
     }); saveButton.hidden=true;
+    const reconcile=button('Повторить сверку',async()=>{if(busy||uncertain)return;const values=entries.map(entry=>Object.assign(Object.fromEntries(Object.entries(entry.inputs).map(([field,input])=>[field,input.value])),{included:entry.include.checked,source:entry.source,warning:entry.warning}));lock(true);try{const latest=await request('','GET');if(!alive())return;items=latest.items||[];draw({items:values});token=null;tokenBody='';persistImport();error.textContent='Сверка обновлена. Проверить действия и изменения';}catch(failure){error.textContent=failure.message;}finally{if(alive())lock(false);}});
     file.onchange=()=>{pages.hidden=!(file.files&&file.files[0]&&/\.pdf$/i.test(file.files[0].name));};
-    box.append(node('h2','Импорт коллег'),caption,file,pages,read,error,warnings,preview,saveButton,close);overlay.append(box);document.body.append(overlay);
+    box.append(node('h2','Импорт коллег'),caption,file,pages,read,error,warnings,preview,reconcile,saveButton,close);overlay.append(box);document.body.append(overlay);
     const saved = window.NPWorkspace?.drafts()['colleague-import-sheet']?.importData;
-    if (saved) {draw({items:saved.items});token=saved.token;tokenBody=saved.tokenBody;uncertain=saved.uncertain;if(uncertain)preview.querySelectorAll('input,textarea').forEach(control=>control.disabled=true);}
+    if (saved) {draw({items:saved.items});token=saved.token;tokenBody=saved.tokenBody;uncertain=saved.uncertain;if(uncertain)preview.querySelectorAll('input,textarea,select').forEach(control=>control.disabled=true);}
     overlay.addEventListener('keydown',event=>{if(event.key==='Escape'&&!busy)overlay.remove();});
   };
 
+})();
+
+// Private shared-list templates and replay-safe creation.
+(function () {
+  function node(tag,text){var e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;}
+  function button(text,fn){var e=node('button',text);e.type='button';e.onclick=fn;return e;}
+  async function request(url,method,body){var controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);try{var response=await fetch(url,{method:method||'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:controller.signal});var data=await response.json().catch(()=>({}));if(!response.ok||!data.ok){var error=Error(data.error||data.detail||'Не удалось выполнить действие с шаблоном');error.rejected=response.status>=400&&response.status<500;throw error;}return data;}finally{clearTimeout(timer);}}
+  function nonce(){var bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return Array.from(bytes,v=>v.toString(16).padStart(2,'0')).join('');}
+  function sheet(id,title){document.getElementById(id)?.remove();var wrap=node('div');wrap.id=id;wrap.className='workspace-sheet';var box=node('section');box.className='workspace-sheet-box';box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-label',title);box.append(node('h2',title));wrap.append(box);document.body.append(wrap);return{wrap,box};}
+  function form(seed,saved){
+    if(document.getElementById('shared-template-sheet'))return;
+    var pending=window.NPWorkspace?.drafts()['shared-template-sheet']?.templateData;
+    if(!saved&&pending){seed=pending.seed;saved=pending;}
+    var capture=seed.mode==='capture', view=sheet('shared-template-sheet',capture?'Сохранить шаблон списка':'Создать список из шаблона');
+    var input=node('input');input.id='shared-template-title';input.maxLength=60;input.value=saved?saved.title:seed.data.title;input.setAttribute('aria-label',capture?'Название шаблона':'Название нового списка');
+    var error=node('p');error.setAttribute('role','alert');var busy=false,intent=saved?.intent||null,uncertain=!!saved?.uncertain;
+    var description=node('p','Групп: '+(seed.data.groups||[]).length+' · позиций: '+(seed.data.items||[]).length+'. Отметки выполнения сбрасываются. Участников и напоминания добавляю отдельно.');
+    var preview=node('details');preview.append(node('summary','Состав шаблона'));
+    var groups=seed.data.groups||[],rows=seed.data.items||[];
+    groups.forEach((g,index)=>{preview.append(node('h3','📁 '+g.title));rows.filter(i=>capture?i.group_id===g.id:i.group===index).forEach(i=>preview.append(node('p',i.text)));});
+    var plain=rows.filter(i=>capture?i.group_id==null:i.group==null);if(plain.length&&groups.length)preview.append(node('h3','Без группы'));plain.forEach(i=>preview.append(node('p',i.text)));
+    function persist(){window.NPWorkspace?.saveSharedTemplateDraft({seed,title:input.value,intent,uncertain});}
+    view.wrap._captureTemplate=function(){if(intent||input.value!==seed.data.title)persist();};
+    input.oninput=persist;
+    function lock(value){busy=value;save.disabled=close.disabled=value;refresh.disabled=value||uncertain;input.disabled=value||uncertain;}
+    var close=button('Закрыть',()=>{if(!busy){view.wrap._captureTemplate();view.wrap.remove();}});
+    var save=button(capture?'Сохранить шаблон':'Создать список',async()=>{
+      if(busy)return;if(!input.value.trim()){error.textContent='Указать название';input.focus();return;}
+      if(!intent){intent={title:input.value.trim(),request_id:nonce()};if(capture)intent.expected_rev=seed.data.rev;else intent.version=seed.data.version;}
+      uncertain=true;try{persist();}catch(failure){error.textContent=failure.message;return;}
+      lock(true);error.textContent='Сохраняю…';
+      try{var url=capture?'/api/shared/'+seed.data.id+'/template':'/api/shared/templates/'+seed.data.id+'/create';var data=await request(url,'POST',intent);uncertain=false;window.NPWorkspace?.clearContext('shared-template-sheet');view.wrap.remove();
+        if(capture){toast('Шаблон сохранён');}else{document.getElementById('shared-templates-sheet')?.remove();toast('Список создан из шаблона');await shOpen(data.id);}
+      }catch(failure){if(failure.rejected){uncertain=false;intent=null;}error.textContent=failure.message;persist();}
+      finally{if(view.wrap.isConnected)lock(false);}
+    });save.className='btn-primary';
+    var refresh=button('Обновить данные',async()=>{if(busy||uncertain)return;lock(true);try{var result=await request(capture?'/api/shared/'+seed.data.id:'/api/shared/templates');var data=capture?result:result.templates.find(t=>t.id===seed.data.id);if(!data)throw Error('Шаблон удалён');seed={mode:seed.mode,data:data};intent=null;persist();var current={seed,title:input.value,intent:null,uncertain:false};view.wrap.remove();form(seed,current);}catch(failure){error.textContent=failure.message;}finally{if(view.wrap.isConnected)lock(false);}});refresh.disabled=uncertain;
+    view.box.append(description,input,preview,error,save,refresh,close);
+    view.wrap.addEventListener('keydown',e=>{if(e.key==='Escape'&&!busy){view.wrap._captureTemplate();view.wrap.remove();}});
+    if(uncertain)input.disabled=true;else (window._focusField||function(e){e.focus();})(input);
+  }
+  window.shTemplateResume=function(saved){if(saved)form(saved.seed,saved);};
+  window.shSaveTemplate=function(){var d=window._shCurrentDetail;if(d)form({mode:'capture',data:d});};
+  window.shTemplates=async function(){
+    var view=sheet('shared-templates-sheet','Мои шаблоны списков'),status=node('p','Загружаю…'),cards=node('div');view.box.append(status,cards,button('Закрыть',()=>view.wrap.remove()));
+    async function load(){try{var result=await request('/api/shared/templates');if(!view.wrap.isConnected)return;cards.replaceChildren();status.textContent=result.templates.length?'Выбираю шаблон для нового списка':'Шаблонов пока нет. Открыть общий список и нажать «Сохранить как шаблон».';
+      result.templates.forEach(template=>{var card=node('div');card.className='workspace-card';card.append(node('h3',template.title),node('p',(template.kind==='todo'?'Дела':'Покупки')+' · групп: '+template.groups.length+' · позиций: '+template.items.length));
+        card.append(button('Создать список',()=>form({mode:'use',data:template})),button('Удалить шаблон',async function(){if(!confirm('Удалить шаблон «'+template.title+'»?'))return;this.disabled=true;try{await request('/api/shared/templates/'+template.id,'DELETE',{version:template.version});await load();}catch(failure){status.textContent=failure.message;this.disabled=false;}}));cards.append(card);});
+    }catch(failure){if(view.wrap.isConnected)status.textContent=failure.message;}}
+    view.box.append(button('Обновить',load));await load();
+  };
 })();
 
 // ─────── SHARED v1: общие списки ───────
@@ -4999,7 +5082,7 @@ function _shRenderOverview(box, d) {
         'onkeydown="if(event.key===\'Enter\')shCreate()">' +
       '<select id="sh-new-kind"><option value="shop">🛒</option><option value="todo">✅</option></select>' +
       '<button onclick="shCreate()" aria-label="Создать">+</button>' +
-    '</div>';
+    '</div><div class="sh-tools"><button onclick="shTemplates()" type="button">Шаблоны списков</button></div>';
   (d.invites || []).forEach(function (l) {
     html += '<div class="sh-inv">✉️ <b>' + escHtml(l.invited_by) + '</b> зовёт в «' + escHtml(l.title) + '»' +
       '<div class="row"><button class="pri" onclick="shRespond(' + l.id + ',true)">✅ Вступить</button>' +
@@ -5256,6 +5339,7 @@ function _shRenderList(box, d, people) {
   }
   html += '<div class="sh-tools">' +
     '<button onclick="shGroupEdit()">📁 Создать группу</button>' +
+    '<button onclick="shSaveTemplate()">Сохранить как шаблон</button>' +
     '<button onclick="NPWorkspace.showSharedHistory(' + d.id + ')">🕘 История</button>' +
     '<button onclick="shPersonalReminders(' + d.id + ')">🔔 Напомнить мне</button>' +
     '<button onclick="shRemindAll(' + d.id + ')">📣 Напомнить всем</button>' +
@@ -15774,7 +15858,7 @@ window._TAB_HELP = [
   ['map', '🗺️ Карта', 'Мои адреса и маршруты. Авто и пешком — здесь, общественный транспорт — с выбранными точками в Яндекс Картах или Google Maps. Ищу место, сохраняю его для себя. ▶ Вести — пошаговый маршрут, ⇔ — поменять начало и конец.'],
   ['shop', '🛒 Купить', 'Мои покупки. Записываю, что купить; нажатием отмечаю купленное. ✏️ меняю текст, 🧹 убираю отмеченные покупки.'],
   ['subs', '💳 Подписки', 'Мои регулярные платежи. Сверху вижу ближайшее списание и сумму за 30 дней. Могу написать «яндекс плюс 399 каждый месяц 15-го». «Оплачено до» заполняю, если заплатил наперёд. Выбираю, за сколько дней бот должен напомнить.'],
-  ['colleagues', '👔 Коллеги', 'Импортирую XLSX, XLS, CSV, TSV, TXT, DOCX, PDF и фотографии через «Импорт списка · ИИ». Проверяю распознанные ФИО, должности, контакты и другие данные; сохраняю выбранных коллег. Несохранённые поля и правки распознанных карточек остаются в «Мои черновики» на этом устройстве. Мои рабочие контакты. Добавляю имя, должность, контакт и заметку; редактирую и удаляю карточки. Список доступен только моему аккаунту.'],
+  ['colleagues', '👔 Коллеги', 'Импортирую XLSX, XLS, CSV, TSV, TXT, DOCX, PDF и фотографии через «Импорт списка · ИИ». Сверяю ФИО и контакты с существующими карточками. Вижу прежние и новые данные, выбираю добавление, обновление или пропуск. При нескольких совпадениях выбираю карточку вручную. Перед повторным сохранением могу нажать «Повторить сверку». Несохранённые поля и правки распознанных карточек остаются в «Мои черновики» на этом устройстве. Мои рабочие контакты. Добавляю имя, должность, контакт и заметку; редактирую и удаляю карточки. Список доступен только моему аккаунту.'],
   ['shared', '👥 Общие', 'Мои списки вместе с другими. Через «📁 Создать группу» объединяю выбранные пункты под общим названием. Кнопкой ✎ у группы меняю название и состав; при удалении группы её пункты остаются в «Без группы». Стрелки ↑ и ↓ меняют порядок внутри группы. Название и выбранные пункты сохраняются в «Мои черновики» на этом устройстве. Создаю список, приглашаю участников, отмечаю выполненное; вижу, кто добавил запись. «🕘 История» показывает действия участников и время по МСК. На карточке списка вижу дату ближайшего моего напоминания. Через «Напомнить мне» меняю дату, время, текст и пункт или удаляю напоминание. Здесь же ставлю личное напоминание на список или пункт — сообщение приходит только мне в ЛС. «Напомнить всем» отправляет участникам сообщение о списке после моего подтверждения; учитывает выключенные уведомления. Бот собирает чужие изменения в сводку после 5 секунд паузы; при непрерывных правках — за 30 секунд, плюс проверка очереди раз в 5 секунд и доставка Telegram. Нужный список вывожу на «Сегодня» или на рабочий стол Android: открываю список → «На рабочий стол Android», устанавливаю приложение и подключаю виджет по коду.'],
   ['watch', '👁 Слежение', 'Мои наблюдения за ценой или текстом страницы. Задаю условие, например «ниже 5000», и частоту проверки. Бот сообщает об изменении. Ozon проверяю через расширение в моём браузере: выбираю цену с другими банками или с банками-партнёрами. Компьютер и браузер должны работать; кнопка «Проверить» ставит товар в очередь. Установка — в раскрывающемся пункте «Ozon через мой браузер». Яндекс Маркет — только цена. Ссылку могу взять из QR камерой или из галереи.'],
   ['words', '📚 Словарь', 'Мой словарь, общий с /word в боте. ＋ нахожу значение в Викисловаре: значения, пометы, пример, синонимы и источник 📚. Опечатки исправляются автоматически. Если слова нет в словаре, ответ ИИ помечен 🤖 — стоит проверить. 📖 сверяю старые слова; ✍️ записываю своё определение, 🎤 надиктовываю, ✏️ правлю. 🎯 проверяю себя.', 1],

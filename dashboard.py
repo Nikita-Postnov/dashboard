@@ -3703,6 +3703,8 @@ async def api_shared_item_delete(item_id: int, request: Request = None):
 
 import shared_order
 shared_order.register(app, globals())
+import shared_templates
+shared_templates.register(app, globals())
 
 
 @app.put('/api/shared/{list_id}/items/order')
