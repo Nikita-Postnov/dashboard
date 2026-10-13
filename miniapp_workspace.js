@@ -433,7 +433,7 @@
   };
   function busy() {
     const a = document.activeElement;
-    return W.isWriting() || window.NPReceipts?.isBusy() || window._selMode || window.NPRecords?.isMutating() || !!(a && (['INPUT','TEXTAREA','SELECT'].includes(a.tagName) || a.isContentEditable)) || !!document.querySelector('#workspace-sheet,#records-sheet,#colleague-import-sheet,#colleagues-sheet,#shared-group-sheet,#shared-quantity-sheet,#attach-lightbox') || ROOTS.some(id => id.endsWith('-overlay') || id === 'qadd-ov' || id === 'wd-ed-ov' ? visible($(id)) : false) || window._qcSaving || window._voiceBusy || window._qcAttachBusy || window._mediaRec?.state === 'recording' || window._qaRec?.state === 'recording';
+    return W.isWriting() || window.NPReceipts?.isBusy() || window._selMode || window.NPRecords?.isMutating() || !!(a && (['INPUT','TEXTAREA','SELECT'].includes(a.tagName) || a.isContentEditable)) || !!document.querySelector('#workspace-sheet,#records-sheet,#shared-template-sheet,#shared-templates-sheet,#colleague-import-sheet,#colleagues-sheet,#shared-group-sheet,#shared-quantity-sheet,#attach-lightbox') || ROOTS.some(id => id.endsWith('-overlay') || id === 'qadd-ov' || id === 'wd-ed-ov' ? visible($(id)) : false) || window._qcSaving || window._voiceBusy || window._qcAttachBusy || window._mediaRec?.state === 'recording' || window._qaRec?.state === 'recording';
   }
   W.isRefreshing = () => refreshing;
   W.refreshFailed = () => { if (refreshing) { deferred = true; refreshSkipped = true; } };
@@ -631,7 +631,7 @@
       })); box.appendChild(row);
     }
   };
-  const READ_PATHS = new Set(['/api/notes','/api/todos','/api/todos/lists','/api/reminders','/api/shop','/api/checks','/api/today','/api/counts','/api/records/candidates','/api/records/link-summary']);
+  const READ_PATHS = new Set(['/api/shared/templates','/api/notes','/api/todos','/api/todos/lists','/api/reminders','/api/shop','/api/checks','/api/today','/api/counts','/api/records/candidates','/api/records/link-summary']);
   let readAuthBlocked = false;
   function cacheable(url) {
     return url.origin === location.origin && (READ_PATHS.has(url.pathname) || /^\/api\/shared(?:\/\d+(?:\/history)?)?$/.test(url.pathname) || /^\/api\/calendar\/\d{4}\/\d{1,2}$/.test(url.pathname) || /^\/api\/records\/(note|todo|reminder)\/\d+(?:\/links)?$/.test(url.pathname));
@@ -652,7 +652,7 @@
     const entries=(await transaction('readonly',store=>store.getAll())).filter(e=>e.uid===bootUID&&e.kind==='read-cache').sort((a,b)=>b.updated-a.updated);
     if(entries.length>80)await transaction('readwrite',store=>entries.slice(80).forEach(e=>store.delete(e.id)));
   }
-  W.readJson = async function (input, options) {
+  W.readJson = async function (input, options, onCached) {
     const url=new URL(input,location.href);
     if(!owned() || !cacheable(url)) { const r=await fetch(input,options);if(!r.ok)throw Error('Данные недоступны');return r.json(); }
     try {
@@ -667,7 +667,7 @@
       if(error.noCache || !owned() || readAuthBlocked)throw error;
       const saved=await transaction('readonly',store=>store.get(prefix+'cache:'+cacheKey(url))).catch(()=>null);
       if(!owned() || !saved || saved.uid!==bootUID || saved.kind!=='read-cache')throw error;
-      window._offlineBar?.(saved.updated);return previewRead(url.pathname,saved.data);
+      window._offlineBar?.(saved.updated);onCached?.(saved.updated);return previewRead(url.pathname,saved.data);
     }
   };
   W.searchOffline = async function (query,options={}) {
