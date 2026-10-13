@@ -1305,7 +1305,8 @@ test('foreground retry reaches the server despite a stale browser offline flag',
  const f=await fixture({offline:true});try{
   await post(f,'/api/shop',{text:'Хлеб, молоко, вода'});const token=(await f.W.operations())[0].token;
   f.server.reachable=true;assert.equal(f.w.navigator.onLine,false);
-  f.w.dispatchEvent(new f.w.Event('focus'));await delay(80);
+  f.w.dispatchEvent(new f.w.Event('focus'));
+  await waitFor(async()=> (await f.W.operations()).length===0 && !/очередь/.test(f.$('workspace-drafts').textContent),'Foreground retry did not clear the queue and update its badge');
   assert.equal((await f.W.operations()).length,0);assert.equal(f.server.shop.length,1);
   assert.equal(f.server.envelopes[0].request_id,token);
   assert.match(f.$('workspace-drafts').textContent,/Мои черновики/);assert.doesNotMatch(f.$('workspace-drafts').textContent,/очередь/);
