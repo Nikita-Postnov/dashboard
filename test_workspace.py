@@ -1,5 +1,7 @@
 """Run full-document workspace scenarios when the locked JS test dependencies exist."""
 import shutil
+import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -15,6 +17,37 @@ def test_workspace_frontend():
                                   cwd=root, capture_output=True, text=True, check=False)
     if dependencies.returncode:
         pytest.skip('Run npm ci to install the locked frontend test dependencies')
-    result = subprocess.run([node, '--test', str(root / 'test_workspace.cjs')], cwd=root,
-                            capture_output=True, text=True, timeout=300, check=False)
-    assert result.returncode == 0, result.stdout + result.stderr
+    # Discover registered cases without running their callbacks, including generated names.
+    discovery = """
+const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const names=[],file=process.argv[1];
+vm.runInNewContext(fs.readFileSync(file,'utf8'),{
+ require: name=>name==='node:test'?(name)=>names.push(name):require(name),
+ __dirname:path.dirname(file),setTimeout,clearTimeout,console
+},{filename:file,timeout:10000});
+process.stdout.write(JSON.stringify(names));
+"""
+    found = subprocess.run([node, '-e', discovery, str(root / 'test_workspace.cjs')],
+                           cwd=root, capture_output=True, text=True, timeout=30, check=False)
+    assert found.returncode == 0, found.stdout + found.stderr
+    names = json.loads(found.stdout)
+    assert names and len(names) == len(set(names)), 'Workspace cases must have unique names'
+    # A fresh process per batch bounds accumulated JSDOM memory on the VPS.
+    # Retain a deadline for each batch and verify every discovered case actually passed.
+    for offset in range(0, len(names), 40):
+        batch = names[offset:offset + 40]
+        pattern = '^(?:' + '|'.join(re.escape(name) for name in batch) + ')$'
+        try:
+            result = subprocess.run(
+                [node, '--test', '--test-reporter=tap', '--test-name-pattern', pattern,
+                 str(root / 'test_workspace.cjs')],
+                cwd=root, capture_output=True, text=True, timeout=300, check=False)
+        except subprocess.TimeoutExpired as error:
+            output = (error.stdout or b'') + (error.stderr or b'')
+            pytest.fail('Workspace batch ' + str(offset // 40 + 1) +
+                        ' timed out after 300 seconds. Last output:\n' +
+                        output.decode('utf-8', errors='replace')[-12000:])
+        output = result.stdout + result.stderr
+        assert result.returncode == 0, output
+        passed = re.search(r'^# pass (\d+)\s*$', result.stdout, re.MULTILINE)
+        assert passed and int(passed.group(1)) == len(batch), output

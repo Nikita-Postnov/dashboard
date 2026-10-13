@@ -1,6 +1,7 @@
 """🔍 Приближение картинок: у MiniApp зум страницы выключен (user-scalable=no),
 поэтому у окон просмотра свой зум. Проверяем, что он подключён в оба окна."""
 import os
+import re
 
 HTML = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
 
@@ -12,9 +13,10 @@ def test_zoom_module_present():
 
 
 def test_attach_lightbox_uses_zoom():
-    i = HTML.index("window.openAttachLightbox = function (url, name)")
+    i = HTML.index("window.openAttachLightbox = function (")
     body = HTML[i:i + 6000]
-    assert "window._imgZoom(stage, img" in body and "zoom.zoomIn()" in body and "zoom.zoomOut()" in body
+    assert re.search(r"window\._imgZoom\(\s*stage,\s*img\b", body)
+    assert "zoom.zoomIn()" in body and "zoom.zoomOut()" in body
     assert "можно зажать картинку" not in HTML          # старая подсказка обещала то, чего не было
 
 
