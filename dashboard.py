@@ -4724,7 +4724,23 @@ def _spell_post(res: dict, text: str, ya=None) -> dict:
     return res
 
 
+def _spell_dictionary_variant(text: str):
+    # The entry distinguishes a slang headword from an alternative spelling.
+    match = _re_spell.fullmatch(r"п([еи])дрил(?:а|ы|е|у|ой|ою|ам|ами|ах)?[.!?…]*", text, _re_spell.I)
+    if not match:
+        return None
+    variant = match.group(1).lower() == 'и'
+    preferred = text[:1] + ('Е' if text[1].isupper() else 'е') + text[2:]
+    return {'ok': True, 'text': text, 'correct': True, 'status': 'variant' if variant else 'slang',
+            'preferred': preferred, 'variants': [], 'meanings': [], 'obscene': True, 'speller': [],
+            'comment': 'Основное написание в словарной статье — «педрила»; «пидрила» отмечено как вариант написания.',
+            'source': 'Словарная проверка', 'dictionary_url': 'https://ru.wiktionary.org/wiki/педрила'}
+
+
 def _spell_check(text: str) -> dict:
+    dictionary = _spell_dictionary_variant(text)
+    if dictionary is not None:
+        return dictionary
     key = text.lower()
     if key in _SPELL_CACHE:
         return dict(_SPELL_CACHE[key], cached=True)
