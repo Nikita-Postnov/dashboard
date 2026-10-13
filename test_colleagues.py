@@ -57,5 +57,7 @@ def test_real_auth_ignores_caller_identity(signed_accounts, tmp_path, monkeypatc
     rid = client.post('/api/colleagues', json={'name':'Коллега','uid':OWNER}, headers=other).json()['id']
     assert client.get('/api/colleagues?uid=' + str(OTHER), headers=owner).json()['items'] == []
     assert client.get('/api/colleagues', headers=other).json()['items'][0]['id'] == rid
+    assert client.get('/api/counts', headers=owner).json()['colleagues'] == 0
+    assert client.get('/api/counts?uid=' + str(OWNER), headers=other).json()['colleagues'] == 1
     assert client.delete(f'/api/colleagues/{rid}', headers=owner).status_code == 404
     assert client.get('/api/colleagues').status_code == 403
