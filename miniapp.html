@@ -5031,7 +5031,7 @@ window.subsSave = async function () {
     }); saveButton.hidden=true;
     const reconcile=button('Повторить сверку',async()=>{if(busy||uncertain)return;const values=entries.map(entry=>Object.assign(Object.fromEntries(Object.entries(entry.inputs).map(([field,input])=>[field,input.value])),{included:entry.include.checked,source:entry.source,warning:entry.warning}));lock(true);try{const latest=await request('','GET');if(!alive())return;items=latest.items||[];draw({items:values});token=null;tokenBody='';persistImport();error.textContent='Сверка обновлена. Проверить действия и изменения';}catch(failure){error.textContent=failure.message;}finally{if(alive())lock(false);}});
     file.onchange=()=>{pages.hidden=!(file.files&&file.files[0]&&/\.pdf$/i.test(file.files[0].name));};
-    box.append(node('h2','Импорт коллег'),caption,file,pages,read,error,warnings,preview,reconcile,saveButton,close);overlay.append(box);document.body.append(overlay);
+    box.append(node('h2','Импорт коллег'),caption,file,pages,read,error,saveButton,warnings,preview,reconcile,close);overlay.append(box);document.body.append(overlay);
     const saved = window.NPWorkspace?.drafts()['colleague-import-sheet']?.importData;
     if (saved) {draw({items:saved.items});token=saved.token;tokenBody=saved.tokenBody;uncertain=saved.uncertain;recognitionJob=saved.recognitionJob||null;read.textContent=recognitionJob?'Получить результат':'Распознать список';lock(false);if(uncertain)preview.querySelectorAll('input,textarea,select').forEach(control=>control.disabled=true);}
     overlay.addEventListener('keydown',event=>{if(event.key==='Escape'&&!busy)overlay.remove();});
