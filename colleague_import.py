@@ -18,6 +18,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 import attachment_text
 import colleagues
+from colleague_import_jobs import RecognitionJobs
 
 MAX_BYTES = 20 * 1024 * 1024
 MAX_TEXT = 30000
@@ -308,13 +309,23 @@ def save(path, uid, body):
 
 
 def register(app, path, identity, env):
+    jobs=RecognitionJobs(path,lambda raw,filename,start,end:recognize(raw,filename,start,end,env))
+
+    @app.get('/api/colleagues/import/recognize/{token}')
+    async def recognition_result(token: str, request: Request):
+        value=await asyncio.to_thread(jobs.result,identity(request),token)
+        return JSONResponse(value,headers={'Cache-Control':'no-store'})
+
     @app.post('/api/colleagues/import/recognize')
     async def recognize_file(request: Request):
         uid = identity(request)
+        background=request.headers.get('Prefer')=='respond-async'
+        token=request.headers.get('X-NPCore-Import-Request')
+        if background:jobs.validate_token(token)
         slot = (uid, 'colleague-import', 0, '')
-        if any(s[0] == uid for s in attachment_text.RUNNING) or len(attachment_text.RUNNING) >= 2:
+        if not background and (any(s[0] == uid for s in attachment_text.RUNNING) or len(attachment_text.RUNNING) >= 2):
             raise HTTPException(429, 'Дождаться текущего распознавания')
-        attachment_text.RUNNING.add(slot)
+        if not background:attachment_text.RUNNING.add(slot)
         task = None
         try:
             data = bytearray()
@@ -347,6 +358,9 @@ def register(app, path, identity, env):
                 if start < 1 or end < start or end - start >= 3:
                     raise HTTPException(422, 'Выбрать от одной до трёх страниц PDF')
             data.clear()
+            if background:
+                value=await jobs.start(uid,token,raw,filename,start,end)
+                return JSONResponse(value,status_code=202,headers={'Cache-Control':'no-store'})
             task = asyncio.create_task(asyncio.to_thread(recognize, raw, filename, start, end, env))
             def completed(done):
                 attachment_text.RUNNING.discard(slot)
@@ -358,7 +372,7 @@ def register(app, path, identity, env):
         except (ValueError, OSError, subprocess.SubprocessError) as error:
             return JSONResponse({'ok':False,'error':str(error)}, status_code=422, headers={'Cache-Control':'no-store'})
         finally:
-            if task is None:
+            if task is None and not background:
                 attachment_text.RUNNING.discard(slot)
 
     @app.post('/api/colleagues/import/save')

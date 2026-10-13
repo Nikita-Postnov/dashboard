@@ -1491,7 +1491,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 .meme-player{display:block;width:100%;min-height:200px;aspect-ratio:16/9;border:0;background:var(--bg)}.meme-status{font-size:13px;color:var(--hint);padding:0 12px;overflow-wrap:anywhere}.meme-actions button:disabled{opacity:.65;cursor:wait}
 #android-widget-panel{position:fixed;inset:0;z-index:99990;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;background:rgba(0,0,0,.65)}.android-widget-dialog{background:var(--secondary);color:var(--text);border-radius:16px;padding:20px;box-sizing:border-box;width:100%;max-width:430px;max-height:85dvh;overflow:auto;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}.android-widget-dialog h3{font-size:18px;margin:0 0 12px}.android-widget-dialog p{margin:12px 0}.android-widget-dialog .widget-hint{font-size:13px;color:var(--hint)}.android-widget-dialog button,.android-widget-dialog a{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:44px;border:1px solid var(--border);border-radius:9px;padding:10px 12px;font:inherit;cursor:pointer;background:var(--overlay);color:var(--text);text-decoration:none}.android-widget-dialog .btn-primary{background:var(--btn);color:var(--btn-text);border-color:transparent}.android-widget-dialog input{width:100%;box-sizing:border-box;margin:0 0 8px;min-height:44px;padding:10px;border-radius:9px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:inherit;overflow-wrap:anywhere}.android-widget-dialog [hidden]{display:none!important}.android-widget-dialog button:disabled{opacity:.6;cursor:wait}.android-widget-dialog [data-devices]{margin:16px 0}.android-widget-dialog [data-close]{margin-top:16px}.android-widget-dialog :focus-visible{outline:2px solid var(--link);outline-offset:2px}
 </style>
-<!-- WORKSPACE-ASSETS:538b68991e354c37e604f927039ff24ce253dc27da84d961d67ebbda77c6eac9 -->
+<!-- WORKSPACE-ASSETS:7e39a60bd70615d55fd85f937a854110cb18a0c498684f7964a535b400924b9f -->
 </head>
 <body>
 
@@ -4887,7 +4887,7 @@ window.subsSave = async function () {
     const old = document.getElementById('colleague-import-sheet'); if (old) return;
     const overlay = node('div'); overlay.id = 'colleague-import-sheet'; overlay.className = 'workspace-sheet';
     const box = node('div'); box.className = 'workspace-sheet-box'; box.setAttribute('role','dialog'); box.setAttribute('aria-modal','true'); box.setAttribute('aria-label','Импорт коллег');
-    let busy = false, entries = [], token = null, tokenBody = '', uncertain = false, controller = null;
+    let busy = false, entries = [], token = null, tokenBody = '', uncertain = false, controller = null, recognitionJob = null;
     const caption = node('p','XLSX, XLS, CSV, TSV, TXT, DOCX, PDF, JPG, PNG, WEBP · до 20 МБ и 100 коллег за импорт. ИИ распределит данные по полям. Сверяю ФИО и контакты с сохранёнными карточками, выбираю добавление, обновление или пропуск. Пустые поля файла сохраняют прежние данные; при необходимости очищаю их вручную.');
     const file = node('input'); file.type = 'file'; file.id = 'colleague-import-file'; file.accept = '.xlsx,.xls,.csv,.tsv,.txt,.docx,.pdf,.jpg,.jpeg,.png,.webp';
     const pages = node('div'); pages.hidden = true;
@@ -4898,7 +4898,7 @@ window.subsSave = async function () {
     const warnings = node('div'), preview = node('div'); preview.id = 'colleague-import-preview';
     const close = button('Закрыть', () => { if (!busy) overlay.remove(); });
     function lock(value) {
-      busy = value; [file,start,end,read,saveButton,close,reconcile].forEach(control => control.disabled = value);
+      busy = value; [read,close].forEach(control=>control.disabled=value);[file,start,end,saveButton,reconcile].forEach(control=>control.disabled=value||!!recognitionJob);
       preview.querySelectorAll('input,textarea,select').forEach(control => control.disabled = value);
     }
     function alive() { return document.getElementById('colleague-import-sheet') === overlay; }
@@ -4955,34 +4955,63 @@ window.subsSave = async function () {
       return values;
     }
     function persistImport() {
-      window.NPWorkspace?.saveColleagueImport({items:entries.map(entry=>Object.assign(selectedValue(entry),{included:entry.include.checked,source:entry.source,warning:entry.warning})),token,tokenBody,uncertain});
+      window.NPWorkspace?.saveColleagueImport({items:entries.map(entry=>Object.assign(selectedValue(entry),{included:entry.include.checked,source:entry.source,warning:entry.warning})),token,tokenBody,uncertain,recognitionJob});
     }
     overlay._captureImport = persistImport;
-    async function call(url,body,timeout) {
+    async function call(url,body,timeout,headers) {
       controller=new AbortController();const timer=setTimeout(()=>controller.abort(),timeout);
       try {
-        const response=await fetch(url,{method:'POST',body,signal:controller.signal,headers:body instanceof FormData?{}:{'Content-Type':'application/json'}});
-        let data;try{data=await response.json();}catch(_){throw Error(response.status===413?'Файл превышает лимит загрузки':'Не удалось прочитать ответ сервера');}
+        const response=await fetch(url,{method:'POST',body,signal:controller.signal,headers:headers||(body instanceof FormData?{}:{'Content-Type':'application/json'})});
+        let data;try{data=await response.json();}catch(_){const failure=Error(response.status===413?'Файл превышает лимит загрузки':[502,503,504].includes(response.status)?'Сервер распознавания временно недоступен (HTTP '+response.status+'). Повторить получение результата.':'Сервер вернул некорректный ответ (HTTP '+response.status+'). Повторить попытку.');failure.rejected=response.status>=400&&response.status<500;throw failure;}
         if(!response.ok||!data.ok){const failure=Error(data.detail||data.error||'Не удалось выполнить импорт');failure.rejected=[400,401,403,404,409,422].includes(response.status);throw failure;}
         return data;
       } catch (failure) {
         if(controller.signal.aborted)throw Error('Сервер не ответил. Повторить попытку');
+        if(failure.name==='TypeError')throw Error('Связь прервалась. Повторить получение результата.');
         throw failure;
       } finally {clearTimeout(timer);controller=null;}
     }
-    const read = button('Распознать список',async()=>{
+    async function pollRecognition(){
+      while(recognitionJob && alive()){
+        controller=new AbortController();const timer=setTimeout(()=>controller.abort(),15000);
+        try{
+          const response=await fetch('/api/colleagues/import/recognize/'+recognitionJob,{signal:controller.signal});
+          let result;try{result=await response.json();}catch(_){throw Error('Сервер временно недоступен (HTTP '+response.status+'). Повторить получение результата.');}
+          if(result.status==='done'){
+            if(!result.ok){recognitionJob=null;persistImport();throw Error(result.error||result.detail||'Не удалось распознать файл');}
+            return result;
+          }
+          if(!response.ok||!result.ok){const failure=Error(result.detail||result.error||'Не удалось получить результат');if(response.status===404){recognitionJob=null;persistImport();}throw failure;}
+          error.textContent='Файл обрабатывается на сервере. Ожидаю результат…';
+        }catch(failure){if(failure.name==='AbortError'||failure.name==='TypeError')throw Error('Связь прервалась. Распознавание продолжается на сервере. Повторить получение результата.');throw failure;}
+        finally{clearTimeout(timer);controller=null;}
+        await new Promise(resolve=>setTimeout(resolve,1500));
+      }
+      throw Error('Открыть импорт снова для получения результата');
+    }
+    async function showRecognized(result){
+      if(!alive())return;draw(result);token=null;tokenBody='';recognitionJob=null;persistImport();
+      try{const latest=await request('','GET');if(!alive())return;items=latest.items||[];draw(result);persistImport();}catch(_){warnings.append(node('p','Карточки распознаны и сохранены в черновике. Повторить сверку при подключении.'));}
+      error.textContent='Распознано карточек: '+entries.length+'. Проверяю ФИО и контакты перед сохранением.';
+    }
+    const read=button('Распознать список',async()=>{
       if(busy)return;
-      if(uncertain){error.textContent='Сначала повторить сохранение текущих карточек, чтобы проверить результат предыдущей попытки';return;}
+      if(recognitionJob){lock(true);error.textContent='Получаю результат распознавания…';try{await showRecognized(await pollRecognition());}catch(failure){if(alive())error.textContent=failure.message;}finally{if(alive()){lock(false);read.textContent=recognitionJob?'Получить результат':'Распознать список';}}return;}
       const chosen=file.files && file.files[0];
       if(!chosen){error.textContent='Выбрать файл со списком коллег';return;}
       if(chosen.size>20*1024*1024||!chosen.size){error.textContent='Файл пустой или больше 20 МБ';return;}
       const first=pages.hidden?1:Number(start.value),last=pages.hidden?1:Number(end.value);
       if(!Number.isInteger(first)||!Number.isInteger(last)||first<1||last<first||last-first>=3){error.textContent='Выбрать от одной до трёх страниц PDF';return;}
       const body=new FormData();body.append('file',chosen);body.append('start',String(first));body.append('end',String(last));
-      error.textContent='Распознаю список…';lock(true);
-      try{const result=await call('/api/colleagues/import/recognize',body,420000);if(!alive())return;draw(result);token=null;tokenBody='';persistImport();const latest=await request('','GET');if(!alive())return;items=latest.items||[];draw(result);persistImport();error.textContent='Распознано карточек: '+entries.length+'. Проверяю ФИО и контакты перед сохранением.';}
-      catch(failure){if(alive())error.textContent=failure.message;}
-      finally{if(alive())lock(false);}
+      const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);recognitionJob=Array.from(bytes,v=>v.toString(16).padStart(2,'0')).join('');
+      try{persistImport();}catch(failure){recognitionJob=null;error.textContent=failure.message;return;}
+      error.textContent='Передаю файл на распознавание…';lock(true);
+      try{
+        let result=await call('/api/colleagues/import/recognize',body,45000,{'Prefer':'respond-async','X-NPCore-Import-Request':recognitionJob});
+        if(result.job){recognitionJob=result.job;persistImport();result=await pollRecognition();}
+        await showRecognized(result);
+      }catch(failure){if(failure.rejected){recognitionJob=null;persistImport();}if(alive())error.textContent=failure.message;}
+      finally{if(alive()){lock(false);read.textContent=recognitionJob?'Получить результат':'Распознать список';}}
     });
     const saveButton=button('Сохранить выбранных коллег',async()=>{
       if(busy)return;
@@ -5004,7 +5033,7 @@ window.subsSave = async function () {
     file.onchange=()=>{pages.hidden=!(file.files&&file.files[0]&&/\.pdf$/i.test(file.files[0].name));};
     box.append(node('h2','Импорт коллег'),caption,file,pages,read,error,warnings,preview,reconcile,saveButton,close);overlay.append(box);document.body.append(overlay);
     const saved = window.NPWorkspace?.drafts()['colleague-import-sheet']?.importData;
-    if (saved) {draw({items:saved.items});token=saved.token;tokenBody=saved.tokenBody;uncertain=saved.uncertain;if(uncertain)preview.querySelectorAll('input,textarea,select').forEach(control=>control.disabled=true);}
+    if (saved) {draw({items:saved.items});token=saved.token;tokenBody=saved.tokenBody;uncertain=saved.uncertain;recognitionJob=saved.recognitionJob||null;read.textContent=recognitionJob?'Получить результат':'Распознать список';lock(false);if(uncertain)preview.querySelectorAll('input,textarea,select').forEach(control=>control.disabled=true);}
     overlay.addEventListener('keydown',event=>{if(event.key==='Escape'&&!busy)overlay.remove();});
   };
 
