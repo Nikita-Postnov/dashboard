@@ -1,0 +1,27 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),{JSDOM}=require('jsdom');
+const html=fs.readFileSync(__dirname+'/miniapp.html','utf8');
+const source=html.slice(html.indexOf('(function floatingControlLayout()'),html.indexOf('</script>',html.indexOf('(function floatingControlLayout()')));
+function fixture(width,height){
+ const d=new JSDOM('<body><button id="qadd-fab"></button><button id="fab"></button><button id="scroll-top"></button><div id="sel-bar"></div><div id="undo-bar"></div></body>',{runScripts:'outside-only'}),w=d.window;
+ Object.defineProperty(w,'innerWidth',{value:width,writable:true});Object.defineProperty(w,'innerHeight',{value:height,writable:true});
+ w.Telegram={WebApp:{safeAreaInset:{top:28,bottom:24},contentSafeAreaInset:{top:0,bottom:0},onEvent:()=>{}}};
+ let callback;w.requestAnimationFrame=fn=>{callback=fn;return 1;};
+ for(const [id,size]of [['qadd-fab',48],['fab',52],['scroll-top',44]]){const el=w.document.getElementById(id);el.style.left=(width-62)+'px';el.style.top=(height-110)+'px';el.getBoundingClientRect=()=>{let left=parseFloat(el.style.left),top=parseFloat(el.style.top);return{left,top,width:size,height:size,right:left+size,bottom:top+size};};}
+ w.document.getElementById('sel-bar').getBoundingClientRect=()=>({left:12,right:width-12,top:height-108,bottom:height-16,height:92});
+ w.document.getElementById('undo-bar').getBoundingClientRect=()=>{let bottom=height-(parseFloat(w.document.getElementById('undo-bar').style.bottom)||16);return{left:12,right:width-12,top:bottom-52,bottom,height:52};};
+ w.eval(source);return{d,w,flush(){if(callback){let f=callback;callback=null;f();}}};
+}
+function separated(a,b){return a.right+10<=b.left||b.right+10<=a.left||a.bottom+10<=b.top||b.bottom+10<=a.top;}
+function check(f){const boxes=['qadd-fab','fab','scroll-top'].map(id=>f.w.document.getElementById(id).getBoundingClientRect());for(let i=0;i<boxes.length;i++){const b=boxes[i];assert.ok(b.left>=8&&b.right<=f.w.innerWidth-8);assert.ok(b.top>=36&&b.bottom<=f.w.innerHeight-32);for(let j=i+1;j<boxes.length;j++)assert.ok(separated(b,boxes[j]),JSON.stringify(boxes));}return boxes;}
+test('saved quick button position cannot overlap create or scroll-top controls at phone sizes',()=>{
+ for(const [width,height]of [[320,568],[360,640],[390,844],[412,915],[844,390]]){const f=fixture(width,height);try{f.flush();check(f);}finally{f.d.window.close();}}
+});
+test('selection and undo bars stack and floating buttons stay clear after drag and resizing',()=>{
+ const f=fixture(360,740);try{f.w.document.getElementById('sel-bar').classList.add('show');f.w.document.getElementById('undo-bar').classList.add('show');f.flush();const bars=['sel-bar','undo-bar'].map(id=>f.w.document.getElementById(id).getBoundingClientRect());assert.ok(separated(...bars));for(const box of check(f))for(const bar of bars)assert.ok(separated(box,bar));
+ const q=f.w.document.getElementById('qadd-fab');q.style.top=f.w.document.getElementById('fab').style.top;q.style.left=f.w.document.getElementById('fab').style.left;q.dispatchEvent(new f.w.Event('pointerup',{bubbles:true}));f.flush();check(f);
+ f.w.innerWidth=320;f.w.innerHeight=600;f.w.dispatchEvent(new f.w.Event('resize'));f.flush();check(f);
+ }finally{f.d.window.close();}
+});
+test('action rows wrap on narrow screens and fixed icon controls keep zero padding',()=>{
+ const css=html.slice(html.indexOf('<style>')+7,html.indexOf('</style>'));const d=new JSDOM('<html id="npcore-miniapp"><style>'+css+'</style><body><div class="modal-buttons"><button>Длинное название кнопки</button><button>Сохранить</button></div><button id="fs-btn"></button></body></html>');try{assert.equal(d.window.getComputedStyle(d.window.document.querySelector('.modal-buttons')).flexWrap,'wrap');assert.equal(d.window.getComputedStyle(d.window.document.getElementById('fs-btn')).padding,'0px');}finally{d.window.close();}
+});

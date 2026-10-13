@@ -1225,8 +1225,15 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
   outline:2px solid var(--btn) !important;
   outline-offset:2px;
 }
+/* Action rows grow vertically on narrow screens instead of covering adjacent controls. */
+#npcore-miniapp body :is(#undo-bar, #sel-bar) {transition:none;}
+#npcore-miniapp body button {max-width:100%;overflow-wrap:anywhere;white-space:normal !important;}
+#npcore-miniapp body :is(div, section, form, nav, footer):has(> button):not(.tabs) {flex-wrap:wrap !important;row-gap:8px;min-width:0;}
+#npcore-miniapp body :is(.modal-buttons, .card .actions, .qadd-row, .colleague-actions, #sel-actions) {gap:8px;flex-wrap:wrap !important;}
+#npcore-miniapp body :is(.modal-buttons, .card .actions, .qadd-row, .colleague-actions, #sel-actions) > button {flex-shrink:0;}
+#npcore-miniapp body:has(.modal-overlay.show, #attach-lightbox) :is(#fab, #qadd-fab, #scroll-top) {visibility:hidden;}
 /* Compact icons keep their functional dimensions; tabs keep their grid spacing. */
-#npcore-miniapp body button:is(.icon-btn, .attach-del, .sp-hist-x),
+#npcore-miniapp body button:is(.icon-btn, .attach-del, .sp-hist-x, #scroll-top, #fs-btn),
 #npcore-miniapp body :is(.exp-nav, .exp-filter, .mtr-hr, .subs-quick, .sh-new, .sh-add, .shop-add) > button {
   padding:0 !important;
   font-size:18px !important;
@@ -17038,6 +17045,58 @@ window.loadDev = async function _devLazy () {
     });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded',init); else init();
+})();
+</script>
+
+<script>
+// Floating controls share collision checks, including a previously saved quick-input position.
+(function floatingControlLayout() {
+  var ids = ['qadd-fab', 'fab', 'scroll-top'], gap = 10, frame = 0;
+  var app = window.Telegram && window.Telegram.WebApp;
+  var wanted = null;
+  function overlap(a,b) { return a.left < b.right + gap && a.right + gap > b.left && a.top < b.bottom + gap && a.bottom + gap > b.top; }
+  function visible(el) { return el && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden'; }
+  function layout() {
+    frame = 0;
+    if(!window.document || !window.document.body)return;
+    var width = window.innerWidth, height = window.innerHeight;
+    var inset = ((app && app.safeAreaInset) || {}), content = ((app && app.contentSafeAreaInset) || {});
+    var top = Math.max(8, (inset.top || 0) + (content.top || 0) + 8);
+    var bottom = Math.max(8, (inset.bottom || 0) + (content.bottom || 0) + 8);
+    var obstacles = [];
+    var selection = document.getElementById('sel-bar'), undo = document.getElementById('undo-bar');
+    if (undo) undo.style.bottom = undo.classList.contains('show') ? (selection && selection.classList.contains('show') ? height - selection.getBoundingClientRect().top + gap : bottom) + 'px' : '';
+    ['sel-bar','undo-bar'].forEach(function(id) { var el=document.getElementById(id);if(el && el.classList.contains('show')) obstacles.push(el.getBoundingClientRect()); });
+    ids.forEach(function(id) {
+      var el=document.getElementById(id);if(!visible(el))return;
+      var r=el.getBoundingClientRect(), w=r.width || el.offsetWidth || 48, h=r.height || el.offsetHeight || 48;
+      if(el.classList.contains('dragging')) { obstacles.push(r);return; }
+      if(id==='qadd-fab' && !wanted) wanted={x:r.left,y:r.top};
+      var pref=id==='qadd-fab' ? wanted : {x:width-w-14,y:height-h-bottom-(id==='scroll-top'?64:0)};
+      var x=Math.max(8,Math.min(width-w-8,pref.x)), y=Math.max(top,Math.min(height-h-bottom,pref.y));
+      var candidates=[{x:x,y:y}];
+      obstacles.forEach(function(o) { candidates.push({x:x,y:o.top-h-gap},{x:x,y:o.bottom+gap},{x:o.left-w-gap,y:y},{x:o.right+gap,y:y}); });
+      for(var cy=height-h-bottom;cy>=top;cy-=h+gap) {candidates.push({x:width-w-14,y:cy},{x:8,y:cy});}
+      candidates=candidates.filter(function(c) {return c.x>=8 && c.x+w<=width-8 && c.y>=top && c.y+h<=height-bottom;}).sort(function(a,b){return Math.abs(a.x-x)+Math.abs(a.y-y)-Math.abs(b.x-x)-Math.abs(b.y-y);});
+      var chosen=candidates.find(function(c){var box={left:c.x,right:c.x+w,top:c.y,bottom:c.y+h};return !obstacles.some(function(o){return overlap(box,o);});});
+      if(!chosen)return;
+      el.style.left=chosen.x+'px';el.style.top=chosen.y+'px';el.style.right='auto';el.style.bottom='auto';
+      obstacles.push({left:chosen.x,right:chosen.x+w,top:chosen.y,bottom:chosen.y+h});
+    });
+  }
+  function schedule() { if(window.document && window.document.body && !frame) frame=requestAnimationFrame(layout); }
+  window._layoutFloatingControls=schedule;
+  window.addEventListener('resize',function(){wanted=null;schedule();});
+  window.addEventListener('scroll',schedule,{passive:true});
+  document.addEventListener('pointermove',schedule,{passive:true});
+  document.addEventListener('pointerup',function(e){if(e.target && e.target.closest('#qadd-fab')) {var r=e.target.closest('#qadd-fab').getBoundingClientRect();wanted={x:r.left,y:r.top};}schedule();});
+  if(window.visualViewport) window.visualViewport.addEventListener('resize',schedule);
+  if(window.ResizeObserver) {var resize=new ResizeObserver(schedule);ids.concat(['sel-bar','undo-bar']).forEach(function(id){var e=document.getElementById(id);if(e)resize.observe(e);});}
+  var observer=new MutationObserver(function(records){if(records.some(function(r){return r.type==='childList' || r.attributeName==='class' || (r.attributeName==='style' && ids.indexOf(r.target.id)<0 && r.target.id!=='undo-bar');}))schedule();});
+  observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style']});
+  window.addEventListener('pagehide',function(){observer.disconnect();if(resize)resize.disconnect();if(frame)cancelAnimationFrame(frame);frame=0;});
+  if(app && app.onEvent) ['safeAreaChanged','contentSafeAreaChanged','viewportChanged'].forEach(function(event){app.onEvent(event,schedule);});
+  schedule();
 })();
 </script>
 </body>
