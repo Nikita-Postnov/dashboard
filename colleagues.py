@@ -23,6 +23,11 @@ def connect(path):
     return db
 
 
+def count_contacts(path, uid):
+    with closing(connect(path)) as db:
+        return db.execute('SELECT COUNT(*) FROM colleague_contacts WHERE uid=?', (uid,)).fetchone()[0]
+
+
 def validate(body):
     values = {}
     for field, limit in FIELDS.items():

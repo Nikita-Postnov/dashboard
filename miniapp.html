@@ -1513,7 +1513,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
   <button class="tab" data-tab="subs" onclick="showTab('subs')">💳 Подписки<span class="counter" id="subs-count"></span></button>
   <button class="tab" data-tab="expenses" onclick="showTab('expenses')">💸 Расходы</button>
   <button class="tab" data-tab="meters" onclick="showTab('meters')">🧮 Счётчики</button>
-  <button class="tab" data-tab="colleagues" onclick="showTab('colleagues')">👔 Коллеги</button>
+  <button class="tab" data-tab="colleagues" onclick="showTab('colleagues')">👔 Коллеги<span class="counter" id="colleagues-count"></span></button>
   <button class="tab" data-tab="shared" onclick="showTab('shared')">👥 Общие<span class="counter" id="shared-count"></span></button>
   <button class="tab" data-tab="watch" onclick="showTab('watch')">👁 Слежение<span class="counter" id="watch-count"></span></button>
   <button class="tab" data-tab="words" onclick="showTab('words')">📚 Словарь</button>
@@ -4821,11 +4821,12 @@ window.subsSave = async function () {
       const data = await request('');
       if (current !== generation) return;
       items = data.items;
+      const badge=document.getElementById('colleagues-count');if(badge)badge.textContent=items.length?String(items.length):'';
       const actions = node('div'); actions.className = 'colleague-actions';
       const add = button('Добавить коллегу', () => window.colleagueEdit()); add.className = 'colleague-primary';
       actions.append(add,button('Импорт списка · ИИ', () => window.colleagueImport()));
       const search=searchInput('colleagues-search'),status=node('p'),cards=[];search.value=searchQuery;status.setAttribute('role','status');
-      function filter(){searchQuery=search.value;let count=0;cards.forEach(({card,item})=>{card.hidden=!matchesSearch(item,searchQuery);if(!card.hidden)count++;});status.textContent=searchQuery.trim()?(count?'Найдено: '+count+' из '+items.length:'Ничего не найдено'):'';}
+      function filter(){searchQuery=search.value;let count=0;cards.forEach(({card,item})=>{card.hidden=!matchesSearch(item,searchQuery);if(!card.hidden)count++;});status.textContent=searchQuery.trim()?(count?'Найдено: '+count+' из '+items.length:'Найдено: 0 из '+items.length):'Всего коллег: '+items.length;}
       search.oninput=filter;host.replaceChildren(actions,search,status);
       if (!items.length) host.append(node('p', 'Коллег пока нет'));
       items.forEach(item => {
@@ -11071,7 +11072,7 @@ async function loadCounts() {
     const d = await r.json();
     const map = {reminders: 'reminders-count', notes: 'notes-count',
                  todos: 'todos-count', checks: 'checks-count', checks2: 'checks2-count',
-                 birthdays: 'birthdays-count', shop: 'shop-count', subs: 'subs-count', shared: 'shared-count'};
+                 birthdays: 'birthdays-count', shop: 'shop-count', subs: 'subs-count', colleagues: 'colleagues-count', shared: 'shared-count'};
     Object.keys(map).forEach(function (k) {
       const el = document.getElementById(map[k]);
       if (el && !el.textContent) el.textContent = d[k] ? d[k] : '';
