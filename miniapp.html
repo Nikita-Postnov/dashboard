@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" id="npcore-miniapp">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
@@ -1149,6 +1149,82 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
 .sh-item-order {display:flex;flex-direction:column;gap:2px;flex-shrink:0;}
 .sh-item-move:disabled {opacity:.25;cursor:default;}
 #colleagues-list .colleague-details { white-space:pre-wrap; overflow-wrap:anywhere; }
+/* Shared control appearance: Expenses buttons and Notes sorting selectors. */
+#npcore-miniapp body :is(button, input[type="button"], input[type="submit"], input[type="reset"], a.btn-primary, a.btn-secondary, [role="button"]:not(img)) {
+  --np-control-background:var(--overlay);
+  --np-control-foreground:var(--text);
+  appearance:none !important;
+  background:var(--np-control-background) !important;
+  color:var(--np-control-foreground) !important;
+  border:0 !important;
+  border-radius:8px !important;
+  padding:9px 16px !important;
+  font-family:inherit !important;
+  font-size:14px !important;
+  font-weight:600 !important;
+  line-height:1.3 !important;
+  box-shadow:none !important;
+  cursor:pointer;
+}
+#npcore-miniapp body :is(button[class], input[type="button"], input[type="submit"], input[type="reset"], a.btn-primary, a.btn-secondary, [role="button"]:not(img)) {
+  background:var(--np-control-background) !important;
+  color:var(--np-control-foreground) !important;
+  border:0 !important;
+  border-radius:8px !important;
+  font-family:inherit !important;
+  font-size:14px !important;
+  font-weight:600 !important;
+}
+#npcore-miniapp body :is(.btn-primary, button.pri, button.active, button.selected, button.sel, button.is-active, button.on, button[aria-pressed="true"], button[aria-selected="true"], button.primary, .colleague-primary, .workspace-today-save, .tm-btn, .totp-add, .vault-bio, #fab, #qadd-fab),
+#npcore-miniapp body :is(.subs-sum, .subs-quick, .sh-new, .sh-add, .wt-form, .rc-ask, .sp-form, .shop-add) > button,
+#npcore-miniapp body .wd-add > button:not(.wd-own-btn),
+#npcore-miniapp body button:is([style*="background:var(--btn)"], [style*="background: var(--btn)"], [style*="background-color:var(--btn)"], [style*="background-color: var(--btn)"]) {
+  --np-control-background:var(--btn);
+  --np-control-foreground:var(--btn-text);
+}
+#npcore-miniapp body :is(button.del, button.sel-del, button.colleague-delete, button.rec-active, button.tm-btn.stop) {
+  --np-control-background:rgba(231,76,60,.12);
+  --np-control-foreground:#ff8b8b;
+  color:#ff8b8b !important;
+}
+#npcore-miniapp body :is(button, input[type="button"], input[type="submit"], input[type="reset"]):disabled {
+  opacity:.45 !important;
+  cursor:default !important;
+}
+#npcore-miniapp body :is(button, input[type="button"], input[type="submit"], input[type="reset"], select):focus-visible {
+  outline:2px solid var(--btn) !important;
+  outline-offset:2px;
+}
+/* Compact icons keep their functional dimensions; tabs keep their grid spacing. */
+#npcore-miniapp body button:is(.icon-btn, .attach-del, .sp-hist-x),
+#npcore-miniapp body :is(.exp-nav, .exp-filter, .mtr-hr, .subs-quick, .sh-new, .sh-add, .shop-add) > button {
+  padding:0 !important;
+  font-size:18px !important;
+}
+#npcore-miniapp body button.tab {padding:9px 4px !important;}
+#npcore-miniapp body :is(button#fab, button#qadd-fab) {padding:0 !important;font-size:24px !important;}
+#npcore-miniapp body :is(select, select[id], select[class]) {
+  appearance:auto !important;
+  color-scheme:var(--tg-color-scheme, dark);
+  padding:7px 10px !important;
+  border-radius:8px !important;
+  border:1px solid var(--border) !important;
+  background:var(--input-bg) !important;
+  color:var(--text) !important;
+  font-family:inherit !important;
+  font-size:14px !important;
+  font-weight:400 !important;
+  line-height:1.3 !important;
+  box-shadow:none !important;
+  max-width:100%;
+}
+#npcore-miniapp body select:disabled {opacity:.45;}
+#npcore-miniapp body :is(option, optgroup) {background:var(--input-bg);color:var(--text);font:inherit;}
+.attach-gallery-heading {width:100%;text-align:center;color:var(--text);overflow-wrap:anywhere;font-size:14px;flex:0 0 auto;margin:4px 0 8px;}
+.attach-gallery-nav {display:flex;align-items:center;gap:8px;justify-content:center;margin-top:10px;flex-wrap:wrap;flex:0 0 auto;}
+.attach-gallery-nav [data-gallery-counter] {min-width:56px;text-align:center;color:var(--text);font-size:14px;}
+.sp-hist-entry {display:inline-flex;gap:4px;align-items:center;}
+
 </style>
 <style>
 #__dbg__ {
@@ -1368,7 +1444,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 .meme-player{display:block;width:100%;min-height:200px;aspect-ratio:16/9;border:0;background:var(--bg)}.meme-status{font-size:13px;color:var(--hint);padding:0 12px;overflow-wrap:anywhere}.meme-actions button:disabled{opacity:.65;cursor:wait}
 #android-widget-panel{position:fixed;inset:0;z-index:99990;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;background:rgba(0,0,0,.65)}.android-widget-dialog{background:var(--secondary);color:var(--text);border-radius:16px;padding:20px;box-sizing:border-box;width:100%;max-width:430px;max-height:85dvh;overflow:auto;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}.android-widget-dialog h3{font-size:18px;margin:0 0 12px}.android-widget-dialog p{margin:12px 0}.android-widget-dialog .widget-hint{font-size:13px;color:var(--hint)}.android-widget-dialog button,.android-widget-dialog a{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:44px;border:1px solid var(--border);border-radius:9px;padding:10px 12px;font:inherit;cursor:pointer;background:var(--overlay);color:var(--text);text-decoration:none}.android-widget-dialog .btn-primary{background:var(--btn);color:var(--btn-text);border-color:transparent}.android-widget-dialog input{width:100%;box-sizing:border-box;margin:0 0 8px;min-height:44px;padding:10px;border-radius:9px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:inherit;overflow-wrap:anywhere}.android-widget-dialog [hidden]{display:none!important}.android-widget-dialog button:disabled{opacity:.6;cursor:wait}.android-widget-dialog [data-devices]{margin:16px 0}.android-widget-dialog [data-close]{margin-top:16px}.android-widget-dialog :focus-visible{outline:2px solid var(--link);outline-offset:2px}
 </style>
-<!-- WORKSPACE-ASSETS:3f8185e5dc0fb06fe18890a19310c2e6680e21e3854cac7e9c8fef5866b105ff -->
+<!-- WORKSPACE-ASSETS:d7009fba3319f3c20aef7b84b5c624be5ee3dbd33642319b55d90e4742e42e19 -->
 </head>
 <body>
 
@@ -2279,6 +2355,10 @@ const tg = window.Telegram?.WebApp;
         else g = null;
         return;
       }
+      if (g && !g.pinch && !left.length && s<=1.001 && opts.onSwipe && e.type!=='pointercancel' && e.pointerType!=='mouse') {
+        var dx=p.x-g.x0,dy=p.y-g.y0;
+        if(Math.abs(dx)>=60 && Math.abs(dx)>Math.abs(dy)*1.5 && Date.now()-g.t<700){g=null;opts.onSwipe(dx<0?1:-1);return;}
+      }
       if (g && !g.pinch && g.moved < 10 && e.pointerType !== 'mouse') {
         var now = Date.now();
         if (now - lastTap < 320 && Math.hypot(p.x - lastTapX, p.y - lastTapY) < 40) {
@@ -2305,7 +2385,7 @@ const tg = window.Telegram?.WebApp;
     // жесты Safari (iOS) — не даём странице самой масштабироваться
     ['gesturestart', 'gesturechange'].forEach(function (n) { stage.addEventListener(n, function (e) { e.preventDefault(); }); });
     var api = {
-      reset: function () { s = 1; tx = 0; ty = 0; apply(true); },
+      reset: function () { s = 1; tx = 0; ty = 0; pts = {}; g = null; lastTap = 0; apply(true); },
       zoomIn: function () { var r = box(); zoomAt(s * 1.6, r.width / 2, r.height / 2, true); },
       zoomOut: function () { var r = box(); zoomAt(s / 1.6, r.width / 2, r.height / 2, true); },
       get scale() { return s; }
@@ -2314,62 +2394,71 @@ const tg = window.Telegram?.WebApp;
     return api;
   };
 
-  window.openAttachLightbox = function (url, name) {
+  // Keep images scoped to the record whose attachment was clicked.
+  var recordGalleries = new Map();
+  window._registerAttachGallery = function (apiBase, recordId, attachments) {
+    var key = apiBase + ':' + recordId;
+    var images = (attachments || []).filter(function (attachment) {
+      return String(attachment.mime || '').toLowerCase().indexOf('image/') === 0 || _isImageName(attachment.name);
+    }).map(function (attachment) { return {id:String(attachment.id),name:String(attachment.name || 'file')}; });
+    recordGalleries.delete(key);if(images.length)recordGalleries.set(key,images);
+  };
+
+  window.openAttachLightbox = function (url, name, gallery, startIndex) {
     var old = document.getElementById('attach-lightbox');
     if (old) old.remove();
-    var ov = document.createElement('div');
-    ov.id = 'attach-lightbox';
-    ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.97);' +
-      'display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;';
-    ov.onclick = function (e) { if (e.target === ov) ov.remove(); };
-
-    var stage = document.createElement('div');
-    stage.className = 'zoom-stage';
+    var opener = document.activeElement;
+    var images = Array.isArray(gallery) && gallery.length ? gallery.map(function(entry){return {url:entry.url,name:entry.name || 'file'};}) : [{url:url,name:name || 'file'}];
+    var index = Number.isInteger(startIndex) ? Math.max(0,Math.min(images.length-1,startIndex)) : 0;
+    var ov = document.createElement('div');ov.id = 'attach-lightbox';ov.tabIndex = -1;
+    ov.setAttribute('role','dialog');ov.setAttribute('aria-modal','true');ov.setAttribute('aria-label','Изображения записи');
+    ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;';
+    ov.onclick = function (event) {if(event.target===ov)ov.remove();};
+    var title = document.createElement('div');title.className = 'attach-gallery-heading';
+    var stage = document.createElement('div');stage.className = 'zoom-stage';
     stage.style.cssText = 'position:relative;flex:1 1 auto;min-height:0;width:100%;border-radius:8px;';
-    var img = document.createElement('img');
-    img.src = url;
-    img.alt = '';
+    var img = document.createElement('img');img.alt = '';
     img.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;user-select:none;-webkit-user-select:none;';
-    stage.appendChild(img);
-
-    var hint = document.createElement('div');
-    hint.className = 'zoom-hint';
-    var _hintBase = 'Два пальца или двойное нажатие — приблизить';
-    hint.textContent = _hintBase;
+    stage.append(img);
+    var hint = document.createElement('div');hint.className = 'zoom-hint';
     hint.style.cssText = 'color:var(--hint);font-size:12px;margin-top:10px;text-align:center;min-height:15px;';
-    var zoom = window._imgZoom(stage, img, { onChange: function (k) {
-      hint.textContent = k > 1.01 ? Math.round(k * 100) + '% · двойное нажатие — вернуть' : _hintBase;
-    } });
-
-    var cl = document.createElement('button');
-    cl.textContent = '\u2716 \u0417\u0430\u043a\u0440\u044b\u0442\u044c';
-    cl.style.cssText = 'background:var(--overlay-strong);color:var(--text);border:none;border-radius:10px;padding:10px 22px;font-size:14px;cursor:pointer;margin-top:12px;';
-    cl.onclick = function () { ov.remove(); };
-
-    var bar = document.createElement('div');
-    bar.style.cssText = 'display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;justify-content:center;';
-    var mkBtn = function (label) {
-      var b = document.createElement('button');
-      b.textContent = label;
-      b.style.cssText = 'background:var(--overlay-strong);color:var(--text);border:none;'
-        + 'border-radius:10px;padding:10px 18px;font-size:14px;cursor:pointer;';
-      return b;
-    };
-    var dl = mkBtn('\u2b07 \u0421\u043a\u0430\u0447\u0430\u0442\u044c');
-    dl.onclick = function () { window._attachSaveBlob(url, name); };
-    bar.appendChild(dl);
-    cl.style.marginTop = '0';
-    bar.appendChild(cl);
-    var zin = mkBtn('\u2795'), zout = mkBtn('\u2796');           // для ПК без тачпада
-    zin.title = 'Приблизить'; zout.title = 'Отдалить';
-    zin.onclick = function () { zoom.zoomIn(); };
-    zout.onclick = function () { zoom.zoomOut(); };
-    bar.insertBefore(zout, bar.firstChild);
-    bar.insertBefore(zin, bar.firstChild);
-    ov.appendChild(stage);
-    ov.appendChild(hint);
-    ov.appendChild(bar);
-    document.body.appendChild(ov);
+    var baseHint = 'Два пальца или двойное нажатие — приблизить' + (images.length>1?' · свайп — следующее фото':'');
+    var zoom = window._imgZoom(stage,img,{onChange:function(scale){hint.textContent=scale>1.01?Math.round(scale*100)+'% · двойное нажатие — вернуть':baseHint;},onSwipe:function(direction){move(direction);}});
+    function button(label, action) {var el=document.createElement('button');el.type='button';el.className='btn-secondary';el.textContent=label;el.onclick=action;return el;}
+    var nav,prev,next,counter;
+    if(images.length>1) {
+      nav=document.createElement('div');nav.className='attach-gallery-nav';
+      prev=button('←',function(){move(-1);});prev.className='icon-btn';prev.title='Предыдущее изображение';prev.setAttribute('aria-label',prev.title);prev.dataset.galleryPrevious='1';
+      next=button('→',function(){move(1);});next.className='icon-btn';next.title='Следующее изображение';next.setAttribute('aria-label',next.title);next.dataset.galleryNext='1';
+      counter=document.createElement('span');counter.dataset.galleryCounter='1';counter.setAttribute('aria-live','polite');
+      nav.append(prev,counter,next);
+    }
+    var bar=document.createElement('div');bar.style.cssText='display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;justify-content:center;';
+    var zin=button('➕',function(){zoom.zoomIn();}),zout=button('➖',function(){zoom.zoomOut();});zin.title='Приблизить';zout.title='Отдалить';
+    var download=button('⬇ Скачать',function(){window._attachSaveBlob(url,name);});
+    var close=button('✖ Закрыть',function(){ov.remove();});
+    bar.append(zin,zout,download,close);
+    function show() {
+      zoom.reset();url=images[index].url;name=images[index].name;
+      title.textContent=name;img.alt=name;hint.textContent=baseHint;img.src=url;
+      if(counter){counter.textContent=(index+1)+' / '+images.length;prev.disabled=index===0;next.disabled=index===images.length-1;}
+    }
+    function move(direction) {var target=index+direction;if(target<0 || target>=images.length)return;index=target;show();}
+    img.onerror=function(){if(ov.isConnected)hint.textContent='Не удалось загрузить изображение. Можно скачать файл или перейти к следующему.';};
+    function key(event) {
+      if(!ov.isConnected)return;
+      if(event.key==='Tab') {
+        var controls=Array.from(ov.querySelectorAll('button')).filter(function(button){return !button.disabled;});
+        var active=controls.indexOf(document.activeElement);
+        if(active<0 || event.shiftKey && active===0 || !event.shiftKey && active===controls.length-1){event.preventDefault();controls[event.shiftKey?controls.length-1:0]?.focus();}
+      }
+      else if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();ov.remove();}
+      else if(images.length>1 && (event.key==='ArrowLeft' || event.key==='ArrowRight')) {event.preventDefault();event.stopImmediatePropagation();move(event.key==='ArrowLeft'?-1:1);}
+    }
+    var remove=ov.remove.bind(ov);
+    ov.remove=function(){document.removeEventListener('keydown',key,true);img.removeAttribute('src');remove();if(opener?.isConnected){try{opener.focus({preventScroll:true});}catch(_){}}};
+    ov.append(title,stage,hint);if(nav)ov.append(nav);ov.append(bar);document.body.append(ov);
+    document.addEventListener('keydown',key,true);show();try{ov.focus({preventScroll:true});}catch(_){}
   };
   // Общее сохранение файла: blob → ссылка, с фолбэками Telegram.
   window._attachSaveBlob = function (url, name) {
@@ -2413,9 +2502,12 @@ const tg = window.Telegram?.WebApp;
   window.downloadAttach = function (apiBase, noteId, attId, name) {
     var url = window._attachUrl(apiBase, noteId, attId);
     var absUrl = url.charAt(0) === '/' ? (location.origin + url) : url;
-    // Картинка -> просмотр в лайтбоксе (скачать можно кнопкой внутри).
-    if (_isImageName(name)) {
-      window.openAttachLightbox(url, name);
+    // Fresh signed URLs are built only when this record's gallery is opened.
+    var entries=recordGalleries.get(apiBase+':'+noteId) || [];
+    var selected=entries.findIndex(function(entry){return entry.id===String(attId);});
+    if (selected>=0 || _isImageName(name)) {
+      var images=selected>=0?entries.map(function(entry){return {url:window._attachUrl(apiBase,noteId,entry.id),name:entry.name};}):null;
+      window.openAttachLightbox(url, name, images, selected);
       return;
     }
     // _attMobileFirst: на мобильном Telegram <a download> в WebView не работает,
@@ -10598,6 +10690,7 @@ function _switchTabBy(delta) {
 }
 
 document.addEventListener('touchstart', function (e) {
+  if(document.getElementById('attach-lightbox')){_swipeT=0;return;}
   if (e.touches.length !== 1) return;
   _swipeX = e.touches[0].clientX;
   _swipeY = e.touches[0].clientY;
@@ -10605,6 +10698,7 @@ document.addEventListener('touchstart', function (e) {
 }, { passive: true });
 
 document.addEventListener('touchend', function (e) {
+  if(document.getElementById('attach-lightbox')){_swipeT=0;return;}
   if (_swipeT === 0) return;
   const dx = e.changedTouches[0].clientX - _swipeX;
   const dy = e.changedTouches[0].clientY - _swipeY;
@@ -11329,6 +11423,7 @@ window.remRenderAttach = function() {
   if (!box) return;
   var rec = _remCur();
   var atts = (rec && rec.attachments) || [];
+  window._registerAttachGallery?.('/api/reminders',editingRemId,atts);
   if (!atts.length) { box.innerHTML = '<div style="font-size:13px;opacity:0.5;padding:4px 0;">\u041d\u0435\u0442 \u0432\u043b\u043e\u0436\u0435\u043d\u0438\u0439</div>'; return; }
   box.innerHTML = atts.map(function(a) {
     var isImg = (a.mime || '').indexOf('image') === 0;
@@ -12293,6 +12388,7 @@ function _icon(name) { return '<svg viewBox="0 0 24 24">' + (_ICONS[name] || '')
 function _noteAttachPreview(n, apiBase) {
   var base = apiBase || '/api/notes';
   var atts = (n && n.attachments) || [];
+  if(n)window._registerAttachGallery?.(base,n.id,atts);
   if (!atts.length) return '';
   var chips = atts.map(function(a) {
     var isImg = (a.mime || '').indexOf('image') === 0;
@@ -13530,6 +13626,7 @@ window._qcSetBusy = function (busy) {
     var t = window._qcAttachTarget();
     var id = t.id;
     var atts = (t.rec && t.rec.attachments) || [];
+    window._registerAttachGallery?.(t.base,id,atts);
     if (!atts.length) { box.innerHTML = '<div style="font-size:13px;opacity:0.5;padding:4px 0;">Нет вложений</div>'; return; }
     box.innerHTML = atts.map(function(a) {
       var isImg = (a.mime || '').indexOf('image') === 0;
@@ -15529,8 +15626,9 @@ window.wdOwnSave = async function () {
     box.innerHTML = !h.length ? '' :
       '<div class="sp-hist-h"><span>Недавние</span><button onclick="spellClearHist()">Очистить</button></div>' +
       '<div class="sp-hist">' + h.map(function (x, i) {
-        return '<span onclick="spellAgain(this)" data-w="' + esc(x.t) + '">' + (x.ok ? '✅' : '❌') + ' ' + esc(x.t) +
-          '<button class="sp-hist-x" title="Удалить" onclick="event.stopPropagation();spellDelHist(' + i + ')">✕</button></span>';
+        var mark=x.status==='variant'?'≈':x.status==='slang'?'📖':x.status==='correct'?'✅':x.status==='incorrect'?'❌':'↻';
+        return '<div class="sp-hist-entry"><button onclick="spellAgain(this)" data-w="' + esc(x.t) + '" title="Проверить снова">' + mark + ' ' + esc(x.t) + '</button>' +
+          '<button class="sp-hist-x" title="Удалить" onclick="event.stopPropagation();spellDelHist(' + i + ')">✕</button></div>';
       }).join('') + '</div>';
   }
   window.loadSpell = function () {
@@ -15569,10 +15667,14 @@ window.wdOwnSave = async function () {
       var head = d.correct
         ? (d.meanings && d.meanings.length
           ? '⚖️ <span class="w">«' + esc(d.text) + '»</span> — пишется по-разному в зависимости от значения'
-          : '✅ <span class="w">«' + esc(d.text) + '»</span> — написано верно')
+          : '✅ <span class="w">«' + esc(d.text) + '»</span> — ошибок не найдено')
         : '❌ <span class="w">«' + esc(d.text) + '»</span> — ' + (d.variants.length || (d.meanings && d.meanings.length) ? 'ошибка' : 'похоже, такого слова нет');
+      if(d.status==='variant')head='≈ <span class="w">«'+esc(d.text)+'»</span> — жаргонный вариант';
+      else if(d.status==='slang')head='📖 <span class="w">«'+esc(d.text)+'»</span> — основное жаргонное написание';
       if (d.obscene) head += ' <span class="sp-badge">🔞 нецензурное</span>';
-      var vars = (d.variants || []).map(function (v) {
+      var shownVariants=(d.variants || []).slice();
+      if(d.status==='variant' && d.preferred)shownVariants.unshift({word:d.preferred,note:'Основное написание в словарной статье'});
+      var vars = shownVariants.map(function (v) {
         return '<div class="sp-var" onclick="spellCopy(this)" data-w="' + esc(v.word) + '"><b>' + esc(v.word) + '</b>' +
           (v.note ? '<span>' + esc(v.note) + '</span>' : '') + '</div>';
       }).join('');
@@ -15587,7 +15689,8 @@ window.wdOwnSave = async function () {
           (m.when ? '<div class="wh">' + esc(m.when) + '</div>' : '') +
           (ex ? '<div class="ex">' + ex + '</div>' : '') + '</div>';
       }).join('');
-      var meta = d.source || '';
+      var meta = esc(d.source || '');
+      if(d.dictionary_url && d.dictionary_url.indexOf('https://ru.wiktionary.org/wiki/')===0)meta += ' · <a href="'+esc(d.dictionary_url)+'" target="_blank" rel="noopener noreferrer">Словарная статья</a>';
       if (d.correct && d.speller && d.speller.length && !d.partial)
         meta += ' · Спеллер не знает этого слова (предлагал: ' + esc(d.speller.slice(0, 3).join(', ')) + ') — для мата и редких слов это нормально';
       res.innerHTML = '<div class="sp-card"><div class="sp-head">' + head + '</div>' +
@@ -15595,7 +15698,7 @@ window.wdOwnSave = async function () {
         (means ? '<div class="sp-mean-h">📖 Зависит от значения</div>' + means : '') +
         (d.comment ? '<div class="sp-comment">' + esc(d.comment) + '</div>' : '') +
         '<div class="sp-meta">' + meta + '</div></div>';
-      try { Telegram.WebApp.HapticFeedback.notificationOccurred(d.correct ? 'success' : 'warning'); } catch (e) {}
+      try { Telegram.WebApp.HapticFeedback.notificationOccurred(d.correct && d.status!=='variant' ? 'success' : 'warning'); } catch (e) {}
       try {                                   // SPELLSCROLL v2: ответ ушёл ниже экрана — показать его
         // Сначала убрать клавиатуру и дождаться, пока она закроется: на телефоне экран в это время
         // меняет высоту и сбивает прокрутку, начатую сразу (v1 так и не доезжала до ответа).
@@ -15614,7 +15717,7 @@ window.wdOwnSave = async function () {
       } catch (e) {}
       if (!d.partial) {
         var h = hist().filter(function (x) { return x.t.toLowerCase() !== d.text.toLowerCase(); });
-        h.unshift({ t: d.text, ok: !!d.correct }); saveHist(h); renderHist();
+        h.unshift({ t: d.text, ok: !!d.correct, status:d.status || (d.correct?'correct':'incorrect') }); saveHist(h); renderHist();
       }
     } catch (e) {
       res.innerHTML = '<div class="sp-card"><div class="sp-head">⚠️ Нет связи с сервером</div></div>';
