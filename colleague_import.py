@@ -120,6 +120,9 @@ def spreadsheet(raw, extension):
 
 
 def decode_file(path, extension, start, end):
+    if extension in ('.pdf', '.jpg', '.jpeg', '.png', '.webp'):
+        import document_ocr
+        return document_ocr.prepare_file(path, start, end, max_text=MAX_TEXT)
     raw = Path(path).read_bytes()
     if not raw or len(raw) > MAX_BYTES:
         raise ValueError('Файл пустой или больше 20 МБ')
@@ -167,14 +170,10 @@ def decode_file(path, extension, start, end):
 
 
 def prepare(path, extension, start, end):
-    result = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--decode', str(path), extension, str(start), str(end)],
-                            capture_output=True, timeout=45, check=False)
-    if result.returncode or len(result.stdout) > 16 * 1024 * 1024:
-        raise ValueError('Не удалось прочитать файл. Проверить формат и размер')
-    value = json.loads(result.stdout)
-    if value.get('error'):
-        raise ValueError(value['error'])
-    return value
+    import document_ocr
+    if extension in ('.pdf', '.jpg', '.jpeg', '.png', '.webp'):
+        return document_ocr.prepare(path, start, end, max_text=MAX_TEXT)
+    return document_ocr.worker([sys.executable, str(Path(__file__).resolve()), '--decode', str(path), extension, str(start), str(end)], 45)
 
 
 def parse_ai(response):
@@ -221,7 +220,11 @@ def recognize(raw, filename, start, end, env):
                 raise ValueError('Слишком много текста. Выбрать меньше страниц')
             text = page.get('text')
             if text is None:
-                text, _ = attachment_text.vision(page['images'], env)
+                page_images = page.pop('images')
+                try:
+                    text, _ = attachment_text.vision(page_images, env)
+                finally:
+                    del page_images
             texts.append(text)
         if prepared['total_pages'] > end - start + 1:
             warnings.append(f"Распознаны страницы {start}–{end} из {prepared['total_pages']}")
@@ -354,6 +357,7 @@ def register(app, path, identity, env):
                     raise HTTPException(422, 'Проверить страницы PDF') from None
                 if start < 1 or end < start or end - start >= 3:
                     raise HTTPException(422, 'Выбрать от одной до трёх страниц PDF')
+            data.clear()
             task = asyncio.create_task(asyncio.to_thread(recognize, raw, filename, start, end, env))
             def completed(done):
                 attachment_text.RUNNING.discard(slot)

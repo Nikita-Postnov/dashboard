@@ -20,14 +20,8 @@ RUNNING = set()
 
 def prepare(path, start=1, end=1):
     """Decode untrusted files in a bounded child process, away from the web worker."""
-    result = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--prepare', str(path), str(start), str(end)],
-        capture_output=True, timeout=40, check=False)
-    if result.returncode or len(result.stdout) > 16 * 1024 * 1024:
-        raise ValueError('Не удалось прочитать файл. Проверить формат и выбранные страницы')
-    data = json.loads(result.stdout)
-    if data.get('error'):
-        raise ValueError(data['error'])
-    return data
+    import document_ocr
+    return document_ocr.prepare(path, start, end, max_text=MAX_TEXT)
 
 
 def _prepare(path, start, end):
