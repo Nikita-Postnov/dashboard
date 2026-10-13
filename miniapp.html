@@ -1158,6 +1158,7 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
 
 .task-steps{margin:8px 0}.task-steps summary,#qc-subtasks-details summary{cursor:pointer;color:var(--hint);padding:6px 0}.task-steps label{display:flex;align-items:flex-start;gap:8px;padding:7px 0;overflow-wrap:anywhere}.task-steps input{width:18px;height:18px;flex-shrink:0;accent-color:var(--btn)}.task-steps .step-done{text-decoration:line-through;opacity:.6}#qc-subtasks{width:100%;box-sizing:border-box;margin-top:6px}.record-version-meta{color:var(--hint);font-size:13px}#record-bulk-action,#record-bulk-value{display:block;max-width:100%;box-sizing:border-box;margin-top:12px;padding:10px;background:var(--secondary);color:var(--text);border:1px solid var(--border);border-radius:8px}
 #storage-list a, #storage-list a:visited, #storage-list .sys-btn { color:#fff !important; }
+#colleagues-list [hidden], #colleague-import-sheet [hidden] {display:none!important}
 #colleagues-list .workspace-card { margin:12px 0; padding:16px; border:1px solid var(--border);border-radius:14px;background:var(--secondary); }
 #colleagues-list .workspace-card h3 { margin:0 0 10px;font-size:17px; }
 #colleagues-list button {font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:10px;background:var(--secondary);color:var(--text);}
@@ -4794,9 +4795,20 @@ window.subsSave = async function () {
 
 // Manually maintained, private colleague contacts.
 (function () {
-  let items = [], generation = 0;
+  let items = [], generation = 0, searchQuery = '';
   function node(tag, text) { const el = document.createElement(tag); if (text !== undefined) el.textContent = text; return el; }
   function button(text, action) { const el = node('button', text); el.type = 'button'; el.onclick = action; return el; }
+  function searchText(value) {return String(value||'').toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ').trim();}
+  function matchesSearch(value, query) {
+    const text=searchText(['name','position','contact','notes'].map(field=>value[field]||'').join(' '));
+    const contact=String(value.contact||'').replace(/\D/g,'');
+    return searchText(query).split(' ').filter(Boolean).every(word=>text.includes(word)||/^\d+$/.test(word)&&contact.includes(word));
+  }
+  function searchInput(id) {
+    const input=node('input');input.type='search';input.id=id;input.placeholder='Поиск: ФИО, должность, контакты, заметка';input.setAttribute('aria-label',input.placeholder);
+    input.style.cssText='width:100%;box-sizing:border-box;margin:12px 0;padding:10px;border:1px solid var(--border);border-radius:9px;background:var(--input-bg);color:var(--text);font:inherit';
+    return input;
+  }
   async function request(suffix, method, body) {
     const response = await fetch('/api/colleagues' + suffix, {method:method || 'GET',headers:{'Content-Type':'application/json'},body:body ? JSON.stringify(body) : undefined});
     const data = await response.json();
@@ -4811,7 +4823,10 @@ window.subsSave = async function () {
       items = data.items;
       const actions = node('div'); actions.className = 'colleague-actions';
       const add = button('Добавить коллегу', () => window.colleagueEdit()); add.className = 'colleague-primary';
-      actions.append(add,button('Импорт списка · ИИ', () => window.colleagueImport())); host.replaceChildren(actions);
+      actions.append(add,button('Импорт списка · ИИ', () => window.colleagueImport()));
+      const search=searchInput('colleagues-search'),status=node('p'),cards=[];search.value=searchQuery;status.setAttribute('role','status');
+      function filter(){searchQuery=search.value;let count=0;cards.forEach(({card,item})=>{card.hidden=!matchesSearch(item,searchQuery);if(!card.hidden)count++;});status.textContent=searchQuery.trim()?(count?'Найдено: '+count+' из '+items.length:'Ничего не найдено'):'';}
+      search.oninput=filter;host.replaceChildren(actions,search,status);
       if (!items.length) host.append(node('p', 'Коллег пока нет'));
       items.forEach(item => {
         const card = node('div'); card.className = 'workspace-card';
@@ -4825,8 +4840,9 @@ window.subsSave = async function () {
           catch (error) { toast(error.message); this.disabled = false; }
         }); remove.className = 'colleague-delete';
         actions.append(button('Изменить', () => window.colleagueEdit(item.id)),remove); card.append(actions);
-        host.append(card);
+        cards.push({card,item});host.append(card);
       });
+      filter();
     } catch (error) { if (current === generation) { host.replaceChildren(node('p', error.message), button('Повторить', loadColleagues)); } }
   };
   window.colleagueEdit = function (id) {
@@ -4896,9 +4912,12 @@ window.subsSave = async function () {
     const startLabel=node('label','PDF: со страницы '),endLabel=node('label',' по страницу ');startLabel.htmlFor=start.id;endLabel.htmlFor=end.id;pages.append(startLabel,start,endLabel,end,node('p','Распознаю от одной до трёх выбранных страниц.'));
     const error = node('p'); error.id = 'colleague-import-error'; error.setAttribute('role','alert');
     const warnings = node('div'), preview = node('div'); preview.id = 'colleague-import-preview';
+    const search=searchInput('colleague-import-search'),searchStatus=node('p');search.hidden=true;searchStatus.setAttribute('role','status');
+    function filterPreview(){let count=0;entries.forEach(entry=>{const values=Object.fromEntries(Object.entries(entry.inputs).map(([field,input])=>[field,input.value]));entry.card.hidden=!matchesSearch(values,search.value);if(!entry.card.hidden)count++;});searchStatus.textContent=search.value.trim()?'Найдено: '+count+' из '+entries.length+'. Сохраняются все отмеченные карточки, включая скрытые поиском.':'';}
+    search.oninput=filterPreview;
     const close = button('Закрыть', () => { if (!busy) overlay.remove(); });
     function lock(value) {
-      busy = value; [read,close].forEach(control=>control.disabled=value);[file,start,end,saveButton,reconcile].forEach(control=>control.disabled=value||!!recognitionJob);
+      busy = value;search.disabled=value; [read,close].forEach(control=>control.disabled=value);[file,start,end,saveButton,reconcile].forEach(control=>control.disabled=value||!!recognitionJob);
       preview.querySelectorAll('input,textarea,select').forEach(control => control.disabled = value);
     }
     function alive() { return document.getElementById('colleague-import-sheet') === overlay; }
@@ -4934,17 +4953,17 @@ window.subsSave = async function () {
           inputs[field]=input;card.append(label,input);
         });
         const comparison=node('div');card.append(comparison);
-        const entry={include,inputs,action,matches,duplicate,source:value.source,warning:value.warning,savedId:value.id,savedVersion:value.version,savedAction:value.action,savedSeparate:value.separate};
+        const entry={card,include,inputs,action,matches,duplicate,source:value.source,warning:value.warning,savedId:value.id,savedVersion:value.version,savedAction:value.action,savedSeparate:value.separate};
         function compare(){comparison.replaceChildren();const id=Number(action.value.split(':')[1]),target=items.find(item=>item.id===id);if(!target)return;
           Object.entries(inputs).forEach(([field,input])=>{if(input.value.trim()===(target[field]||''))return;const line=node('p');line.textContent=({name:'ФИО',position:'Должность',contact:'Контакты',notes:'Другие данные'}[field])+': было «'+(target[field]||'пусто')+'» → станет «'+(input.value.trim()||'пусто')+'»';comparison.append(line);});
           if(!comparison.childNodes.length)comparison.append(node('p','Данные совпадают. Повтор будет пропущен.'));
         }
         action.onchange=()=>{include.checked=action.value!=='skip';compare();persistImport();};
         include.onchange=()=>{if(include.checked&&action.value==='skip'){if(matches.length===1)action.value='update:'+matches[0].id;else if(!matches.length&&!duplicate)action.value='add';else{include.checked=false;error.textContent='Выбрать действие для неоднозначного совпадения';}}compare();persistImport();};
-        Object.values(inputs).forEach(input=>input.addEventListener('input',compare));
+        Object.values(inputs).forEach(input=>input.addEventListener('input',()=>{compare();filterPreview();}));
         compare();existing.add(key(value));entries.push(entry);preview.append(card);
       });
-      saveButton.hidden=!entries.length;
+      saveButton.hidden=!entries.length;search.hidden=!entries.length;filterPreview();
     }
     function selectedValue(entry) {
       const values=Object.fromEntries(Object.entries(entry.inputs).map(([field,input])=>[field,input.value.trim()]));
@@ -5031,7 +5050,7 @@ window.subsSave = async function () {
     }); saveButton.hidden=true;
     const reconcile=button('Повторить сверку',async()=>{if(busy||uncertain)return;const values=entries.map(entry=>Object.assign(Object.fromEntries(Object.entries(entry.inputs).map(([field,input])=>[field,input.value])),{included:entry.include.checked,source:entry.source,warning:entry.warning}));lock(true);try{const latest=await request('','GET');if(!alive())return;items=latest.items||[];draw({items:values});token=null;tokenBody='';persistImport();error.textContent='Сверка обновлена. Проверить действия и изменения';}catch(failure){error.textContent=failure.message;}finally{if(alive())lock(false);}});
     file.onchange=()=>{pages.hidden=!(file.files&&file.files[0]&&/\.pdf$/i.test(file.files[0].name));};
-    box.append(node('h2','Импорт коллег'),caption,file,pages,read,error,saveButton,warnings,preview,reconcile,close);overlay.append(box);document.body.append(overlay);
+    box.append(node('h2','Импорт коллег'),caption,file,pages,read,error,saveButton,search,searchStatus,warnings,preview,reconcile,close);overlay.append(box);document.body.append(overlay);
     const saved = window.NPWorkspace?.drafts()['colleague-import-sheet']?.importData;
     if (saved) {draw({items:saved.items});token=saved.token;tokenBody=saved.tokenBody;uncertain=saved.uncertain;recognitionJob=saved.recognitionJob||null;read.textContent=recognitionJob?'Получить результат':'Распознать список';lock(false);if(uncertain)preview.querySelectorAll('input,textarea,select').forEach(control=>control.disabled=true);}
     overlay.addEventListener('keydown',event=>{if(event.key==='Escape'&&!busy)overlay.remove();});
