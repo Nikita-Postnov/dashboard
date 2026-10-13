@@ -17,3 +17,14 @@ test('PDF background polling survives a broken connection and reopening without 
  }finally{await f.close();}
  const next=await fixture({db:f.db,storage});try{await next.w.NPWorkspace.openDraft('colleague-import-sheet');next.mode('done');next.btn('Получить результат').click();await tick();assert.equal(next.el('0-name').value,'Иванов Иван');assert.equal(next.requests.filter(r=>r.url.endsWith('/recognize')).length,0);assert.ok(next.requests.some(r=>r.url.endsWith('/recognize/'+job)));assert.equal(next.w.NPWorkspace.drafts()['colleague-import-sheet'].importData.recognitionJob,null);}finally{await next.close();}});
 test('HTML proxy errors show the HTTP status and keep the recognition request recoverable',async()=>{const f=await fixture();try{f.w.colleagueImport();Object.defineProperty(f.el('file'),'files',{value:[new f.w.File(['pdf'],'contacts.pdf')]});f.htmlError(true);f.btn('Распознать список').click();await tick();assert.match(f.el('error').textContent,/HTTP 504/);assert.doesNotMatch(f.el('error').textContent,/Не удалось прочитать ответ/);assert.ok(f.w.NPWorkspace.drafts()['colleague-import-sheet'].importData.recognitionJob);f.mode('missing');f.btn('Получить результат').click();await tick();assert.equal(f.w.NPWorkspace.drafts()['colleague-import-sheet'],undefined);assert.ok(f.btn('Распознать список'));}finally{await f.close();}});
+
+test('slow upload keeps its connection past 45 seconds and uses a separate seven-minute deadline',async()=>{const f=await fixture();try{
+ const timers=new Map();let next=0,uploadSignal;const originalSet=f.w.setTimeout.bind(f.w),originalClear=f.w.clearTimeout.bind(f.w);
+ f.w.setTimeout=(fn,ms)=>{if([420000,45000,15000,30000].includes(ms)){const id=--next;timers.set(id,{fn,ms});return id;}return originalSet(fn,ms);};
+ f.w.clearTimeout=id=>{if(timers.has(id))timers.delete(id);else originalClear(id);};
+ const originalFetch=f.w.fetch;f.w.fetch=(url,opt={})=>url.endsWith('/recognize')?new Promise((resolve,reject)=>{uploadSignal=opt.signal;opt.signal.addEventListener('abort',()=>reject(new f.w.DOMException('Aborted','AbortError'))); }):originalFetch(url,opt);
+ f.w.colleagueImport();Object.defineProperty(f.el('file'),'files',{value:[new f.w.File(['pdf'],'contacts.pdf')]});f.btn('Распознать список').click();await tick();
+ assert.deepEqual([...timers.values()].map(t=>t.ms),[420000]);assert.equal(uploadSignal.aborted,false);
+ for(const timer of timers.values())if(timer.ms<=45000)timer.fn();assert.equal(uploadSignal.aborted,false);
+ [...timers.values()].find(t=>t.ms===420000).fn();await tick();assert.equal(uploadSignal.aborted,true);assert.match(f.el('error').textContent,/передачу файла за 7 минут/);assert.ok(f.w.NPWorkspace.drafts()['colleague-import-sheet'].importData.recognitionJob);
+ }finally{await f.close();}});
