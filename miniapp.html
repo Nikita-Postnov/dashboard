@@ -172,6 +172,21 @@
   } catch (e) {}
 })();
 </script>
+<script>
+/* Keep semantic control colors aligned with the app, even when OS and Telegram themes differ. */
+(function syncControlTheme() {
+  var app = window.Telegram && window.Telegram.WebApp;
+  var media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  function update() {
+    var scheme = app && app.colorScheme;
+    if (scheme !== 'light' && scheme !== 'dark') scheme = media && !media.matches ? 'light' : 'dark';
+    document.documentElement.dataset.npTheme = scheme;
+  }
+  update();
+  if (app && app.onEvent) app.onEvent('themeChanged', update);
+  if (media && media.addEventListener) media.addEventListener('change', update);
+})();
+</script>
 <style>
 :root {
   --bg: var(--tg-theme-bg-color, #0e1116);
@@ -188,6 +203,9 @@
   --card: var(--tg-theme-secondary-bg-color, #1c1e26);
   --sep: var(--overlay-strong);
   --input-bg: var(--tg-theme-secondary-bg-color, #1e1e1e);
+  --np-danger-text: #ff8b8b;
+  --np-danger-background: rgba(231,76,60,.12);
+  --np-color-scheme: dark;
 }
 @media (prefers-color-scheme: light) {
   :root {
@@ -196,9 +214,21 @@
     --overlay-strong: rgba(0,0,0,0.14);
   }
 }
+:root[data-np-theme="light"] {
+  --np-danger-text: #b42318;
+  --np-color-scheme: light;
+  --overlay: rgba(0,0,0,0.08);
+  --overlay-soft: rgba(0,0,0,0.04);
+  --overlay-strong: rgba(0,0,0,0.14);
+}
+:root[data-np-theme="dark"] {
+  --overlay: rgba(128,128,128,0.14);
+  --overlay-soft: rgba(128,128,128,0.07);
+  --overlay-strong: rgba(128,128,128,0.22);
+}
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 /* Native select menus must use the app theme, including in a light OS theme. */
-select { color-scheme: var(--tg-color-scheme, dark); }
+select { color-scheme: var(--np-color-scheme, dark); }
 select option, select optgroup { background: var(--input-bg); color: var(--text); }
 body {
   margin: 0; padding: max(12px, var(--safe-top, env(safe-area-inset-top))) 12px 12px 12px; background: var(--bg); color: var(--text);
@@ -1133,7 +1163,7 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
 #colleagues-list button {font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:10px;background:var(--secondary);color:var(--text);}
 #colleagues-list .colleague-actions {display:flex;gap:8px;flex-wrap:wrap;margin:12px 0;}
 #colleagues-list .colleague-primary {background:var(--btn);color:var(--btn-text);border-color:var(--btn);}
-#colleagues-list .colleague-delete {color:#ff8b8b;}
+#colleagues-list .colleague-delete {color:var(--np-danger-text);}
 #colleagues-list button:disabled {opacity:.55;cursor:wait;}
 #colleagues-list .workspace-card .colleague-actions {margin-bottom:0;}
 #colleagues-list button, #colleagues-sheet button { min-height:44px; padding:8px 14px; }
@@ -1183,9 +1213,9 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
   --np-control-foreground:var(--btn-text);
 }
 #npcore-miniapp body :is(button.del, button.sel-del, button.colleague-delete, button.rec-active, button.tm-btn.stop) {
-  --np-control-background:rgba(231,76,60,.12);
-  --np-control-foreground:#ff8b8b;
-  color:#ff8b8b !important;
+  --np-control-background:var(--np-danger-background);
+  --np-control-foreground:var(--np-danger-text);
+  color:var(--np-danger-text) !important;
 }
 #npcore-miniapp body :is(button, input[type="button"], input[type="submit"], input[type="reset"]):disabled {
   opacity:.45 !important;
@@ -1205,7 +1235,7 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
 #npcore-miniapp body :is(button#fab, button#qadd-fab) {padding:0 !important;font-size:24px !important;}
 #npcore-miniapp body :is(select, select[id], select[class]) {
   appearance:auto !important;
-  color-scheme:var(--tg-color-scheme, dark);
+  color-scheme:var(--np-color-scheme, dark);
   padding:7px 10px !important;
   border-radius:8px !important;
   border:1px solid var(--border) !important;
