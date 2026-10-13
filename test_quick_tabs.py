@@ -1,0 +1,176 @@
+"""✨ Быстрое добавление (/api/quick_parse, quick_voice, quick_reminder_ts), порядок вкладок (/api/ui_prefs)
+и голосовое создание — запись уходит тому, кто говорит (раньше всё уходило владельцу)."""
+import json
+import os
+import sqlite3
+import sys
+import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import dashboard as D
+from fastapi.testclient import TestClient
+
+O, X = D._ADMIN_USER_ID, 333
+
+
+@pytest.fixture
+def cl(monkeypatch, tmp_path):
+    db = tmp_path / "r.db"
+    c = sqlite3.connect(db)
+    c.executescript("""CREATE TABLE user_settings (user_id INTEGER PRIMARY KEY, timezone TEXT, escalate_every INTEGER);
+      CREATE TABLE reminders (id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, thread_id INTEGER,
+       text TEXT NOT NULL, kind TEXT NOT NULL, interval_seconds INTEGER, weekday_time_hhmm TEXT,
+       next_run_utc_ts INTEGER NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, created_at_utc_ts INTEGER NOT NULL,
+       source TEXT NOT NULL DEFAULT 'tg');""")
+    c.execute("INSERT INTO user_settings(user_id, timezone) VALUES(?, ?)", (X, "America/Argentina/Buenos_Aires"))
+    c.commit(); c.close()
+    monkeypatch.setattr(D, "DB_PATH", str(db))
+    monkeypatch.setattr(D, "_UI_PREFS_PATH", str(tmp_path / "ui_prefs.json"))
+    monkeypatch.setattr(D, "_NOTES_PATH", str(tmp_path / "notes.json"))
+    monkeypatch.setattr(D, "_TODOS_PATH", str(tmp_path / "todos.json"))
+    monkeypatch.setattr(D, "_wake_bot", lambda: None)
+    monkeypatch.setattr(D, "_verify_init_data", lambda s: int(s[4:]) if s.startswith("uid:") else None)
+    monkeypatch.setattr(D, "_gate_uid_ok", lambda u: u in (O, X))
+    t = TestClient(D.app)
+
+    def call(uid, method, path, body=None, **kw):
+        r = t.request(method, path, json=body, headers={"X-Telegram-Init-Data": f"uid:{uid}"}, **kw)
+        return r.status_code, r.json()
+    call.tmp, call.db = tmp_path, str(db)
+    return call
+
+
+def _ai(monkeypatch, payload):
+    seen = {}
+
+    def fake(prompt):
+        seen["prompt"] = prompt
+        return payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
+    monkeypatch.setattr(D, "_quick_llm", fake)
+    return seen
+
+
+def test_parse_splits_and_converts_time(cl, monkeypatch):
+    tz = ZoneInfo("Europe/Moscow")
+    when = (datetime.now(tz) + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
+    seen = _ai(monkeypatch, {"items": [
+        {"type": "reminder", "text": "Позвонить в банк", "when": when.strftime("%Y-%m-%d %H:%M")},
+        {"type": "shop", "text": "Молоко"}, {"type": "shop", "text": "Хлеб"},
+        {"type": "todo", "text": "Починить кран", "when": "2020-01-01 10:00"},
+        {"type": "мусор", "text": "x"}, {"type": "note", "text": "   "}]})
+    st, d = cl(O, "POST", "/api/quick_parse", {"text": "завтра в 9 позвонить в банк, купить молоко и хлеб, починить кран"})
+    assert st == 200 and d["ok"] and d["ai"]
+    assert [(i["type"], i["text"]) for i in d["items"]] == [
+        ("reminder", "Позвонить в банк"), ("shop", "Молоко"), ("shop", "Хлеб"), ("todo", "Починить кран")]
+    r = d["items"][0]
+    assert r["when"] == when.strftime("%Y-%m-%dT%H:%M") and r["at_ts"] == int(when.timestamp())
+    assert d["items"][3]["when"] is None                     # у задачи времени нет
+    assert "воскресенье" in seen["prompt"] or "(" in seen["prompt"]
+
+
+def test_reminder_time_in_users_own_timezone(cl, monkeypatch):
+    tz = ZoneInfo("America/Argentina/Buenos_Aires")
+    when = (datetime.now(tz) + timedelta(days=2)).replace(hour=9, minute=0, second=0, microsecond=0)
+    seen = _ai(monkeypatch, {"items": [{"type": "reminder", "text": "Встреча", "when": when.strftime("%Y-%m-%d %H:%M")}]})
+    st, d = cl(X, "POST", "/api/quick_parse", {"text": "послезавтра в 9 встреча"})
+    assert d["items"][0]["at_ts"] == int(when.timestamp())   # 9:00 по Буэнос-Айресу, а не по Москве
+    assert datetime.now(tz).strftime("%Y-%m-%d %H:") in seen["prompt"]
+
+
+def test_past_or_garbage_time_left_for_user(cl, monkeypatch):
+    _ai(monkeypatch, 'Вот ответ: {"items": [{"type": "reminder", "text": "Старое", "when": "2001-01-01 10:00"},'
+                     ' {"type": "reminder", "text": "Непонятно", "when": "когда-нибудь"}]} ')
+    st, d = cl(O, "POST", "/api/quick_parse", {"text": "что-то"})
+    assert d["ai"] and [i["when"] for i in d["items"]] == [None, None]
+
+
+def test_ai_down_falls_back_to_note(cl, monkeypatch):
+    def boom(p):
+        raise ValueError("Groq ответил 403")
+    monkeypatch.setattr(D, "_quick_llm", boom)
+    st, d = cl(O, "POST", "/api/quick_parse", {"text": "идея: бот для чеков"})
+    assert d["ok"] and not d["ai"] and d["items"] == [{"type": "note", "text": "идея: бот для чеков", "when": None, "at_ts": None}]
+    assert not cl(O, "POST", "/api/quick_parse", {"text": "  "})[1]["ok"]
+
+
+def test_manual_time_to_ts(cl):
+    tz = ZoneInfo("America/Argentina/Buenos_Aires")
+    w = (datetime.now(tz) + timedelta(days=1)).replace(hour=18, minute=30, second=0, microsecond=0)
+    st, d = cl(X, "POST", "/api/quick_reminder_ts", {"when": w.strftime("%Y-%m-%dT%H:%M")})
+    assert d == {"ok": True, "at_ts": int(w.timestamp())}
+    assert not cl(X, "POST", "/api/quick_reminder_ts", {"when": "2001-01-01T10:00"})[1]["ok"]
+    assert not cl(X, "POST", "/api/quick_reminder_ts", {"when": "завтра"})[1]["ok"]
+
+
+def test_save_path_uses_existing_endpoints_per_user(cl, monkeypatch):
+    """То, что делает окно «Сохранить»: каждая запись — своим эндпоинтом, от имени своего пользователя."""
+    at = int(time.time()) + 86400 + 37
+    assert cl(X, "POST", "/api/reminders", {"text": "Встреча", "datetime": "2099-01-01T09:00", "at_ts": at})[1]["ok"]
+    assert cl(X, "POST", "/api/notes", {"text": "Мысль"})[1]["ok"]
+    assert cl(X, "POST", "/api/todos", {"text": "Дело"})[1]["ok"]
+    c = sqlite3.connect(cl.db)
+    assert c.execute("SELECT user_id, next_run_utc_ts FROM reminders").fetchall() == [(X, at)]
+    notes = json.loads((cl.tmp / "notes.json").read_text(encoding="utf-8"))
+    assert [n.get("user_id") for n in notes if n.get("text") == "Мысль"] == [X]
+
+
+def test_voice_create_belongs_to_speaker(cl, monkeypatch):
+    monkeypatch.setattr(D, "_fix_audio_duration", lambda raw, ext: (raw, ext, "audio/webm"))
+    monkeypatch.setattr(D, "_whisper_transcribe", lambda a, n: "Голосовая мысль")
+    st, d = cl(X, "POST", "/api/voice_create?kind=note", files={"file": ("v.webm", b"123", "audio/webm")})
+    assert d["ok"]
+    notes = json.loads((cl.tmp / "notes.json").read_text(encoding="utf-8"))
+    assert [n.get("user_id") for n in notes if n.get("text") == "Голосовая мысль"] == [X]   # раньше: владельцу
+    st, d = cl(X, "POST", "/api/quick_voice", files={"file": ("v.webm", b"123", "audio/webm")})
+    assert d == {"ok": True, "text": "Голосовая мысль"}
+
+
+def test_tab_order_per_user(cl):
+    assert cl(O, "GET", "/api/ui_prefs")[1]["tab_order"] == []
+    assert cl(O, "POST", "/api/ui_prefs/tab_order", {"order": ["notes", "today", "notes", "words"]})[1]["order"] == ["notes", "today", "words"]
+    assert cl(O, "GET", "/api/ui_prefs")[1]["tab_order"] == ["notes", "today", "words"]
+    assert cl(X, "GET", "/api/ui_prefs")[1]["tab_order"] == []          # у каждого свой порядок
+    for bad in (["<script>"], "notes", [1, 2], ["a"] * 61):
+        assert not cl(O, "POST", "/api/ui_prefs/tab_order", {"order": bad})[1]["ok"]
+    assert cl(O, "POST", "/api/ui_prefs/tab_order", {"order": []})[1]["ok"]   # «как было»
+    assert cl(O, "GET", "/api/ui_prefs")[1]["tab_order"] == []
+
+
+def test_time_before_napomni_is_one_reminder(cl, monkeypatch):
+    """QUICKREM v1: «В субботу в 16 напомни пойти тест в воскресенье в 9» — ИИ делил на два напоминания.
+    Это одно: суббота 16:00, текст «Пойти тест в воскресенье в 9»."""
+    tz = ZoneInfo("Europe/Moscow")
+    now = datetime.now(tz)
+    sat = (now + timedelta(days=(5 - now.weekday()) % 7 or 7)).replace(hour=16, minute=0, second=0, microsecond=0)
+    sun = (sat + timedelta(days=1)).replace(hour=9)
+    seen = _ai(monkeypatch, {"items": [
+        {"type": "reminder", "text": "Пойти тест", "when": sat.strftime("%Y-%m-%d %H:%M")},
+        {"type": "reminder", "text": "Тест", "when": sun.strftime("%Y-%m-%d %H:%M")}]})
+    st, d = cl(O, "POST", "/api/quick_parse", {"text": "В субботу в 16 напомни пойти тест в воскресенье в 9"})
+    assert [(i["type"], i["text"]) for i in d["items"]] == [("reminder", "Пойти тест в воскресенье в 9")]
+    assert d["items"][0]["at_ts"] == int(sat.timestamp())                 # суббота 16:00, а не воскресенье
+    assert "ПЕРЕД словом «напомни»" in seen["prompt"] and "«в субботу в 16 напомни пойти на тест в воскресенье в 9»" in seen["prompt"]
+    # «мне что …» срезается
+    _ai(monkeypatch, {"items": [{"type": "reminder", "text": "Встреча", "when": sat.strftime("%Y-%m-%d %H:%M")},
+                                {"type": "reminder", "text": "Встреча", "when": sun.strftime("%Y-%m-%d %H:%M")}]})
+    d = cl(O, "POST", "/api/quick_parse", {"text": "в субботу в 16 напомни мне что встреча перенесена на воскресенье в 9"})[1]
+    assert [i["text"] for i in d["items"]] == ["Встреча перенесена на воскресенье в 9"]
+
+
+def test_two_real_reminders_not_merged(cl, monkeypatch):
+    """Два дела с разным временем без «напомни» в начале — остаются двумя; «купи …, а в субботу напомни» — не склеивается."""
+    tz = ZoneInfo("Europe/Moscow")
+    t1 = (datetime.now(tz) + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
+    t2 = t1.replace(hour=18)
+    _ai(monkeypatch, {"items": [{"type": "reminder", "text": "Позвонить маме", "when": t1.strftime("%Y-%m-%d %H:%M")},
+                                {"type": "reminder", "text": "Забрать посылку", "when": t2.strftime("%Y-%m-%d %H:%M")}]})
+    d = cl(O, "POST", "/api/quick_parse", {"text": "завтра в 9 позвонить маме и в 18 забрать посылку"})[1]
+    assert len(d["items"]) == 2
+    _ai(monkeypatch, {"items": [{"type": "shop", "text": "Молоко"},
+                                {"type": "reminder", "text": "Пойти на тест", "when": t2.strftime("%Y-%m-%d %H:%M")}]})
+    d = cl(O, "POST", "/api/quick_parse", {"text": "купи молоко, а завтра в 18 напомни пойти на тест"})[1]
+    assert [i["type"] for i in d["items"]] == ["shop", "reminder"]
