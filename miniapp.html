@@ -1491,7 +1491,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 .meme-player{display:block;width:100%;min-height:200px;aspect-ratio:16/9;border:0;background:var(--bg)}.meme-status{font-size:13px;color:var(--hint);padding:0 12px;overflow-wrap:anywhere}.meme-actions button:disabled{opacity:.65;cursor:wait}
 #android-widget-panel{position:fixed;inset:0;z-index:99990;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;background:rgba(0,0,0,.65)}.android-widget-dialog{background:var(--secondary);color:var(--text);border-radius:16px;padding:20px;box-sizing:border-box;width:100%;max-width:430px;max-height:85dvh;overflow:auto;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}.android-widget-dialog h3{font-size:18px;margin:0 0 12px}.android-widget-dialog p{margin:12px 0}.android-widget-dialog .widget-hint{font-size:13px;color:var(--hint)}.android-widget-dialog button,.android-widget-dialog a{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:44px;border:1px solid var(--border);border-radius:9px;padding:10px 12px;font:inherit;cursor:pointer;background:var(--overlay);color:var(--text);text-decoration:none}.android-widget-dialog .btn-primary{background:var(--btn);color:var(--btn-text);border-color:transparent}.android-widget-dialog input{width:100%;box-sizing:border-box;margin:0 0 8px;min-height:44px;padding:10px;border-radius:9px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:inherit;overflow-wrap:anywhere}.android-widget-dialog [hidden]{display:none!important}.android-widget-dialog button:disabled{opacity:.6;cursor:wait}.android-widget-dialog [data-devices]{margin:16px 0}.android-widget-dialog [data-close]{margin-top:16px}.android-widget-dialog :focus-visible{outline:2px solid var(--link);outline-offset:2px}
 </style>
-<!-- WORKSPACE-ASSETS:4aeacd8961552759dbeadcbc349204d173c51784c9b6367621443f24576897a3 -->
+<!-- WORKSPACE-ASSETS:538b68991e354c37e604f927039ff24ce253dc27da84d961d67ebbda77c6eac9 -->
 </head>
 <body>
 
@@ -5014,7 +5014,23 @@ window.subsSave = async function () {
 (function () {
   function node(tag,text){var e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;}
   function button(text,fn){var e=node('button',text);e.type='button';e.onclick=fn;return e;}
-  async function request(url,method,body){var controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);try{var response=await fetch(url,{method:method||'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:controller.signal});var data=await response.json().catch(()=>({}));if(!response.ok||!data.ok){var error=Error(data.error||data.detail||'Не удалось выполнить действие с шаблоном');error.rejected=response.status>=400&&response.status<500;throw error;}return data;}finally{clearTimeout(timer);}}
+  // SHARED-PRESETS:START
+  var localPresets=[{"id":"groceries-week","title":"Продукты на неделю","version":1,"kind":"shop","description":"Базовые покупки. Количество меняю под свои потребности.","groups":[{"title":"Овощи и фрукты"},{"title":"Молочное и яйца"},{"title":"Мясо и рыба"},{"title":"Бакалея"}],"items":[{"text":"Картофель","quantity":"2","unit":"кг","group":0},{"text":"Морковь","quantity":"1","unit":"кг","group":0},{"text":"Помидоры","quantity":"1","unit":"кг","group":0},{"text":"Яблоки","quantity":"1","unit":"кг","group":0},{"text":"Молоко","quantity":"2","unit":"л","group":1},{"text":"Творог","quantity":"2","unit":"упак","group":1},{"text":"Яйца","quantity":"10","unit":"шт","group":1},{"text":"Курица","quantity":"1","unit":"кг","group":2},{"text":"Рыба","quantity":"1","unit":"кг","group":2},{"text":"Крупа","quantity":"1","unit":"упак","group":3},{"text":"Макароны","quantity":"1","unit":"упак","group":3},{"text":"Хлеб","quantity":"1","unit":"шт","group":3},{"text":"Растительное масло","quantity":"1","unit":"л","group":3}]},{"id":"trip","title":"Поездка","version":1,"kind":"todo","description":"Чек-лист подготовки и вещей в дорогу.","groups":[{"title":"Документы"},{"title":"Одежда"},{"title":"Гигиена"},{"title":"Техника"},{"title":"Перед отъездом"}],"items":[{"text":"Паспорт или удостоверение личности","quantity":"1","unit":"шт","group":0},{"text":"Билеты и бронь жилья","quantity":"1","unit":"шт","group":0},{"text":"Проверить необходимые документы для поездки","quantity":"1","unit":"шт","group":0},{"text":"Одежда по погоде","quantity":"1","unit":"шт","group":1},{"text":"Сменное бельё и носки","quantity":"1","unit":"шт","group":1},{"text":"Удобная обувь","quantity":"1","unit":"шт","group":1},{"text":"Зубная щётка и паста","quantity":"1","unit":"шт","group":2},{"text":"Средства личной гигиены","quantity":"1","unit":"шт","group":2},{"text":"Полотенце","quantity":"1","unit":"шт","group":2},{"text":"Телефон и зарядное устройство","quantity":"1","unit":"шт","group":3},{"text":"Пауэрбанк","quantity":"1","unit":"шт","group":3},{"text":"Наушники","quantity":"1","unit":"шт","group":3},{"text":"Проверить время отправления","quantity":"1","unit":"шт","group":4},{"text":"Скачать билеты и адрес жилья","quantity":"1","unit":"шт","group":4},{"text":"Проверить окна, воду и электроприборы","quantity":"1","unit":"шт","group":4}]},{"id":"cleaning","title":"Уборка дома","version":1,"kind":"todo","description":"Задачи по комнатам для совместной уборки.","groups":[{"title":"Кухня"},{"title":"Ванная"},{"title":"Комнаты"},{"title":"Завершение"}],"items":[{"text":"Помыть посуду","quantity":"1","unit":"шт","group":0},{"text":"Протереть столешницу и плиту","quantity":"1","unit":"шт","group":0},{"text":"Вынести мусор","quantity":"1","unit":"шт","group":0},{"text":"Помыть раковину и сантехнику","quantity":"1","unit":"шт","group":1},{"text":"Протереть зеркало","quantity":"1","unit":"шт","group":1},{"text":"Заменить полотенца","quantity":"1","unit":"шт","group":1},{"text":"Разложить вещи по местам","quantity":"1","unit":"шт","group":2},{"text":"Протереть пыль","quantity":"1","unit":"шт","group":2},{"text":"Пропылесосить и помыть пол","quantity":"1","unit":"шт","group":2},{"text":"Запустить стирку","quantity":"1","unit":"шт","group":3},{"text":"Проветрить комнаты","quantity":"1","unit":"шт","group":3},{"text":"Проверить запасы средств для уборки","quantity":"1","unit":"шт","group":3}]},{"id":"workday","title":"Рабочий день","version":1,"kind":"todo","description":"Планирование, основные задачи и итоги дня.","groups":[{"title":"Планирование"},{"title":"Основная работа"},{"title":"Завершение"}],"items":[{"text":"Проверить календарь и встречи","quantity":"1","unit":"шт","group":0},{"text":"Выбрать три приоритетные задачи","quantity":"1","unit":"шт","group":0},{"text":"Ответить на важные сообщения","quantity":"1","unit":"шт","group":0},{"text":"Выполнить первую приоритетную задачу","quantity":"1","unit":"шт","group":1},{"text":"Выполнить вторую приоритетную задачу","quantity":"1","unit":"шт","group":1},{"text":"Подготовить материалы к встречам","quantity":"1","unit":"шт","group":1},{"text":"Зафиксировать результаты дня","quantity":"1","unit":"шт","group":2},{"text":"Обновить статусы общих задач","quantity":"1","unit":"шт","group":2},{"text":"Составить план на завтра","quantity":"1","unit":"шт","group":2}]},{"id":"moving","title":"Переезд","version":1,"kind":"todo","description":"От подготовки и упаковки до обустройства.","groups":[{"title":"Подготовка"},{"title":"Упаковка"},{"title":"Перевозка"},{"title":"На новом месте"}],"items":[{"text":"Выбрать дату переезда","quantity":"1","unit":"шт","group":0},{"text":"Заказать транспорт","quantity":"1","unit":"шт","group":0},{"text":"Подготовить коробки и упаковку","quantity":"1","unit":"шт","group":0},{"text":"Разобрать ненужные вещи","quantity":"1","unit":"шт","group":1},{"text":"Подписать коробки по комнатам","quantity":"1","unit":"шт","group":1},{"text":"Собрать документы и вещи первой необходимости отдельно","quantity":"1","unit":"шт","group":1},{"text":"Проверить время прибытия транспорта","quantity":"1","unit":"шт","group":2},{"text":"Проверить старое жильё перед отъездом","quantity":"1","unit":"шт","group":2},{"text":"Перевезти и проверить все коробки","quantity":"1","unit":"шт","group":2},{"text":"Проверить воду и электричество","quantity":"1","unit":"шт","group":3},{"text":"Разобрать вещи первой необходимости","quantity":"1","unit":"шт","group":3},{"text":"Обновить адрес доставки","quantity":"1","unit":"шт","group":3}]},{"id":"celebration","title":"Подготовка к празднику","version":1,"kind":"todo","description":"Гости, покупки, еда и организация.","groups":[{"title":"Гости"},{"title":"Покупки"},{"title":"Еда"},{"title":"Организация"}],"items":[{"text":"Составить список гостей","quantity":"1","unit":"шт","group":0},{"text":"Отправить приглашения","quantity":"1","unit":"шт","group":0},{"text":"Уточнить число участников","quantity":"1","unit":"шт","group":0},{"text":"Составить список продуктов и напитков","quantity":"1","unit":"шт","group":1},{"text":"Купить необходимые продукты","quantity":"1","unit":"шт","group":1},{"text":"Подготовить посуду и салфетки","quantity":"1","unit":"шт","group":1},{"text":"Согласовать меню","quantity":"1","unit":"шт","group":2},{"text":"Распределить приготовление блюд","quantity":"1","unit":"шт","group":2},{"text":"Подготовить место для подачи","quantity":"1","unit":"шт","group":2},{"text":"Выбрать время и место","quantity":"1","unit":"шт","group":3},{"text":"Подготовить украшения и музыку","quantity":"1","unit":"шт","group":3},{"text":"Распределить уборку после праздника","quantity":"1","unit":"шт","group":3}]}];
+  // SHARED-PRESETS:END
+  async function request(url,method,body,onCached){
+    var controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
+    try{
+      if(!method && window.NPWorkspace?.readJson)return await window.NPWorkspace.readJson(url,{signal:controller.signal},onCached);
+      var response=await fetch(url,{method:method||'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:controller.signal});
+      var data=await response.json().catch(()=>({}));
+      if(!response.ok||!data.ok){var error=Error(data.error||data.detail||'Не удалось выполнить действие с шаблоном');error.rejected=response.status>=400&&response.status<500;throw error;}
+      return data;
+    }catch(error){
+      if(error.name==='AbortError')error.message='Сервер не ответил. Повторить после подключения.';
+      else if(error.name==='TypeError'||/Failed to fetch|NetworkError|Load failed|Нет ответа|Нет связи/.test(error.message))error.message='Нет связи. Повторить после подключения.';
+      throw error;
+    }finally{clearTimeout(timer);}
+  }
   function nonce(){var bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return Array.from(bytes,v=>v.toString(16).padStart(2,'0')).join('');}
   function sheet(id,title){document.getElementById(id)?.remove();var wrap=node('div');wrap.id=id;wrap.className='workspace-sheet';var box=node('section');box.className='workspace-sheet-box';box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-label',title);box.append(node('h2',title));wrap.append(box);document.body.append(wrap);return{wrap,box};}
   function form(seed,saved){
@@ -5030,9 +5046,9 @@ window.subsSave = async function () {
     groups.forEach((g,index)=>{preview.append(node('h3','📁 '+g.title));rows.filter(i=>capture?i.group_id===g.id:i.group===index).forEach(i=>preview.append(node('p',i.text+(seed.data.kind==='shop'?' — '+shQuantityCaption(i):''))));});
     var plain=rows.filter(i=>capture?i.group_id==null:i.group==null);if(plain.length&&groups.length)preview.append(node('h3','Без группы'));plain.forEach(i=>preview.append(node('p',i.text+(seed.data.kind==='shop'?' — '+shQuantityCaption(i):''))));
     function persist(){window.NPWorkspace?.saveSharedTemplateDraft({seed,title:input.value,intent,uncertain});}
-    view.wrap._captureTemplate=function(){if(intent||input.value!==seed.data.title)persist();};
+    view.wrap._captureTemplate=persist;
     input.oninput=persist;
-    function lock(value){busy=value;save.disabled=close.disabled=value;refresh.disabled=value||uncertain;input.disabled=value||uncertain;}
+    function lock(value){busy=value;save.disabled=close.disabled=drafts.disabled=value;refresh.disabled=value||uncertain;input.disabled=value||uncertain;}
     var close=button('Закрыть',()=>{if(!busy){view.wrap._captureTemplate();view.wrap.remove();}});
     var save=button(capture?'Сохранить шаблон':'Создать список',async()=>{
       if(busy)return;if(!input.value.trim()){error.textContent='Указать название';input.focus();return;}
@@ -5045,14 +5061,16 @@ window.subsSave = async function () {
       finally{if(view.wrap.isConnected)lock(false);}
     });save.className='btn-primary';
     var refresh=button('Обновить данные',async()=>{if(busy||uncertain)return;lock(true);try{var result=await request(capture?'/api/shared/'+seed.data.id:'/api/shared/templates');var data=capture?result:(seed.mode==='preset'?(result.presets||[]):result.templates).find(t=>t.id===seed.data.id);if(!data)throw Error('Шаблон удалён');seed={mode:seed.mode,data:data};intent=null;persist();var current={seed,title:input.value,intent:null,uncertain:false};view.wrap.remove();form(seed,current);}catch(failure){error.textContent=failure.message;}finally{if(view.wrap.isConnected)lock(false);}});refresh.disabled=uncertain;
-    view.box.append(description,input,preview,error,save,refresh,close);
+    var drafts=button('Мои черновики',()=>{if(!busy){persist();view.wrap.remove();document.getElementById('shared-templates-sheet')?.remove();window.NPWorkspace?.showDrafts();}});
+    view.box.append(description,input,preview,error,save,refresh,drafts,close);
     view.wrap.addEventListener('keydown',e=>{if(e.key==='Escape'&&!busy){view.wrap._captureTemplate();view.wrap.remove();}});
+    try{persist();}catch(failure){error.textContent=failure.message;}
     if(uncertain)input.disabled=true;else (window._focusField||function(e){e.focus();})(input);
   }
   window.shTemplateResume=function(saved){if(saved)form(saved.seed,saved);};
   window.shSaveTemplate=function(){var d=window._shCurrentDetail;if(d)form({mode:'capture',data:d});};
   window.shTemplates=async function(){
-    var view=sheet('shared-templates-sheet','Шаблоны списков'),status=node('p','Загружаю…'),cards=node('div');view.box.append(status,cards,button('Закрыть',()=>view.wrap.remove()));
+    var view=sheet('shared-templates-sheet','Шаблоны списков'),status=node('p','Загружаю…'),cards=node('div'),controls=node('div');controls.className='sh-template-controls';controls.style.cssText='display:flex;flex-wrap:wrap;gap:8px';view.box.append(status,controls,cards);controls.append(button('Закрыть',()=>view.wrap.remove()));
     function card(template,preset){
       var card=node('div');card.className='workspace-card';card.dataset.templateKind=preset?'preset':'personal';
       card.append(node('h3',template.title),node('p',(template.kind==='todo'?'Дела':'Покупки')+' · групп: '+template.groups.length+' · позиций: '+template.items.length));
@@ -5061,16 +5079,32 @@ window.subsSave = async function () {
       if(!preset)card.append(button('Удалить шаблон',async function(){if(!confirm('Удалить шаблон «'+template.title+'»?'))return;this.disabled=true;try{await request('/api/shared/templates/'+template.id,'DELETE',{version:template.version});await load();}catch(failure){status.textContent=failure.message;this.disabled=false;}}));
       return card;
     }
-    async function load(){try{
-      var result=await request('/api/shared/templates');if(!view.wrap.isConnected)return;cards.replaceChildren();status.textContent='Выбираю шаблон, проверяю состав и создаю новый список.';
-      var presets=result.presets||[];
+    function render(result,personalHint){
+      cards.replaceChildren();
+      var presets=result.presets||localPresets;
       if(presets.length){var builtins=node('section');builtins.setAttribute('aria-label','Готовые шаблоны');builtins.append(node('h3','Готовые шаблоны'));presets.forEach(template=>builtins.append(card(template,true)));cards.append(builtins);}
       var personal=node('section');personal.setAttribute('aria-label','Мои шаблоны');personal.append(node('h3','Мои шаблоны'));
-      if(result.templates.length)result.templates.forEach(template=>personal.append(card(template,false)));
-      else personal.append(node('p','Для своего шаблона открыть общий список и нажать «Сохранить как шаблон».'));
+      if(result.templates?.length)result.templates.forEach(template=>personal.append(card(template,false)));
+      else personal.append(node('p',personalHint||'Для своего шаблона открыть общий список и нажать «Сохранить как шаблон».'));
       cards.append(personal);
-    }catch(failure){if(view.wrap.isConnected)status.textContent=failure.message;}}
-    view.box.append(button('Обновить',load));await load();
+    }
+    var generation=0;
+    async function load(){
+      var current=++generation,cachedAt=null;
+      status.textContent='Готовые шаблоны доступны. Загружаю личные…';
+      try{
+        var result=await request('/api/shared/templates',undefined,undefined,time=>cachedAt=time);
+        if(!view.wrap.isConnected||current!==generation)return;
+        render(result);
+        status.textContent=cachedAt?'Готовые шаблоны доступны. Личные — из сохранённой копии. Создание списка требует связи.':'Выбираю шаблон, проверяю состав и создаю новый список.';
+      }catch(failure){
+        if(!view.wrap.isConnected||current!==generation)return;
+        render({presets:localPresets,templates:null},failure.noCache?'Для личных шаблонов открыть приложение заново для входа.':'Личные шаблоны загрузятся, когда появится связь.');
+        status.textContent=failure.noCache?failure.message:'Готовые шаблоны доступны без связи. Создать список можно после подключения.';
+      }
+    }
+    render({presets:localPresets,templates:null},'Загружаю личные шаблоны…');
+    controls.append(button('Мои черновики',()=>{view.wrap.remove();window.NPWorkspace?.showDrafts();}),button('Обновить',load));await load();
   };
 })();
 

@@ -1,6 +1,8 @@
 """Include deferred module changes in the Mini App's existing HTML version."""
 import hashlib
 import re
+import json
+from shared_templates import preset_catalog
 from pathlib import Path
 
 root = Path(__file__).resolve().parent
@@ -10,5 +12,8 @@ for name in ('miniapp_workspace.js', 'miniapp_records.js', 'miniapp_devtools.js'
     value.update((root / name).read_bytes())
 path = root / 'miniapp.html'
 html = re.sub(r'\n?<!-- WORKSPACE-ASSETS:[a-f0-9]+ -->', '', path.read_text())
+presets = json.dumps(preset_catalog(), ensure_ascii=False, separators=(',', ':')).replace('<', r'\u003c').replace('>', r'\u003e').replace('&', r'\u0026')
+html = re.sub(r'// SHARED-PRESETS:START.*?// SHARED-PRESETS:END',
+              lambda _: '// SHARED-PRESETS:START\n  var localPresets=' + presets + ';\n  // SHARED-PRESETS:END', html, flags=re.S)
 html = html.replace('</head>', '<!-- WORKSPACE-ASSETS:' + value.hexdigest() + ' -->\n</head>', 1)
 path.write_text(html)
