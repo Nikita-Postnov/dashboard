@@ -45,3 +45,25 @@ def test_bad_files_and_retry_payload_changes_are_rejected(widget):
     for token in ['b'*32,'c'*32,'d'*32]:assert upload(client,lid,iid,token).status_code==200
     assert upload(client,lid,iid,'e'*32).status_code==422
     assert client.get('/miniapp/shared-images.js').status_code==200
+
+
+def test_images_on_both_shared_tasks_and_purchases(widget):
+    client, core, shopping_list, _ = widget
+    created = client.post('/api/shared', headers=tg(), json={'title': 'Совместные задачи', 'kind': 'todo'})
+    assert created.status_code == 200 and created.json()['ok']
+    task_list = created.json()['id']
+
+    for number, lid in enumerate((shopping_list, task_list)):
+        added = client.post(f'/api/shared/{lid}/items', headers=tg(), json={'text': 'Пункт с фотографией'})
+        assert added.status_code == 200 and added.json()['ok']
+        iid = added.json()['ids'][0]
+        token = str(number + 1) * 32
+        assert upload(client, lid, iid, token=token).status_code == 200
+        listing = client.get(f'/api/shared/{lid}/images', headers=tg())
+        assert listing.status_code == 200
+        assert listing.json()['items'][str(iid)][0]['id'] == token
+        auth, _, _ = connect(client, lid)
+        snapshot = client.get('/api/widget/list', headers=auth)
+        assert snapshot.status_code == 200
+        preview = next(row for row in snapshot.json()['items'] if row['id'] == iid)['image_preview']
+        assert Image.open(io.BytesIO(base64.b64decode(preview))).width <= 160
