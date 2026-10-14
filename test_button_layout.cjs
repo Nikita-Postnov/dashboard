@@ -131,13 +131,13 @@ test('all inline add buttons stay square across MiniApp tabs at phone widths',()
   {name:'new shared list',row:'sh-new',id:'sh-new-title',extra:'<select><option>🛒</option></select>'},
   {name:'shared list items',row:'sh-add',id:'sh-add-in'},
   {name:'dictionary',row:'wd-add',id:'wd-in',extra:'<button class="wd-own-btn">Своё</button>',button:'id="wd-btn"'},
-  {name:'new checklist',row:'rem-toolbar',id:'new-check-name',extra:'<button>Шаблоны</button>'},
+  {name:'new checklist',row:'rem-toolbar',id:'new-check-name',after:'<button>Шаблоны</button>'},
   {name:'checklist entry',row:'test-entry',id:'add-check-0'},
   {name:'checklist subentry',row:'test-subentry',id:'add-sub-0-0'},
   {name:'QA notes',row:'test-qa',id:'qa-note-search'}
  ];
  for(const width of [320,360,390]){
-  let markup=cases.map((x,i)=>'<div data-case="'+i+'" class="'+x.row+'"><input id="'+x.id+'" value="текст">'+(x.extra&&!x.id.startsWith('wd-')?x.extra:'')+'<button '+(x.button||'')+' aria-label="Добавить">+</button>'+(x.id==='wd-in'?x.extra:'')+'</div>').join('');
+  let markup=cases.map((x,i)=>'<div data-case="'+i+'" class="'+x.row+'"><input id="'+x.id+'" value="текст">'+(x.extra&&!x.id.startsWith('wd-')?x.extra:'')+'<button '+(x.button||'')+' aria-label="Добавить">+</button>'+(x.id==='wd-in'?x.extra:'')+(x.after||'')+'</div>').join('');
   const d=new JSDOM('<html id="npcore-miniapp"><head><style>'+css+'</style></head><body>'+markup+'</body></html>');
   try {
    const w=d.window,doc=w.document;doc.documentElement.style.width=width+'px';
