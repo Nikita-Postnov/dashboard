@@ -156,3 +156,24 @@ test('all inline add buttons stay square across MiniApp tabs at phone widths',()
   } finally {d.window.close();}
  }
 });
+
+test('shared task and purchase photo picker never collapses alongside the add control',()=>{
+ const css=html.slice(html.indexOf('<style>')+7,html.indexOf('</style>'));
+ assert.match(html,/id="sh-add-photo" onclick="NPSharedImages\.chooseNewPhoto\(\)"/);
+ for(const width of [320,360,390]){
+  const d=new JSDOM('<html id="npcore-miniapp"><head><style>'+css+'</style></head><body><div id="shared-list"><div class="sh-add"><input id="sh-add-in"><button id="sh-add-photo" aria-label="Прикрепить фото">📎</button><button class="sh-add-submit" aria-label="Добавить">+</button></div></div></body></html>');
+  try{
+   const doc=d.window.document,style=el=>d.window.getComputedStyle(el);
+   doc.documentElement.style.width=width+'px';
+   const row=doc.querySelector('.sh-add'),input=doc.getElementById('sh-add-in');
+   assert.equal(style(row).flexWrap,'nowrap');
+   assert.match(style(input).minWidth,/^0(?:px)?$/);
+   for(const selector of ['#sh-add-photo','.sh-add-submit']){
+    const button=style(doc.querySelector(selector));
+    for(const key of ['width','minWidth','maxWidth','height','minHeight','maxHeight'])
+     assert.equal(button[key],'44px',selector+' '+key+' at '+width);
+    assert.equal(button.padding,'0px');
+   }
+  }finally{d.window.close();}
+ }
+});
