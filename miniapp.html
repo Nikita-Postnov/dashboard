@@ -1486,6 +1486,17 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 </script>
 <script src="/miniapp/workspace.js" defer></script>
 <script src="/miniapp/records.js" defer></script>
+<script src="/miniapp/shared-images.js" defer></script>
+<style>
+#npcore-miniapp body #workspace-today{width:100%;max-width:100%;min-width:0;box-sizing:border-box}
+#npcore-miniapp body #workspace-today-settings{align-self:stretch;width:100%;max-width:100%;box-sizing:border-box;margin:0 0 8px}
+#npcore-miniapp body #workspace-today > *{min-width:0;box-sizing:border-box}
+.sh-images{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:4px 0 12px;min-width:0}
+.sh-image-cell{display:flex;align-items:center;gap:4px}
+#npcore-miniapp body button.sh-image-preview{width:80px;height:60px;padding:0!important;overflow:hidden}
+.sh-image-preview img{display:block;width:100%;height:100%;object-fit:cover}
+#shared-image-sheet input[type=file]{max-width:100%;width:100%;box-sizing:border-box}
+</style>
 <style>.record-planning{display:flex;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--hint);margin:4px 0}.record-overdue{color:#ff6b6b}.record-link-btn{background:var(--secondary);color:var(--link);border:1px solid var(--border);border-radius:8px;padding:6px 9px;cursor:pointer;font-size:12px}.note-att-row{flex-wrap:wrap;align-items:center}.note-att-item{display:inline-flex;align-items:center;gap:8px;max-width:100%;margin-right:6px}.note-att-item .note-att-thumb{display:block}.record-ocr-btn{display:inline-flex;align-items:center;justify-content:center;align-self:center;gap:6px;flex:0 0 auto;width:auto;min-height:36px;box-sizing:border-box;margin:0;padding:8px 10px;border:0;border-radius:8px;background:var(--overlay);color:var(--link);font-family:inherit;font-size:12px;font-weight:500;line-height:1.2;cursor:pointer;white-space:nowrap}.record-ocr-btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}.record-ocr-btn:hover{background:var(--overlay-strong)}.record-ocr-btn:focus-visible{outline:2px solid var(--link);outline-offset:2px}.record-ocr-btn:active{opacity:0.75}.record-ocr-preview{display:block;width:auto;max-width:min(180px,100%);max-height:120px;object-fit:contain;border-radius:8px;margin:12px 0}#qc-planning[hidden]{display:none!important}#records-sheet input{max-width:100%}#records-sheet .workspace-card button{min-height:40px}</style>
 <style>.search-filter-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}.search-filter-grid input,.search-filter-grid select{width:100%;box-sizing:border-box}#search-options[hidden]{display:none!important}.search-actions{flex-wrap:wrap}</style>
 <style>
@@ -1493,7 +1504,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 .meme-player{display:block;width:100%;min-height:200px;aspect-ratio:16/9;border:0;background:var(--bg)}.meme-status{font-size:13px;color:var(--hint);padding:0 12px;overflow-wrap:anywhere}.meme-actions button:disabled{opacity:.65;cursor:wait}
 #android-widget-panel{position:fixed;inset:0;z-index:99990;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;background:rgba(0,0,0,.65)}.android-widget-dialog{background:var(--secondary);color:var(--text);border-radius:16px;padding:20px;box-sizing:border-box;width:100%;max-width:430px;max-height:85dvh;overflow:auto;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}.android-widget-dialog h3{font-size:18px;margin:0 0 12px}.android-widget-dialog p{margin:12px 0}.android-widget-dialog .widget-hint{font-size:13px;color:var(--hint)}.android-widget-dialog button,.android-widget-dialog a{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:44px;border:1px solid var(--border);border-radius:9px;padding:10px 12px;font:inherit;cursor:pointer;background:var(--overlay);color:var(--text);text-decoration:none}.android-widget-dialog .btn-primary{background:var(--btn);color:var(--btn-text);border-color:transparent}.android-widget-dialog input{width:100%;box-sizing:border-box;margin:0 0 8px;min-height:44px;padding:10px;border-radius:9px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:inherit;overflow-wrap:anywhere}.android-widget-dialog [hidden]{display:none!important}.android-widget-dialog button:disabled{opacity:.6;cursor:wait}.android-widget-dialog [data-devices]{margin:16px 0}.android-widget-dialog [data-close]{margin-top:16px}.android-widget-dialog :focus-visible{outline:2px solid var(--link);outline-offset:2px}
 </style>
-<!-- WORKSPACE-ASSETS:7e39a60bd70615d55fd85f937a854110cb18a0c498684f7964a535b400924b9f -->
+<!-- WORKSPACE-ASSETS:8860ebe2c70de048072536eacadf351b6ffe3d015797c73d5c2ee7322002c22c -->
 </head>
 <body>
 
@@ -5485,7 +5496,7 @@ function _shRenderList(box, d, people) {
   if (!d.items.length) html += '<div class="empty">Пусто</div>';
   function renderItem(it) {
     var group = (it.done ? done : open).filter(value=>(value.group_id || null)===(it.group_id || null)), index = group.indexOf(it);
-    var row='<div class="shop-item' + (it.done ? ' done' : '') + '">' +
+    var row='<div data-sh-image-item="'+it.id+'" class="shop-item' + (it.done ? ' done' : '') + '">' +
       '<div class="shop-check' + (it.done ? ' done' : '') + '" onclick="shDone(' + it.id + ',' + (!it.done) + ')"></div>' +
       '<div class="shop-text" onclick="shDone(' + it.id + ',' + (!it.done) + ')">' + escHtml(it.text) +
         '<span class="sh-by">' + escHtml(it.done ? '✓ ' + it.done_by : it.added_by) + '</span></div>' +
