@@ -37,6 +37,87 @@
       }
     }catch(error){if(ticket===sequence){const message=node('p',error.message);message.setAttribute('role','status');box.append(message);}}
   }
+  let prepared=null;
+  function syncNewPhoto(lid){
+    const indicator=document.getElementById('sh-new-photo-status');
+    const button=document.getElementById('sh-add-photo');
+    const clear=document.getElementById('sh-add-photo-clear');
+    if(!indicator||!button||!clear)return;
+    const active=prepared&&prepared.lid===lid;
+    indicator.textContent=active?(prepared.itemId?'Загрузка не завершена: ':'Выбрано фото: ')+prepared.file.name:'';
+    button.textContent=active&&prepared.itemId?'↻':'📎';
+    button.setAttribute('aria-label',active&&prepared.itemId?'Повторить загрузку фото':'Прикрепить фото к новому пункту');
+    clear.hidden=!active;
+  }
+  function newPhotoToken(){
+    const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);
+    return Array.from(bytes,value=>value.toString(16).padStart(2,'0')).join('');
+  }
+  function clearNewPhoto(){if(prepared?.busy)return;prepared=null;syncNewPhoto(window._shOpen);}
+  function checkFile(file){
+    if(!file||!file.size||file.size>10*1024*1024){toast('Изображение должно быть размером до 10 МБ');return false;}
+    if(!['image/jpeg','image/png','image/webp','image/gif'].includes(file.type)){toast('Выбери JPG, PNG, WEBP или GIF');return false;}
+    return true;
+  }
+  function chooseNewPhoto(){
+    const lid=window._shOpen;
+    if(!lid)return;
+    if(prepared?.lid===lid&&prepared.itemId){void retryNewPhoto(false);return;}
+    const chooser=node('input');chooser.type='file';chooser.accept='image/jpeg,image/png,image/webp,image/gif';
+    chooser.setAttribute('aria-label','Выбрать фото для нового пункта');
+    chooser.style.cssText='position:fixed;left:-9999px;top:0;opacity:0;pointer-events:none';
+    chooser.onchange=()=>{
+      const file=chooser.files?.[0];chooser.remove();
+      if(file&&checkFile(file)){prepared={lid,file,token:newPhotoToken(),itemId:null,busy:false};syncNewPhoto(lid);}
+    };
+    document.body.append(chooser);chooser.click();
+  }
+  function hasNewPhoto(lid){return!!(prepared&&prepared.lid===lid&&!prepared.itemId);}
+  function beforeCreate(lid,text){
+    if(!hasNewPhoto(lid))return true;
+    if(text.includes(',')){toast('Чтобы прикрепить фото, создай один пункт без запятых');return false;}
+    if(navigator.onLine===false){toast('Для загрузки фото нужно подключение к интернету');return false;}
+    return true;
+  }
+  async function retryNewPhoto(refresh){
+    const active=prepared;
+    if(!active?.itemId||active.busy)return false;
+    active.busy=true;syncNewPhoto(active.lid);
+    const body=new FormData();body.append('file',active.file);
+    try{
+      await json(path(active.lid,active.itemId),{method:'POST',headers:{'X-NPCore-Image-Request':active.token},body});
+      if(prepared===active)prepared=null;
+      toast('📷 Фото прикреплено');
+      if(refresh&&window._shOpen===active.lid&&typeof window.shRefresh==='function')await window.shRefresh(true);
+      return true;
+    }catch(error){
+      if(error.status>=400&&error.status<500)active.token=newPhotoToken();
+      toast('Фото не загрузилось: '+error.message+'. Нажми ↻ для повторной попытки');
+      return false;
+    }finally{active.busy=false;syncNewPhoto(window._shOpen);}
+  }
+  async function afterCreate(lid,data){
+    if(!hasNewPhoto(lid))return;
+    if(!Array.isArray(data.ids)||data.ids.length!==1){
+      toast('Пункт создан; фото прикрепи кнопкой 📷 под нужным пунктом');
+      prepared=null;syncNewPhoto(lid);return;
+    }
+    prepared.itemId=data.ids[0];
+    await retryNewPhoto(false);
+  }
+  function queuedNewPhoto(lid){
+    if(!hasNewPhoto(lid))return;
+    prepared=null;syncNewPhoto(lid);
+    toast('Пункт ждёт отправки. Фото можно добавить к нему после подключения');
+  }
+  window.NPSharedImages={chooseNewPhoto,clearNewPhoto,beforeCreate,hasNewPhoto,afterCreate,queuedNewPhoto};
   const original=window._shRenderList;
-  window._shRenderList=function(box,detail,people){const result=original(box,detail,people);const ticket=++sequence;hydrate(box,detail,ticket);return result;};
+  if(typeof original!=='function')throw Error('Не удалось подключить фото к общим спискам');
+  window._shRenderList=function(box,detail,people){
+    const result=original(box,detail,people);
+    const ticket=++sequence;
+    syncNewPhoto(detail.id);
+    hydrate(box,detail,ticket);
+    return result;
+  };
 })();
