@@ -46,8 +46,10 @@ def _file_hash(path):
 def _metadata(meta):
     try:
         size, sha = meta["size"], meta["sha256"]
+        if isinstance(size, int) and not isinstance(size, bool) and size > TRANSFER_LIMIT:
+            raise Y.failure(413, "Перенос файлов больше 512 МБ пока недоступен")
         if (not isinstance(size, int) or isinstance(size, bool) or size < 0
-                or size > TRANSFER_LIMIT or not isinstance(sha, str)
+                or not isinstance(sha, str)
                 or len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha)):
             raise ValueError()
         return size, sha
