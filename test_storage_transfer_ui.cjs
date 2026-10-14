@@ -32,7 +32,7 @@ function fixture(transfer) {
 }
 
 test('server file move submits authenticated-app API request and shows moved destination', async () => {
-  const {env, calls} = fixture({ok: true, moved: true, dest_path: 'folder/sub/report.txt'});
+  const {env, calls} = fixture({ok: true, moved: true, copied: true, dest_path: 'folder/sub/report.txt'});
   env._storagePaths.yandex = 'previous';
   await env.window._storageMove('docs/report.txt', 'report.txt');
   const request = calls.find(x => x[0] === 'fetch');
@@ -42,6 +42,7 @@ test('server file move submits authenticated-app API request and shows moved des
   assert.equal(request[2].path, 'docs/report.txt');
   assert.equal(request[2].dest_path, 'folder/sub');
   assert.match(env._storageNotice, /перемещён/);
+  assert.equal(env._storagePaths.yandex, 'folder/sub');
   assert.equal(env._storageBusy, false);
 });
 
