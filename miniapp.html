@@ -1251,6 +1251,13 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
 #npcore-miniapp body #shared-list .sh-chip .sh-chip-remove{flex:0 0 28px!important;width:28px!important;min-width:28px!important;max-width:28px!important;height:28px!important;min-height:28px!important;max-height:28px!important;font-size:16px!important;background:transparent!important;color:var(--hint)!important}
 #npcore-miniapp body #shared-list .sh-add .sh-add-submit{flex:0 0 44px!important;width:44px!important;min-width:44px!important;max-width:44px!important;height:44px!important;min-height:44px!important;max-height:44px!important;font-size:24px!important}
 
+/* Shared lists: select a photo alongside text before creating either a task or a purchase. */
+#npcore-miniapp body #shared-list .sh-add > button#sh-add-photo{display:inline-flex;align-items:center;justify-content:center;flex:0 0 44px!important;width:44px!important;min-width:44px!important;max-width:44px!important;height:44px!important;min-height:44px!important;max-height:44px!important;padding:0!important;box-sizing:border-box;font-size:20px!important;line-height:1!important;--np-control-background:var(--overlay);--np-control-foreground:var(--text)}
+#npcore-miniapp body #sh-new-photo-meta{display:flex;align-items:center;gap:8px;max-width:100%;min-width:0;font-size:12px;color:var(--hint)}
+#npcore-miniapp body #sh-new-photo-status{min-width:0;overflow-wrap:anywhere}
+#npcore-miniapp body #sh-add-photo-clear:not([hidden]){padding:3px 8px!important;font-size:12px!important}
+
+
 /* Input-adjacent add controls have the same stable footprint across MiniApp tabs. */
 #npcore-miniapp body :is(.subs-quick,.shop-add,.sh-new,.sh-add,.wd-add):not(.tabs),
 #npcore-miniapp body div:has(> input:is([id^="new-check"],[id^="add-check-"],[id^="add-sub-"],#qa-note-search)):not(.tabs){
@@ -5534,7 +5541,8 @@ function _shRenderList(box, d, people) {
   }
   html += '<div class="sh-add"><input id="sh-add-in" maxlength="600" placeholder="' +
       (d.kind === 'todo' ? 'Записать, что сделать (через запятую — несколько)' : 'Записать, что купить (через запятую — несколько)') +
-      '" onkeydown="if(event.key===\'Enter\')shAdd()"><button class="sh-add-submit" onclick="shAdd()" aria-label="Добавить">+</button></div>';
+      '" onkeydown="if(event.key===\'Enter\')shAdd()"><button type="button" id="sh-add-photo" onclick="NPSharedImages.chooseNewPhoto()" aria-label="Прикрепить фото к новому пункту" title="Прикрепить фото">📎</button><button class="sh-add-submit" onclick="shAdd()" aria-label="Добавить">+</button></div>' +
+      '<div id="sh-new-photo-meta" aria-live="polite"><span id="sh-new-photo-status"></span><button type="button" id="sh-add-photo-clear" onclick="NPSharedImages.clearNewPhoto()" hidden>Убрать фото</button></div>';
   if(d.kind==='shop')html+='<div class="sh-add-quantity"><label for="sh-add-quantity">Количество каждого пункта</label><input id="sh-add-quantity" inputmode="decimal" value="1" maxlength="13" aria-label="Количество каждого пункта"><select id="sh-add-unit" aria-label="Единица измерения" onchange="shAddUnit()">'+shUnitOptions('шт')+'</select><input id="sh-add-unit-custom" maxlength="20" placeholder="Своя единица" aria-label="Своя единица измерения" hidden></div>';
   if (!d.items.length) html += '<div class="empty">Пусто</div>';
   function renderItem(it) {
@@ -5826,13 +5834,18 @@ window.shQuantityAdjust=async function(iid,direction) {
 window.shAdd = async function () {
   var inp = document.getElementById('sh-add-in');
   var v = inp ? inp.value.trim() : '';
-  if (!v || !_shOpen) return;
+  if (!v || !_shOpen) { if (!v && window.NPSharedImages?.hasNewPhoto(_shOpen)) toast('Для фотографии сначала введи название пункта'); return; }
+  if (window.NPSharedImages && !window.NPSharedImages.beforeCreate(_shOpen,v)) return;
   var body={text:v},quantity=document.getElementById('sh-add-quantity');
   if(quantity){try{body.quantity=shQuantityValue(quantity.value);body.unit=shQuantityUnit(document.getElementById('sh-add-unit'),document.getElementById('sh-add-unit-custom'));}catch(error){toast(error.message);return;}}
   var d = await _shPost('/api/shared/' + _shOpen + '/items', 'POST', body);
   if (!d) return;
   if (inp.value.trim() === v) inp.value = '';
-  if (d.queued) { toast('Сохранено на устройстве · ждёт отправки'); return; }
+  if (d.queued) {
+    window.NPSharedImages?.queuedNewPhoto(_shOpen);
+    toast('Сохранено на устройстве · ждёт отправки'); return;
+  }
+  if (window.NPSharedImages) await window.NPSharedImages.afterCreate(_shOpen,d);
   await _shLoadList(true);
   var again = document.getElementById('sh-add-in');
   if (again) try { again.focus(); } catch (e) {}
