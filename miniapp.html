@@ -1242,14 +1242,14 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
 #npcore-miniapp body button.tab {padding:9px 4px !important;}
 #npcore-miniapp body :is(button#fab, button#qadd-fab) {padding:0 !important;font-size:24px !important;}
 #npcore-miniapp body .sh-new > button {flex:0 0 52px;width:52px;height:52px;min-width:52px;font-size:24px !important;}
-/* Consistent 44px tap targets for removing a participant and adding a shared-list item. */
-#npcore-miniapp body #shared-list .sh-people .sh-chip{display:inline-flex;align-items:center;gap:6px;min-height:44px;max-width:100%;box-sizing:border-box;padding:2px 4px 2px 9px}
+/* Compact participant remove control; shared-list add remains a 44px square. */
+#npcore-miniapp body #shared-list .sh-people .sh-chip{display:inline-flex;align-items:center;gap:4px;min-height:32px;max-width:100%;box-sizing:border-box;padding:2px 4px 2px 9px}
 #npcore-miniapp body #shared-list .sh-add{align-items:center;flex-wrap:nowrap!important;max-width:100%}
 #npcore-miniapp body #shared-list .sh-add input{flex:1 1 auto;min-width:0;max-width:100%}
 #npcore-miniapp body #shared-list .sh-chip .sh-chip-remove,
-#npcore-miniapp body #shared-list .sh-add .sh-add-submit{display:inline-flex;align-items:center;justify-content:center;flex:0 0 44px!important;width:44px!important;min-width:44px!important;max-width:44px!important;height:44px!important;min-height:44px!important;max-height:44px!important;box-sizing:border-box;padding:0!important;margin:0!important;line-height:1!important;white-space:nowrap!important}
-#npcore-miniapp body #shared-list .sh-chip .sh-chip-remove{font-size:20px!important;background:var(--overlay-strong)!important;color:var(--text)!important}
-#npcore-miniapp body #shared-list .sh-add .sh-add-submit{font-size:24px!important}
+#npcore-miniapp body #shared-list .sh-add .sh-add-submit{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;padding:0!important;margin:0!important;line-height:1!important;white-space:nowrap!important;flex-shrink:0!important}
+#npcore-miniapp body #shared-list .sh-chip .sh-chip-remove{flex:0 0 28px!important;width:28px!important;min-width:28px!important;max-width:28px!important;height:28px!important;min-height:28px!important;max-height:28px!important;font-size:16px!important;background:transparent!important;color:var(--hint)!important}
+#npcore-miniapp body #shared-list .sh-add .sh-add-submit{flex:0 0 44px!important;width:44px!important;min-width:44px!important;max-width:44px!important;height:44px!important;min-height:44px!important;max-height:44px!important;font-size:24px!important}
 
 #npcore-miniapp body :is(select, select[id], select[class]) {
   appearance:auto !important;
