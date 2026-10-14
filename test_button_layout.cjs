@@ -54,6 +54,9 @@ test('Today sections remain viewport-sized when the list is display:contents',()
 test('Today uses one grid column despite the global button-row wrapping selector',()=>{
  const css=html.match(/<style>\s*(#npcore-miniapp body #workspace-today[\s\S]*?)<\/style>/)?.[1];
  assert.ok(css);
+ // JSDOM does not reliably honor !important when a later style element conflicts.
+ // The priority check below covers the actual browser's later legacy flex rule.
+ assert.match(css,/#workspace-today\{display:grid!important;/);
  for(const width of [320,360,390]){
   const d=new JSDOM('<html id="npcore-miniapp"><head><style>#workspace-today{display:flex;flex-direction:column}</style><style>'+css+'</style></head><body><section id="workspace-today"><button id="workspace-today-settings">Мой экран</button><div id="today-list" style="display:contents"><div class="today-sec">Запланировано</div></div><details id="shared-widget" open><summary>Общий список</summary><select><option>Дела</option></select></details><details id="cd-box"><summary>Обратный отсчёт</summary></details><details id="fx-box"><summary>Конвертер валют</summary></details><div id="today-qr"><button>Камера</button><button>Галерея</button></div></section></body></html>');
   try {
