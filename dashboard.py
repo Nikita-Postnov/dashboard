@@ -10584,6 +10584,8 @@ import widget_push
 widget_push.register(app, globals())
 import yandex_disk
 yandex_disk.register(app, globals())
+import storage_transfer
+storage_transfer.register(app, globals())
 import receipt_expenses
 receipt_expenses.register(app, globals())
 
