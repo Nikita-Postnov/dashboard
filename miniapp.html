@@ -1489,6 +1489,14 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 <script src="/miniapp/shared-images.js" defer></script>
 <style>
 #npcore-miniapp body #workspace-today{width:100%;max-width:100%;min-width:0;box-sizing:border-box}
+/* Keep Today within the Telegram viewport even when #today-list uses display:contents. */
+#npcore-miniapp{max-width:100%;overflow-x:clip}
+#npcore-miniapp body{width:100%;max-width:100%;min-width:0;overflow-x:clip}
+#npcore-miniapp body :is(.tabs,#workspace-bar){max-width:100%;min-width:0}
+#npcore-miniapp body #workspace-today #today-list > *{width:100%;max-width:100%;min-width:0;box-sizing:border-box}
+#npcore-miniapp body #workspace-today :is(.today-sec,.today-card){max-width:100%;min-width:0;box-sizing:border-box}
+#npcore-miniapp body #workspace-today .today-list-label{white-space:normal;overflow-wrap:anywhere}
+
 #npcore-miniapp body #workspace-today-settings{align-self:stretch;width:100%;max-width:100%;box-sizing:border-box;margin:0 0 8px}
 #npcore-miniapp body #workspace-today > *{min-width:0;box-sizing:border-box}
 .sh-images{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:4px 0 12px;min-width:0}
