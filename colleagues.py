@@ -18,6 +18,7 @@ def connect(path):
                'name TEXT NOT NULL, position TEXT NOT NULL, contact TEXT NOT NULL, '
                'notes TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1)')
     db.execute('CREATE INDEX IF NOT EXISTS colleague_contacts_owner ON colleague_contacts(uid,id)')
+    db.execute('CREATE TABLE IF NOT EXISTS colleague_delete_receipts (uid INTEGER NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(uid,request_id))')
     db.execute('CREATE TABLE IF NOT EXISTS colleague_create_receipts (uid INTEGER NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(uid,request_id))')
     db.commit()
     return db
@@ -109,6 +110,39 @@ def register(app, path, identity):
                     raise HTTPException(404, 'Коллега не найден')
                 raise HTTPException(409, 'Карточка изменена на другом устройстве. Обновить список')
         return {'ok': True}
+
+    @app.post('/api/colleagues/bulk-delete')
+    async def delete_contacts(body: dict, request: Request):
+        uid = identity(request)
+        token, items = body.get('request_id'), body.get('items')
+        if not isinstance(token, str) or not re.fullmatch('[a-f0-9]{32}', token):
+            raise HTTPException(422, 'Обновить окно удаления')
+        if not isinstance(items, list) or not 1 <= len(items) <= 10000:
+            raise HTTPException(422, 'Выбрать от одной до 10000 карточек')
+        if any(not isinstance(row, dict) or type(row.get('id')) is not int or row['id'] < 1
+               or type(row.get('version')) is not int or row['version'] < 1 for row in items):
+            raise HTTPException(422, 'Обновить список коллег')
+        rows = sorted((row['id'], row['version']) for row in items)
+        if len({rid for rid, _ in rows}) != len(rows):
+            raise HTTPException(422, 'Карточки повторяются')
+        digest = hashlib.sha256(json.dumps(rows).encode()).hexdigest()
+        with closing(connect(path())) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            previous = db.execute('SELECT digest,result FROM colleague_delete_receipts WHERE uid=? AND request_id=?', (uid,token)).fetchone()
+            if previous:
+                if previous['digest'] != digest:
+                    raise HTTPException(409, 'Повторить прежнее удаление перед новым действием')
+                return json.loads(previous['result'])
+            for rid, version in rows:
+                row = db.execute('SELECT version FROM colleague_contacts WHERE id=? AND uid=?', (rid,uid)).fetchone()
+                if row is None:
+                    raise HTTPException(404, 'Карточка удалена или недоступна. Обновить список')
+                if row['version'] != version:
+                    raise HTTPException(409, 'Карточка изменилась. Обновить список и повторить выбор')
+            db.executemany('DELETE FROM colleague_contacts WHERE id=? AND uid=?', [(rid,uid) for rid,_ in rows])
+            result = {'ok':True,'deleted':len(rows)}
+            db.execute('INSERT INTO colleague_delete_receipts VALUES(?,?,?,?)', (uid,token,digest,json.dumps(result)))
+        return result
 
     @app.delete('/api/colleagues/{rid}')
     async def delete_contact(rid: int, request: Request):
