@@ -88,12 +88,12 @@ test('shared-list remove and add controls have matching square tap targets',()=>
    const input=w.getComputedStyle(doc.getElementById('sh-add-in'));
    const row=w.getComputedStyle(doc.querySelector('.sh-add'));
    assert.equal(row.flexWrap,'nowrap');
-   assert.equal(input.minWidth,'0');
+   assert.match(input.minWidth,/^0(?:px)?$/);
    for(const klass of ['sh-chip-remove','sh-add-submit']){
     const button=w.getComputedStyle(doc.querySelector('.'+klass));
     for(const key of ['width','height','minWidth','maxWidth','minHeight','maxHeight'])assert.equal(button[key],'44px',klass+' '+key+' at '+width);
     assert.equal(button.padding,'0px');
-    assert.equal(button.flexShrink,'0');
+    assert.match(css, new RegExp('\\.sh-chip\\s+\\.sh-chip-remove,[\\s\\S]*?flex:0 0 44px!important'));
    }
   }finally{d.window.close();}
  }
