@@ -1673,7 +1673,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 <div id="dev-list" style="display:none"></div>
 <div id="system-list" style="display:none"><div class="loading">Загрузка...</div></div>
 
-<div id="map-list" style="display:none;padding-bottom:88px;"><div id="map-panel"></div><div id="map-canvas" style="height:52vh;border-radius:12px;overflow:hidden;margin-top:8px"></div><div id="nav-panel" style="display:none;margin-top:8px;padding:12px;border-radius:12px;background:var(--secondary);border:1px solid var(--overlay-strong)"><div id="nav-main" style="font-size:17px;font-weight:600;line-height:1.25"></div><div id="nav-sub" style="font-size:14px;color:var(--link);margin-top:2px"></div><div style="display:flex;align-items:center;gap:8px;margin-top:8px"><div id="nav-rest" style="flex:1;font-size:13px;color:var(--hint)"></div><button onclick="mapNavStop()" style="padding:7px 14px;border-radius:8px;border:none;background:#c0392b;color:#fff;cursor:pointer">⏹ Стоп</button></div><div style="font-size:11px;opacity:.55;margin-top:6px">Без пробок. Работает, пока экран открыт.</div></div><div id="map-info" style="font-size:13px;color:var(--hint);margin-top:8px"></div></div>
+<div id="map-list" style="display:none;padding-bottom:88px;"><div id="map-panel"></div><div id="map-canvas" style="height:52vh;border-radius:12px;overflow:hidden;margin-top:8px"></div><div id="map-live-status" role="status" aria-live="polite" style="font-size:13px;color:var(--hint);margin-top:8px"></div><div id="nav-panel" style="display:none;margin-top:8px;padding:12px;border-radius:12px;background:var(--secondary);border:1px solid var(--overlay-strong)"><div id="nav-main" style="font-size:17px;font-weight:600;line-height:1.25"></div><div id="nav-sub" style="font-size:14px;color:var(--link);margin-top:2px"></div><div style="display:flex;align-items:center;gap:8px;margin-top:8px"><div id="nav-rest" style="flex:1;font-size:13px;color:var(--hint)"></div><button onclick="mapNavStop()" style="padding:7px 14px;border-radius:8px;border:none;background:#c0392b;color:#fff;cursor:pointer">⏹ Стоп</button></div><div style="font-size:11px;opacity:.55;margin-top:6px">Без пробок. Работает, пока экран открыт.</div></div><div id="map-info" style="font-size:13px;color:var(--hint);margin-top:8px"></div></div>
 <div id="shop-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <div id="subs-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <div id="subs-overlay" class="modal-overlay">
@@ -9176,10 +9176,11 @@ function loadMap() {
     sc.onload = _mapInit;
     document.head.appendChild(sc);
   } else { _mapInit(); }
+  _mapLiveStart();
 }
 
 function _mapInit() {
-  if (_map) { setTimeout(function () { _map.invalidateSize(); }, 100); return; }
+  if (_map) { setTimeout(function () { _map.invalidateSize(); }, 100); if (_mapLivePosition) _mapLiveApply(_mapLivePosition); return; }
   // Тач: одним пальцем листается СТРАНИЦА, карта двигается двумя.
   // dragging включаем только когда на экране 2+ пальца (см. ниже).
   var _isTouch = false;
@@ -9237,7 +9238,9 @@ function _mapInit() {
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
     { maxZoom: 19, detectRetina: true, attribution: '\u00a9 OSM' }).addTo(_map);
   _map.on('click', function (e) { _mapAdd(e.latlng.lat, e.latlng.lng, 'Точка на карте'); });
+  _map.on('dragstart', function () { _mapLiveFollow = false; });
   setTimeout(function () { _map.invalidateSize(); }, 200);
+  if (_mapLivePosition) _mapLiveApply(_mapLivePosition);
 }
 
 async function _placesLoad() {
@@ -9352,6 +9355,7 @@ window._mapQInput = function () {
   _mapQDeb = setTimeout(function () { mapSearch(); }, 350);
 };
 window._mapAdd = function (lat, lon, label) {
+  _mapLiveFollow = false;
   _mapPts.push({ lat: lat, lon: lon, label: label || '' });
   document.getElementById('map-res').innerHTML = '';
   document.getElementById('map-q').value = '';
@@ -9370,6 +9374,99 @@ function _mapPaintPts() {
       ' <span style="color:var(--link);cursor:pointer" onclick="mapSave(' + i + ')">\u2b50</span> <span style="color:#c0392b;cursor:pointer" onclick="mapDelPoint(' + i + ')">\u2715</span></div>';
   }).join('');
 }
+
+
+var _mapLiveWatch = null, _mapLiveEpoch = 0, _mapLivePosition = null;
+var _mapLiveMarker = null, _mapLiveAccuracy = null;
+var _mapLiveFollow = false, _mapLiveCentered = false, _mapLiveCenter = null;
+function _mapLiveActive() { return currentTab === 'map' && !document.hidden; }
+function _mapLiveStatus(message) {
+  var el = document.getElementById('map-live-status');
+  if (el) el.textContent = message;
+}
+function _mapLiveApply(pos) {
+  if (!_map || !_mapLiveActive() || !pos || !pos.coords) return;
+  var lat = Number(pos.coords.latitude), lon = Number(pos.coords.longitude);
+  if (!isFinite(lat) || !isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return;
+  var here = [lat, lon], accuracy = Number(pos.coords.accuracy);
+  if (!isFinite(accuracy) || accuracy < 0) accuracy = 0;
+  if (!_mapLiveAccuracy) {
+    _mapLiveAccuracy = L.circle(here, {
+      radius: accuracy, color: '#00a8cc', weight: 1,
+      fillColor: '#00e5ff', fillOpacity: 0.09, interactive: false
+    }).addTo(_map);
+  } else {
+    _mapLiveAccuracy.setLatLng(here);
+    _mapLiveAccuracy.setRadius(accuracy);
+  }
+  if (!_mapLiveMarker) {
+    _mapLiveMarker = L.circleMarker(here, {
+      radius: 8, color: '#fff', weight: 2,
+      fillColor: '#00e5ff', fillOpacity: 1, interactive: false
+    }).addTo(_map);
+  } else _mapLiveMarker.setLatLng(here);
+  _mapLiveStatus('Местоположение онлайн' + (accuracy ? ' · точность ±' + Math.round(accuracy) + ' м' : ''));
+  if (_mapLiveFollow) {
+    if (!_mapLiveCentered) {
+      _map.setView(here, Math.max(16, _map.getZoom()));
+      _mapLiveCentered = true;
+      _mapLiveCenter = here;
+    } else if (_mapLiveCenter && _navDist(_mapLiveCenter, here) > 8) {
+      _map.panTo(here, { animate: true, duration: 0.5 });
+      _mapLiveCenter = here;
+    }
+  }
+}
+function _mapLiveStart() {
+  if (!_mapLiveActive() || _mapLiveWatch !== null) return;
+  var epoch = ++_mapLiveEpoch;
+  _mapLiveFollow = true;
+  _mapLiveCentered = false;
+  _mapLiveCenter = null;
+  _mapLiveStatus('Определяю местоположение…');
+  if (!navigator.geolocation || typeof navigator.geolocation.watchPosition !== 'function') {
+    _mapLiveStatus('Геолокация недоступна на этом устройстве');
+    return;
+  }
+  try {
+    _mapLiveWatch = navigator.geolocation.watchPosition(function (pos) {
+      if (epoch !== _mapLiveEpoch || !_mapLiveActive()) return;
+      _mapLivePosition = pos;
+      _mapLiveApply(pos);
+    }, function (err) {
+      if (epoch !== _mapLiveEpoch || !_mapLiveActive()) return;
+      _mapLiveStatus(err && err.code === 1
+        ? 'Разрешите доступ к геолокации в настройках браузера или Telegram'
+        : 'Не удалось обновить местоположение: ' + (err && err.message || 'нет сигнала GPS'));
+    }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 25000 });
+  } catch (err) {
+    if (epoch === _mapLiveEpoch) _mapLiveStatus('Не удалось включить геолокацию: ' + (err.message || 'ошибка'));
+  }
+}
+function _mapLiveStop() {
+  ++_mapLiveEpoch;
+  if (_mapLiveWatch !== null && navigator.geolocation) {
+    try { navigator.geolocation.clearWatch(_mapLiveWatch); } catch (err) {}
+  }
+  _mapLiveWatch = null;
+  _mapLivePosition = null;
+  if (_map && _mapLiveMarker) _map.removeLayer(_mapLiveMarker);
+  if (_map && _mapLiveAccuracy) _map.removeLayer(_mapLiveAccuracy);
+  _mapLiveMarker = _mapLiveAccuracy = null;
+  _mapLiveFollow = _mapLiveCentered = false;
+  _mapLiveCenter = null;
+  _mapLiveStatus('');
+}
+document.addEventListener('visibilitychange', function () {
+  if (document.hidden) {
+    _mapLiveStop();
+    if (_navWatch !== null) mapNavStop();
+  } else if (currentTab === 'map') _mapLiveStart();
+});
+window.addEventListener('pagehide', function () {
+  _mapLiveStop();
+  if (_navWatch !== null) mapNavStop();
+});
 
 window.mapHere = function () {
   var info = document.getElementById('map-info');
@@ -9634,7 +9731,7 @@ window.mapRoute = async function () {
     _navSteps = _act.steps || [];
     var _allBounds = L.latLngBounds([]);
     _mapAltLines.forEach(function (l) { _allBounds.extend(l.getBounds()); });
-    if (_allBounds.isValid()) _map.fitBounds(_allBounds, { padding: [20, 20] });
+    if (_allBounds.isValid()) { _mapLiveFollow = false; _map.fitBounds(_allBounds, { padding: [20, 20] }); }
     var km = (d.distance || 0) / 1000, mins = Math.round((d.duration || 0) / 60);
     var hh = Math.floor(mins / 60), mm = mins % 60;
     var eta = new Date(Date.now() + (d.duration || 0) * 1000);
@@ -10121,6 +10218,10 @@ function showTab(tab, focusId) {
   _clearCardFocus();
   try { window.dispatchEvent(new Event('scroll')); } catch (e) {}
   currentTab = tab;
+  if (tab !== 'map') {
+    _mapLiveStop();
+    if (_navWatch !== null) mapNavStop();
+  }
   window.NPPersonal?.tabChanged();
   document.querySelectorAll('.tab').forEach(t => {
     t.classList.toggle('active', t.dataset.tab === tab);
