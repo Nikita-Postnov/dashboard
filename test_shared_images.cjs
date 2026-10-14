@@ -1,7 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),{JSDOM}=require('jsdom');
 const source=fs.readFileSync(__dirname+'/miniapp_shared_images.js','utf8');
 const tick=async()=>{for(let n=0;n<30;n++)await new Promise(r=>setImmediate(r));};
-function fixture(){const dom=new JSDOM('<div id="shared-list"></div>',{url:'https://test.local',runScripts:'outside-only'}),w=dom.window,requests=[],viewers=[];let lost=false;w.Response=Response;w.toast=()=>{};w.confirm=()=>true;w.URL.createObjectURL=()=> 'blob:test';w.URL.revokeObjectURL=()=>{};w._shOpen=1;w.shRefresh=async()=>{};w.openAttachLightbox=(...args)=>{viewers.push(args);const viewer=w.document.createElement('div');viewer.id='attach-lightbox';w.document.body.append(viewer);};w._shRenderList=box=>{box.innerHTML='<div class="shop-item" data-sh-image-item="7"></div>';};w.fetch=async(url,opt={})=>{requests.push({url,opt});if(opt.method==='POST'){if(lost){lost=false;throw new w.TypeError('Reply lost');}return new Response('{"ok":true}');}if(url.endsWith('/images'))return new Response(JSON.stringify({ok:true,items:{7:[{id:'a'.repeat(32),name:'<img src=x onerror=evil()> фото.png'}]}}));return new Response('bytes',{headers:{'Content-Type':'image/png'}});};w.eval(source);return{w,requests,viewers,lose:()=>lost=true,box:w.document.getElementById('shared-list'),btn:t=>[...w.document.querySelectorAll('button')].find(b=>b.textContent===t),close:()=>w.close()};}
+function fixture(){const dom=new JSDOM('<div id="shared-list"></div>',{url:'https://test.local',runScripts:'outside-only'}),w=dom.window,requests=[],viewers=[];let lost=false,refreshes=0;w.Response=Response;w.toast=()=>{};w.confirm=()=>true;w.URL.createObjectURL=()=> 'blob:test';w.URL.revokeObjectURL=()=>{};w._shOpen=1;w._shLoadList=async()=>{refreshes++;};w.openAttachLightbox=(...args)=>{viewers.push(args);const viewer=w.document.createElement('div');viewer.id='attach-lightbox';w.document.body.append(viewer);};w._shRenderList=box=>{box.innerHTML='<div class="shop-item" data-sh-image-item="7"></div>';};w.fetch=async(url,opt={})=>{requests.push({url,opt});if(opt.method==='POST'){if(lost){lost=false;throw new w.TypeError('Reply lost');}return new Response('{"ok":true}');}if(url.endsWith('/images'))return new Response(JSON.stringify({ok:true,items:{7:[{id:'a'.repeat(32),name:'<img src=x onerror=evil()> фото.png'}]}}));return new Response('bytes',{headers:{'Content-Type':'image/png'}});};w.eval(source);return{w,requests,viewers,lose:()=>lost=true,refreshCount:()=>refreshes,box:w.document.getElementById('shared-list'),btn:t=>[...w.document.querySelectorAll('button')].find(b=>b.textContent===t),close:()=>w.close()};}
 test('shared previews use private fetch, escaped names and a separate full-image gallery',async()=>{const f=fixture();try{f.w._shRenderList(f.box,{id:1},null);await tick();assert.equal(f.box.querySelectorAll('img').length,1);assert.equal(f.box.querySelector('img').src,'blob:test');assert.equal(f.box.querySelectorAll('script').length,0);assert.ok(f.requests.some(r=>r.url.endsWith('?thumb=true')));f.box.querySelector('.sh-image-preview').click();await tick();assert.equal(f.viewers.length,1);assert.ok(f.requests.some(r=>r.url.endsWith('a'.repeat(32))));}finally{f.close();}});
 test('a lost upload response keeps the file and retries the same nonce; no mark or create request occurs',async()=>{const f=fixture();try{f.w._shRenderList(f.box,{id:1},null);await tick();f.btn('📷 Фото').click();const file=f.w.document.querySelector('#shared-image-sheet input');Object.defineProperty(file,'files',{value:[new f.w.File(['picture'],'photo.png',{type:'image/png'})]});f.lose();f.btn('Загрузить').click();await tick();assert.ok(f.w.document.getElementById('shared-image-sheet'));assert.equal(file.disabled,true);const first=f.requests.find(r=>r.opt.method==='POST');f.btn('Повторить загрузку').click();await tick();const posts=f.requests.filter(r=>r.opt.method==='POST');assert.equal(posts.length,2);assert.equal(posts[1].opt.headers['X-NPCore-Image-Request'],first.opt.headers['X-NPCore-Image-Request']);assert.equal(f.w.document.getElementById('shared-image-sheet'),null);assert.ok(posts.every(r=>r.url==='/api/shared/1/items/7/images'));}finally{f.close();}});
 
@@ -52,5 +52,32 @@ test('failed photo upload retains target item and nonce for retry without creati
   assert.equal(posts.length,2);
   assert.equal(posts[1].url,'/api/shared/1/items/72/images');
   assert.equal(posts[1].opt.headers['X-NPCore-Image-Request'],failed.opt.headers['X-NPCore-Image-Request']);
+ }finally{f.close();}
+});
+
+test('existing shared image upload refreshes the list after success',async()=>{
+ const f=fixture();
+ try{
+  f.w._shRenderList(f.box,{id:1,kind:'shop'},null);await tick();
+  f.btn('📷 Фото').click();
+  const file=f.w.document.querySelector('#shared-image-sheet input');
+  Object.defineProperty(file,'files',{value:[new f.w.File(['image'],'saved.png',{type:'image/png'})]});
+  f.btn('Загрузить').click();await tick();
+  assert.equal(f.w.document.getElementById('shared-image-sheet'),null);
+  assert.equal(f.refreshCount(),1);
+ }finally{f.close();}
+});
+test('retrying image upload for a newly created task refreshes its preview',async()=>{
+ const f=fixture();
+ try{
+  f.w._shRenderList(f.box,{id:1,kind:'todo'},null);await tick();
+  f.w.NPSharedImages.chooseNewPhoto();
+  const chooser=f.w.document.querySelector('input[type="file"]');
+  Object.defineProperty(chooser,'files',{value:[new f.w.File(['image'],'task.png',{type:'image/png'})]});
+  chooser.dispatchEvent(new f.w.Event('change'));
+  f.lose();await f.w.NPSharedImages.afterCreate(1,{ok:true,ids:[77]});
+  assert.equal(f.refreshCount(),0);
+  f.w.NPSharedImages.chooseNewPhoto();await tick();
+  assert.equal(f.refreshCount(),1);
  }finally{f.close();}
 });
