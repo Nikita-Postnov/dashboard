@@ -76,3 +76,25 @@ test('Today uses one grid column despite the global button-row wrapping selector
   } finally {d.window.close();}
  }
 });
+
+test('shared-list remove and add controls have matching square tap targets',()=>{
+ const css=html.slice(html.indexOf('<style>')+7,html.indexOf('</style>'));
+ assert.match(html, /class="sh-chip-remove" onclick="shKick/);
+ assert.match(html, /class="sh-add-submit" onclick="shAdd/);
+ for(const width of [320,360,390]){
+  const d=new JSDOM('<html id="npcore-miniapp"><head><style>'+css+'</style></head><body><div id="shared-list"><div class="sh-people"><span class="sh-chip">Соня<button class="sh-chip-remove" aria-label="Убрать">✕</button></span></div><div class="sh-add"><input id="sh-add-in"><button class="sh-add-submit" aria-label="Добавить">+</button></div></div></body></html>');
+  try{
+   const w=d.window,doc=w.document;doc.documentElement.style.width=width+'px';
+   const input=w.getComputedStyle(doc.getElementById('sh-add-in'));
+   const row=w.getComputedStyle(doc.querySelector('.sh-add'));
+   assert.equal(row.flexWrap,'nowrap');
+   assert.equal(input.minWidth,'0');
+   for(const klass of ['sh-chip-remove','sh-add-submit']){
+    const button=w.getComputedStyle(doc.querySelector('.'+klass));
+    for(const key of ['width','height','minWidth','maxWidth','minHeight','maxHeight'])assert.equal(button[key],'44px',klass+' '+key+' at '+width);
+    assert.equal(button.padding,'0px');
+    assert.equal(button.flexShrink,'0');
+   }
+  }finally{d.window.close();}
+ }
+});
