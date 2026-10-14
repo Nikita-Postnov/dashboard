@@ -55,7 +55,7 @@ test('Today uses one grid column despite the global button-row wrapping selector
  const css=html.match(/<style>\s*(#npcore-miniapp body #workspace-today[\s\S]*?)<\/style>/)?.[1];
  assert.ok(css);
  for(const width of [320,360,390]){
-  const d=new JSDOM('<html id="npcore-miniapp"><head><style>'+css+'</style><style>#workspace-today{display:flex;flex-direction:column}</style></head><body><section id="workspace-today"><button id="workspace-today-settings">Мой экран</button><div id="today-list" style="display:contents"><div class="today-sec">Запланировано</div></div><details id="shared-widget" open><summary>Общий список</summary><select><option>Дела</option></select></details><details id="cd-box"><summary>Обратный отсчёт</summary></details><details id="fx-box"><summary>Конвертер валют</summary></details><div id="today-qr"><button>Камера</button><button>Галерея</button></div></section></body></html>');
+  const d=new JSDOM('<html id="npcore-miniapp"><head><style>#workspace-today{display:flex;flex-direction:column}</style><style>'+css+'</style></head><body><section id="workspace-today"><button id="workspace-today-settings">Мой экран</button><div id="today-list" style="display:contents"><div class="today-sec">Запланировано</div></div><details id="shared-widget" open><summary>Общий список</summary><select><option>Дела</option></select></details><details id="cd-box"><summary>Обратный отсчёт</summary></details><details id="fx-box"><summary>Конвертер валют</summary></details><div id="today-qr"><button>Камера</button><button>Галерея</button></div></section></body></html>');
   try {
    const w=d.window,doc=w.document,host=doc.getElementById('workspace-today'),style=w.getComputedStyle(host);
    doc.documentElement.style.width=width+'px';
