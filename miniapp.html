@@ -14943,6 +14943,7 @@ window._storageMove=async function(rel,name){
       method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({source:source,path:rel,destination:destination,dest_path:folder})
     });
+    if(result.copied) _storagePaths[destination]=folder;
     _storageNotice=result.moved
       ? '✓ «'+name+'» перемещён в '+label+' / '+(result.dest_path||'')
       : '⚠ '+(result.warning||'Копия создана, но удаление исходника не подтверждено');
