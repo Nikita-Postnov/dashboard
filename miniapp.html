@@ -1242,6 +1242,15 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
 #npcore-miniapp body button.tab {padding:9px 4px !important;}
 #npcore-miniapp body :is(button#fab, button#qadd-fab) {padding:0 !important;font-size:24px !important;}
 #npcore-miniapp body .sh-new > button {flex:0 0 52px;width:52px;height:52px;min-width:52px;font-size:24px !important;}
+/* Consistent 44px tap targets for removing a participant and adding a shared-list item. */
+#npcore-miniapp body #shared-list .sh-people .sh-chip{display:inline-flex;align-items:center;gap:6px;min-height:44px;max-width:100%;box-sizing:border-box;padding:2px 4px 2px 9px}
+#npcore-miniapp body #shared-list .sh-add{align-items:center;flex-wrap:nowrap!important;max-width:100%}
+#npcore-miniapp body #shared-list .sh-add input{flex:1 1 auto;min-width:0;max-width:100%}
+#npcore-miniapp body #shared-list .sh-chip .sh-chip-remove,
+#npcore-miniapp body #shared-list .sh-add .sh-add-submit{display:inline-flex;align-items:center;justify-content:center;flex:0 0 44px!important;width:44px!important;min-width:44px!important;max-width:44px!important;height:44px!important;min-height:44px!important;max-height:44px!important;box-sizing:border-box;padding:0!important;margin:0!important;line-height:1!important;white-space:nowrap!important}
+#npcore-miniapp body #shared-list .sh-chip .sh-chip-remove{font-size:20px!important;background:var(--overlay-strong)!important;color:var(--text)!important}
+#npcore-miniapp body #shared-list .sh-add .sh-add-submit{font-size:24px!important}
+
 #npcore-miniapp body :is(select, select[id], select[class]) {
   appearance:auto !important;
   color-scheme:var(--np-color-scheme, dark);
@@ -5488,7 +5497,7 @@ function _shRenderList(box, d, people) {
       '<div class="title">' + (d.kind === 'todo' ? '✅ ' : '🛒 ') + escHtml(d.title) + '</div></div>' +
     '<div class="sh-people">' + d.members.map(function (m) {
       var kick = d.role === 'owner' && !m.me
-        ? '<button onclick="shKick(' + d.id + ',' + m.uid + ')" aria-label="Убрать">✕</button>' : '';
+        ? '<button class="sh-chip-remove" onclick="shKick(' + d.id + ',' + m.uid + ')" aria-label="Убрать">✕</button>' : '';
       return '<span class="sh-chip' + (m.status === 'invited' ? ' pending' : '') + '">' +
         (m.role === 'owner' ? '👨‍💻 ' : '') + escHtml(m.name) + (m.me ? ' (ты)' : '') +
         (m.status === 'invited' ? ' · ждём' : '') + kick + '</span>';
@@ -5503,7 +5512,7 @@ function _shRenderList(box, d, people) {
   }
   html += '<div class="sh-add"><input id="sh-add-in" maxlength="600" placeholder="' +
       (d.kind === 'todo' ? 'Записать, что сделать (через запятую — несколько)' : 'Записать, что купить (через запятую — несколько)') +
-      '" onkeydown="if(event.key===\'Enter\')shAdd()"><button onclick="shAdd()" aria-label="Добавить">+</button></div>';
+      '" onkeydown="if(event.key===\'Enter\')shAdd()"><button class="sh-add-submit" onclick="shAdd()" aria-label="Добавить">+</button></div>';
   if(d.kind==='shop')html+='<div class="sh-add-quantity"><label for="sh-add-quantity">Количество каждого пункта</label><input id="sh-add-quantity" inputmode="decimal" value="1" maxlength="13" aria-label="Количество каждого пункта"><select id="sh-add-unit" aria-label="Единица измерения" onchange="shAddUnit()">'+shUnitOptions('шт')+'</select><input id="sh-add-unit-custom" maxlength="20" placeholder="Своя единица" aria-label="Своя единица измерения" hidden></div>';
   if (!d.items.length) html += '<div class="empty">Пусто</div>';
   function renderItem(it) {
