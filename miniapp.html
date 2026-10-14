@@ -1251,6 +1251,26 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
 #npcore-miniapp body #shared-list .sh-chip .sh-chip-remove{flex:0 0 28px!important;width:28px!important;min-width:28px!important;max-width:28px!important;height:28px!important;min-height:28px!important;max-height:28px!important;font-size:16px!important;background:transparent!important;color:var(--hint)!important}
 #npcore-miniapp body #shared-list .sh-add .sh-add-submit{flex:0 0 44px!important;width:44px!important;min-width:44px!important;max-width:44px!important;height:44px!important;min-height:44px!important;max-height:44px!important;font-size:24px!important}
 
+/* Input-adjacent add controls have the same stable footprint across MiniApp tabs. */
+#npcore-miniapp body :is(.subs-quick,.shop-add,.sh-new,.sh-add,.wd-add):not(.tabs),
+#npcore-miniapp body div:has(> input:is([id^="new-check"],[id^="add-check-"],[id^="add-sub-"],#qa-note-search)):not(.tabs){
+  display:flex;flex-wrap:nowrap!important;align-items:center;min-width:0;max-width:100%;
+}
+#npcore-miniapp body :is(.subs-quick,.shop-add,.sh-new,.sh-add,.wd-add) > input,
+#npcore-miniapp body div > input:is([id^="new-check"],[id^="add-check-"],[id^="add-sub-"],#qa-note-search){
+  flex:1 1 0%!important;min-width:0!important;max-width:100%;
+}
+#npcore-miniapp body :is(.subs-quick,.shop-add,.sh-new,.sh-add) > button,
+#npcore-miniapp body .wd-add > button#wd-btn,
+#npcore-miniapp body div > input:is([id^="new-check"],[id^="add-check-"],[id^="add-sub-"],#qa-note-search) + button {
+  display:inline-flex;align-items:center;justify-content:center;
+  flex:0 0 44px!important;width:44px!important;min-width:44px!important;max-width:44px!important;
+  height:44px!important;min-height:44px!important;max-height:44px!important;
+  box-sizing:border-box;padding:0!important;margin:0!important;
+  font-size:22px!important;line-height:1!important;white-space:nowrap!important;
+}
+
+
 #npcore-miniapp body :is(select, select[id], select[class]) {
   appearance:auto !important;
   color-scheme:var(--np-color-scheme, dark);
