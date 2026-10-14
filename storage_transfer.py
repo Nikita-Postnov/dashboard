@@ -60,7 +60,7 @@ def _metadata(meta):
 def _partial(name, destination, dest_path, detail):
     return {"ok": True, "moved": False, "copied": True, "name": name,
             "destination": destination, "dest_path": dest_path,
-            "warning": "Копия проверена, но исходник остался: " + detail}
+            "warning": "Копия проверена; удаление исходника не подтверждено: " + detail}
 
 
 class _Reader:
