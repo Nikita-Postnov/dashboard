@@ -72,6 +72,7 @@ python3 -m pytest -q \
   test_shared_images.py \
   test_shared_api.py \
   test_ui_controls.py \
+  test_deploy_dashboard.py \
   test_workspace_api.py::test_module_hash_is_part_of_html_version
 
 bash "$safe_deploy" dashboard "$rollback"
