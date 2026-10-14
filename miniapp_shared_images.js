@@ -7,6 +7,7 @@
   window.addEventListener('pagehide',cleanup);
   async function json(url,options){const response=await fetch(url,options);let data;try{data=await response.json();}catch(_){throw Error('Сервер вернул HTTP '+response.status+'. Повторить попытку.');}if(!response.ok||!data.ok){const error=Error(data.detail||data.error||'Не удалось выполнить действие');error.status=response.status;throw error;}return data;}
   const path=(lid,iid,aid)=>'/api/shared/'+lid+'/items/'+iid+'/images'+(aid?'/'+aid:'');
+  async function refreshShared(lid){if(window._shOpen===lid&&typeof window._shLoadList==='function')await window._shLoadList(true);}
   async function bytes(url){const r=await fetch(url);if(!r.ok)throw Error('Изображение недоступно (HTTP '+r.status+')');return URL.createObjectURL(await r.blob());}
   async function open(lid,iid,images,index,control){control.disabled=true;const full=[];try{for(const image of images)full.push({url:await bytes(path(lid,iid,image.id)),name:image.name});if(!control.isConnected){full.forEach(i=>URL.revokeObjectURL(i.url));return;}window.openAttachLightbox(full[index].url,full[index].name,full,index);const viewer=document.getElementById('attach-lightbox');const observer=new MutationObserver(()=>{if(!viewer?.isConnected){full.forEach(i=>URL.revokeObjectURL(i.url));observer.disconnect();}});observer.observe(document.body,{childList:true});}catch(error){full.forEach(i=>URL.revokeObjectURL(i.url));toast(error.message);}finally{control.disabled=false;}}
   function upload(lid,iid,existing){
@@ -19,7 +20,7 @@
     const save=button('Загрузить',async()=>{if(busy)return;const chosen=intent?.file||file.files?.[0];if(!chosen){error.textContent='Выбрать изображение';return;}if(!chosen.size||chosen.size>10*1024*1024){error.textContent='Изображение до 10 МБ';return;}if(existing>=4){error.textContent='К пункту можно прикрепить до четырёх изображений';return;}
       if(!intent){const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);intent={file:chosen,token:Array.from(bytes,v=>v.toString(16).padStart(2,'0')).join('')};}
       const body=new FormData();body.append('file',intent.file);busy=true;lock();error.textContent='Загружаю изображение…';
-      try{await json(path(lid,iid),{method:'POST',headers:{'X-NPCore-Image-Request':intent.token},body});intent=null;wrap.remove();if(window._shOpen===lid)await shRefresh(true);}
+      try{await json(path(lid,iid),{method:'POST',headers:{'X-NPCore-Image-Request':intent.token},body});intent=null;wrap.remove();await refreshShared(lid);}
       catch(failure){if(failure.status>=400&&failure.status<500)intent=null;error.textContent=failure.message+' В случае потери ответа повторить загрузку.';}
       finally{busy=false;lock();}
     });
@@ -31,7 +32,7 @@
     try{const data=await json('/api/shared/'+detail.id+'/images');if(ticket!==sequence||!box.isConnected)return;
       for(const[iid,{panel,add}]of panels){const images=data.items[iid]||[];panel._images=images;add.disabled=images.length>=4;
         for(let index=0;index<images.length;index++){const image=images[index],group=node('div');group.className='sh-image-cell';const preview=button('',()=>open(detail.id,iid,images,index,preview));preview.className='sh-image-preview';preview.setAttribute('aria-label','Открыть изображение '+image.name);const img=node('img');img.alt=image.name;img.loading='lazy';preview.append(img);group.append(preview);
-          const remove=button('×',async()=>{if(!confirm('Удалить изображение «'+image.name+'»?'))return;remove.disabled=true;try{await json(path(detail.id,iid,image.id),{method:'DELETE'});if(window._shOpen===detail.id)await shRefresh(true);}catch(error){toast(error.message);remove.disabled=false;}});remove.className='icon-btn del';remove.setAttribute('aria-label','Удалить изображение '+image.name);group.append(remove);panel.append(group);
+          const remove=button('×',async()=>{if(!confirm('Удалить изображение «'+image.name+'»?'))return;remove.disabled=true;try{await json(path(detail.id,iid,image.id),{method:'DELETE'});await refreshShared(detail.id);}catch(error){toast(error.message);remove.disabled=false;}});remove.className='icon-btn del';remove.setAttribute('aria-label','Удалить изображение '+image.name);group.append(remove);panel.append(group);
           const key=detail.id+':'+image.id;try{const url=urls.get(key)||await bytes(path(detail.id,iid,image.id)+'?thumb=true');if(ticket!==sequence){if(!urls.has(key))URL.revokeObjectURL(url);continue;}urls.set(key,url);img.src=url;}catch(error){preview.textContent='Фото недоступно';preview.disabled=true;}
         }
       }
@@ -88,7 +89,7 @@
       await json(path(active.lid,active.itemId),{method:'POST',headers:{'X-NPCore-Image-Request':active.token},body});
       if(prepared===active)prepared=null;
       toast('📷 Фото прикреплено');
-      if(refresh&&window._shOpen===active.lid&&typeof window.shRefresh==='function')await window.shRefresh(true);
+      if(refresh)await refreshShared(active.lid);
       return true;
     }catch(error){
       if(error.status>=400&&error.status<500)active.token=newPhotoToken();
