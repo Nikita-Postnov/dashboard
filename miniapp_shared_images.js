@@ -62,7 +62,7 @@
   function chooseNewPhoto(){
     const lid=window._shOpen;
     if(!lid)return;
-    if(prepared?.lid===lid&&prepared.itemId){void retryNewPhoto(false);return;}
+    if(prepared?.lid===lid&&prepared.itemId){void retryNewPhoto(true);return;}
     const chooser=node('input');chooser.type='file';chooser.accept='image/jpeg,image/png,image/webp,image/gif';
     chooser.setAttribute('aria-label','Выбрать фото для нового пункта');
     chooser.style.cssText='position:fixed;left:-9999px;top:0;opacity:0;pointer-events:none';
