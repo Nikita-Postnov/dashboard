@@ -1498,6 +1498,8 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 <script src="/miniapp/shared-images.js" defer></script>
 <style>
 #npcore-miniapp body #workspace-today{display:grid!important;grid-template-columns:minmax(0,1fr);align-content:start;width:100%;max-width:100%;min-width:0;box-sizing:border-box}
+/* Respect the Today-only visibility state even with the high-specificity grid layout. */
+#npcore-miniapp body #workspace-today[hidden]{display:none!important}
 /* Today is one responsive column, unaffected by the general flex-wrap rule for button groups. */
 #npcore-miniapp body #workspace-today > :not(#today-list){width:100%;max-width:100%;min-width:0;box-sizing:border-box}
 #npcore-miniapp body #workspace-today details > summary{min-width:0;max-width:100%}
