@@ -122,3 +122,37 @@ test('Today-only settings and cards hide when the Today tab is inactive',()=>{
   assert.equal(d.window.getComputedStyle(host).display,'grid');
  } finally {d.window.close();}
 });
+
+test('all inline add buttons stay square across MiniApp tabs at phone widths',()=>{
+ const css=html.slice(html.indexOf('<style>')+7,html.indexOf('</style>'));
+ const cases=[
+  {name:'expenses and subscriptions',row:'subs-quick',id:'exp-in'},
+  {name:'shopping',row:'shop-add',id:'shop-in'},
+  {name:'new shared list',row:'sh-new',id:'sh-new-title',extra:'<select><option>🛒</option></select>'},
+  {name:'shared list items',row:'sh-add',id:'sh-add-in'},
+  {name:'dictionary',row:'wd-add',id:'wd-in',extra:'<button class="wd-own-btn">Своё</button>',button:'id="wd-btn"'},
+  {name:'new checklist',row:'rem-toolbar',id:'new-check-name',extra:'<button>Шаблоны</button>'},
+  {name:'checklist entry',row:'test-entry',id:'add-check-0'},
+  {name:'checklist subentry',row:'test-subentry',id:'add-sub-0-0'},
+  {name:'QA notes',row:'test-qa',id:'qa-note-search'}
+ ];
+ for(const width of [320,360,390]){
+  let markup=cases.map((x,i)=>'<div data-case="'+i+'" class="'+x.row+'"><input id="'+x.id+'" value="текст">'+(x.extra&&!x.id.startsWith('wd-')?x.extra:'')+'<button '+(x.button||'')+' aria-label="Добавить">+</button>'+(x.id==='wd-in'?x.extra:'')+'</div>').join('');
+  const d=new JSDOM('<html id="npcore-miniapp"><head><style>'+css+'</style></head><body>'+markup+'</body></html>');
+  try {
+   const w=d.window,doc=w.document;doc.documentElement.style.width=width+'px';
+   for(const [i,item] of cases.entries()){
+    const row=doc.querySelector('[data-case="'+i+'"]');
+    const button=row.querySelector('[aria-label="Добавить"]');
+    const style=w.getComputedStyle(button);
+    const wrapper=w.getComputedStyle(row);
+    const input=w.getComputedStyle(row.querySelector('input'));
+    assert.equal(wrapper.flexWrap,'nowrap',item.name+' wrapping at '+width);
+    assert.match(input.minWidth,/^0(?:px)?$/,item.name+' input minWidth');
+    for(const key of ['width','minWidth','maxWidth','height','minHeight','maxHeight'])
+     assert.equal(style[key],'44px',item.name+' '+key+' at '+width);
+    assert.equal(style.padding,'0px',item.name+' padding at '+width);
+   }
+  } finally {d.window.close();}
+ }
+});
