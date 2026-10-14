@@ -25,3 +25,28 @@ test('selection and undo bars stack and floating buttons stay clear after drag a
 test('action rows wrap on narrow screens and fixed icon controls keep zero padding',()=>{
  const css=html.slice(html.indexOf('<style>')+7,html.indexOf('</style>'));const d=new JSDOM('<html id="npcore-miniapp"><style>'+css+'</style><body><div class="modal-buttons"><button>Длинное название кнопки</button><button>Сохранить</button></div><button id="fs-btn"></button></body></html>');try{assert.equal(d.window.getComputedStyle(d.window.document.querySelector('.modal-buttons')).flexWrap,'wrap');assert.equal(d.window.getComputedStyle(d.window.document.getElementById('fs-btn')).padding,'0px');}finally{d.window.close();}
 });
+
+test('Today sections remain viewport-sized when the list is display:contents',()=>{
+ const match=html.match(/<style>\s*(#npcore-miniapp body #workspace-today[\s\S]*?)<\/style>/);
+ assert.ok(match,'responsive Today CSS exists');
+ for(const width of [320,375,390]){
+  const d=new JSDOM('<html id="npcore-miniapp"><head><style>'+match[1]+'</style></head><body><div class="tabs"></div><div id="workspace-bar"></div><section id="workspace-today"><button id="workspace-today-settings">⚙ Мой экран</button><div id="today-list" style="display:contents"><div class="today-sec"><div class="today-card"><span class="text">Длинная задача</span><span class="today-list-label">very-long-no-spaces-label-to-check-wrapping</span></div></div></div></section></body></html>');
+  try{
+   const w=d.window,styles=w.getComputedStyle.bind(w),doc=w.document;
+   doc.documentElement.style.width=width+'px';
+   const sec=doc.querySelector('.today-sec'),card=doc.querySelector('.today-card');
+   assert.equal(styles(doc.documentElement).overflowX,'clip');
+   assert.equal(styles(doc.body).overflowX,'clip');
+   assert.equal(styles(doc.body).maxWidth,'100%');
+   assert.equal(styles(doc.querySelector('#workspace-today')).maxWidth,'100%');
+   assert.equal(styles(doc.querySelector('#workspace-today-settings')).width,'100%');
+   for(const el of [sec,card]){
+    assert.equal(styles(el).maxWidth,'100%');
+    assert.equal(styles(el).minWidth,'0');
+   }
+   assert.equal(styles(sec).width,'100%');
+   assert.equal(styles(doc.querySelector('.today-list-label')).whiteSpace,'normal');
+   assert.equal(styles(doc.querySelector('.today-list-label')).overflowWrap,'anywhere');
+  }finally{d.window.close();}
+ }
+});
