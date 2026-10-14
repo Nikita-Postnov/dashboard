@@ -77,7 +77,7 @@ test('Today uses one grid column despite the global button-row wrapping selector
  }
 });
 
-test('shared-list remove and add controls have matching square tap targets',()=>{
+test('shared-list remove button stays compact and add button stays 44px square',()=>{
  const css=html.slice(html.indexOf('<style>')+7,html.indexOf('</style>'));
  assert.match(html, /class="sh-chip-remove" onclick="shKick/);
  assert.match(html, /class="sh-add-submit" onclick="shAdd/);
@@ -85,16 +85,20 @@ test('shared-list remove and add controls have matching square tap targets',()=>
   const d=new JSDOM('<html id="npcore-miniapp"><head><style>'+css+'</style></head><body><div id="shared-list"><div class="sh-people"><span class="sh-chip">Соня<button class="sh-chip-remove" aria-label="Убрать">✕</button></span></div><div class="sh-add"><input id="sh-add-in"><button class="sh-add-submit" aria-label="Добавить">+</button></div></div></body></html>');
   try{
    const w=d.window,doc=w.document;doc.documentElement.style.width=width+'px';
-   const input=w.getComputedStyle(doc.getElementById('sh-add-in'));
    const row=w.getComputedStyle(doc.querySelector('.sh-add'));
+   const input=w.getComputedStyle(doc.getElementById('sh-add-in'));
    assert.equal(row.flexWrap,'nowrap');
    assert.match(input.minWidth,/^0(?:px)?$/);
-   for(const klass of ['sh-chip-remove','sh-add-submit']){
+   const chip=w.getComputedStyle(doc.querySelector('.sh-chip'));
+   assert.equal(chip.minHeight,'32px');
+   for(const [klass,size,fontSize] of [['sh-chip-remove',28,'16px'],['sh-add-submit',44,'24px']]){
     const button=w.getComputedStyle(doc.querySelector('.'+klass));
-    for(const key of ['width','height','minWidth','maxWidth','minHeight','maxHeight'])assert.equal(button[key],'44px',klass+' '+key+' at '+width);
+    for(const key of ['width','height','minWidth','maxWidth','minHeight','maxHeight'])assert.equal(button[key],size+'px',klass+' '+key+' at '+width);
+    assert.equal(button.fontSize,fontSize);
     assert.equal(button.padding,'0px');
-    assert.match(css, new RegExp('\\.sh-chip\\s+\\.sh-chip-remove,[\\s\\S]*?flex:0 0 44px!important'));
    }
+   assert.match(css, /\.sh-chip \.sh-chip-remove\{flex:0 0 28px!important;/);
+   assert.match(css, /\.sh-add \.sh-add-submit\{flex:0 0 44px!important;/);
   }finally{d.window.close();}
  }
 });
