@@ -8,6 +8,7 @@ from pathlib import Path
 import stat
 import tempfile
 
+import httpx
 from fastapi import Request
 
 import yandex_disk as Y
@@ -135,12 +136,15 @@ async def _disk_to_server(context, disk, rel, dest_path):
         digest = hashlib.sha256()
         count = 0
         with os.fdopen(fd, "wb") as stream:
-            async for chunk in response.aiter_raw():
-                count += len(chunk)
-                if count > size or count > TRANSFER_LIMIT:
-                    raise Y.failure(502, "Размер скачанного файла не совпадает с исходным")
-                digest.update(chunk)
-                await asyncio.to_thread(stream.write, chunk)
+            try:
+                async for chunk in response.aiter_raw():
+                    count += len(chunk)
+                    if count > size or count > TRANSFER_LIMIT:
+                        raise Y.failure(502, "Размер скачанного файла не совпадает с исходным")
+                    digest.update(chunk)
+                    await asyncio.to_thread(stream.write, chunk)
+            except httpx.HTTPError:
+                raise Y.failure(503, "Не удалось скачать файл с Яндекс Диска") from None
             stream.flush()
             os.fsync(stream.fileno())
         if count != size or digest.hexdigest() != digest_expected:
@@ -167,6 +171,12 @@ async def _disk_to_server(context, disk, rel, dest_path):
                 continue
         if chosen is None:
             raise Y.failure(409, "Слишком много файлов с одинаковым именем")
+        # The filename itself must be durable before removing the cloud source.
+        directory_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
         target_path = (dest_path + "/" if dest_path else "") + chosen
         try:
             await disk.api("DELETE", "/resources", path=disk.path(rel), permanently="false")
