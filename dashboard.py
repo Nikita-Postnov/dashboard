@@ -10597,3 +10597,6 @@ colleagues.register(app, lambda: DB_PATH, _shared_uid)
 
 import colleague_import
 colleague_import.register(app, lambda: DB_PATH, _shared_uid, globals())
+
+import shared_images
+shared_images.register(app, globals())

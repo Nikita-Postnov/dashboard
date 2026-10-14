@@ -156,20 +156,27 @@ public final class WidgetInstrumentation extends Instrumentation {
             runOnMainSync(() -> find(hostView,"↻").performClick());
             Activity refreshScreen=refreshed.waitForActivityWithTimeout(30000);removeMonitor(refreshed);
             check(refreshScreen!=null,"manual refresh button did not launch foreground refresh");
+            check(refreshScreen.getWindow().getAttributes().alpha==0f,"manual refresh displayed an intermediate window");
+            check((refreshScreen.getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)!=0,"manual refresh blocked launcher touches");
             await(() -> Store.get(context,id).optLong("seen")>seenBefore&&find(hostView,"Список после обновления")!=null&&find(hostView,"\uD83D\uDC65 Анна")!=null,"real refresh button did not fetch changed list and members");
             await(() -> finished(refreshScreen),"successful manual refresh screen did not close");
             progress("real refresh button fetched changed list without background jobs");
-            // A temporary server failure preserves the last list and offers a real retry, without mutating widget credentials/origin.
+            // Failure stays on the widget; tapping the same launcher button retries without a dialog.
             Api.call(origin,null,"/fixture/refresh-unavailable","POST",null);
             ActivityMonitor offlineMonitor=addMonitor(Refresh.class.getName(),null,false);
             runOnMainSync(() -> find(hostView,"↻").performClick());
             Activity offlineScreen=offlineMonitor.waitForActivityWithTimeout(30000);removeMonitor(offlineMonitor);
-            check(offlineScreen!=null,"offline refresh did not open status screen");
-            await(() -> find(offlineScreen.getWindow().getDecorView(),"Повторить").isEnabled(),"offline refresh did not enable retry");
+            check(offlineScreen!=null,"offline refresh did not launch silent refresh");
+            check(offlineScreen.getWindow().getAttributes().alpha==0f,"offline refresh displayed an intermediate window");
+            await(() -> finished(offlineScreen),"failed silent refresh did not finish");
+            check(Sync.status(Store.get(context,id)).contains("Нет связи"),"offline refresh did not show the error on the widget");
             check(Store.get(context,id).getJSONObject("snapshot").getJSONArray("items").length()==2,"offline refresh erased cached list");
             Api.call(origin,null,"/fixture/refresh-available","POST",null);
-            runOnMainSync(() -> find(offlineScreen.getWindow().getDecorView(),"Повторить").performClick());
-            await(() -> finished(offlineScreen),"manual retry did not finish online",60);
+            ActivityMonitor retryMonitor=addMonitor(Refresh.class.getName(),null,false);
+            runOnMainSync(() -> find(hostView,"↻").performClick());
+            Activity retryScreen=retryMonitor.waitForActivityWithTimeout(30000);removeMonitor(retryMonitor);
+            check(retryScreen!=null,"launcher retry did not launch silent refresh");
+            await(() -> finished(retryScreen)&&!Sync.status(Store.get(context,id)).contains("Нет связи"),"launcher retry did not finish online",60);
             summary.putString("stream","PASS: real refresh button, job-independent HTTP update and offline retry\n");
             Api.call(origin,null,"/fixture/add","POST",null);
             java.util.Map<String,String> event=new java.util.HashMap<>();

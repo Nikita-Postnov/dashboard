@@ -2,6 +2,8 @@ package ru.npcore.widget;
 
 import android.appwidget.AppWidgetManager;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.view.View;
 import android.widget.RemoteViews;
 import android.widget.RemoteViewsService;
 import org.json.JSONArray;
@@ -27,6 +29,10 @@ public final class Rows extends RemoteViewsService {
                 boolean done = item.optInt("done") != 0;
                 RemoteViews row = new RemoteViews(getPackageName(), R.layout.row);
                 row.setTextViewText(R.id.text, item.optString("text"));
+                Bitmap preview = Previews.decode(item.optString("image_preview"));
+                row.setImageViewBitmap(R.id.image_preview, preview);
+                row.setViewVisibility(R.id.image_preview, preview == null ? View.GONE : View.VISIBLE);
+                row.setContentDescription(R.id.image_preview, "Изображение: " + item.optString("text"));
                 row.setTextViewText(R.id.check, done ? "✓" : "○");
                 row.setTextColor(R.id.text, done ? 0xff9eacbe : 0xffffffff);
                 row.setContentDescription(R.id.row, (done ? "Вернуть: " : "Отметить: ") + item.optString("text"));
