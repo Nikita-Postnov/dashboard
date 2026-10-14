@@ -14946,7 +14946,7 @@ window._storageMove=async function(rel,name){
     _storageNotice=result.moved
       ? '✓ «'+name+'» перемещён в '+label+' / '+(result.dest_path||'')
       : '⚠ '+(result.warning||'Копия создана, но удаление исходника не подтверждено');
-    toast(result.moved?'✓ Файл перемещён':'⚠ Файл скопирован, исходник сохранён');
+    toast(result.moved?'✓ Файл перемещён':'⚠ Копия создана; проверьте исходник');
   }catch(e){
     _storageNotice='Ошибка переноса: '+(e.message||String(e))+'. Проверьте папку назначения перед повтором.';
     toast('✖ Перенос не выполнен');
