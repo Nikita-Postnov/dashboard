@@ -102,3 +102,23 @@ test('shared-list remove button stays compact and add button stays 44px square',
   }finally{d.window.close();}
  }
 });
+
+test('Today-only settings and cards hide when the Today tab is inactive',()=>{
+ const css=html.match(/<style>\s*(#npcore-miniapp body #workspace-today[\s\S]*?)<\/style>/)?.[1];
+ assert.ok(css,'Today responsive stylesheet must exist');
+ assert.match(css,/#npcore-miniapp body #workspace-today\{display:grid!important;/);
+ assert.match(css,/#npcore-miniapp body #workspace-today\[hidden\]\{display:none!important\}/);
+ const workspace=fs.readFileSync(__dirname+'/miniapp_workspace.js','utf8');
+ assert.match(workspace,/const show = typeof currentTab === 'undefined' \|\| currentTab === 'today';/);
+ assert.match(workspace,/if \(host.hidden === show\) host.hidden = !show;/);
+ const d=new JSDOM('<html id="npcore-miniapp"><head><style>'+css+'</style></head><body><section id="workspace-today"><button id="workspace-today-settings">Мой экран</button><div class="today-card">Сегодня</div></section></body></html>');
+ try {
+  const doc=d.window.document,host=doc.getElementById('workspace-today');
+  assert.equal(d.window.getComputedStyle(host).display,'grid');
+  host.hidden=true;
+  assert.equal(d.window.getComputedStyle(host).display,'none');
+  assert.ok(host.contains(doc.getElementById('workspace-today-settings')));
+  host.hidden=false;
+  assert.equal(d.window.getComputedStyle(host).display,'grid');
+ } finally {d.window.close();}
+});
