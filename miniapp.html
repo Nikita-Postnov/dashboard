@@ -14793,7 +14793,7 @@ function closeRecurringModalToOnce() {
 
 
 // storage
-var _storagePath = "", _storageBackend = 'server', _storageOffset = 0, _storageLoad = 0, _storageBusy = false, _storagePreviewId = 0;
+var _storagePath = "", _storageBackend = 'server', _storageOffset = 0, _storageLoad = 0, _storageBusy = false, _storagePreviewId = 0, _storageNotice = '';
 var _storagePaths = {server:'',yandex:''};
 try { if(localStorage.getItem('npcore.storage.backend')==='yandex') _storageBackend='yandex'; } catch(e){}
 function _storageApi(action,source){ return '/api/storage/'+((source||_storageBackend)==='yandex'?'yandex/':'')+action; }
@@ -14842,6 +14842,7 @@ async function loadStorage(){
     var d=await _storageJson(_storageApi('list',source)+'?path='+encodeURIComponent(path)+(source==='yandex'?'&offset='+page:''));
     if(generation!==_storageLoad) return;
     var h=_storageSelector();
+    if(_storageNotice) h+='<div role="status" style="padding:10px 0;font-size:13px;">'+escHtml(_storageNotice)+'</div>';
     h+='<div style="font-size:12px;opacity:.6;margin-bottom:8px;">\u0421\u0432\u043e\u0431\u043e\u0434\u043d\u043e: '+_fmtBytes(q.free_for_upload||0)+'</div>';
     h+='<div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-bottom:8px;font-size:13px;">';
     h+='<a href="#" onclick="_storageGo(\'\');return false;" style="color:var(--link);">\ud83c\udfe0</a>';
@@ -14876,6 +14877,7 @@ async function loadStorage(){
       h+='<div class="sys-row" style="align-items:center;">'
         +'<a href="#" onclick="_storagePreview(\''+_storageAttr(f.rel)+'\',\''+_storageAttr(f.name)+'\',\''+f.preview+'\');return false;" style="flex:1;">'
         +icon+' '+escHtml(f.name)+' <span style="opacity:.45;font-size:11px;">'+_fmtBytes(f.size)+'</span></a>'
+        +'<button class="sys-btn" '+(_storageBusy?'disabled ':'')+'onclick="_storageMove(\''+_storageAttr(f.rel)+'\',\''+_storageAttr(f.name)+'\')" title="Переместить в другое хранилище">⇄ '+(source==='server'?'На Диск':'На сервер')+'</button>'
         +'<button class="icon-btn del" onclick="_storageDel(\''+_storageAttr(f.rel)+'\',false)">'+_icon('trash')+'</button>'
         +'</div>';
     });
@@ -14924,6 +14926,34 @@ window._storageUpload=async function(files){
     }catch(e){ toast('✖ '+files[i].name+': '+e.message); }
   }
   }finally{_storageBusy=false;loadStorage();}
+};
+window._storageMove=async function(rel,name){
+  if(_storageBusy) return;
+  var source=_storageBackend, destination=source==='server'?'yandex':'server';
+  var label=destination==='yandex'?'Яндекс Диск':'Сервер';
+  var folder=prompt('Папка назначения ('+label+').\\nПустое поле — корневая папка:',_storagePaths[destination]||'');
+  if(folder===null) return;
+  folder=folder.trim();
+  if(!confirm('Переместить «'+name+'» → '+label+(folder?' / '+folder:' /')+'?\\nИсходник удалится только после проверки копии.')) return;
+  _storageBusy=true;
+  _storageNotice='Переношу «'+name+'» → '+label+'…';
+  loadStorage();
+  try{
+    var result=await _storageJson('/api/storage/transfer',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({source:source,path:rel,destination:destination,dest_path:folder})
+    });
+    _storageNotice=result.moved
+      ? '✓ «'+name+'» перемещён в '+label+' / '+(result.dest_path||'')
+      : '⚠ '+(result.warning||'Копия создана, но удаление исходника не подтверждено');
+    toast(result.moved?'✓ Файл перемещён':'⚠ Файл скопирован, исходник сохранён');
+  }catch(e){
+    _storageNotice='Ошибка переноса: '+(e.message||String(e))+'. Проверьте папку назначения перед повтором.';
+    toast('✖ Перенос не выполнен');
+  }finally{
+    _storageBusy=false;
+    loadStorage();
+  }
 };
 window._storageDel=async function(rel,isDir){
   var source=_storageBackend;
