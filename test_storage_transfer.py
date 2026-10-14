@@ -160,3 +160,25 @@ def test_disk_to_server_insufficient_free_space_preserves_remote_file(transfer, 
     assert result.status_code == 507
     assert not (root / "large.txt").exists()
     assert Y.ROOT + "/Files/large.txt" in remote.files
+
+def test_symlink_to_local_source_is_rejected_before_upload(transfer, tmp_path):
+    api, remote, root, _ = transfer
+    real = root / "real.txt"
+    real.write_bytes(b"unchanged")
+    (root / "alias.txt").symlink_to(real)
+    response = move(api, "server", "alias.txt")
+    assert response.status_code == 400
+    assert real.read_bytes() == b"unchanged"
+    assert not remote.files
+
+
+def test_symlink_to_destination_directory_is_rejected(transfer, tmp_path):
+    api, remote, root, _ = transfer
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / "external").symlink_to(outside, target_is_directory=True)
+    remote.files[Y.ROOT + "/Files/doc.txt"] = b"protected"
+    result = move(api, "yandex", "doc.txt", "external")
+    assert result.status_code == 400
+    assert not list(outside.iterdir())
+    assert Y.ROOT + "/Files/doc.txt" in remote.files
