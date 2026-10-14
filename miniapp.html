@@ -4834,11 +4834,12 @@ window.subsSave = async function () {
       const selectVisible=button('Выбрать найденных',()=>{if(bulkBusy||bulkIntent)return;cards.filter(entry=>!entry.card.hidden).forEach(({item})=>selected.set(item.id,item.version));updateSelection();});
       const clear=button('Снять выбор',()=>{if(bulkBusy||bulkIntent)return;selected.clear();updateSelection();});
       const removeSelected=button('Удалить выбранных',()=>deleteMany(false)),removeAll=button('Удалить всех',()=>deleteMany(true));removeSelected.className=removeAll.className='colleague-delete';
-      bulk.append(selectedCount,selectVisible,clear,removeSelected,removeAll);
+      const exitSelection=button('Выйти из выбора',()=>{if(bulkBusy||bulkIntent)return;selectionMode=false;selected.clear();updateSelection();});
+      bulk.append(selectedCount,selectVisible,clear,removeSelected,removeAll,exitSelection);
       function updateSelection(){
         const frozen=bulkBusy||!!bulkIntent;choose.textContent=selectionMode?'Завершить выбор':'Выбрать';choose.disabled=add.disabled=importer.disabled=frozen;
         bulk.hidden=!selectionMode&&!bulkIntent;selectedCount.textContent='Выбрано: '+selected.size;
-        selectVisible.disabled=clear.disabled=frozen;removeAll.disabled=frozen||!items.length;removeAll.textContent='Удалить всех ('+items.length+')';
+        selectVisible.disabled=clear.disabled=exitSelection.disabled=frozen;removeAll.disabled=frozen||!items.length;removeAll.textContent='Удалить всех ('+items.length+')';
         removeSelected.textContent=bulkIntent?'Повторить удаление':'Удалить выбранных';removeSelected.disabled=bulkBusy||!bulkIntent&&!selected.size;
         cards.forEach(({selection,check,actions,item})=>{selection.hidden=!selectionMode;check.checked=selected.has(item.id);check.disabled=frozen;actions.querySelectorAll('button').forEach(control=>control.disabled=frozen);});
       }
