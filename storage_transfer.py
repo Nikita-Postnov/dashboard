@@ -20,6 +20,21 @@ def _fingerprint(st):
     return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
+def _local_path(context, rel):
+    """Reject symlink components before accessing a path inside the server store."""
+    root = context["STORAGE_ROOT"]
+    if root.is_symlink():
+        raise Y.failure(400, "Ссылки в хранилище недоступны для переноса")
+    target = root
+    for component in rel.split("/"):
+        if component:
+            target = target / component
+            if target.is_symlink():
+                raise Y.failure(400, "Ссылки в хранилище недоступны для переноса")
+    context["_storage_resolve"](rel)
+    return target
+
+
 def _file_hash(path):
     digest = hashlib.sha256()
     with open(path, "rb") as stream:
@@ -55,7 +70,7 @@ class _Reader:
 
 
 async def _server_to_disk(context, disk, rel, dest_path):
-    source = context["_storage_resolve"](rel)
+    source = _local_path(context, rel)
     if source.is_symlink() or not source.is_file():
         raise Y.failure(404, "Исходный файл не найден")
     descriptor = None
@@ -100,7 +115,9 @@ async def _server_to_disk(context, disk, rel, dest_path):
 
 
 async def _disk_to_server(context, disk, rel, dest_path):
-    parent = context["_storage_resolve"](dest_path)
+    if not dest_path:
+        context["STORAGE_ROOT"].mkdir(parents=True, exist_ok=True)
+    parent = _local_path(context, dest_path)
     if not parent.is_dir():
         raise Y.failure(404, "Папка на сервере не найдена")
     remote, response = await disk.download(rel)
@@ -138,7 +155,7 @@ async def _disk_to_server(context, disk, rel, dest_path):
         for index in range(100):
             candidate = name if index == 0 else stem + " (" + str(index) + ")" + ext
             Y.relative(candidate, single=True)
-            path = context["_storage_resolve"]((dest_path + "/" if dest_path else "") + candidate)
+            path = _local_path(context, (dest_path + "/" if dest_path else "") + candidate)
             try:
                 # Hardlink makes publication atomic and refuses to overwrite existing files.
                 os.link(temporary, path, follow_symlinks=False)
