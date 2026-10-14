@@ -42,7 +42,7 @@ test('Today sections remain viewport-sized when the list is display:contents',()
    assert.equal(styles(doc.querySelector('#workspace-today-settings')).width,'100%');
    for(const el of [sec,card]){
     assert.equal(styles(el).maxWidth,'100%');
-    assert.equal(styles(el).minWidth,'0');
+    assert.match(styles(el).minWidth,/^0(?:px)?$/);
    }
    assert.equal(styles(sec).width,'100%');
    assert.equal(styles(doc.querySelector('.today-list-label')).whiteSpace,'normal');
