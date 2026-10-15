@@ -5699,12 +5699,12 @@ function _shRenderList(box, d, people) {
     '<button onclick="shPersonalReminders(' + d.id + ')">🔔 Напомнить мне</button>' +
     '<button onclick="shRemindAll(' + d.id + ')">📣 Напомнить всем</button>' +
     '<button onclick="shAndroidWidget(' + d.id + ')">На рабочий стол Android</button>' +
-    (done.length ? '<button onclick="shClear(' + d.id + ')">🧹 Убрать отмеченное (' + done.length + ')</button>' : '') +
+    (done.length ? '<button class="np-action-danger" onclick="shClear(' + d.id + ')">🧹 Убрать отмеченное (' + done.length + ')</button>' : '') +
     (d.role === 'owner' && !people ? '<button class="np-action-primary" onclick="shPicker()">➕ Позвать</button>' : '') +
     '<button onclick="shMute(' + d.id + ',' + (!d.muted) + ')">' + (d.muted ? '🔔 Включить уведомления' : '🔕 Без уведомлений') + '</button>' +
     (d.role === 'owner'
       ? '<button class="np-action-danger" onclick="shArchive(' + d.id + ')">🗑 Удалить список</button>'
-      : '<button onclick="shLeave(' + d.id + ')">🚪 Выйти</button>') +
+      : '<button class="np-action-danger" onclick="shLeave(' + d.id + ')">🚪 Выйти</button>') +
     '</div>';
   box.innerHTML = html;
   var inp = document.getElementById('sh-add-in');
