@@ -991,7 +991,9 @@ test('legacy language-only drafts are removed while other drafts remain intact',
 test('legacy translator text is restored with correct counters and independent saved languages',async()=>{
  const text='Мой незаконченный перевод';const storage={'npcore_workspace_v1:507121583:drafts':JSON.stringify({'translator-list':{root:'translator-list',fields:{'translator-input':text,'translator-from':'en','translator-to':'ja'},baseline:{'translator-input':''},updated:1}}),'translator_languages_v1:507121583':JSON.stringify({from:'English',to:'Russian'})};
  const f=await fixture({storage});try{
-  f.w.showTab('translator');await f.w.loadTranslator();await delay(30);
+  f.w.showTab('translator');
+  assert.equal(f.$('translator-input').value,text,'saved text must be restored when the field is created');
+  await f.w.loadTranslator();await delay(30);
   assert.equal(f.$('translator-input').value,text);assert.equal(f.$('translator-count').textContent,Array.from(text).length+' / 8000');assert.equal(f.$('translator-from').value,'en');assert.equal(f.$('translator-to').value,'ru');assert.deepEqual(Object.keys(f.W.drafts()['translator-list'].fields),['translator-input']);assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
