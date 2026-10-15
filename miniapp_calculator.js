@@ -249,6 +249,9 @@
 
   const $=id=>document.getElementById(id);
   let started=false, mode='basic', angle='deg', answer=0, memory=0, fxData=null, draft='';
+  const memoryKey='npcore_calc_memory_v1';
+  try { const saved=Number(localStorage.getItem(memoryKey));if(Number.isFinite(saved))memory=saved; } catch(_) {}
+  function saveMemory(){try{localStorage.setItem(memoryKey,String(memory));}catch(_){}}
   const key='npcore_calc_history_v1';
   let history=[];
   try { const raw=JSON.parse(localStorage.getItem(key)||'[]');if(Array.isArray(raw))history=raw.slice(0,30); }catch(_){}
@@ -374,11 +377,11 @@
     if(a==='history-clear'){history=[];try{localStorage.removeItem(key);}catch(_){}render();return;}
     if(a==='angle'){angle=angle==='deg'?'rad':'deg';render();return;}
     if(a==='copy')return copy($('npc-preview')?.textContent);
-    if(a==='mc'){memory=0;warning('Память очищена');return;}
+    if(a==='mc'){memory=0;saveMemory();warning('Память очищена');return;}
     if(a==='mr')return place('('+memory+')');
     if(a==='ms'||a==='mplus'||a==='mminus'){
       const v=calculate();if(v===null)return;
-      memory=a==='ms'?v:a==='mplus'?memory+v:memory-v;warning('M = '+fmt(memory));return;
+      memory=a==='ms'?v:a==='mplus'?memory+v:memory-v;saveMemory();warning('M = '+fmt(memory));return;
     }
     if(a==='equals')return commit();
     if(a==='clear'){e.value='';return calculate();}
