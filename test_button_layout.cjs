@@ -177,3 +177,63 @@ test('shared task and purchase photo picker never collapses alongside the add co
   }finally{d.window.close();}
  }
 });
+
+test('NPCore primary, neutral and destructive buttons use shared semantic themes',()=>{
+ const css=html.slice(html.indexOf('<style>')+7,html.indexOf('</style>'));
+ const d=new JSDOM('<html id="npcore-miniapp"><head><style>'+css+'</style></head><body>'+
+ '<button id="regular">Обычная</button>'+
+ '<button id="primary" class="np-action-primary">Добавить</button>'+
+ '<button id="event" class="cd-add-btn np-action-primary">+ Событие</button>'+
+ '<button id="meter" class="mtr-add np-action-primary">Добавить счётчик</button>'+
+ '<button id="danger" class="np-action-danger">Удалить</button>'+
+ '<button id="icon-danger" class="np-danger-icon">✕</button>'+
+ '<button id="delete" class="icon-btn del">🗑</button>'+
+ '</body></html>');
+ try{
+  const w=d.window,by=id=>w.getComputedStyle(w.document.getElementById(id));
+  assert.equal(by('regular').getPropertyValue('--np-control-background').trim(),'var(--overlay)');
+  for(const id of ['primary','event','meter']){
+   assert.equal(by(id).getPropertyValue('--np-control-background').trim(),'var(--btn)',id);
+   assert.equal(by(id).minHeight,'44px',id);
+  }
+  for(const id of ['danger','icon-danger','delete']){
+   assert.equal(by(id).getPropertyValue('--np-control-background').trim(),'var(--np-danger-background)',id);
+   assert.equal(by(id).getPropertyValue('--np-control-foreground').trim(),'var(--np-danger-text)',id);
+  }
+  assert.equal(by('icon-danger').width,'34px');
+  assert.equal(by('icon-danger').padding,'0px');
+ }finally{d.window.close();}
+});
+
+test('all native MiniApp dropdowns use one 44px-high theme-controlled style',()=>{
+ const css=html.slice(html.indexOf('<style>')+7,html.indexOf('</style>'));
+ const markup='<html id="npcore-miniapp"><head><style>'+css+'</style></head><body>'+
+ '<select id="a"><option>Обычный</option></select>'+
+ '<div class="sh-new"><select id="b"><option>Общий список</option></select></div>'+
+ '<div class="modal"><select id="c"><option>Диалог</option></select></div>'+
+ '<div class="mtr-set"><select id="d"><option>Счётчики</option></select></div></body></html>';
+ const d=new JSDOM(markup);
+ try{
+  for(const id of ['a','b','c','d']){
+   const style=d.window.getComputedStyle(d.window.document.getElementById(id));
+   assert.equal(style.minHeight,'44px',id);
+   assert.equal(style.borderRadius,'8px',id);
+   assert.equal(style.fontSize,'14px',id);
+   assert.equal(style.padding,'10px 12px',id);
+  }
+ }finally{d.window.close();}
+});
+
+test('dangerous commands and add actions are explicitly tagged in their tab markup',()=>{
+ for(const snippet of [
+  'class="btn-primary" onclick="NPReceipts.add()"',
+  'id="receipt-delete" class="btn-secondary np-action-danger"',
+  'class="np-action-primary" onclick="shGroupEdit()"',
+  'class="np-action-primary" onclick="shPicker()"',
+  'class="np-action-danger" onclick="shArchive(',
+  'class="mtr-add np-action-primary" onclick="mtrAddOpen()"',
+  'class="np-danger-icon" onclick="mtrDelReading(',
+  'class="np-action-danger" onclick="mtrDel(',
+  'class="np-action-danger" onclick="cdDel('
+ ])assert.ok(html.includes(snippet),'Missing semantic action: '+snippet);
+});
