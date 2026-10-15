@@ -298,3 +298,17 @@ test('ordinary action buttons share at least 44px height without enlarging icon 
   assert.notEqual(icon.minHeight,'44px');
  }finally{d.window.close();}
 });
+
+test('Reminder voice and template controls divide their row evenly',()=>{
+ const css=html.slice(html.indexOf('<style>')+7,html.indexOf('</style>'));
+ const d=new JSDOM('<html id="npcore-miniapp"><head><style>'+css+'</style></head><body><div id="vc-bar-reminder" class="vc-bar"><button class="vc-btn">Голос</button><button class="vc-btn" style="margin-left:8px">Из шаблона</button></div></body></html>');
+ try{
+  const buttons=[...d.window.document.querySelectorAll('#vc-bar-reminder > .vc-btn')].map(x=>d.window.getComputedStyle(x));
+  assert.equal(buttons.length,2);
+  assert.equal(buttons[0].flex,buttons[1].flex);
+  assert.equal(buttons[0].minWidth,buttons[1].minWidth);
+  assert.equal(buttons[0].minHeight,'44px');
+  assert.equal(buttons[1].minHeight,'44px');
+  assert.match(css,/#vc-bar-reminder\s*>\s*\.vc-btn\{[^}]*flex:1 1 0;/);
+ }finally{d.window.close();}
+});
