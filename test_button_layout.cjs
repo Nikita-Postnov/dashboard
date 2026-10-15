@@ -6,7 +6,7 @@ function fixture(width,height){
  Object.defineProperty(w,'innerWidth',{value:width,writable:true});Object.defineProperty(w,'innerHeight',{value:height,writable:true});
  w.Telegram={WebApp:{safeAreaInset:{top:28,bottom:24},contentSafeAreaInset:{top:0,bottom:0},onEvent:()=>{}}};
  let callback;w.requestAnimationFrame=fn=>{callback=fn;return 1;};
- for(const [id,size]of [['qadd-fab',48],['fab',52],['scroll-top',44]]){const el=w.document.getElementById(id);el.style.left=(width-62)+'px';el.style.top=(height-110)+'px';el.getBoundingClientRect=()=>{let left=parseFloat(el.style.left),top=parseFloat(el.style.top);return{left,top,width:size,height:size,right:left+size,bottom:top+size};};}
+ for(const [id,size]of [['qadd-fab',44],['fab',44],['scroll-top',44]]){const el=w.document.getElementById(id);el.style.left=(width-62)+'px';el.style.top=(height-110)+'px';el.getBoundingClientRect=()=>{let left=parseFloat(el.style.left),top=parseFloat(el.style.top);return{left,top,width:size,height:size,right:left+size,bottom:top+size};};}
  w.document.getElementById('sel-bar').getBoundingClientRect=()=>({left:12,right:width-12,top:height-108,bottom:height-16,height:92});
  w.document.getElementById('undo-bar').getBoundingClientRect=()=>{let bottom=height-(parseFloat(w.document.getElementById('undo-bar').style.bottom)||16);return{left:12,right:width-12,top:bottom-52,bottom,height:52};};
  w.eval(source);return{d,w,flush(){if(callback){let f=callback;callback=null;f();}}};
@@ -310,5 +310,46 @@ test('Reminder voice and template controls divide their row evenly',()=>{
   assert.equal(buttons[0].minHeight,'44px');
   assert.equal(buttons[1].minHeight,'44px');
   assert.match(css,/#vc-bar-reminder\s*>\s*\.vc-btn\{[^}]*flex:1 1 0;/);
+ }finally{d.window.close();}
+});
+
+test('card action icons and floating buttons have one square footprint',()=>{
+ const css=html.slice(html.indexOf('<style>')+7,html.indexOf('</style>'));
+ for(const width of [320,390,430]){
+  const d=new JSDOM('<html id="npcore-miniapp"><head><style>'+css+'</style></head>'+
+   '<body><div class="card"><div class="actions">'+
+   '<button class="icon-btn">✎</button><button class="icon-btn del">🗑</button>'+
+   '<button class="icon-btn">↑</button><button class="icon-btn">↓</button></div></div>'+
+   '<button id="qadd-fab">✨</button><button id="fab" class="fab">+</button><button id="scroll-top">↑</button></body></html>');
+  try{
+   d.window.document.documentElement.style.width=width+'px';
+   for(const el of d.window.document.querySelectorAll('.card .actions > button, #qadd-fab, #fab, #scroll-top')){
+    const cs=d.window.getComputedStyle(el);
+    for(const prop of ['width','height','minWidth','minHeight','maxWidth','maxHeight'])
+     assert.equal(cs[prop],'44px',width+' '+el.outerHTML+' '+prop);
+    assert.equal(cs.padding,'0px');
+    assert.equal(cs.boxSizing,'border-box');
+   }
+   const row=d.window.getComputedStyle(d.window.document.querySelector('.card .actions'));
+   assert.equal(row.flexWrap,'wrap');
+  } finally {d.window.close();}
+ }
+});
+
+test('record link and attachment OCR controls share text-button height without full-card stretching',()=>{
+ const css=html.slice(html.indexOf('<style>')+7,html.indexOf('</style>'));
+ const d=new JSDOM('<html id="npcore-miniapp"><head><style>'+css+'</style></head><body>'+
+ '<div class="card"><button class="record-link-btn">🔗 Связанные записи</button>'+
+ '<div class="note-att-row"><span class="note-att-item"><img class="note-att-thumb"><button class="record-ocr-btn">Текст</button></span></div></div>'+
+ '</body></html>');
+ try{
+  const link=d.window.getComputedStyle(d.window.document.querySelector('.record-link-btn'));
+  const ocr=d.window.getComputedStyle(d.window.document.querySelector('.record-ocr-btn'));
+  assert.equal(link.minHeight,'44px');
+  assert.equal(ocr.minHeight,'44px');
+  assert.equal(link.alignSelf,'flex-start');
+  assert.equal(link.width,'auto');
+  assert.equal(ocr.display,'inline-flex');
+  assert.equal(link.display,'inline-flex');
  }finally{d.window.close();}
 });
