@@ -217,6 +217,89 @@
     const shifted=new Date(start+shift*86400000);
     return {days:Math.round((end-start)/86400000), added:shifted.toISOString().slice(0,10)};
   }
+
+  // Calendar arithmetic uses local wall-clock dates, with end-of-month clamping.
+  function parseClock(value) {
+    const m=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(String(value||''));
+    if(!m)throw Error('Укажите дату и время');
+    const [y,month,day,hour,minute,second]=m.slice(1).map(Number);
+    if(y<1||y>9999||month<1||month>12||day<1||day>31||hour>23||minute>59||second>59)
+      throw Error('Неверная дата или время');
+    const d=new Date(0);
+    d.setFullYear(y,month-1,day);
+    d.setHours(hour,minute,second,0);
+    if(d.getFullYear()!==y||d.getMonth()!==month-1||d.getDate()!==day
+      ||d.getHours()!==hour||d.getMinutes()!==minute||d.getSeconds()!==second)
+      throw Error('Неверная дата или время');
+    return d;
+  }
+  function clockValue(date) {
+    const p=n=>String(n).padStart(2,'0');
+    return String(date.getFullYear()).padStart(4,'0')+'-'+p(date.getMonth()+1)+'-'+p(date.getDate())
+      +'T'+p(date.getHours())+':'+p(date.getMinutes())+':'+p(date.getSeconds());
+  }
+  function clockLabel(date) {
+    const dow=['вс','пн','вт','ср','чт','пт','сб'];
+    const p=n=>String(n).padStart(2,'0');
+    return p(date.getDate())+'.'+p(date.getMonth()+1)+'.'+date.getFullYear()+' '
+      +p(date.getHours())+':'+p(date.getMinutes())+':'+p(date.getSeconds())
+      +' ('+dow[date.getDay()]+')';
+  }
+  function clockMonths(date, offset) {
+    const d=new Date(date.getTime()), day=d.getDate();
+    d.setDate(1);
+    d.setMonth(d.getMonth()+offset);
+    if(!Number.isFinite(d.getTime()))throw Error('Дата вне допустимого диапазона');
+    const last=new Date(d.getTime());
+    last.setMonth(last.getMonth()+1);
+    last.setDate(0);
+    d.setDate(Math.min(day,last.getDate()));
+    return d;
+  }
+  function timeShift(base, increments={}) {
+    const date=parseClock(base), delta={};
+    for(const field of ['years','months','weeks','days','hours','minutes','seconds']){
+      const raw=increments[field]??0;
+      const n=raw===''?0:Number(raw);
+      if(!Number.isSafeInteger(n)||Math.abs(n)>1000000)throw Error('Интервал: нужны целые числа до 1 000 000');
+      delta[field]=n;
+    }
+    const d=clockMonths(date,delta.years*12+delta.months);
+    d.setDate(d.getDate()+delta.weeks*7+delta.days);
+    d.setHours(d.getHours()+delta.hours);
+    d.setMinutes(d.getMinutes()+delta.minutes);
+    d.setSeconds(d.getSeconds()+delta.seconds);
+    if(!Number.isFinite(d.getTime())||d.getFullYear()<1||d.getFullYear()>9999)
+      throw Error('Дата вне допустимого диапазона');
+    return {value:clockValue(d),text:clockLabel(d)};
+  }
+  function timeUntil(target,now=new Date()) {
+    const goal=parseClock(target), current=now instanceof Date?new Date(now):parseClock(now);
+    if(!Number.isFinite(current.getTime()))throw Error('Неверное текущее время');
+    const past=goal.getTime()<current.getTime();
+    const a=new Date(Math.min(goal.getTime(),current.getTime()));
+    const b=new Date(Math.max(goal.getTime(),current.getTime()));
+    let months=(b.getFullYear()-a.getFullYear())*12+b.getMonth()-a.getMonth();
+    let cursor=clockMonths(a,months);
+    if(cursor>b){months--;cursor=clockMonths(a,months);}
+    let days=0;
+    while(true){
+      const next=new Date(cursor.getTime());
+      next.setDate(next.getDate()+1);
+      if(next>b)break;
+      days++;
+      cursor=next;
+    }
+    let rest=Math.floor((b.getTime()-cursor.getTime())/1000);
+    const hours=Math.floor(rest/3600);rest%=3600;
+    const minutes=Math.floor(rest/60),seconds=rest%60;
+    const years=Math.floor(months/12),remMonths=months%12;
+    const parts=[[years,'г'],[remMonths,'мес'],[days,'дн'],
+      [hours,'ч'],[minutes,'мин'],[seconds,'сек']]
+      .filter(x=>x[0]>0).map(x=>x[0]+' '+x[1]);
+    return {past,years,months:remMonths,days,hours,minutes,seconds,
+      text:(past?'Прошло: ':'Осталось: ')+(parts.join(' ')||'меньше секунды')};
+  }
   const MASK=(1n<<64n)-1n;
   function programmer(a,b,base,op) {
     const prefixes={2:/^[01]+$/i,8:/^[0-7]+$/i,10:/^\d+$/,16:/^[0-9a-f]+$/i};
@@ -242,13 +325,13 @@
     if (![n,a,b].every(Number.isFinite)||a<=0||b<=0) throw Error('Курс для валюты недоступен');
     return finite(n*a/b);
   }
-  const API={expression,convert,statistics,finance,dateMath,programmer,currency,units:UNITS,format:fmt};
+  const API={expression,convert,statistics,finance,dateMath,timeShift,timeUntil,programmer,currency,units:UNITS,format:fmt};
   if (typeof module!=='undefined' && module.exports) module.exports=API;
   root.NPCalculator=API;
   if (typeof document==='undefined') return;
 
   const $=id=>document.getElementById(id);
-  let started=false, mode='basic', angle='deg', answer=0, memory=0, fxData=null, draft='';
+  let started=false, mode='basic', angle='deg', answer=0, memory=0, fxData=null, draft='', timeMode='add';
   const memoryKey='npcore_calc_memory_v1';
   try { const saved=Number(localStorage.getItem(memoryKey));if(Number.isFinite(saved))memory=saved; } catch(_) {}
   function saveMemory(){try{localStorage.setItem(memoryKey,String(memory));}catch(_){}}
@@ -279,7 +362,7 @@
   ];
   const tabs=[['basic','Обычный'],['scientific','Инженерный'],['programmer','Программист'],
     ['converter','Единицы'],['currency','Валюты'],['statistics','Статистика'],
-    ['finance','Финансы'],['dates','Даты']];
+    ['finance','Финансы'],['dates','Даты'],['time','Время']];
   function init() {
     if (started) return;
     const host=$('calculator-list');if(!host)return;
@@ -317,6 +400,7 @@
     else if(mode==='statistics')renderStats();
     else if(mode==='finance')renderFinance();
     else if(mode==='dates')renderDates();
+    else if(mode==='time')renderTime();
     updateMode();
   }
   function renderMath(){
@@ -466,6 +550,26 @@
       +'<div class="npc-calc-result"><span>Между датами</span><strong id="npc-date-diff">—</strong></div>'
       +'<div class="npc-calc-result"><span>Начальная дата со смещением</span><strong id="npc-date-added">—</strong></div></div>';
   }
+
+  const CLOCK_INPUTS=[['years','Лет'],['months','Месяцев'],['weeks','Недель'],
+    ['days','Дней'],['hours','Часов'],['minutes','Минут'],['seconds','Секунд']];
+  function renderTime(value) {
+    const datetime=value||clockValue(new Date());
+    $('npc-calc-body').innerHTML='<div class="npc-panel">'
+      +'<div class="npc-calc-tools">'
+      +action('➕ Интервал','time-add',timeMode==='add'?'npc-equals':'')
+      +action('⏳ Прошло/осталось','time-until',timeMode==='until'?'npc-equals':'')
+      +'</div>'
+      +'<label class="npc-field"><span>'+(timeMode==='add'?'Исходные дата и время':'Дата и время события')+'</span>'
+      +'<input data-calc-input type="datetime-local" step="1" id="npc-time-base" value="'+safe(datetime)+'"></label>'
+      +'<div class="npc-calc-tools">'+action('Сейчас','time-now')+'</div>'
+      +(timeMode==='add'?'<div class="npc-time-fields">'
+        +CLOCK_INPUTS.map(([id,label])=>field('npc-time-'+id,label,'number','0')).join('')
+        +'</div><p class="npc-note">Отрицательные значения вычитаются. Месяцы и годы считаются по календарю.</p>':'')
+      +'<div class="npc-calc-tools">'+action('Вычислить','time-compute','npc-equals')+'</div>'
+      +'<div class="npc-calc-result"><span>Результат</span><strong id="npc-time-result">—</strong></div>'
+      +'</div>';
+  }
   function renderProgrammer(){
     const b=[['2','BIN'],['8','OCT'],['10','DEC'],['16','HEX']];
     $('npc-calc-body').innerHTML='<div class="npc-panel">'+selector('npc-prog-base','Система ввода',b)
@@ -505,6 +609,12 @@
         $('npc-output').textContent=fmt(x.result);$('npc-output').previousElementSibling.textContent=x.label;
         $('npc-fin-extra').textContent=fmt(x.extra);$('npc-fin-detail').textContent=x.detail;return;
       }
+      if(mode==='time'){
+        const base=$('npc-time-base').value;
+        const x=timeMode==='until'?timeUntil(base):timeShift(base,
+          Object.fromEntries(CLOCK_INPUTS.map(([id])=>[id,$('npc-time-'+id).value])));
+        $('npc-time-result').textContent=x.text;return;
+      }
       if(mode==='dates'){
         const x=dateMath($('npc-date-start').value,$('npc-date-end').value,$('npc-date-shift').value);
         $('npc-date-diff').textContent=fmt(x.days)+' дн. ('+fmt(x.days/7)+' нед.)';
@@ -518,6 +628,17 @@
   }
   const oldPerform=perform;
   perform=function(a){
+    if(a==='time-add'||a==='time-until'){
+      const existing=$('npc-time-base')?.value;
+      timeMode=a==='time-add'?'add':'until';
+      renderTime(existing);
+      updateMode();return;
+    }
+    if(a==='time-now'){
+      $('npc-time-base').value=clockValue(new Date());
+      updateMode();return;
+    }
+    if(a==='time-compute'){updateMode();return;}
     if(a==='swap-units'||a==='swap-currency'){
       const f=$(a==='swap-units'?'npc-from':'npc-currency-from'),t=$(a==='swap-units'?'npc-to':'npc-currency-to');
       if(!f||!t)return;[f.value,t.value]=[t.value,f.value];updateMode();return;
