@@ -237,3 +237,26 @@ test('dangerous commands and add actions are explicitly tagged in their tab mark
   'class="np-action-danger" onclick="cdDel('
  ])assert.ok(html.includes(snippet),'Missing semantic action: '+snippet);
 });
+
+test('all major create, save and delete actions share semantic classes',()=>{
+ const workspace=fs.readFileSync(__dirname+'/miniapp_workspace.js','utf8');
+ for(const literal of [
+  'class="btn-primary" onclick="expEdit(null)"',
+  'class="np-action-primary" onclick="gptNewChat()"',
+  'class="cd-add-btn np-action-primary"',
+  "save.className='np-action-primary'",
+  "saveButton.className='np-action-primary'",
+  "addDuplicate.className='np-action-primary'",
+  "createFromTemplate.className='np-action-primary'",
+  "deleteTemplate.className='np-action-danger'",
+  "cancel.className='np-action-danger'",
+  'class="np-action-danger" onclick="shClear(',
+  'class="np-action-danger" onclick="shLeave(',
+  'class="np-action-danger" onclick="mtrDel('
+ ])assert.ok(html.includes(literal),'Expected unified action: '+literal);
+ for(const literal of [
+  "removeDraft.className='np-action-danger'",
+  "removeQueued.className='np-action-danger'",
+  "yes.className='np-action-danger'"
+ ])assert.ok(workspace.includes(literal),'Expected unified workspace action: '+literal);
+});
