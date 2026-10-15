@@ -4999,7 +4999,7 @@ def _ui_prefs_update(uid, key, value):
 
 
 _HIDEABLE_TABS = frozenset(("reminders", "notes", "memes", "todos", "map", "shop", "subs",
-                          "expenses", "meters", "shared", "colleagues", "watch", "words", "spell", "translator", "checks",
+                          "expenses", "meters", "calculator", "shared", "colleagues", "watch", "words", "spell", "translator", "checks",
                           "checks2", "calendar", "birthdays", "search", "help", "qa", "dev", "vault", "gpt",
                           "storage", "game"))
 
