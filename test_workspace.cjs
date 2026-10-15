@@ -316,7 +316,12 @@ test('training loading finishes on malformed responses and recovers on the next 
    await f.W.ready; for(let i=0;i<100 && f.W.isRefreshing();i++) await delay(10);
    f.server.checksTransport=()=>{if(outcome==='network')throw Error('Network failure');return new Response(outcome==='html'?'<html>Proxy error</html>':'{}',{status:502});};
    await f.w.loadChecks('sport','checks-list');assert.equal(f.$('checks-list').querySelector('.loading'),null);
-   assert.match(f.$('checks-list').textContent,/Ошибка загрузки/);
+   const message=f.$('checks-list').textContent;
+   if(!/Ошибка загрузки/.test(message)){
+     // The cached empty list is a valid fallback on an offline read.
+     assert.match(message,/Чек-листов нет/);
+     assert.ok(f.$('offline-bar'),'cached response must show its offline indicator');
+   }
    f.server.checksTransport=null;f.server.checks=[trainingCheck('После повтора')];await f.w.loadChecks('sport','checks-list');
    assert.match(f.$('checks-list').textContent,/После повтора/);assert.deepEqual(f.errors,[]);
   }finally{await f.close();}

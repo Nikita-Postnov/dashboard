@@ -33,7 +33,7 @@ def test_help_headings_match_current_tab_labels():
     block = HTML[HTML.index("window._TAB_HELP = ["):HTML.index("window._TAB_HELP_EXTRA")]
     headings = dict(re.findall(r"^\s*\['([a-z0-9]+)', '([^']+)'", block, re.MULTILINE))
     for tab, body in re.findall(r'<button class="tab[^"]*" data-tab="([a-z0-9]+)"[^>]*>(.*?)</button>', HTML, re.DOTALL):
-        label = re.sub(r"<[^>]+>", "", body).strip()
+        label = " ".join(re.sub(r"<[^>]+>", " ", body).split())
         assert headings[tab] == label, f"{tab}: заголовок справки не соответствует вкладке"
 
 
