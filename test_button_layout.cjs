@@ -260,3 +260,41 @@ test('all major create, save and delete actions share semantic classes',()=>{
   "yes.className='np-action-danger'"
  ])assert.ok(workspace.includes(literal),'Expected unified workspace action: '+literal);
 });
+
+test('tabs keep equal-width grid cells, including an incomplete last row',()=>{
+ const css=html.slice(html.indexOf('<style>')+7,html.indexOf('</style>'));
+ for(const width of [320,360,390,412]){
+  const d=new JSDOM('<html id="npcore-miniapp"><head><style>'+css+'</style></head><body><div class="tabs"><button class="tab">Сегодня</button><button class="tab">Заметки</button><button class="tab">Задачи</button><button class="tab">Игра</button></div></body></html>');
+  try{
+   const doc=d.window.document;doc.documentElement.style.width=width+'px';
+   const tabs=d.window.getComputedStyle(doc.querySelector('.tabs'));
+   assert.equal(tabs.display,'grid',width+'px');
+   assert.match(tabs.gridTemplateColumns,/repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
+   for(const button of doc.querySelectorAll('.tabs > button')){
+    const style=d.window.getComputedStyle(button);
+    assert.equal(style.width,'100%');
+    assert.equal(style.minWidth,'0');
+    assert.equal(style.minHeight,'48px');
+   }
+  }finally{d.window.close();}
+ }
+});
+
+test('ordinary action buttons share at least 44px height without enlarging icon controls',()=>{
+ const css=html.slice(html.indexOf('<style>')+7,html.indexOf('</style>'));
+ const d=new JSDOM('<html id="npcore-miniapp"><head><style>'+css+'</style></head><body>'+
+ '<div class="vc-bar"><button class="vc-btn">Голос</button></div>'+
+ '<div class="rem-toolbar"><button>Ближайшие</button></div>'+
+ '<div class="receipt-toolbar"><button>Чек</button></div>'+
+ '<button class="btn-primary">Создать</button>'+
+ '<button id="workspace-drafts">Мои черновики</button>'+
+ '<button class="icon-btn">✎</button></body></html>');
+ try{
+  for(const sel of ['.vc-btn','.rem-toolbar button','.receipt-toolbar button','.btn-primary','#workspace-drafts']){
+   assert.equal(d.window.getComputedStyle(d.window.document.querySelector(sel)).minHeight,'44px',sel);
+  }
+  const icon=d.window.getComputedStyle(d.window.document.querySelector('.icon-btn'));
+  assert.equal(icon.height,'34px');
+  assert.notEqual(icon.minHeight,'44px');
+ }finally{d.window.close();}
+});
