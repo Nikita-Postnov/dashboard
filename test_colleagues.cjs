@@ -15,3 +15,30 @@ test('colleague buttons and cards use the application theme and spaced actions',
  const dom=new JSDOM('<style>'+style+'</style><div id="colleagues-list"></div>',{url:'https://test.local',runScripts:'outside-only'}),w=dom.window;
  try{w.document.documentElement.id='npcore-miniapp';w.toast=()=>{};w.fetch=async()=>({ok:true,json:async()=>({ok:true,items:[{id:1,name:'Анна'}]})});w.eval(source);await w.loadColleagues();const add=w.document.querySelector('.colleague-primary'),actions=w.document.querySelector('.colleague-actions');assert.equal(w.getComputedStyle(add).borderRadius,'8px');assert.equal(w.getComputedStyle(actions).gap,'8px');assert.equal(w.getComputedStyle(w.document.querySelector('.workspace-card')).borderRadius,'14px');assert.equal(w.getComputedStyle(w.document.querySelector('.colleague-delete')).getPropertyValue('--np-control-foreground'),'var(--np-danger-text)');}finally{w.close();}
 });
+
+test('colleague search matches FIO substrings and position word starts',async()=>{
+ const dom=new JSDOM('<body><div id="colleagues-list"></div>',{url:'https://test.local',runScripts:'outside-only'}),w=dom.window;
+ const people=[
+  {id:1,name:'Поляков Пётр',position:'Ведущий инженер',contact:'8 (999) 123-45-67',notes:'Резервный контакт',version:1},
+  {id:2,name:'Ленская Мария Анатольевна',position:'«92» Помощник исполнительного директора',contact:'',notes:'',version:1},
+  {id:3,name:'Рассказов Владимир Владимирович',position:'Исполнительный директор',contact:'',notes:'',version:1},
+  {id:4,name:'Сидоров Алексей',position:'Главный полиграфист',contact:'',notes:'',version:1}
+ ];
+ w.fetch=async()=>({ok:true,json:async()=>({ok:true,items:people})});
+ try{
+  w.eval(source);await w.loadColleagues();
+  const input=w.document.getElementById('colleagues-search');
+  const found=query=>{
+   input.value=query;input.dispatchEvent(new w.Event('input',{bubbles:true}));
+   return [...w.document.querySelectorAll('#colleagues-list .workspace-card')]
+    .filter(card=>!card.hidden).map(card=>card.querySelector('h3').textContent).sort();
+  };
+  assert.deepEqual(found('Пол'),['Поляков Пётр','Сидоров Алексей']);
+  assert.deepEqual(found('олн'),[]);
+  assert.deepEqual(found('дир'),['Ленская Мария Анатольевна','Рассказов Владимир Владимирович']);
+  assert.deepEqual(found('енск'),['Ленская Мария Анатольевна']);
+  assert.deepEqual(found('инжен'),['Поляков Пётр']);
+  assert.deepEqual(found('999123'),['Поляков Пётр']);
+  assert.deepEqual(found('резерв'),['Поляков Пётр']);
+ }finally{w.close();}
+});
