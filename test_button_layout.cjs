@@ -311,6 +311,38 @@ test('each tab centers its emoji above a single-line title while keeping counter
  }finally{d.window.close();}
 });
 
+test('lone last visible tab spans a full row after hiding and reordering tabs',async ()=>{
+ const css=html.slice(html.indexOf('<style>')+7,html.indexOf('</style>'));
+ const src=html.slice(html.indexOf('/* TAB-LAST-SINGLE:'),html.indexOf('</script>',html.indexOf('/* TAB-LAST-SINGLE:')));
+ const markup=Array.from({length:7},(_,i)=>'<button class="tab" data-tab="'+i+'">📁 <span>Tab</span></button>').join('');
+ const d=new JSDOM('<html id="npcore-miniapp"><head><style>'+css+'</style></head><body><div class="tabs">'+markup+'</div></body></html>',{runScripts:'outside-only'});
+ try{
+  const w=d.window,bar=w.document.querySelector('.tabs');
+  const tabs=[...bar.children];
+  w.eval(src);
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  const stretched=()=>[...bar.children].filter(x=>x.classList.contains('tab-last-single'));
+  assert.deepEqual(stretched(),[tabs[6]],'7 visible tabs');
+  assert.equal(w.getComputedStyle(tabs[6]).gridColumn,'1 / -1');
+  tabs[6].classList.add('np-tab-hidden'); await settle();
+  assert.deepEqual(stretched(),[],'6 visible tabs');
+  tabs[5].classList.add('np-tab-hidden'); await settle();
+  assert.deepEqual(stretched(),[],'5 visible tabs');
+  tabs[4].style.display='none'; await settle();
+  assert.deepEqual(stretched(),[tabs[3]],'4 visible tabs; hidden DOM children follow it');
+  bar.appendChild(tabs[0]); await settle();
+  assert.deepEqual(stretched(),[tabs[0]],'reordered visible tab fills row');
+  tabs[4].style.display=''; await settle();
+  assert.deepEqual(stretched(),[],'5 visible tabs');
+  tabs[4].style.display='none'; tabs[3].hidden=true; await settle();
+  assert.deepEqual(stretched(),[],'3 visible tabs');
+  tabs[2].hidden=true; await settle();
+  assert.deepEqual(stretched(),[],'2 visible tabs');
+  tabs[1].hidden=true; await settle();
+  assert.deepEqual(stretched(),[tabs[0]],'1 visible tab');
+ }finally{d.window.close();}
+});
+
 test('ordinary action buttons share at least 44px height without enlarging icon controls',()=>{
  const css=html.slice(html.indexOf('<style>')+7,html.indexOf('</style>'));
  const d=new JSDOM('<html id="npcore-miniapp"><head><style>'+css+'</style></head><body>'+
