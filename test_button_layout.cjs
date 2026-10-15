@@ -274,10 +274,41 @@ test('tabs keep equal-width grid cells, including an incomplete last row',()=>{
     const style=d.window.getComputedStyle(button);
     assert.equal(style.width,'100%');
     assert.match(style.minWidth,/^0(?:px)?$/);
-    assert.equal(style.minHeight,'48px');
+    assert.equal(style.minHeight,'60px');
    }
   }finally{d.window.close();}
  }
+});
+
+test('each tab centers its emoji above a single-line title while keeping counters',()=>{
+ const start=html.indexOf('<div class="tabs">');
+ const htmlTabs=html.slice(start,html.indexOf('</div>',start)+6);
+ const css=html.slice(html.indexOf('<style>')+7,html.indexOf('</style>'));
+ const d=new JSDOM('<html id="npcore-miniapp"><head><style>'+css+'</style></head><body>'+htmlTabs+'</body></html>');
+ try{
+  const w=d.window,buttons=[...w.document.querySelectorAll('.tabs > .tab')];
+  assert.equal(buttons.length,30);
+  for(const button of buttons){
+   const icon=button.querySelector(':scope > .tab-icon');
+   const label=button.querySelector(':scope > .tab-label');
+   assert.ok(icon&&label,button.dataset.tab+' is missing emoji or label');
+   assert.ok(icon.textContent.trim());
+   assert.ok(label.textContent.trim());
+   assert.equal(icon.getAttribute('aria-hidden'),'true');
+   assert.equal(button.children[0],icon);
+   assert.equal(button.children[1],label);
+   const style=w.getComputedStyle(button);
+   assert.equal(style.flexDirection,'column');
+   assert.equal(style.alignItems,'center');
+   assert.equal(w.getComputedStyle(icon).textAlign,'center');
+   assert.equal(w.getComputedStyle(label).textAlign,'center');
+   assert.equal(w.getComputedStyle(label).whiteSpace,'nowrap');
+   const counter=button.querySelector(':scope > .counter');
+   if(counter)assert.equal(w.getComputedStyle(counter).position,'absolute');
+  }
+  assert.equal(buttons.filter(b=>b.classList.contains('active')).length,1);
+  assert.equal(buttons.find(b=>b.dataset.tab==='today').querySelector('.tab-label').textContent,'Сегодня');
+ }finally{d.window.close();}
 });
 
 test('ordinary action buttons share at least 44px height without enlarging icon controls',()=>{
