@@ -1375,7 +1375,8 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
 /* Shared record actions and floating controls: one 44px icon size in all tabs. */
 #npcore-miniapp body .card .actions > button.icon-btn,
 #npcore-miniapp body button:is(#fab,#qadd-fab,#scroll-top){
-  display:inline-flex!important;
+  /* Inline display:none from tab and scroll state must remain authoritative. */
+  display:inline-flex;
   align-items:center;
   justify-content:center;
   flex:0 0 44px!important;
