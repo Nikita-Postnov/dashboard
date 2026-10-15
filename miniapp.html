@@ -4938,8 +4938,14 @@ window.subsSave = async function () {
       const phoneNumber=number=>number.length===11&&/^[78]/.test(number)?number.slice(1):number;
       if (phoneNumber(contact).includes(phoneNumber(digits))) return true;
     }
-    const text=searchText(['name','position','contact','notes'].map(field=>value[field]||'').join(' '));
-    return searchText(raw).split(' ').filter(Boolean).every(word=>text.includes(word)||/^\d+$/.test(word)&&contact.includes(word));
+    const name=searchText(value.name);
+    const positions=searchText(value.position).split(' ').filter(Boolean);
+    const extra=searchText([value.contact,value.notes].join(' '));
+    return searchText(raw).split(' ').filter(Boolean).every(word=>
+      name.includes(word) ||
+      positions.some(part=>part.startsWith(word)) ||
+      extra.includes(word) ||
+      /^\d+$/.test(word)&&contact.includes(word));
   }
   function searchInput(id) {
     const input=node('input');input.type='search';input.id=id;input.placeholder='Поиск: ФИО, должность, контакты, заметка';input.setAttribute('aria-label',input.placeholder);
