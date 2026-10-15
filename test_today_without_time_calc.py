@@ -23,3 +23,17 @@ def test_today_time_calculator_removed_without_affecting_main_calculator():
     assert 'id="quiet-box"' in html
     assert 'id="fx-box"' in html
     assert 'id="cd-box"' in html
+
+
+def test_time_calculator_is_separate_from_dates_and_today():
+    html = (ROOT / "miniapp.html").read_text(encoding="utf-8")
+    javascript = (ROOT / "miniapp_calculator.js").read_text(encoding="utf-8")
+
+    assert "['dates','Даты'],['time','Время']" in javascript
+    assert "function renderTime(" in javascript
+    assert "function timeShift(" in javascript
+    assert "function timeUntil(" in javascript
+    assert "time-compute" in javascript
+    assert 'data-tab="calculator"' in html
+    assert 'npc-time-fields' in html
+    assert 'time-calc-box' not in html
