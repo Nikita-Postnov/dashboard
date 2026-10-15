@@ -87,3 +87,40 @@ test('currency conversion uses rubles-per-unit rates',()=>{
   assert.equal(C.currency(1,'EUR','USD',{EUR:120,USD:100}),1.2);
   assert.throws(()=>C.currency(1,'EUR','USD',{EUR:120}));
 });
+
+test('time calculator shifts intervals with seconds and signed units',()=>{
+  assert.equal(C.timeShift('2024-02-28T23:59:58',{seconds:2}).value,'2024-02-29T00:00:00');
+  assert.equal(C.timeShift('2026-04-01T00:00:00',{seconds:-1}).value,'2026-03-31T23:59:59');
+  assert.equal(C.timeShift('2026-10-15T08:00:00',{weeks:2,days:1,hours:3,minutes:25}).value,
+    '2026-10-30T11:25:00');
+  assert.match(C.timeShift('2026-10-15T12:00:05',{minutes:-1}).text,/15\.10\.2026 11:59:05/);
+});
+
+test('time calculator clamps year and month shifts to the last valid day',()=>{
+  assert.equal(C.timeShift('2026-01-31T12:20:30',{months:1}).value,'2026-02-28T12:20:30');
+  assert.equal(C.timeShift('2024-02-29T12:20:30',{years:1}).value,'2025-02-28T12:20:30');
+  assert.equal(C.timeShift('2026-03-31T12:00:00',{months:-1}).value,'2026-02-28T12:00:00');
+});
+
+test('time elapsed and remaining use calendar units through seconds',()=>{
+  const now='2026-10-15T12:00:00';
+  const future=C.timeUntil('2026-10-15T13:01:02',now);
+  assert.equal(future.text,'Осталось: 1 ч 1 мин 2 сек');
+  assert.equal(future.past,false);
+  const past=C.timeUntil('2026-10-15T09:59:58',now);
+  assert.equal(past.text,'Прошло: 2 ч 2 сек');
+  assert.equal(past.past,true);
+  assert.equal(C.timeUntil('2026-10-18T12:00:00',now).days,3);
+  assert.equal(C.timeUntil(now,now).text,'Осталось: меньше секунды');
+});
+
+test('time calculator rejects invalid dates and non-integral intervals',()=>{
+  for(const date of ['2025-02-29T10:00:00','2026-10-15T24:00:00',
+    '2026-10-15','2026-10-15T12:61:00','']){
+    assert.throws(()=>C.timeShift(date,{}));
+    assert.throws(()=>C.timeUntil(date,'2026-10-15T12:00:00'));
+  }
+  assert.throws(()=>C.timeShift('2026-10-15T12:00:00',{hours:1.5}));
+  assert.throws(()=>C.timeShift('2026-10-15T12:00:00',{days:1000001}));
+  assert.throws(()=>C.timeShift('9999-12-31T23:59:59',{seconds:1}));
+});
