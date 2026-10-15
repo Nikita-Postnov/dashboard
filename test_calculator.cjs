@@ -124,3 +124,25 @@ test('time calculator rejects invalid dates and non-integral intervals',()=>{
   assert.throws(()=>C.timeShift('2026-10-15T12:00:00',{days:1000001}));
   assert.throws(()=>C.timeShift('9999-12-31T23:59:59',{seconds:1}));
 });
+
+test('calendar date shift adds, subtracts, and crosses leap-year dates',()=>{
+  assert.equal(C.dateMath('2026-10-15','2026-10-15',30).added,'2026-11-14');
+  assert.equal(C.dateMath('2026-10-15','2026-10-15',-7).added,'2026-10-08');
+  assert.equal(C.dateMath('2026-10-15','2026-10-15',0).added,'2026-10-15');
+  assert.equal(C.dateMath('2024-02-28','2024-03-01',1).added,'2024-02-29');
+  assert.equal(C.dateMath('2026-10-15','2026-10-08',0).days,-7);
+  assert.throws(()=>C.dateMath('2026-10-15','2026-10-15',1.5));
+  assert.throws(()=>C.dateMath('2026-10-15','2026-10-15',1000001));
+});
+
+test('calendar Dates UI explains offset, allows both signs, and keeps comparison separate',()=>{
+  const fs=require('node:fs');
+  const source=fs.readFileSync(__dirname+'/miniapp_calculator.js','utf8');
+  assert.ok(source.includes('Исходная дата (для обоих расчётов)'));
+  assert.ok(source.includes('Разница между датами'));
+  assert.ok(source.includes('Прибавить или вычесть дни'));
+  assert.ok(source.includes("action('−1 день','date-minus')"));
+  assert.ok(source.includes("action('+1 день','date-plus')"));
+  assert.ok(source.includes("id=\"npc-date-formula\""));
+  assert.ok(source.includes("formula.textContent=pretty(start)"));
+});
