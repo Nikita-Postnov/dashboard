@@ -1318,7 +1318,7 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
   --np-control-background:var(--btn);
   --np-control-foreground:var(--btn-text);
 }
-#npcore-miniapp body :is(button.np-action-danger,button.np-danger-icon,button.icon-btn.del,button.btn-del,.qr-sheet button.danger){
+#npcore-miniapp body :is(button.np-action-danger,button.np-danger-icon,button.icon-btn.del,button.btn-del,button.qa-note-del,button.attach-del,button.sp-hist-x,button#lm-delete-with-tasks,.qr-sheet button.danger){
   --np-control-background:var(--np-danger-background);
   --np-control-foreground:var(--np-danger-text);
   color:var(--np-danger-text)!important;
@@ -5327,8 +5327,8 @@ window.subsSave = async function () {
       var card=node('div');card.className='workspace-card';card.dataset.templateKind=preset?'preset':'personal';
       card.append(node('h3',template.title),node('p',(template.kind==='todo'?'Дела':'Покупки')+' · групп: '+template.groups.length+' · позиций: '+template.items.length));
       if(template.description)card.append(node('p',template.description));
-      card.append(button('Создать список',()=>form({mode:preset?'preset':'use',data:template})));
-      if(!preset)card.append(button('Удалить шаблон',async function(){if(!confirm('Удалить шаблон «'+template.title+'»?'))return;this.disabled=true;try{await request('/api/shared/templates/'+template.id,'DELETE',{version:template.version});await load();}catch(failure){status.textContent=failure.message;this.disabled=false;}}));
+      var createFromTemplate=button('Создать список',()=>form({mode:preset?'preset':'use',data:template}));createFromTemplate.className='np-action-primary';card.append(createFromTemplate);
+      if(!preset){var deleteTemplate=button('Удалить шаблон',async function(){if(!confirm('Удалить шаблон «'+template.title+'»?'))return;this.disabled=true;try{await request('/api/shared/templates/'+template.id,'DELETE',{version:template.version});await load();}catch(failure){status.textContent=failure.message;this.disabled=false;}});deleteTemplate.className='np-action-danger';card.append(deleteTemplate);}
       return card;
     }
     function render(result,personalHint){
@@ -5869,7 +5869,7 @@ window.shPersonalReminders = function (listId) {
           catch (failure) { if (alive()) { error.textContent = failure.message; cancel.disabled = false; } }
           finally { if (alive()) lock(false); }
         });
-        row.append(edit, cancel); rows.append(row);
+        cancel.className='np-action-danger';row.append(edit, cancel); rows.append(row);
       });
     } catch (failure) { if (alive() && number === loadNumber) error.textContent = failure.message; }
   }
