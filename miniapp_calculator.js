@@ -248,7 +248,7 @@
   if (typeof document==='undefined') return;
 
   const $=id=>document.getElementById(id);
-  let started=false, mode='basic', angle='deg', answer=0, memory=0, fxData=null;
+  let started=false, mode='basic', angle='deg', answer=0, memory=0, fxData=null, draft='';
   const key='npcore_calc_history_v1';
   let history=[];
   try { const raw=JSON.parse(localStorage.getItem(key)||'[]');if(Array.isArray(raw))history=raw.slice(0,30); }catch(_){}
@@ -323,7 +323,7 @@
       +action('MC','mc')+action('MR','mr')+action('M+','mplus')+action('M−','mminus')
       +(adv?action(angle.toUpperCase(),'angle','npc-active'):'')+'</div>'
       +'<label for="npc-expression" class="npc-label">Выражение</label>'
-      +'<input id="npc-expression" inputmode="decimal" autocapitalize="off" autocomplete="off" spellcheck="false" maxlength="420" value="" placeholder="0" />'
+      +'<input id="npc-expression" inputmode="decimal" autocapitalize="off" autocomplete="off" spellcheck="false" maxlength="420" value="'+safe(draft)+'" placeholder="0" />'
       +'<output class="npc-calc-display" id="npc-preview">0</output>'
       +'<div class="npc-calc-tools">'+action('Копировать','copy')+action('В память','ms')+'</div>'
       +(adv?'<div class="npc-sci-grid">'+scientific.map(([t,v])=>action(t,v)).join('')+'</div>':'')
@@ -341,6 +341,7 @@
   function calculate(silent=false){
     const exp=$('npc-expression'),out=$('npc-preview');
     if(!exp||!out)return;
+    draft=exp.value;
     if(!exp.value.trim()){out.textContent='0';if(!silent)warning('');return;}
     try{const v=expression(exp.value,angle,answer,memory);out.textContent=fmt(v);if(!silent)warning('');return v;}
     catch(e){out.textContent='—';if(!silent)warning(e.message);return null;}
@@ -352,15 +353,21 @@
     history.unshift({expr:exp.value,value:fmt(value)});
     history=history.slice(0,30);
     try{localStorage.setItem(key,JSON.stringify(history));}catch(_){}
-    const detail=document.querySelector('.npc-history');
-    if(detail){const wasOpen=detail.open;detail.outerHTML='';}
-    $('npc-expression').value=String(Number(value.toPrecision(13)));
-    renderMath();$('npc-expression').value=String(Number(value.toPrecision(13)));calculate();
+    draft=String(Number(value.toPrecision(13)));
+    renderMath();calculate();
   }
   async function copy(text) {
     if(!text)return;
-    try{await navigator.clipboard.writeText(text);warning('Скопировано');}
-    catch(_){const x=$('npc-expression');if(x){x.focus();x.select();}warning('Выделите результат и скопируйте');}
+    try{
+      if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(text);}
+      else {
+        const field=document.createElement('textarea');field.value=text;field.style.cssText='position:fixed;left:-9999px';
+        document.body.append(field);field.select();
+        const success=document.execCommand('copy');field.remove();
+        if(!success)throw Error('copy');
+      }
+      warning('Скопировано');
+    }catch(_){warning('Не удалось скопировать — выделите результат вручную');}
   }
   function perform(a){
     const e=$('npc-expression');
@@ -450,7 +457,7 @@
     });
   }
   function renderDates(){
-    const local=new Date(),d=local.toISOString().slice(0,10);
+    const local=new Date(),d=local.getFullYear()+'-'+String(local.getMonth()+1).padStart(2,'0')+'-'+String(local.getDate()).padStart(2,'0');
     $('npc-calc-body').innerHTML='<div class="npc-panel">'+field('npc-date-start','Начальная дата','date',d)
       +field('npc-date-end','Конечная дата','date',d)+field('npc-date-shift','Прибавить / вычесть дней','number','30')
       +'<div class="npc-calc-result"><span>Между датами</span><strong id="npc-date-diff">—</strong></div>'
