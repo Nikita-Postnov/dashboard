@@ -370,13 +370,31 @@
     host.innerHTML='<div class="npc-calc"><div class="npc-modes" role="tablist" aria-label="Режим калькулятора">'
       +tabs.map(([id,label])=>'<button type="button" role="tab" data-mode="'+id+'">'+label+'</button>').join('')
       +'</div><div id="npc-calc-body"></div><div class="npc-feedback" id="npc-calc-error" role="status" aria-live="polite"></div></div>';
+    // Pointer taps must not steal focus from the expression or open the mobile keyboard.
+    // Native click handlers still run; keyboard navigation is unaffected.
+    host.addEventListener('pointerdown',e=>{
+      if(e.target.closest('button[data-action],button[data-mode],button[data-history]')) e.preventDefault();
+    },{passive:false});
+    host.addEventListener('mousedown',e=>{
+      if(e.target.closest('button[data-action],button[data-mode],button[data-history]')) e.preventDefault();
+    });
     host.addEventListener('click',e=>{
       const modeButton=e.target.closest('[data-mode]');
-      if(modeButton){mode=modeButton.dataset.mode;render();return;}
+      if(modeButton){
+        if(mode===modeButton.dataset.mode)return;
+        mode=modeButton.dataset.mode;render();return;
+      }
       const button=e.target.closest('[data-action]');
       if(button){perform(button.dataset.action);return;}
       const historical=e.target.closest('[data-history]');
-      if(historical){const entry=history[Number(historical.dataset.history)];if(entry){mode='basic';render();$('npc-expression').value=entry.expr;calculate();}return;}
+      if(historical){
+        const entry=history[Number(historical.dataset.history)];
+        if(entry){
+          if(mode!=='basic'){mode='basic';render();}
+          $('npc-expression').value=entry.expr;calculate();
+        }
+        return;
+      }
     });
     host.addEventListener('input',e=>{
       if(e.target.id==='npc-expression')calculate(true);
@@ -403,9 +421,15 @@
     else if(mode==='time')renderTime();
     updateMode();
   }
+  function historyHtml(){
+    return history.map((entry,i)=>'<button type="button" data-history="'+i+'"><span>'+safe(entry.expr)+'</span><b>'+safe(entry.value)+'</b></button>').join('');
+  }
+  function updateHistory(){
+    const entries=$('npc-history-entries');
+    if(entries)entries.innerHTML=historyHtml();
+  }
   function renderMath(){
     const adv=mode==='scientific';
-    const h=history.map((entry,i)=>'<button type="button" data-history="'+i+'"><span>'+safe(entry.expr)+'</span><b>'+safe(entry.value)+'</b></button>').join('');
     $('npc-calc-body').innerHTML='<div class="npc-panel"><div class="npc-calc-toolbar">'
       +action('MC','mc')+action('MR','mr')+action('M+','mplus')+action('M−','mminus')
       +(adv?action(angle.toUpperCase(),'angle','npc-active'):'')+'</div>'
@@ -415,7 +439,7 @@
       +'<div class="npc-calc-tools">'+action('Копировать','copy')+action('В память','ms')+'</div>'
       +(adv?'<div class="npc-sci-grid">'+scientific.map(([t,v])=>action(t,v)).join('')+'</div>':'')
       +'<div class="npc-key-grid">'+keypad.map(([t,v])=>action(t,v,v==='equals'?'npc-equals':'')).join('')+'</div>'
-      +'</div><details class="npc-panel npc-history"><summary>История вычислений</summary><div>'+h
+      +'</div><details class="npc-panel npc-history"><summary>История вычислений</summary><div id="npc-history-entries">'+historyHtml()
       +'</div>'+action('Очистить историю','history-clear')+'</details>';
   }
   function place(str) {
@@ -423,7 +447,9 @@
     const start=x.selectionStart??x.value.length,end=x.selectionEnd??start;
     const next=x.value.slice(0,start)+str+x.value.slice(end);
     if(next.length>LIMIT)return warning('Максимум 420 символов');
-    x.value=next;x.focus();x.setSelectionRange(start+str.length,start+str.length);calculate(true);
+    x.value=next;
+    if(typeof x.setSelectionRange==='function') x.setSelectionRange(start+str.length,start+str.length);
+    calculate(true);
   }
   function calculate(silent=false){
     const exp=$('npc-expression'),out=$('npc-preview');
@@ -441,16 +467,25 @@
     history=history.slice(0,30);
     try{localStorage.setItem(key,JSON.stringify(history));}catch(_){}
     draft=String(Number(value.toPrecision(13)));
-    renderMath();calculate();
+    // Update just the existing input, preview and history; preserve the keypad and scroll.
+    exp.value=draft;
+    if(document.activeElement===exp&&typeof exp.setSelectionRange==='function'){
+      exp.setSelectionRange(draft.length,draft.length);
+    }
+    calculate(true);
+    updateHistory();
   }
   async function copy(text) {
     if(!text)return;
     try{
       if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(text);}
       else {
-        const field=document.createElement('textarea');field.value=text;field.style.cssText='position:fixed;left:-9999px';
+        const field=document.createElement('textarea');field.value=text;field.readOnly=true;
+        field.style.cssText='position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none';
+        const scrollX=window.scrollX,scrollY=window.scrollY;
         document.body.append(field);field.select();
         const success=document.execCommand('copy');field.remove();
+        if(window.scrollX!==scrollX||window.scrollY!==scrollY)window.scrollTo(scrollX,scrollY);
         if(!success)throw Error('copy');
       }
       warning('Скопировано');
@@ -458,8 +493,13 @@
   }
   function perform(a){
     const e=$('npc-expression');
-    if(a==='history-clear'){history=[];try{localStorage.removeItem(key);}catch(_){}render();return;}
-    if(a==='angle'){angle=angle==='deg'?'rad':'deg';render();return;}
+    if(a==='history-clear'){history=[];try{localStorage.removeItem(key);}catch(_){}updateHistory();return;}
+    if(a==='angle'){
+      angle=angle==='deg'?'rad':'deg';
+      const button=document.querySelector('#calculator-list [data-action="angle"]');
+      if(button)button.textContent=angle.toUpperCase();
+      calculate(true);return;
+    }
     if(a==='copy')return copy($('npc-preview')?.textContent);
     if(a==='mc'){memory=0;saveMemory();warning('Память очищена');return;}
     if(a==='mr')return place('('+memory+')');
@@ -471,7 +511,9 @@
     if(a==='clear'){e.value='';return calculate();}
     if(a==='back'){const i=e.selectionStart??e.value.length,j=e.selectionEnd??i;
       e.value=j>i?e.value.slice(0,i)+e.value.slice(j):e.value.slice(0,Math.max(0,i-1))+e.value.slice(i);
-      e.focus();e.setSelectionRange(Math.max(0,i-1),Math.max(0,i-1));return calculate(true);}
+      if(typeof e.setSelectionRange==='function')
+        e.setSelectionRange(Math.max(0,i-1),Math.max(0,i-1));
+      return calculate(true);}
     if(a==='sign'){e.value='-('+e.value+')';return calculate(true);}
     if(a==='inverse'){e.value='1/('+e.value+')';return calculate(true);}
     return place(a);
@@ -652,6 +694,7 @@
       updateMode();return;
     }
     if(a==='time-add'||a==='time-until'){
+      if(timeMode===(a==='time-add'?'add':'until'))return;
       const existing=$('npc-time-base')?.value;
       timeMode=a==='time-add'?'add':'until';
       renderTime(existing);
