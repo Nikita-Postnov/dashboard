@@ -1331,6 +1331,8 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
   min-height:60px;
   box-sizing:border-box;
 }
+/* A lone final visible tab fills the three-column navigation row. */
+#npcore-miniapp body .tabs > .tab.tab-last-single {grid-column:1 / -1;}
 #npcore-miniapp body .tabs > .tab .tab-icon {
   display:block;
   flex:none;
@@ -1841,6 +1843,35 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
   <button class="tab" data-tab="game" onclick="openGame()"><span class="tab-icon" aria-hidden="true">🎮</span>
     <span class="tab-label">Игра</span></button>
 </div>
+<script>
+/* TAB-LAST-SINGLE: respect hidden and rearranged navigation buttons. */
+(function () {
+  var bar = document.querySelector('.tabs');
+  if (!bar) return;
+  function update() {
+    var all = Array.prototype.filter.call(bar.children, function (el) {
+      return el.classList.contains('tab');
+    });
+    var visible = all.filter(function (el) {
+      return !el.hidden && !el.classList.contains('np-tab-hidden') &&
+        window.getComputedStyle(el).display !== 'none';
+    });
+    var last = visible.length % 3 === 1 ? visible[visible.length - 1] : null;
+    all.forEach(function (el) {
+      var should = el === last;
+      if (el.classList.contains('tab-last-single') !== should)
+        el.classList.toggle('tab-last-single', should);
+    });
+  }
+  new MutationObserver(function (records) {
+    if (records.some(function (r) {
+      return r.target === bar || r.target.parentElement === bar;
+    })) update();
+  }).observe(bar, {childList:true, attributes:true, subtree:true,
+                  attributeFilter:['class','style','hidden']});
+  update();
+})();
+</script>
 
 <div id="today-qr" class="today-qr-row" style="display:none">
   <span class="today-qr-lbl">QR-код:</span>
