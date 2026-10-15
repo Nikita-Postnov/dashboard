@@ -6089,7 +6089,7 @@ function _shStartPoll() {
         '<span class="shop-text">' + escHtml(it.text+(detail.kind==='shop'&&(String(it.quantity||1)!=='1'||(it.unit||'шт')!=='шт')?' — '+String(it.quantity||1).replace('.',',')+' '+(it.unit||'шт'):'')) + (groupNames[it.group_id] ? '<span class="sh-by">📁 ' + escHtml(groupNames[it.group_id]) + '</span>' : '') + '</span></label>';
     }).join('') || '<div class="empty">Список пуст</div>';
     if (box._markup !== markup) { box.innerHTML = markup; box._markup = markup; }
-    status('Осталось: ' + open.length + ' из ' + items.length + ' · обновление каждые 15 с');
+    status('Осталось: ' + open.length + ' из ' + items.length);
   }
   async function get(url) {
     if(window.NPWorkspace?.readJson)return window.NPWorkspace.readJson(url);

@@ -29,7 +29,7 @@ test('widget shows a list, escapes names/items, and uses fresh authenticated API
   const f = fixture(); await f.runtime.loadSharedWidget(false);
   assert.match(f.el('select').innerHTML, /&lt;Продукты&gt;/);
   assert.match(f.el('items').innerHTML, /&lt;молоко&gt;/);
-  assert.match(f.el('status').textContent, /Осталось: 1 из 1/);
+  assert.equal(f.el('status').textContent, 'Осталось: 1 из 1');
   assert.ok(f.calls.every(call => call.options.cache === 'no-store'));
   assert.equal(f.intervals.length, 1); assert.equal(f.intervals[0].ms, 15000);
 });
