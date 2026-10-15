@@ -323,7 +323,7 @@ def register(app, env):
         except ValueError as error:
             return JSONResponse({'ok': False, 'error': str(error)}, status_code=422)
 
-    for name in ('workspace', 'records', 'devtools', 'qa-tools'):
+    for name in ('workspace', 'records', 'devtools', 'qa-tools', 'calculator'):
         def asset_handler(module):
             async def asset(request: Request):
                 return env['_app_html_response'](request, Path(__file__).with_name('miniapp_' + module.replace('-', '_') + '.js'),
