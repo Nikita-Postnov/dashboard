@@ -146,3 +146,34 @@ test('calendar Dates UI explains offset, allows both signs, and keeps comparison
   assert.ok(source.includes("id=\"npc-date-formula\""));
   assert.ok(source.includes("formula.textContent=pretty(start)"));
 });
+
+
+test('calculator button labels stay readable under global !important button styling',()=>{
+  const html=require('node:fs').readFileSync(__dirname+'/miniapp.html','utf8');
+  const css=html.split('<style id="npc-calculator-css">')[1]?.split('</style>')[0];
+  assert.ok(css,'Calculator CSS is present');
+  const rule=selector=>{
+    const start=css.indexOf(selector+'{');
+    assert.notEqual(start,-1,'Missing scoped CSS rule: '+selector);
+    const begin=start+selector.length+1;
+    return css.slice(begin,css.indexOf('}',begin));
+  };
+  const keys=rule('#npcore-miniapp body #calculator-list :is(.npc-key-grid,.npc-sci-grid) > .npc-key');
+  assert.match(keys,/padding:\s*8px 2px !important/);
+  assert.match(keys,/white-space:\s*nowrap !important/);
+  assert.match(keys,/overflow-wrap:\s*normal !important/);
+  const scientific=rule('#npcore-miniapp body #calculator-list .npc-sci-grid > .npc-key');
+  assert.match(scientific,/padding:\s*8px 1px !important/);
+  assert.match(scientific,/font-size:\s*clamp\(10px,2\.9vw,12px\) !important/);
+  const basic=rule('#npcore-miniapp body #calculator-list .npc-key-grid > .npc-key');
+  assert.match(basic,/font-size:.*!important/);
+  const modes=rule('#npcore-miniapp body #calculator-list .npc-modes');
+  assert.match(modes,/flex-wrap:\s*nowrap !important/);
+  const modeButtons=rule('#npcore-miniapp body #calculator-list .npc-modes > button');
+  assert.match(modeButtons,/white-space:\s*nowrap !important/);
+  const actions=rule('#npcore-miniapp body #calculator-list .npc-calc-tools > .npc-key');
+  assert.match(actions,/white-space:\s*normal !important/);
+  assert.match(actions,/overflow-wrap:\s*break-word !important/);
+  const equals=rule('#npcore-miniapp body #calculator-list .npc-key.npc-equals');
+  assert.match(equals,/--np-control-background:var\(--btn\)/);
+});
