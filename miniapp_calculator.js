@@ -367,18 +367,50 @@
     if (started) return;
     const host=$('calculator-list');if(!host)return;
     started=true;
-    host.innerHTML='<div class="npc-calc"><div class="npc-modes" role="tablist" aria-label="Режим калькулятора">'
+    host.innerHTML='<div class="npc-calc"><div class="npc-modes-wrap">'
+      +'<button type="button" class="npc-modes-scroll" data-calc-scroll="-1" aria-label="Режимы влево" title="Режимы влево">‹</button>'
+      +'<div class="npc-modes" role="tablist" aria-label="Режим калькулятора">'
       +tabs.map(([id,label])=>'<button type="button" role="tab" data-mode="'+id+'">'+label+'</button>').join('')
+      +'</div><button type="button" class="npc-modes-scroll" data-calc-scroll="1" aria-label="Режимы вправо" title="Режимы вправо">›</button>'
       +'</div><div id="npc-calc-body"></div><div class="npc-feedback" id="npc-calc-error" role="status" aria-live="polite"></div></div>';
+    const modesBar=host.querySelector('.npc-modes');
+    function updateModeArrows(){
+      const maximum=Math.max(0,modesBar.scrollWidth-modesBar.clientWidth);
+      host.querySelector('[data-calc-scroll="-1"]').disabled=modesBar.scrollLeft<=1;
+      host.querySelector('[data-calc-scroll="1"]').disabled=modesBar.scrollLeft>=maximum-1;
+    }
+    function moveModes(distance){
+      const maximum=Math.max(0,modesBar.scrollWidth-modesBar.clientWidth);
+      modesBar.scrollLeft=Math.max(0,Math.min(maximum,modesBar.scrollLeft+distance));
+      updateModeArrows();
+    }
+    modesBar.addEventListener('scroll',updateModeArrows,{passive:true});
+    // Scroll over the mode strip with a desktop mouse wheel.
+    modesBar.addEventListener('wheel',e=>{
+      if(e.ctrlKey||e.metaKey||Math.abs(e.deltaY)<=Math.abs(e.deltaX))return;
+      if(window.matchMedia&&!window.matchMedia('(hover: hover) and (pointer: fine)').matches)return;
+      const amount=e.deltaY*(e.deltaMode===1?32:e.deltaMode===2?modesBar.clientWidth:1);
+      const previous=modesBar.scrollLeft;
+      moveModes(amount);
+      if(Math.abs(modesBar.scrollLeft-previous)>0.5)e.preventDefault();
+    },{passive:false});
+    window.addEventListener('resize',updateModeArrows);
+    updateModeArrows();
+    if(typeof requestAnimationFrame==='function')requestAnimationFrame(updateModeArrows);
     // Pointer taps must not steal focus from the expression or open the mobile keyboard.
     // Native click handlers still run; keyboard navigation is unaffected.
     host.addEventListener('pointerdown',e=>{
-      if(e.target.closest('button[data-action],button[data-mode],button[data-history]')) e.preventDefault();
+      if(e.target.closest('button[data-action],button[data-mode],button[data-history],button[data-calc-scroll]')) e.preventDefault();
     },{passive:false});
     host.addEventListener('mousedown',e=>{
-      if(e.target.closest('button[data-action],button[data-mode],button[data-history]')) e.preventDefault();
+      if(e.target.closest('button[data-action],button[data-mode],button[data-history],button[data-calc-scroll]')) e.preventDefault();
     });
     host.addEventListener('click',e=>{
+      const scrollButton=e.target.closest('[data-calc-scroll]');
+      if(scrollButton){
+        moveModes(Number(scrollButton.dataset.calcScroll)*Math.max(160,Math.floor(modesBar.clientWidth*.7)));
+        return;
+      }
       const modeButton=e.target.closest('[data-mode]');
       if(modeButton){
         if(mode===modeButton.dataset.mode)return;
