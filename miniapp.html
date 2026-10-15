@@ -1671,6 +1671,11 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #npcore-miniapp body #workspace-today-settings{align-self:stretch;width:100%;max-width:100%;box-sizing:border-box;margin:0 0 8px}
 #npcore-miniapp body #workspace-today > *{min-width:0;box-sizing:border-box}
 .sh-images{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:4px 0 12px;min-width:0}
+.sh-task-entry{margin-bottom:10px;border:1px solid var(--border);border-radius:14px;overflow:hidden;background:var(--card)}
+.sh-task-entry .shop-item{margin:0;border:0}
+#npcore-miniapp body :is(.sh-shop-entry,.sh-task-entry) > .sh-images{margin:0;padding:0 12px 12px;min-width:0}
+#npcore-miniapp body .sh-images > button.sh-photo-add{display:inline-flex;align-items:center;min-height:36px;padding:6px 10px!important;font-size:12px!important}
+
 .sh-image-cell{display:flex;align-items:center;gap:4px}
 #npcore-miniapp body button.sh-image-preview{width:80px;height:60px;padding:0!important;overflow:hidden}
 .sh-image-preview img{display:block;width:100%;height:100%;object-fit:cover}
@@ -1771,7 +1776,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 @media (max-width:350px){.npc-panel{padding:9px}.npc-key-grid{gap:5px}.npc-sci-grid{gap:3px}
 .npc-sci-grid .npc-key{font-size:11px;min-height:40px}}
 </style>
-<!-- WORKSPACE-ASSETS:7d63b5073fa3d0a0a3c94ca186998ddcae17ba2a08cee98947fa3245a8858143 -->
+<!-- WORKSPACE-ASSETS:aef70805d9b682672b0d36f584ce15d517da5a1591758aaec82a466b61713571 -->
 </head>
 <body>
 
@@ -5832,7 +5837,7 @@ function _shRenderList(box, d, people) {
       '<button class="icon-btn sh-item-move" onclick="shMoveItem(' + it.id + ',1)" aria-label="Переместить пункт вниз"' + (index === group.length - 1 ? ' disabled' : '') + '>↓</button></div>' +
       '<button class="icon-btn" onclick="shEdit(' + it.id + ')" aria-label="Изменить пункт">✎</button>' +
       '<button class="icon-btn del" onclick="shDel(' + it.id + ')">' + _icon('trash') + '</button></div>';
-    if(d.kind!=='shop')return row;
+    if(d.kind!=='shop')return '<div class="sh-task-entry">'+row+'</div>';
     var locked=_shQuantityBusy.has(it.id)?' disabled':'';
     return '<div class="sh-shop-entry">'+row+'<div class="sh-quantity-controls"><button data-quantity-item="'+it.id+'" data-direction="-1" onclick="shQuantityAdjust('+it.id+',-1)" aria-label="Уменьшить количество"'+(locked||shQuantityStep(it,-1)<=0?' disabled':'')+'>−</button><button data-quantity-item="'+it.id+'" onclick="shQuantityEdit('+it.id+')" aria-label="Изменить количество и единицу"'+locked+'>'+escHtml(shQuantityCaption(it))+'</button><button data-quantity-item="'+it.id+'" data-direction="1" onclick="shQuantityAdjust('+it.id+',1)" aria-label="Увеличить количество"'+locked+'>+</button></div></div>';
   }
