@@ -2093,7 +2093,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
          Задаём цвета пунктам явно. */
       #gpt-model option { background: var(--input-bg); color: var(--text); }
     </style>
-    <button onclick="gptNewChat()" style="background:none;border:none;color:var(--link);font-size:12px;cursor:pointer;">＋ Новый</button>
+    <button class="np-action-primary" onclick="gptNewChat()" style="background:none;border:none;color:var(--link);font-size:12px;cursor:pointer;">＋ Новый</button>
     <button id="gpt-chats-toggle" onclick="gptToggleChatList()" style="background:none;border:none;color:var(--hint);font-size:12px;cursor:pointer;">💬 Чаты</button>
   </div>
 </div>
@@ -5066,7 +5066,7 @@ window.subsSave = async function () {
     const error = node('p'); error.setAttribute('role','alert');
     const duplicates=node('div');duplicates.id='colleague-duplicates';
     const close = button('Закрыть', () => { if (!busy) {window.NPWorkspace?.snapshot(overlay,true);overlay.remove();} });
-    const save = button('Сохранить', () => form.requestSubmit());
+    const save = button('Сохранить', () => form.requestSubmit());save.className='np-action-primary';
     overlay._applyManualIntent=()=>{const uncertain=!!overlay._manualCreateIntent?.uncertain;Object.values(controls).forEach(input=>input.disabled=busy||uncertain);save.textContent=uncertain?'Повторить сохранение':'Сохранить';};
     async function submit(allowDuplicate=false,matches=[]) {
       if (busy) return;
@@ -5091,7 +5091,7 @@ window.subsSave = async function () {
         error.textContent = failure.message;
         if(failure.data?.duplicate){const found=failure.data.matches||[];duplicates.replaceChildren(node('h3','Возможные совпадения'));
           found.forEach(value=>{const card=node('div');card.className='workspace-card';card.append(node('p',value.name+(value.position?' · '+value.position:'')+(value.contact?' · '+value.contact:'')),button('Открыть существующую карточку',()=>{window.NPWorkspace?.snapshot(overlay,true);items=items.filter(old=>old.id!==value.id).concat(value);overlay.remove();colleagueEdit(value.id);}));duplicates.append(card);});
-          duplicates.append(button('Добавить отдельного коллегу',()=>submit(true,found)));
+          const addDuplicate=button('Добавить отдельного коллегу',()=>submit(true,found));addDuplicate.className='np-action-primary';duplicates.append(addDuplicate);
         }
         window.NPWorkspace?.snapshot(overlay,true);
       }
@@ -5251,7 +5251,7 @@ window.subsSave = async function () {
       try{const result=await call('/api/colleagues/import/save',body,30000);uncertain=false;window.NPWorkspace?.clearContext('colleague-import-sheet');overlay.remove();toast('Добавлено: '+result.added+' · обновлено: '+(result.updated||0)+' · пропущено: '+result.skipped);await loadColleagues();}
       catch(failure){if(failure.rejected)uncertain=false;if(alive()){error.textContent=failure.message;persistImport();}}
       finally{if(alive()) {lock(false);if(uncertain)preview.querySelectorAll('input,textarea,select').forEach(control=>control.disabled=true);}}
-    }); saveButton.hidden=true;
+    }); saveButton.className='np-action-primary';saveButton.hidden=true;
     const reconcile=button('Повторить сверку',async()=>{if(busy||uncertain)return;const values=entries.map(entry=>Object.assign(Object.fromEntries(Object.entries(entry.inputs).map(([field,input])=>[field,input.value])),{included:entry.include.checked,source:entry.source,warning:entry.warning}));lock(true);try{const latest=await request('','GET');if(!alive())return;items=latest.items||[];draw({items:values});token=null;tokenBody='';persistImport();error.textContent='Сверка обновлена. Проверить действия и изменения';}catch(failure){error.textContent=failure.message;}finally{if(alive())lock(false);}});
     file.onchange=()=>{pages.hidden=!(file.files&&file.files[0]&&/\.pdf$/i.test(file.files[0].name));};
     box.append(node('h2','Импорт коллег'),caption,file,pages,read,error,saveButton,search,searchStatus,warnings,preview,reconcile,close);overlay.append(box);document.body.append(overlay);
@@ -5811,7 +5811,7 @@ window.shPersonalReminders = function (listId) {
   }
   date.value = localDate(Date.now() + 3600000); date.min = localDate(Date.now() + 60000);
   var error = node('p'); error.setAttribute('role', 'alert'); error.style.color = 'var(--danger,#e74c3c)';
-  var save = button('Сохранить напоминание', saveReminder);
+  var save = button('Сохранить напоминание', saveReminder);save.className='np-action-primary';
   var fresh = button('Новое напоминание', function () {
     if (busy) return;
     editing = null; token = null; tokenBody = ''; text.value = ''; target.value = '';
@@ -17100,7 +17100,7 @@ function _expRender(box, d) {
   '</div>' +
   '<div class="receipt-toolbar"><button class="btn-secondary" onclick="expReceiptOpen()">' +
     (_personalLocal.getItem('expense_receipt_draft_v1:new') ? '🧾 Продолжить чек' : '🧾 Чек') + '</button>' +
-    '<button class="btn-secondary" onclick="expEdit(null)">＋ Трата</button></div>' +
+    '<button class="btn-primary" onclick="expEdit(null)">＋ Трата</button></div>' +
   '<div class="subs-quick">' +
     '<input id="exp-in" placeholder="такси 450 · вчера кофе 220" enterkeyhint="done" ' +
       'onkeydown="if(event.key===\'Enter\')expQuick()">' +
