@@ -545,10 +545,17 @@
   }
   function renderDates(){
     const local=new Date(),d=local.getFullYear()+'-'+String(local.getMonth()+1).padStart(2,'0')+'-'+String(local.getDate()).padStart(2,'0');
-    $('npc-calc-body').innerHTML='<div class="npc-panel">'+field('npc-date-start','Начальная дата','date',d)
-      +field('npc-date-end','Конечная дата','date',d)+field('npc-date-shift','Прибавить / вычесть дней','number','30')
-      +'<div class="npc-calc-result"><span>Между датами</span><strong id="npc-date-diff">—</strong></div>'
-      +'<div class="npc-calc-result"><span>Начальная дата со смещением</span><strong id="npc-date-added">—</strong></div></div>';
+    $('npc-calc-body').innerHTML='<div class="npc-panel">'
+      +field('npc-date-start','Исходная дата (для обоих расчётов)','date',d)+'</div>'
+      +'<div class="npc-panel"><h3 class="npc-dates-heading">Разница между датами</h3>'
+      +field('npc-date-end','Дата для сравнения','date',d)
+      +'<div class="npc-calc-result"><span>Между датами</span><strong id="npc-date-diff">—</strong></div></div>'
+      +'<div class="npc-panel"><h3 class="npc-dates-heading">Прибавить или вычесть дни</h3>'
+      +'<p class="npc-note">Положительное число прибавляет дни, отрицательное — вычитает. Например: 7 или -7.</p>'
+      +field('npc-date-shift','Количество дней (+ или −)','number','0')
+      +'<div class="npc-calc-tools">'+action('−1 день','date-minus')+action('+1 день','date-plus')+'</div>'
+      +'<p class="npc-date-formula" id="npc-date-formula"></p>'
+      +'<div class="npc-calc-result"><span>Новая дата</span><strong id="npc-date-added">—</strong></div></div>';
   }
 
   const CLOCK_INPUTS=[['years','Лет'],['months','Месяцев'],['weeks','Недель'],
@@ -616,9 +623,16 @@
         $('npc-time-result').textContent=x.text;return;
       }
       if(mode==='dates'){
-        const x=dateMath($('npc-date-start').value,$('npc-date-end').value,$('npc-date-shift').value);
-        $('npc-date-diff').textContent=fmt(x.days)+' дн. ('+fmt(x.days/7)+' нед.)';
-        $('npc-date-added').textContent=x.added;return;
+        const start=$('npc-date-start').value;
+        const end=$('npc-date-end').value;
+        const shift=$('npc-date-shift').value;
+        const difference=$('npc-date-diff'), added=$('npc-date-added'), formula=$('npc-date-formula');
+        difference.textContent='—';added.textContent='—';formula.textContent='';
+        const x=dateMath(start,end,shift);
+        difference.textContent=fmt(x.days)+' дн. ('+fmt(x.days/7)+' нед.)';
+        const n=Number(shift), pretty=iso=>iso.split('-').reverse().join('.');
+        formula.textContent=pretty(start)+(n<0?' − ':' + ')+Math.abs(n)+' дн. = '+pretty(x.added);
+        added.textContent=pretty(x.added);return;
       }
       if(mode==='programmer'){
         const x=programmer($('npc-prog-a').value,$('npc-prog-b').value,$('npc-prog-base').value,$('npc-prog-op').value);
@@ -628,6 +642,15 @@
   }
   const oldPerform=perform;
   perform=function(a){
+    if(a==='date-plus'||a==='date-minus'){
+      const input=$('npc-date-shift');if(!input)return;
+      const n=input.value.trim()===''?0:Number(input.value);
+      if(!Number.isSafeInteger(n)||Math.abs(n)>1000000){
+        warning('Введите целое количество дней');return;
+      }
+      input.value=String(n+(a==='date-plus'?1:-1));
+      updateMode();return;
+    }
     if(a==='time-add'||a==='time-until'){
       const existing=$('npc-time-base')?.value;
       timeMode=a==='time-add'?'add':'until';
