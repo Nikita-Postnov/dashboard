@@ -610,8 +610,10 @@ test('AI fallback and failures preserve query and allow retry',async()=>{
 });
 test('legacy question drafts restore in unified search, reopen from drawer and stay account-isolated',async()=>{
  const storage={'npcore_workspace_v1:507121583:drafts':JSON.stringify({'recall-list':{root:'recall-list',fields:{'rc-in':'Мой старый вопрос'},baseline:{'rc-in':''},updated:1}})};
- const f=await fixture({storage});f.w.showTab('search');await delay(30);assert.equal(f.$('rc-in').value,'Мой старый вопрос');
- f.type('rc-in','Продолжить вопрос');const saved=f.saved();await f.close();
+ const f=await fixture({storage});f.w.showTab('search');assert.equal(f.$('rc-in').value,'Мой старый вопрос','restores immediately on tab opening');
+ f.type('rc-in','Продолжить вопрос');f.w.showTab('today');f.w.showTab('search');
+ assert.equal(f.$('rc-in').value,'Продолжить вопрос','tab switching retains the edited draft');
+ const saved=f.saved();await f.close();
  const other=await fixture({uid:333,storage:saved});other.w.showTab('search');await delay(20);assert.equal(other.$('rc-in').value,'');await other.close();
  const reopened=await fixture({storage:saved});try{
   await reopened.W.openDraft('recall-list');await delay(20);assert.equal(reopened.$('rc-in').value,'Продолжить вопрос');assert.equal(reopened.w.document.querySelector('.tab.active').dataset.tab,'search');
