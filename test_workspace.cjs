@@ -299,6 +299,23 @@ test('a training timeout restores saved checklists and keeps their approach coun
   assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
+test('offline checklist banner survives unrelated successful reads and clears on recovery',async()=>{
+ const f=await fixture();try{
+  f.server.checks=[trainingCheck('Моя тренировка')];
+  await f.w.loadChecks('sport','checks-list');
+  stallChecks(f);
+  await f.w.loadChecks('sport','checks-list');
+  assert.equal(f.server.checksAborted,true);
+  assert.match(f.$('checks-list').textContent,/Моя тренировка/);
+  assert.ok(f.$('offline-bar'),'cached checklist needs the offline banner');
+  await f.W.readJson('/api/notes');
+  assert.ok(f.$('offline-bar'),'a successful notes request must not hide a cached checklist');
+  f.server.checksTransport=null;
+  await f.w.loadChecks('sport','checks-list');
+  assert.equal(f.$('offline-bar'),null,'fresh checklist data clears the offline banner');
+  assert.deepEqual(f.errors,[]);
+ }finally{await f.close();}
+});
 test('training timeout also covers a stalled response body, not just the headers',async()=>{
  const f=await fixture();try {
   const real=f.w.setTimeout;f.w.setTimeout=(callback,ms,...args)=>real(callback,ms===20000?15:ms,...args);

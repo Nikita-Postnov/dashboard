@@ -3221,10 +3221,19 @@ function cacheClearAll() {
   if (typeof toast === 'function') toast('Кэш очищен (' + n + ')');
 }
 
-function _offlineBar(ts) {
+const _offlineReadSources = new Map();
+function _offlineBar(ts, source) {
+  // Keep stale cached sections visible until each one receives fresh data.
+  const key = source || '__legacy__';
+  if (ts) _offlineReadSources.set(key, ts);
+  else if (source) {
+    _offlineReadSources.delete(key);
+    _offlineReadSources.delete('__legacy__');
+  } else _offlineReadSources.clear();
   let bar = document.getElementById('offline-bar');
-  if (!ts) { if (bar) bar.remove(); return; }
-  const hhmm = new Date(ts).toLocaleString('ru-RU',
+  if (!_offlineReadSources.size) { if (bar) bar.remove(); return; }
+  const oldest = Math.min(..._offlineReadSources.values());
+  const hhmm = new Date(oldest).toLocaleString('ru-RU',
     { day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit' });
   if (!bar) {
     bar = document.createElement('div');
@@ -3250,12 +3259,12 @@ async function _cachedJson(url, options) {
     const d = await r.json();
     if (!r.ok || (d && d.ok === false)) throw new Error("Данные пока недоступны");
     _cacheSet(url, d);
-    _offlineBar(null);
+    _offlineBar(null, url);
     return d;
   } catch (e) {
     if (e.noCache) throw e;
     const c = _cacheGet(url);
-    if (c) { _offlineBar(c.t); return c.d; }
+    if (c) { _offlineBar(c.t, url); return c.d; }
     throw e;
   }
 }

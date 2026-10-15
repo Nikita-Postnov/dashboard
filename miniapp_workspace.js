@@ -674,12 +674,12 @@
       const data=await response.json();
       if(!response.ok || data?.ok===false){const failure=Error(data?.error || data?.detail || 'Данные недоступны');failure.noCache=response.status<500;throw failure;}
       if(!readAuthBlocked)await saveRead(url,data).catch(()=>{});
-      window._offlineBar?.(null);return previewRead(url.pathname,data);
+      window._offlineBar?.(null, url.pathname + url.search);return previewRead(url.pathname,data);
     } catch(error) {
       if(error.noCache || !owned() || readAuthBlocked)throw error;
       const saved=await transaction('readonly',store=>store.get(prefix+'cache:'+cacheKey(url))).catch(()=>null);
       if(!owned() || !saved || saved.uid!==bootUID || saved.kind!=='read-cache')throw error;
-      window._offlineBar?.(saved.updated);onCached?.(saved.updated);return previewRead(url.pathname,saved.data);
+      window._offlineBar?.(saved.updated, url.pathname + url.search);onCached?.(saved.updated);return previewRead(url.pathname,saved.data);
     }
   };
   W.searchOffline = async function (query,options={}) {
