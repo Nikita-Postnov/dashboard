@@ -16,6 +16,32 @@ function check(f){const boxes=['qadd-fab','fab','scroll-top'].map(id=>f.w.docume
 test('saved quick button position cannot overlap create or scroll-top controls at phone sizes',()=>{
  for(const [width,height]of [[320,568],[360,640],[390,844],[412,915],[844,390]]){const f=fixture(width,height);try{f.flush();check(f);}finally{f.d.window.close();}}
 });
+test('floating create and scroll-top buttons respect visibility on other tabs and at page top',()=>{
+ const css=html.slice(html.indexOf('<style>')+7,html.indexOf('</style>'));
+ const rule=css.match(/#npcore-miniapp body button:is\(#fab,#qadd-fab,#scroll-top\)\s*\{([^}]+)\}/);
+ assert.ok(rule,'floating control geometry rule exists');
+ assert.doesNotMatch(rule[1],/display\s*:\s*inline-flex\s*!important/,'CSS must not override dynamic display:none');
+ const d=new JSDOM('<html id="npcore-miniapp"><head><style>'+css+'</style></head>'+
+   '<body><button id="fab" class="fab" style="display:none">+</button>'+
+   '<button id="qadd-fab">✨</button>'+
+   '<button id="scroll-top" style="display:none">↑</button></body></html>');
+ try{
+  const doc=d.window.document,style=el=>d.window.getComputedStyle(el);
+  const fab=doc.getElementById('fab'),top=doc.getElementById('scroll-top'),quick=doc.getElementById('qadd-fab');
+  assert.equal(style(fab).display,'none','create stays hidden on other tabs');
+  assert.equal(style(top).display,'none','scroll-top stays hidden at the top');
+  assert.equal(style(quick).display,'inline-flex','quick capture remains visible');
+  fab.style.display='';
+  assert.equal(style(fab).display,'inline-flex','create appears on reminders, notes, tasks');
+  fab.style.display='none';
+  assert.equal(style(fab).display,'none','create hides after leaving a creation tab');
+  top.style.display='block';
+  assert.equal(style(top).display,'block','scroll-top appears only when the scroll handler enables it');
+  top.style.display='none';
+  assert.equal(style(top).display,'none','scroll-top hides again');
+ }finally{d.window.close();}
+});
+
 test('selection and undo bars stack and floating buttons stay clear after drag and resizing',()=>{
  const f=fixture(360,740);try{f.w.document.getElementById('sel-bar').classList.add('show');f.w.document.getElementById('undo-bar').classList.add('show');f.flush();const bars=['sel-bar','undo-bar'].map(id=>f.w.document.getElementById(id).getBoundingClientRect());assert.ok(separated(...bars));for(const box of check(f))for(const bar of bars)assert.ok(separated(box,bar));
  const q=f.w.document.getElementById('qadd-fab');q.style.top=f.w.document.getElementById('fab').style.top;q.style.left=f.w.document.getElementById('fab').style.left;q.dispatchEvent(new f.w.Event('pointerup',{bubbles:true}));f.flush();check(f);
