@@ -273,7 +273,7 @@ test('tabs keep equal-width grid cells, including an incomplete last row',()=>{
    for(const button of doc.querySelectorAll('.tabs > button')){
     const style=d.window.getComputedStyle(button);
     assert.equal(style.width,'100%');
-    assert.equal(style.minWidth,'0');
+    assert.match(style.minWidth,/^0(?:px)?$/);
     assert.equal(style.minHeight,'48px');
    }
   }finally{d.window.close();}
