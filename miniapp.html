@@ -1770,7 +1770,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 @media (max-width:350px){.npc-panel{padding:9px}.npc-key-grid{gap:5px}.npc-sci-grid{gap:3px}
 .npc-sci-grid .npc-key{font-size:11px;min-height:40px}}
 </style>
-<!-- WORKSPACE-ASSETS:ec8a12b22136ab88be635ddadb0f035695db4a3a8de4a4f9c9b94bd1ba1d8cb0 -->
+<!-- WORKSPACE-ASSETS:b4430f9f1ff1dcbe53130e8c63f32a24a47e89ad43e5af49a10237e0de7743a6 -->
 </head>
 <body>
 
@@ -10667,7 +10667,8 @@ function translatorChanged() {
 
 async function loadTranslator() {
   var root = document.getElementById('translator-list');
-  if (!_translatorElement('input')) {
+  var newlyCreated = !_translatorElement('input');
+  if (newlyCreated) {
     root.innerHTML = '<div class="translator-card"><div class="translator-languages">' +
       '<div><label for="translator-from">С какого языка</label><select id="translator-from" onchange="translatorChanged()">' +
       '<option value="auto">Определить язык</option><option value="other">Другой язык…</option></select>' +
@@ -10693,6 +10694,9 @@ async function loadTranslator() {
     _translatorState.settingsLoaded = true;
     _translatorUpdate();
   }
+  // Restore a draft as soon as its dynamically created input exists.
+  // Waiting for the delayed mutation observer could drop saved text.
+  if (newlyCreated) window.NPWorkspace?.formOpened('translator-list');
   if (_translatorState.languages.length || _translatorState.configPromise) return _translatorState.configPromise;
   _translatorState.configPromise = (async function () {
     try {
