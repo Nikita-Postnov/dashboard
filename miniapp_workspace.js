@@ -27,6 +27,7 @@
   };
   // Static identifiers also classify old drafts before their controls are in the DOM.
   const SETTINGS = /^(sh-add-(quantity|unit|unit-custom)|sh-quantity-unit|ec-type|td-cat|dr-f|.*-(sort|filter)|todos-autoclean-(on|days)|subs-f-(id|cur|period|day|month|n|next|rb)|wt-(int|kind)|gpt-model|sh-new-kind|remind-(dt|daily)-[0-9]+)$/;
+  const DRAFT_TABS = new Set(['today','reminders','notes','todos','shop','shared','colleagues','subs','expenses','birthdays','meters','watch','words','checks','checks2','translator','qa']);
   const CREATE = new Set(['/api/notes','/api/todos','/api/reminders','/api/shop','/api/expenses','/api/subs','/api/birthdays','/api/countdowns','/api/meters','/api/shared','/api/watch','/api/words','/api/reminders/recurring','/api/checks/create','/api/checks/add','/api/checks/sub_add','/api/checks/set_kind']);
   let stopped = false;
   let bootUID, prefix, nativeFetch, dbPromise, writes = 0, flushing = false, restoreTimer, filesTimer, filePending = 0, filesScheduled = false, filesReady = false, filesRestored = false;
@@ -273,11 +274,20 @@
     if (typeof _qaFiles !== 'undefined') _qaFiles = (saved.files || []).map(unpack).concat(_qaFiles || []);
   }
   function status(message) { const e = $('workspace-status'); if (e && e.textContent !== message) e.textContent = message; }
+  function refreshDraftBar() {
+    const bar = $('workspace-bar');
+    if (!bar) return;
+    const tab = typeof currentTab === 'undefined' ? 'today' : currentTab;
+    bar.hidden = bar.dataset.pending !== '1' || !DRAFT_TABS.has(tab);
+  }
+  W.refreshDraftBar = refreshDraftBar;
   async function badge() {
     if (!owned()) return; let ops = []; try { ops = await operations(); } catch (_) {}
     if (!owned()) return;
     const button = $('workspace-drafts'); const n = Object.keys(W.drafts()).length;
     if (button) button.textContent = 'Мои черновики' + (n ? ' · '+n : '') + (ops.length ? ' · очередь '+ops.length : '');
+    const bar = $('workspace-bar'); if (bar) bar.dataset.pending = n || ops.length ? '1' : '0';
+    refreshDraftBar();
     const sheet = $('workspace-sheet');
     if (sheet?.dataset.queue === '1') sheet.querySelectorAll('[data-operation-id]').forEach(row => {
       const op = ops.find(x => x.id === row.dataset.operationId);
@@ -763,12 +773,13 @@
       if (method !== 'GET' && response.ok && (await response.clone().json().catch(() => ({}))).ok === true) W.refreshReadCache(url.pathname);
       return response;
     };
-    const bar = document.createElement('div'); bar.id = 'workspace-bar';
+    const bar = document.createElement('div'); bar.id = 'workspace-bar'; bar.hidden = true;
     const drafts = button('Мои черновики',W.showDrafts); drafts.id = 'workspace-drafts'; const state = document.createElement('span'); state.id = 'workspace-status'; state.setAttribute('role','status'); bar.append(drafts,state);
     const tabs = document.querySelector('.tabs'); if (tabs) tabs.after(bar); else document.body.prepend(bar);
     const host = document.createElement('section'); host.id = 'workspace-today'; const today = $('today-list');
     if (today) { today.before(host); const settings = button('⚙ Мой экран',W.showToday); settings.id = 'workspace-today-settings'; host.append(settings); host.append(today); ['shared-widget','quiet-box','cd-box','fx-box','time-calc-box','today-qr'].forEach((id,i) => { const node = $(id); if (node) { node.dataset.workspaceBlock = ['shared','quiet','countdown','fx','time','qr'][i]; host.appendChild(node); } }); }
     const style = document.createElement('style'); style.textContent = '#workspace-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 12px;font-size:12px;color:var(--hint)}#workspace-bar button,#workspace-today-settings,.workspace-sheet button{padding:8px 12px;border-radius:9px;border:1px solid var(--border);background:var(--secondary);color:var(--text);cursor:pointer}#workspace-today{display:flex;flex-direction:column}#workspace-today[hidden],[data-workspace-block][hidden]{display:none!important}#workspace-today #today-list:not([style*="display: none"]){display:contents}#workspace-today-settings{align-self:flex-end;margin-bottom:8px;order:-2}#workspace-today .today-head,#workspace-today .today-sum,#workspace-today .today-empty{order:-1}.workspace-compact .today-item{padding:7px 9px}.workspace-compact .today-sec{margin-bottom:6px}.workspace-sheet{position:fixed;inset:0;z-index:99990;background:#0009;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}.workspace-sheet-box{font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:540px;width:100%;max-height:85dvh;overflow:auto;background:var(--bg);color:var(--text);border-radius:16px;padding:18px;box-sizing:border-box}.workspace-sheet-box h2{font-size:18px}.workspace-sheet-box p{overflow-wrap:anywhere}.workspace-sheet-box button{font:inherit;min-height:44px;margin:4px}.workspace-sheet-box button:disabled{opacity:.6;cursor:wait}.workspace-sheet-box [data-remove-confirm]{margin-top:8px;padding:10px;border:1px solid var(--border);border-radius:10px}.workspace-sheet-box textarea{width:95%;min-height:90px}.workspace-card{padding:10px 0;border-bottom:1px solid var(--border)}.workspace-row{display:flex;align-items:center;gap:4px}.workspace-row label{flex:1}.workspace-row input{width:auto}'; document.head.appendChild(style);
+    style.textContent += '#workspace-bar[hidden]{display:none!important}';
     style.textContent += '.workspace-sheet-box .workspace-compact-toggle{display:flex;align-items:center;gap:8px;margin-top:12px}.workspace-compact-toggle input{width:auto;margin:0;flex-shrink:0}.workspace-sheet-box button.workspace-today-save{display:block;width:100%;box-sizing:border-box;margin:14px 0 0;background:var(--btn);color:var(--btn-text);border-color:var(--btn)}';
     document.addEventListener('input',event => { const root = event.target.closest(ROOTS.map(x=>'#'+x).join(',')); if (root) { W.snapshot(root,true); if (root.id === 'qadd-ov') W.scheduleFiles(); } });
     document.addEventListener('change',event => { const root = event.target.closest(ROOTS.map(x=>'#'+x).join(',')); if (root) { W.snapshot(root,true); W.scheduleFiles(); } });
