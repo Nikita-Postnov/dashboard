@@ -16,7 +16,7 @@ _SCHEMA = """CREATE TABLE reminders (
     geo_lat REAL, geo_lon REAL, geo_radius_m INTEGER DEFAULT 200,
     geo_place_name TEXT, trigger_type TEXT NOT NULL DEFAULT 'enter',
     was_in_zone INTEGER NOT NULL DEFAULT 0, not_before_local_hhmm TEXT,
-    not_after_local_hhmm TEXT, checklist TEXT, cmd_msg_id INTEGER, card_msg_id INTEGER)"""
+    not_after_local_hhmm TEXT, checklist TEXT, cmd_msg_id INTEGER, card_msg_id INTEGER, attachments TEXT)"""
 
 UID = D.ADMIN_USER_ID_FOR_REMINDERS
 
@@ -37,9 +37,9 @@ class Env:
         for r in (reminders or []):
             conn.execute(
                 "INSERT INTO reminders (chat_id, user_id, thread_id, text, kind, "
-                "next_run_utc_ts, enabled, created_at_utc_ts) VALUES (?,?,?,?,?,?,?,?)",
+                "next_run_utc_ts, enabled, created_at_utc_ts, attachments) VALUES (?,?,?,?,?,?,?,?,?)",
                 (-100, r.get("user_id", UID), None, r["text"], r.get("kind", "once"),
-                 r["ts"], r.get("enabled", D.ENABLED_ACTIVE), 0),
+                 r["ts"], r.get("enabled", D.ENABLED_ACTIVE), 0, json.dumps(r.get("attachments", []))),
             )
         conn.commit(); conn.close()
         self._db_saved = D.DB_PATH; D.DB_PATH = self.db
@@ -154,5 +154,24 @@ def test_empty_today():
         r = T()
         assert r["reminders"] == [] and r["todos"] == [] and r["birthdays"] == []
         assert "date" in r
+    finally:
+        e.teardown()
+
+
+def test_today_includes_existing_image_attachments():
+    now = datetime.now(D.MSK)
+    when = now.replace(hour=12, minute=0, second=0, microsecond=0)
+    rem_image = {"id": "r01", "name": "reminder.jpg", "mime": "image/jpeg"}
+    todo_image = {"id": "t01", "name": "task.png", "mime": "image/png"}
+    e = Env(reminders=[{"text": "С фото", "ts": _ts(when),
+                        "attachments": [rem_image]}],
+            todos={str(UID): {"работа": [
+                {"id": 31, "text": "Задача с фото", "done": False,
+                 "attachments": [todo_image]}
+            ]}})
+    try:
+        result = T()
+        assert result["reminders"][0]["attachments"] == [rem_image]
+        assert result["todos"][0]["attachments"] == [todo_image]
     finally:
         e.teardown()

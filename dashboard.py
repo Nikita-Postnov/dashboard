@@ -9923,6 +9923,7 @@ async def api_today(request: Request = None):
                 "text": d.get("text", ""),
                 "datetime_local": d.get("datetime_local"),
                 "kind": d.get("kind"),
+                "attachments": d.get("attachments") or [],
             })
     except Exception:
         pass
@@ -9945,6 +9946,7 @@ async def api_today(request: Request = None):
                         "list": lname,
                         "priority": it.get("priority", "normal"),
                         "deadline_at": it.get("deadline_at"),
+                        "attachments": it.get("attachments") or [],
                     })
     except Exception:
         pass
