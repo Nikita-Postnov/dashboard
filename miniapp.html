@@ -11616,6 +11616,9 @@ function searchKeyDown(event) {
 }
 function loadSearch() {
   document.getElementById('recall-list').style.display = '';
+  // Restore legacy question drafts synchronously, before the input can be used.
+  // The generic mutation observer may run too late under heavy load.
+  window.NPWorkspace?.formOpened('recall-list');
   loadRecall();
   _searchSetMode(_searchMode);
   const inp = document.getElementById('rc-in');
