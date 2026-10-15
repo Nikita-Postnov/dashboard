@@ -107,3 +107,43 @@ test('switching calculator modes or DEG/RAD only changes the local mode content'
     assert.strictEqual(d.querySelector('.npc-modes'),modes);
   } finally {f.dom.window.close();}
 });
+
+test('desktop calculator mode strip scrolls right and left with arrows and mouse wheel',()=>{
+  const f=fixture();try{
+    const {w,d}=f,bar=d.querySelector('.npc-modes'),body=d.getElementById('npc-calc-body');
+    const left=d.querySelector('[data-calc-scroll="-1"]'),right=d.querySelector('[data-calc-scroll="1"]');
+    assert.equal(left.getAttribute('aria-label'),'Режимы влево');
+    assert.equal(right.getAttribute('aria-label'),'Режимы вправо');
+    assert.equal(bar.getAttribute('role'),'tablist');
+    Object.defineProperty(bar,'clientWidth',{configurable:true,value:240});
+    Object.defineProperty(bar,'scrollWidth',{configurable:true,value:850});
+    w.dispatchEvent(new w.Event('resize'));
+    assert.equal(left.disabled,true);
+    assert.equal(right.disabled,false);
+    right.click();assert.ok(bar.scrollLeft>0,'right arrow scrolls the modes');
+    assert.equal(left.disabled,false);
+    const afterArrow=bar.scrollLeft;
+    const wheel=new w.WheelEvent('wheel',{bubbles:true,cancelable:true,deltaY:120});
+    bar.dispatchEvent(wheel);
+    assert.ok(bar.scrollLeft>afterArrow,'mouse wheel advances the strip');
+    assert.equal(wheel.defaultPrevented,true);
+    for(let i=0;i<8;i++)right.click();
+    assert.equal(bar.scrollLeft,610);
+    assert.equal(right.disabled,true);
+    const edge=new w.WheelEvent('wheel',{bubbles:true,cancelable:true,deltaY:120});
+    bar.dispatchEvent(edge);
+    assert.equal(edge.defaultPrevented,false,'page can scroll vertically at the right edge');
+    left.click();assert.ok(bar.scrollLeft<610);
+    assert.strictEqual(d.querySelector('.npc-modes'),bar,'does not replace tabs');
+    assert.strictEqual(d.getElementById('npc-calc-body'),body,'does not rebuild calculator');
+  }finally{f.dom.window.close();}
+});
+test('calculator desktop arrows stay hidden for touch screens and tabs do not wrap',()=>{
+  const html=fs.readFileSync(__dirname+'/miniapp.html','utf8');
+  const css=html.split('<style id="npc-calculator-css">')[1]?.split('</style>')[0];
+  assert.ok(css);
+  assert.match(css,/@media \(hover:hover\) and \(pointer:fine\)/);
+  assert.match(css,/button\.npc-modes-scroll\{display:none/);
+  assert.match(css,/\.npc-modes\{display:flex;flex:1 1 auto;min-width:0;/);
+  assert.match(css,/\.npc-modes\{flex-wrap:nowrap !important;/);
+});
