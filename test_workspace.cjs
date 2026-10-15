@@ -21,7 +21,9 @@ const defaults = () => ({today:{order:[],hidden:[],compact:false},version:'one',
 test('details can toggle before the late save helper loads, then persist user changes',async()=>{
   // Use the actual static markup and generated System markup, without the later scripts.
   const tags=[...new Set(htmlSource.match(/<details\b[^>]*\bontoggle="[^"]*"[^>]*>/g))];
-  assert.ok(tags.length>=8);
+  assert.ok(tags.length>=7,'Expected all seven static collapsible settings sections');
+  assert.ok(tags.some(tag=>/id="shared-widget"/.test(tag)));
+  assert.ok(tags.some(tag=>/id="fx-box"/.test(tag)));
   const errors=[],writes=[],fx=[];
   const vc=new VirtualConsole();vc.on('jsdomError',error=>errors.push(error.message));
   const dom=new JSDOM('<!doctype html><body>'+tags.map(tag=>tag+'<summary>Раздел</summary></details>').join(''),{
@@ -507,7 +509,8 @@ test('shared help survives list navigation, input refresh and a failed request w
  const f=await fixture();
  try {
   f.w.showTab('shared');await delay(20);const help=f.$('shared-help');help.open=true;
-  f.w.shOpen(42);await delay(30);
+  await f.w.shOpen(42);
+  await waitFor(()=>f.$('sh-add-in'),'Shared list input was not rendered');
   f.$('sh-add-in').focus();f.type('sh-add-in','Мой незаконченный пункт');
   await f.w._shLoadList(true);await delay(10);
   assert.equal(f.$('shared-help'),help);assert.equal(help.open,true);
@@ -1074,7 +1077,8 @@ test('existing notes and purchases receive focus before their click handler retu
  }finally{await f.close();}
 });
 test('OCR to note and task removes the covering sheet and focuses before returning',async()=>{
- const server=state();server.notes=[{id:1,text:'Источник'}];server.todoLists=()=>new Promise(()=>{});const f=await fixture({server});try{
+ const server=state();server.notes=[{id:1,text:'Источник'}];const f=await fixture({server});try{
+  server.todoLists=()=>new Promise(()=>{});
   for(const [action,mode] of [['В заметку','note'],['В задачу','todo']]){
    f.w.NPRecords.ocr('note',1,'abc','image.png');const sheet=f.$('records-sheet');await [...sheet.querySelectorAll('button')].find(b=>b.textContent==='Распознать').onclick();sheet.querySelector('textarea').value='Проверенный текст '+mode;
    [...sheet.querySelectorAll('button')].find(b=>b.textContent===action).click();assert.equal(f.$('records-sheet'),null);assert.equal(f.w._qcMode,mode);assert.equal(f.w.document.activeElement,f.$('qc-text'));assert.equal(f.$('qc-text').value,'Проверенный текст '+mode);
