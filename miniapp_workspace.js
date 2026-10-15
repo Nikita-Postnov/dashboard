@@ -582,7 +582,8 @@
     box.parentElement.dataset.queue = '1';
     for (const [id,draft] of Object.entries(W.drafts()).sort((a,b) => b[1].updated-a[1].updated)) {
       const row = document.createElement('div'); row.className = 'workspace-card'; const p = document.createElement('p'); p.textContent = draftValues(draft).filter(x => typeof x === 'string' && x).join(' · ').slice(0,240) || draft.title; row.appendChild(p);
-      row.append(button('Продолжить',() => W.openDraft(id)),button('Скопировать',() => window.copyNoteText?.(draftValues(draft).filter(x => typeof x === 'string').join('\n'))),button('Удалить',() => W.deleteDraft(id).catch(e => notify(e.message)))); box.appendChild(row);
+      const removeDraft=button('Удалить',() => W.deleteDraft(id).catch(e => notify(e.message))); removeDraft.className='np-action-danger';
+      row.append(button('Продолжить',() => W.openDraft(id)),button('Скопировать',() => window.copyNoteText?.(draftValues(draft).filter(x => typeof x === 'string').join('\n'))),removeDraft); box.appendChild(row);
     }
     let ops; try { ops = await operations(); } catch (e) { notify(e.message); return; }
     if (!box.isConnected || !owned()) return;
@@ -619,7 +620,7 @@
         })); row.appendChild(form);
         } catch (e) { notify(e.message || 'Не удалось открыть запись из очереди'); }
       }); correct.dataset.correct = '1'; correct.hidden = op.state !== 'error'; row.append(correct);
-      row.append(button('Удалить из очереди',() => {
+      const removeQueued=button('Удалить из очереди',() => {
         if (row.querySelector('[data-remove-confirm]')) return;
         const confirmation = document.createElement('div'); confirmation.dataset.removeConfirm = '1';
         const hint = document.createElement('p'); hint.textContent = 'Убрать с устройства? Если запись уже отправлена, она останется в списке.';
@@ -627,9 +628,9 @@
           yes.disabled = true;
           try { await W.removeOperation(op.id); notify('Убрано из очереди'); }
           catch (e) { yes.disabled = false; notify(e.message || 'Не удалось убрать из очереди'); }
-        }); yes.dataset.removeOperation = '1';
+        }); yes.className='np-action-danger'; yes.dataset.removeOperation = '1';
         confirmation.append(hint,yes,button('Оставить',() => confirmation.remove())); row.append(confirmation); yes.focus();
-      })); box.appendChild(row);
+      }); removeQueued.className='np-action-danger'; row.append(removeQueued); box.appendChild(row);
     }
   };
   const READ_PATHS = new Set(['/api/shared/templates','/api/notes','/api/todos','/api/todos/lists','/api/reminders','/api/shop','/api/checks','/api/today','/api/counts','/api/records/candidates','/api/records/link-summary']);
