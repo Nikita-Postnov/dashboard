@@ -270,7 +270,11 @@ def test_devpolish_tools_explained_and_refresh_always():
     assert "Показать на примере" in h and "DEVPOLISH v1" in h
     assert "🆕 только что · " in h and h.count("(cached ? ") >= 2
     assert "🧪 Тесты <span" not in h and "Пока нет заметок с тегом Dev" not in h
-    assert "🧮 Счётчики</button>" in h and "🔢 Счётчики" not in h
+    meters_start = h.index('data-tab="meters"')
+    meters_tab = h[meters_start:h.index("</button>", meters_start)]
+    assert '<span class="tab-icon" aria-hidden="true">🧮</span>' in meters_tab
+    assert '<span class="tab-label">Счётчики</span>' in meters_tab
+    assert "🔢" not in meters_tab
 
 
 def test_live_log_after_offset_and_running(env, monkeypatch):

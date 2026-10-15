@@ -34,18 +34,18 @@ process.stdout.write(JSON.stringify(names));
     assert names and len(names) == len(set(names)), 'Workspace cases must have unique names'
     # A fresh process per batch bounds accumulated JSDOM memory on the VPS.
     # Retain a deadline for each batch and verify every discovered case actually passed.
-    for offset in range(0, len(names), 40):
-        batch = names[offset:offset + 40]
+    for offset in range(0, len(names), 12):
+        batch = names[offset:offset + 12]
         pattern = '^(?:' + '|'.join(re.escape(name) for name in batch) + ')$'
         try:
             result = subprocess.run(
                 [node, '--test', '--test-reporter=tap', '--test-name-pattern', pattern,
                  str(root / 'test_workspace.cjs')],
-                cwd=root, capture_output=True, text=True, timeout=300, check=False)
+                cwd=root, capture_output=True, text=True, timeout=240, check=False)
         except subprocess.TimeoutExpired as error:
             output = (error.stdout or b'') + (error.stderr or b'')
             pytest.fail('Workspace batch ' + str(offset // 40 + 1) +
-                        ' timed out after 300 seconds. Last output:\n' +
+                        ' timed out after 240 seconds. Last output:\n' +
                         output.decode('utf-8', errors='replace')[-12000:])
         output = result.stdout + result.stderr
         assert result.returncode == 0, output
