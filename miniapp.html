@@ -1313,6 +1313,27 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
 #shared-quantity-sheet input[hidden] {display:none}
 #shared-quantity-sheet button,#colleague-duplicates button {margin:4px;max-width:100%;white-space:normal}
 
+/* Navigation and standard action geometry: equal cells and consistent 44px controls. */
+#npcore-miniapp body .tabs {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:4px;
+}
+#npcore-miniapp body .tabs > .tab {
+  width:100%;
+  min-width:0;
+  min-height:48px;
+  box-sizing:border-box;
+}
+#npcore-miniapp body :is(.btn-primary,.btn-secondary,.vc-btn,#workspace-drafts,
+  .rem-toolbar > button,.receipt-toolbar > button,.subs-acts > button,
+  .mtr-acts > button,.mtr-add,.cd-add-btn,.sh-tools > button,
+  .colleague-actions > button,.modal-buttons > button,
+  .search-actions > button,.qadd-row > button,.wd-acts > button,
+  .shop-clear) {
+  box-sizing:border-box;
+  min-height:44px;
+}
 /* NPCore design system: action semantics, not per-tab colors or unrelated sizes. */
 #npcore-miniapp body :is(button.np-action-primary,button.cd-add-btn,button.mtr-add){
   --np-control-background:var(--btn);
@@ -10322,6 +10343,7 @@ function showTab(tab, focusId) {
   _clearCardFocus();
   try { window.dispatchEvent(new Event('scroll')); } catch (e) {}
   currentTab = tab;
+  window.NPWorkspace?.refreshDraftBar?.();
   if (tab !== 'map') {
     _mapLiveStop();
     if (_navWatch !== null) mapNavStop();
