@@ -1314,7 +1314,6 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
 #shared-quantity-sheet button,#colleague-duplicates button {margin:4px;max-width:100%;white-space:normal}
 
 /* NPCore design system: action semantics, not per-tab colors or unrelated sizes. */
-:root{--np-action-min-height:44px;--np-icon-action-size:34px;}
 #npcore-miniapp body :is(button.np-action-primary,button.cd-add-btn,button.mtr-add){
   --np-control-background:var(--btn);
   --np-control-foreground:var(--btn-text);
@@ -1326,15 +1325,15 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
 }
 #npcore-miniapp body :is(button.np-action-primary,button.np-action-danger,button.cd-add-btn,button.mtr-add),
 #npcore-miniapp body :is(.modal-buttons,.cd-f .btns,.subs-acts,.colleague-actions) > button {
-  min-height:var(--np-action-min-height);
+  min-height:44px;
 }
 #npcore-miniapp body button:is(.icon-btn.del,.btn-del){opacity:1;}
 #npcore-miniapp body button.np-danger-icon{
   display:inline-flex;align-items:center;justify-content:center;
-  padding:0!important;flex:0 0 var(--np-icon-action-size);
-  width:var(--np-icon-action-size);height:var(--np-icon-action-size);
-  min-width:var(--np-icon-action-size);min-height:var(--np-icon-action-size);
-  max-width:var(--np-icon-action-size);max-height:var(--np-icon-action-size);
+  padding:0!important;flex:0 0 34px;
+  width:34px;height:34px;
+  min-width:34px;min-height:34px;
+  max-width:34px;max-height:34px;
 }
 #npcore-miniapp body #shared-list .sh-chip .sh-chip-remove{color:var(--np-danger-text)!important;}
 #npcore-miniapp body div > input:is([id^="new-check"],[id^="add-check-"],[id^="add-sub-"],#qa-note-search) + button{
