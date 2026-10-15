@@ -219,7 +219,7 @@ test('all native MiniApp dropdowns use one 44px-high theme-controlled style',()=
    assert.equal(style.minHeight,'44px',id);
    assert.equal(style.borderRadius,'8px',id);
    assert.equal(style.fontSize,'14px',id);
-   assert.equal(style.padding,'10px 12px',id);
+   assert.equal(style.padding,'7px 10px',id);
   }
  }finally{d.window.close();}
 });
