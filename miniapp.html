@@ -1320,11 +1320,41 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
   gap:4px;
 }
 #npcore-miniapp body .tabs > .tab {
+  position:relative;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  gap:3px;
   width:100%;
   min-width:0;
-  min-height:48px;
+  min-height:60px;
   box-sizing:border-box;
 }
+#npcore-miniapp body .tabs > .tab .tab-icon {
+  display:block;
+  flex:none;
+  font-size:20px;
+  line-height:1.15;
+  text-align:center;
+}
+#npcore-miniapp body .tabs > .tab .tab-label {
+  display:block;
+  max-width:100%;
+  font-size:clamp(10px,3.05vw,12px);
+  line-height:1.2;
+  text-align:center;
+  white-space:nowrap;
+  overflow-wrap:normal;
+}
+#npcore-miniapp body .tabs > .tab .counter {
+  position:absolute;
+  top:3px;
+  right:3px;
+  padding:0 3px;
+  line-height:14px;
+}
+#npcore-miniapp body .tabs > .tab .counter:empty {display:none;}
 #npcore-miniapp body #vc-bar-reminder{gap:8px;}
 #npcore-miniapp body #vc-bar-reminder > .vc-btn{
   flex:1 1 0;
@@ -1749,37 +1779,67 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 <div id="conn-badge" onclick="_connTogglePop()"><span id="conn-dot"></span><span id="conn-label"></span></div>
 <div id="conn-pop"></div>
 <div class="tabs">
-  <button class="tab active" data-tab="today" onclick="showTab('today')">☀️ Сегодня<span class="counter" id="today-count"></span></button>
-  <button class="tab" data-tab="reminders" onclick="showTab('reminders')">🔔 Напоминания<span class="counter" id="reminders-count"></span></button>
-  <button class="tab" data-tab="notes" onclick="showTab('notes')">📝 Заметки<span class="counter" id="notes-count"></span></button>
-  <button class="tab" data-tab="memes" onclick="showTab('memes')">😂 Мемы<span class="counter" id="memes-count"></span></button>
-  <button class="tab" data-tab="todos" onclick="showTab('todos')">✅ Задачи<span class="counter" id="todos-count"></span></button>
-  <button class="tab" data-tab="map" onclick="showTab('map')">🗺️ Карта</button>
-  <button class="tab" data-tab="shop" onclick="showTab('shop')">🛒 Купить<span class="counter" id="shop-count"></span></button>
-  <button class="tab" data-tab="subs" onclick="showTab('subs')">💳 Подписки<span class="counter" id="subs-count"></span></button>
-  <button class="tab" data-tab="expenses" onclick="showTab('expenses')">💸 Расходы</button>
-  <button class="tab" data-tab="meters" onclick="showTab('meters')">🧮 Счётчики</button>
-  <button class="tab" data-tab="calculator" onclick="showTab('calculator')">📐 Калькулятор</button>
-  <button class="tab" data-tab="colleagues" onclick="showTab('colleagues')">👔 Коллеги<span class="counter" id="colleagues-count"></span></button>
-  <button class="tab" data-tab="shared" onclick="showTab('shared')">👥 Общие<span class="counter" id="shared-count"></span></button>
-  <button class="tab" data-tab="watch" onclick="showTab('watch')">👁 Слежение<span class="counter" id="watch-count"></span></button>
-  <button class="tab" data-tab="words" onclick="showTab('words')">📚 Словарь</button>
-  <button class="tab" data-tab="spell" onclick="showTab('spell')">✍️ Правописание</button>
-  <button class="tab" data-tab="translator" onclick="showTab('translator')">🌐 Переводчик</button>
-  <button class="tab" data-tab="checks" onclick="showTab('checks')">🏋️ Тренировка<span class="counter" id="checks-count"></span></button>
-  <button class="tab" data-tab="checks2" onclick="showTab('checks2')">📋 Чек-лист<span class="counter" id="checks2-count"></span></button>
-  <button class="tab" data-tab="calendar" onclick="showTab('calendar')">📅 Календарь</button>
-  <button class="tab" data-tab="birthdays" onclick="showTab('birthdays')">🎂 Дни рождения<span class="counter" id="birthdays-count"></span></button>
-  <button class="tab" data-tab="search" onclick="showTab('search')">🔍 Поиск</button>
-<button class="tab" data-tab="help" onclick="showTab('help')">📖 Команды</button>
-<button class="tab" data-tab="qa" onclick="showTab('qa')">🧪 Тестирование</button>
-<button class="tab" data-tab="dev" onclick="showTab('dev')">🛠 Разработка</button>
-  <button class="tab" data-tab="system" onclick="showTab('system')">🖥️ Система</button>
-  <button class="tab" data-tab="vault" onclick="showTab('vault')">🔐 Пароли</button>
-  <button class="tab" data-tab="gpt" onclick="showTab('gpt')">💬 GPT</button>
+  <button class="tab active" data-tab="today" onclick="showTab('today')"><span class="tab-icon" aria-hidden="true">☀️</span>
+    <span class="tab-label">Сегодня</span><span class="counter" id="today-count"></span></button>
+  <button class="tab" data-tab="reminders" onclick="showTab('reminders')"><span class="tab-icon" aria-hidden="true">🔔</span>
+    <span class="tab-label">Напоминания</span><span class="counter" id="reminders-count"></span></button>
+  <button class="tab" data-tab="notes" onclick="showTab('notes')"><span class="tab-icon" aria-hidden="true">📝</span>
+    <span class="tab-label">Заметки</span><span class="counter" id="notes-count"></span></button>
+  <button class="tab" data-tab="memes" onclick="showTab('memes')"><span class="tab-icon" aria-hidden="true">😂</span>
+    <span class="tab-label">Мемы</span><span class="counter" id="memes-count"></span></button>
+  <button class="tab" data-tab="todos" onclick="showTab('todos')"><span class="tab-icon" aria-hidden="true">✅</span>
+    <span class="tab-label">Задачи</span><span class="counter" id="todos-count"></span></button>
+  <button class="tab" data-tab="map" onclick="showTab('map')"><span class="tab-icon" aria-hidden="true">🗺️</span>
+    <span class="tab-label">Карта</span></button>
+  <button class="tab" data-tab="shop" onclick="showTab('shop')"><span class="tab-icon" aria-hidden="true">🛒</span>
+    <span class="tab-label">Купить</span><span class="counter" id="shop-count"></span></button>
+  <button class="tab" data-tab="subs" onclick="showTab('subs')"><span class="tab-icon" aria-hidden="true">💳</span>
+    <span class="tab-label">Подписки</span><span class="counter" id="subs-count"></span></button>
+  <button class="tab" data-tab="expenses" onclick="showTab('expenses')"><span class="tab-icon" aria-hidden="true">💸</span>
+    <span class="tab-label">Расходы</span></button>
+  <button class="tab" data-tab="meters" onclick="showTab('meters')"><span class="tab-icon" aria-hidden="true">🧮</span>
+    <span class="tab-label">Счётчики</span></button>
+  <button class="tab" data-tab="calculator" onclick="showTab('calculator')"><span class="tab-icon" aria-hidden="true">📐</span>
+    <span class="tab-label">Калькулятор</span></button>
+  <button class="tab" data-tab="colleagues" onclick="showTab('colleagues')"><span class="tab-icon" aria-hidden="true">👔</span>
+    <span class="tab-label">Коллеги</span><span class="counter" id="colleagues-count"></span></button>
+  <button class="tab" data-tab="shared" onclick="showTab('shared')"><span class="tab-icon" aria-hidden="true">👥</span>
+    <span class="tab-label">Общие</span><span class="counter" id="shared-count"></span></button>
+  <button class="tab" data-tab="watch" onclick="showTab('watch')"><span class="tab-icon" aria-hidden="true">👁</span>
+    <span class="tab-label">Слежение</span><span class="counter" id="watch-count"></span></button>
+  <button class="tab" data-tab="words" onclick="showTab('words')"><span class="tab-icon" aria-hidden="true">📚</span>
+    <span class="tab-label">Словарь</span></button>
+  <button class="tab" data-tab="spell" onclick="showTab('spell')"><span class="tab-icon" aria-hidden="true">✍️</span>
+    <span class="tab-label">Правописание</span></button>
+  <button class="tab" data-tab="translator" onclick="showTab('translator')"><span class="tab-icon" aria-hidden="true">🌐</span>
+    <span class="tab-label">Переводчик</span></button>
+  <button class="tab" data-tab="checks" onclick="showTab('checks')"><span class="tab-icon" aria-hidden="true">🏋️</span>
+    <span class="tab-label">Тренировка</span><span class="counter" id="checks-count"></span></button>
+  <button class="tab" data-tab="checks2" onclick="showTab('checks2')"><span class="tab-icon" aria-hidden="true">📋</span>
+    <span class="tab-label">Чек-лист</span><span class="counter" id="checks2-count"></span></button>
+  <button class="tab" data-tab="calendar" onclick="showTab('calendar')"><span class="tab-icon" aria-hidden="true">📅</span>
+    <span class="tab-label">Календарь</span></button>
+  <button class="tab" data-tab="birthdays" onclick="showTab('birthdays')"><span class="tab-icon" aria-hidden="true">🎂</span>
+    <span class="tab-label">Дни рождения</span><span class="counter" id="birthdays-count"></span></button>
+  <button class="tab" data-tab="search" onclick="showTab('search')"><span class="tab-icon" aria-hidden="true">🔍</span>
+    <span class="tab-label">Поиск</span></button>
+<button class="tab" data-tab="help" onclick="showTab('help')"><span class="tab-icon" aria-hidden="true">📖</span>
+    <span class="tab-label">Команды</span></button>
+<button class="tab" data-tab="qa" onclick="showTab('qa')"><span class="tab-icon" aria-hidden="true">🧪</span>
+    <span class="tab-label">Тестирование</span></button>
+<button class="tab" data-tab="dev" onclick="showTab('dev')"><span class="tab-icon" aria-hidden="true">🛠</span>
+    <span class="tab-label">Разработка</span></button>
+  <button class="tab" data-tab="system" onclick="showTab('system')"><span class="tab-icon" aria-hidden="true">🖥️</span>
+    <span class="tab-label">Система</span></button>
+  <button class="tab" data-tab="vault" onclick="showTab('vault')"><span class="tab-icon" aria-hidden="true">🔐</span>
+    <span class="tab-label">Пароли</span></button>
+  <button class="tab" data-tab="gpt" onclick="showTab('gpt')"><span class="tab-icon" aria-hidden="true">💬</span>
+    <span class="tab-label">GPT</span></button>
 
-  <button class="tab" data-tab="storage" onclick="showTab('storage')">📁 Хранилище</button>
-  <button class="tab" data-tab="game" onclick="openGame()">🎮 Игра</button>
+  <button class="tab" data-tab="storage" onclick="showTab('storage')"><span class="tab-icon" aria-hidden="true">📁</span>
+    <span class="tab-label">Хранилище</span></button>
+  <button class="tab" data-tab="game" onclick="openGame()"><span class="tab-icon" aria-hidden="true">🎮</span>
+    <span class="tab-label">Игра</span></button>
 </div>
 
 <div id="today-qr" class="today-qr-row" style="display:none">
