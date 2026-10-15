@@ -4925,11 +4925,21 @@ window.subsSave = async function () {
   let items = [], generation = 0, searchQuery = '', selectionMode=false, selected=new Map(), bulkIntent=null, bulkBusy=false;
   function node(tag, text) { const el = document.createElement(tag); if (text !== undefined) el.textContent = text; return el; }
   function button(text, action) { const el = node('button', text); el.type = 'button'; el.onclick = action; return el; }
-  function searchText(value) {return String(value||'').toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ').trim();}
+  function searchText(value) {
+    return String(value||'').toLowerCase().replace(/ё/g,'е')
+      .replace(/[.,;:()\/\\\[\]{}_\-–—]+/g,' ').replace(/\s+/g,' ').trim();
+  }
   function matchesSearch(value, query) {
-    const text=searchText(['name','position','contact','notes'].map(field=>value[field]||'').join(' '));
+    const raw=String(query||'').trim();
     const contact=String(value.contact||'').replace(/\D/g,'');
-    return searchText(query).split(' ').filter(Boolean).every(word=>text.includes(word)||/^\d+$/.test(word)&&contact.includes(word));
+    const digits=raw.replace(/\D/g,'');
+    // Russian phone numbers may be entered with either 7 or 8 and any separators.
+    if (/^[+()\d\s.\-–—]+$/.test(raw) && digits.length>=3) {
+      const phoneNumber=number=>number.length===11&&/^[78]/.test(number)?number.slice(1):number;
+      if (phoneNumber(contact).includes(phoneNumber(digits))) return true;
+    }
+    const text=searchText(['name','position','contact','notes'].map(field=>value[field]||'').join(' '));
+    return searchText(raw).split(' ').filter(Boolean).every(word=>text.includes(word)||/^\d+$/.test(word)&&contact.includes(word));
   }
   function searchInput(id) {
     const input=node('input');input.type='search';input.id=id;input.placeholder='Поиск: ФИО, должность, контакты, заметка';input.setAttribute('aria-label',input.placeholder);
@@ -10061,12 +10071,12 @@ window.todayDoneTodo = async function (id) {
   catch (e) {}
   loadToday();
 };
-function _todayCardBody(txt, extra, metadata) {
+function _todayCardBody(txt, extra, metadata, attachments) {
   var long = txt.length > 100 || txt.split('\n').length > 2;
   return '<div style="flex:1;min-width:0;">' +
     '<div class="text' + (long ? ' clamp' : '') + '">' + (extra || '') + _todayText(txt) + '</div>' +
     (long ? '<button class="today-more" onclick="event.stopPropagation();todayMore(this)">ещё</button>' : '') +
-    (metadata || '') + '</div>';
+    (metadata || '') + (attachments || '') + '</div>';
 }
 function _renderToday(d) {
   var rems = d.reminders || [], todos = d.todos || [], bdays = d.birthdays || [];
@@ -10156,7 +10166,7 @@ function _wxForecastHtml(w) {
       // Если весь текст — это время, бейдж справа дублирует его.
       var showT = t && txt !== t;
       return '<div class="today-card" onclick="showTab(\'reminders\',' + r.id + ')">' +
-        _todayCardBody(txt) +
+        _todayCardBody(txt, '', '', _noteAttachPreview(r, '/api/reminders')) +
         '<button class="today-act" title="Сделано" ' +
           'onclick="event.stopPropagation();todayDoneRem(' + r.id + ')">\u2705</button>' +
         (showT ? '<span class="today-time">' + escHtml(t) + '</span>' : '') + '</div>';
@@ -10170,7 +10180,7 @@ function _wxForecastHtml(w) {
     html += todos.map(function(t) {
       var pr = t.priority === 'high' ? '\ud83d\udd34 ' : (t.priority === 'low' ? '\ud83d\udfe2 ' : '');
       return '<div class="today-card" onclick="showTab(\'todos\',' + t.id + ')">' +
-        _todayCardBody(String(t.text || ''), pr, window.NPRecords?.taskMeta(t) || '') +
+        _todayCardBody(String(t.text || ''), pr, window.NPRecords?.taskMeta(t) || '', _noteAttachPreview(t, '/api/todos')) +
         '<button class="today-act" title="Сделано" ' +
           'onclick="event.stopPropagation();todayDoneTodo(' + t.id + ')">\u2705</button>' +
         '<span class="today-list-label">' + escHtml(String(t.list || '')) + '</span></div>';
