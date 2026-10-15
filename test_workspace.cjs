@@ -1717,3 +1717,31 @@ test('the selection Delete button opens review, sends guarded batch and offers t
  }finally{await f.close();}
 });
 
+
+test('drafts shortcut is hidden without work and only shown on editing tabs with pending work',async()=>{
+ const f=await fixture();
+ try{
+  const bar=f.$('workspace-bar'),drafts=f.$('workspace-drafts');
+  assert.ok(drafts);
+  assert.equal(bar.hidden,true,'initially no draft');
+  f.w.showTab('reminders');
+  assert.equal(bar.hidden,true,'blank reminders page');
+  f.w.openCreateModal();await delay(10);
+  f.type('rem-text','Позвонить завтра');
+  await waitFor(()=>Object.keys(f.W.drafts()).length>0&&!bar.hidden,'Drafts shortcut should appear for an unsaved reminder');
+  assert.equal(bar.dataset.pending,'1');
+  f.w.closeModal();
+  f.w.showTab('search');
+  assert.equal(bar.hidden,true,'search does not expose the drafts shortcut');
+  f.w.showTab('calculator');
+  assert.equal(bar.hidden,true,'calculator does not expose the drafts shortcut');
+  f.w.showTab('today');
+  assert.equal(bar.hidden,false,'Today provides access to pending work');
+  f.w.showTab('reminders');
+  assert.equal(bar.hidden,false,'editable tabs provide access to pending work');
+  const ids=Object.keys(f.W.drafts());
+  for(const id of ids)await f.W.deleteDraft(id);
+  await waitFor(()=>bar.hidden,'Empty drafts shortcut should disappear');
+  assert.deepEqual(f.errors,[]);
+ }finally{await f.close();}
+});
