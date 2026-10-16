@@ -768,6 +768,37 @@ test('shop refresh retains input and unchanged cards while patching changed purc
   assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
+test('notes refresh preserves unchanged cards and updates edited notes',async()=>{
+ const server=state();
+ server.notes=[
+  {id:1,text:'Первая заметка',tags:[]},
+  {id:2,text:'Вторая заметка',tags:[]}
+ ];
+ const f=await fixture({server});
+ try {
+  f.w.showTab('notes');
+  await f.w.loadNotes();
+  const first=f.$('note-1');
+  const second=f.$('note-2');
+  assert.ok(first);
+  assert.ok(second);
+
+  await f.w.loadNotes();
+  assert.equal(f.$('note-1'),first);
+  assert.equal(f.$('note-2'),second);
+
+  server.notes[1]={id:2,text:'Вторая изменена',tags:[]};
+  await f.w.loadNotes();
+  assert.equal(f.$('note-1'),first);
+  assert.equal(f.$('note-2').textContent.includes('Вторая изменена'),true);
+
+  server.notes=server.notes.filter(n=>n.id!==1);
+  await f.w.loadNotes();
+  assert.equal(f.$('note-1'),null);
+  assert.ok(f.$('note-2'));
+  assert.deepEqual(f.errors,[]);
+ }finally{await f.close();}
+});
 test('foreground sync defers during typing and preserves scroll after it resumes',async()=>{
  const f=await fixture();try{f.w.showTab('shop');await f.w.loadShop();await delay(20);f.$('shop-in').focus();f.type('shop-in','Набираю');f.server.shop.push({id:44,text:'С другого устройства'});f.server.revision='changed';await f.W.sync();assert.equal(f.$('shop-in').value,'Набираю');assert.equal(f.$('shop-44'),null);f.$('shop-in').blur();await f.W.sync();await delay(10);assert.equal(f.$('shop-in').value,'Набираю');assert.ok(f.$('shop-44'));}finally{await f.close();}
 });

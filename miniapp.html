@@ -13311,38 +13311,109 @@ function _noteCard(n) {
 
 let _remTextsSync = new Set();
 
-function renderNotes() {
-  // Прогреваем список текстов активных напоминаний и перерисовываем,
-  // чтобы колокол залился на записях с уже поставленным напоминанием.
-  _activeRemTexts().then(function (set) {
-    if (set && set.size !== _remTextsSync.size) {
-      _remTextsSync = set;
-      _renderNotesInner();
-    } else {
-      _remTextsSync = set || _remTextsSync;
-      if (window.NPRecords) _renderNotesInner();
+
+// Обновляем заметки без пересоздания неизменённых карточек.
+function _patchNotesDOM(container, html) {
+  const template = document.createElement('div');
+  template.innerHTML = html;
+
+  const oldCards = new Map();
+
+  for (const node of Array.from(container.children)) {
+    if (node.id && node.classList.contains('card')) {
+      oldCards.set(node.id, node);
     }
-  });
+  }
+
+  const result = [];
+  let cursor = container.firstChild;
+
+  for (const desired of Array.from(template.children)) {
+    let node = desired;
+
+    if (desired.id && oldCards.has(desired.id)) {
+      const existing = oldCards.get(desired.id);
+
+      if (existing.outerHTML === desired.outerHTML) {
+        node = existing;
+      }
+    }
+
+    if (cursor !== node) {
+      container.insertBefore(node, cursor);
+    }
+
+    result.push(node);
+    cursor = node.nextSibling;
+  }
+
+  const retained = new Set(result);
+
+  for (const node of Array.from(container.childNodes)) {
+    if (!retained.has(node)) node.remove();
+  }
+}
+
+function renderNotes() {
+  // Сначала показываем имеющиеся данные.
   _renderNotesInner();
+
+  // Повторная отрисовка нужна только при изменении напоминаний.
+  _activeRemTexts().then(function (set) {
+    if (!set) return;
+
+    const changed =
+      set.size !== _remTextsSync.size ||
+      Array.from(set).some(text => !_remTextsSync.has(text));
+
+    if (!changed) return;
+
+    _remTextsSync = set;
+    _renderNotesInner();
+  });
 }
 
 function _renderNotesInner() {
   const el = document.getElementById('notes-list');
   if (!el) return;
+
   const arr = _noteSorted(_noteFiltered());
-  document.getElementById('notes-count').textContent = arr.length ? arr.length : '';
-  if (!arr.length) { el.innerHTML = '<div class="empty">\u0417\u0430\u043c\u0435\u0442\u043e\u043a \u043d\u0435\u0442</div>'; return; }
+
+  document.getElementById('notes-count').textContent =
+    arr.length ? arr.length : '';
+
+  if (!arr.length) {
+    _patchNotesDOM(el, '<div class="empty">Заметок нет</div>');
+    return;
+  }
+
+  let html;
+
   if (_noteSort === 'tag' && _noteFilter === null) {
     const groups = {};
-    arr.forEach(n => { const k = (n.tags || [])[0] || "\u0411\u0435\u0437 \u0442\u0435\u0433\u0430"; (groups[k] = groups[k] || []).push(n); });
-    const keys = Object.keys(groups).sort((a, b) => a === "\u0411\u0435\u0437 \u0442\u0435\u0433\u0430" ? 1 : b === "\u0411\u0435\u0437 \u0442\u0435\u0433\u0430" ? -1 : a.localeCompare(b));
-    el.innerHTML = keys.map(k =>
-      '<div class="note-grp">' + (k === "\u0411\u0435\u0437 \u0442\u0435\u0433\u0430" ? k : '#' + escHtml(k)) + ' (' + groups[k].length + ')</div>' +
+
+    arr.forEach(n => {
+      const k = (n.tags || [])[0] || 'Без тега';
+      (groups[k] = groups[k] || []).push(n);
+    });
+
+    const keys = Object.keys(groups).sort((a, b) =>
+      a === 'Без тега' ? 1 :
+      b === 'Без тега' ? -1 :
+      a.localeCompare(b)
+    );
+
+    html = keys.map(k =>
+      '<div class="note-grp">' +
+      (k === 'Без тега' ? k : '#' + escHtml(k)) +
+      ' (' + groups[k].length + ')</div>' +
       groups[k].map(_noteCard).join('')
     ).join('');
   } else {
-    el.innerHTML = arr.map(_noteCard).join('');
+    html = arr.map(_noteCard).join('');
   }
+
+  _patchNotesDOM(el, html);
 }
 
 function onNotesSort() {
