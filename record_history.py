@@ -69,7 +69,7 @@ def public(item, kind, name=None):
     return result
 
 
-def prepare(path, raw, data, *, restored=()):
+def prepare(path, raw, data, *, restored=(), removed_versions=None):
     """Called under the writer's existing lock, before serializing a new file."""
     kind = kind_for(path)
     if kind is None:
@@ -97,6 +97,10 @@ def prepare(path, raw, data, *, restored=()):
                 history = []
             history = [row for row in history if isinstance(row, dict) and isinstance(row.get('state'), dict)
                        and isinstance(row.get('version'), str)]
+            #НП: Удаляем только явно выбранные версии конкретной записи.
+            removed = (removed_versions or {}).get((uid, rid), ())
+            if removed:
+                history = [row for row in history if row['version'] not in removed]
             changed = state(source, kind, before[0]) != state(item, kind, name)
             if changed or source.get('record_uid') or item.get('record_uid'):
                 item['record_uid'] = source.get('record_uid') or item.get('record_uid') or uuid.uuid4().hex

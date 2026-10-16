@@ -1780,7 +1780,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 @media (max-width:350px){.npc-panel{padding:9px}.npc-key-grid{gap:5px}.npc-sci-grid{gap:3px}
 .npc-sci-grid .npc-key{font-size:11px;min-height:40px}}
 </style>
-<!-- WORKSPACE-ASSETS:1ae6cbcd59ec4c1ac4c1a0549e9fd0fe551e3e62222e6225bd990ef06848e564 -->
+<!-- WORKSPACE-ASSETS:b449fb7508f1ad74dcc0a7b88804343a896ebdd2530a4a94dbc0c1f4fdc538a9 -->
 </head>
 <body>
 
@@ -5633,6 +5633,54 @@ function _shCount(d) {
   cnt.textContent = n ? n : '';
 }
 
+
+//НП: Обновляем общие списки, сохраняя неизменённые карточки и поле создания.
+function _shPatchOverview(box, html) {
+  const template = document.createElement('div');
+  template.innerHTML = html;
+
+  const existing = Array.from(box.children);
+  const used = new Set();
+  const result = [];
+
+  const identity = (node) => {
+    if (node.classList.contains('sh-new')) return 'new';
+    if (node.classList.contains('sh-tools')) return 'tools';
+    if (node.classList.contains('sh-card')) {
+      const match = node.getAttribute('onclick')?.match(/shOpen\((\d+)\)/);
+      return match ? 'list:' + match[1] : null;
+    }
+    return null;
+  };
+
+  for (const desired of Array.from(template.children)) {
+    const key = identity(desired);
+    let current = key
+      ? existing.find(node => !used.has(node) && identity(node) === key)
+      : null;
+
+    if (current && key !== 'new' &&
+        current.outerHTML !== desired.outerHTML) {
+      current = null;
+    }
+
+    const node = current || desired;
+    result.push(node);
+    used.add(node);
+  }
+
+  for (let index = 0; index < result.length; index++) {
+    if (box.children[index] !== result[index]) {
+      box.insertBefore(result[index], box.children[index] || null);
+    }
+  }
+
+  const retained = new Set(result);
+  for (const node of Array.from(box.children)) {
+    if (!retained.has(node)) node.remove();
+  }
+}
+
 function _shRenderOverview(box, d) {
   if (_shOrderBusy) return;
   window.NPWorkspace?.snapshot(box);
@@ -5654,7 +5702,7 @@ function _shRenderOverview(box, d) {
       '<button onclick="shRespond(' + l.id + ',false)">Отказаться</button></div></div>';
   });
   if (!(d.lists || []).length && !(d.invites || []).length) {
-    box.innerHTML = html + '<div class="empty">Общих списков нет</div>';
+    _shPatchOverview(box, html + '<div class="empty">Общих списков нет</div>');
     _shRestoreNew(_keep, _focus);
     return;
   }
@@ -5671,7 +5719,7 @@ function _shRenderOverview(box, d) {
         '<button type="button" class="icon-btn sh-move" title="Вверх" aria-label="Переместить список вверх" onclick="event.stopPropagation();shMoveList(' + l.id + ',-1)"' + (index === 0 ? ' disabled' : '') + '>↑</button>' +
         '<button type="button" class="icon-btn sh-move" title="Вниз" aria-label="Переместить список вниз" onclick="event.stopPropagation();shMoveList(' + l.id + ',1)"' + (index === _shOrderIDs.length - 1 ? ' disabled' : '') + '>↓</button></div>' : '') + '</div>';
   });
-  box.innerHTML = html;
+  _shPatchOverview(box, html);
   _shRestoreNew(_keep, _focus);
 }
 
@@ -5859,6 +5907,82 @@ window.shAddUnit=function(){var select=document.getElementById('sh-add-unit'),cu
 function shUnitOptions(unit) {return ['шт','кг','г','л','мл','упак','м','custom'].map(value=>'<option value="'+value+'"'+(value===unit?' selected':'')+'>'+(value==='custom'?'Своя единица':value)+'</option>').join('');}
 
 var _shQuantityBusy=new Set();
+
+//НП: Сохраняем неизменённые пункты и форму при обновлении общего списка.
+function _shPatchList(box, html, sameList) {
+  if (!sameList || !box.querySelector('.sh-head')) {
+    box.innerHTML = html;
+    return;
+  }
+
+  //НП: Запоминаем активное поле до любых изменений DOM.
+  const activeField = box.contains(document.activeElement)
+    ? document.activeElement : null;
+  let selection = null;
+  if (activeField && typeof activeField.selectionStart === 'number') {
+    selection = [activeField.selectionStart, activeField.selectionEnd];
+  }
+
+  const template = document.createElement('div');
+  template.innerHTML = html;
+
+  //НП: Сохраняем поля, курсор и выбранную фотографию новой записи.
+  for (const selector of [
+    '.sh-add',
+    '#sh-new-photo-meta',
+    '.sh-add-quantity'
+  ]) {
+    const existing = box.querySelector(selector);
+    const desired = template.querySelector(selector);
+    if (existing && desired) desired.replaceWith(existing);
+  }
+
+  //НП: Неизменённые карточки не пересоздаются при синхронизации.
+  const entries = new Map();
+  for (const entry of box.querySelectorAll(
+    '.sh-task-entry, .sh-shop-entry'
+  )) {
+    const item = entry.querySelector('[data-sh-image-item]');
+    if (item) entries.set(item.getAttribute('data-sh-image-item'), entry);
+  }
+
+  for (const desired of template.querySelectorAll(
+    '.sh-task-entry, .sh-shop-entry'
+  )) {
+    const item = desired.querySelector('[data-sh-image-item]');
+    if (!item) continue;
+    const previous = entries.get(item.getAttribute('data-sh-image-item'));
+    if (previous && previous.outerHTML === desired.outerHTML) {
+      desired.replaceWith(previous);
+    }
+  }
+
+  //НП: Перемещаем только нужные узлы, не отсоединяя активную форму.
+  const desiredNodes = Array.from(template.children);
+  const retained = new Set(desiredNodes);
+
+  //НП: Сначала удаляем устаревшие узлы, сохраняя подключённую форму.
+  for (const node of Array.from(box.children)) {
+    if (!retained.has(node)) node.remove();
+  }
+
+  for (let index = desiredNodes.length - 1; index >= 0; index--) {
+    const node = desiredNodes[index];
+    const next = desiredNodes[index + 1] || null;
+    if (node.parentNode !== box || node.nextSibling !== next) {
+      box.insertBefore(node, next);
+    }
+  }
+
+  //НП: Восстанавливаем фокус без прокрутки страницы.
+  //НП: Восстанавливаем активное поле и курсор без изменения прокрутки.
+  if (activeField && activeField.isConnected &&
+      document.activeElement !== activeField) {
+    activeField.focus({preventScroll:true});
+    if (selection) activeField.setSelectionRange(...selection);
+  }
+}
+
 function _shRenderList(box, d, people) {
   var focused=document.activeElement,active=focused && /^sh-add-(in|quantity|unit|unit-custom)$/.test(focused.id) && (!window.NPWorkspace || box._workspaceContext === 'shared-list:' + d.id) ? focused.id : null;
   var selection=active && typeof focused.selectionStart==='number' ? [focused.selectionStart,focused.selectionEnd] : null;
@@ -5941,7 +6065,7 @@ function _shRenderList(box, d, people) {
       ? '<button class="np-action-danger" onclick="shArchive(' + d.id + ')">🗑 Удалить список</button>'
       : '<button class="np-action-danger" onclick="shLeave(' + d.id + ')">🚪 Выйти</button>') +
     '</div>';
-  box.innerHTML = html;
+  _shPatchList(box, html, sameList);
   var inp = document.getElementById('sh-add-in');
   if (sameList) inp.value = draft;
   window.NPWorkspace?.formOpened('shared-list');
