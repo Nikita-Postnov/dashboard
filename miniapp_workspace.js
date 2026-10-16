@@ -308,7 +308,7 @@
   async function previewRead(path,data,selectedOperations) {
     const value = structuredClone(data);
     for (const op of selectedOperations || await operations()) {
-      if (!op.method || op.method === 'POST' || !['waiting','auth'].includes(op.state)) continue;
+      if (!op.method || op.method === 'POST' || !['waiting','auth','review'].includes(op.state)) continue;
       const id=Number(op.path.split('/').pop()), kind=op.path.split('/')[2];
       let rows = Array.isArray(value) ? value : Array.isArray(value?.items) ? value.items : [];
       if(kind==='todos' && !Array.isArray(value) && value && typeof value==='object') rows=Object.values(value).flat().filter(x=>x&&typeof x==='object');
@@ -320,6 +320,7 @@
       if(kind==='reminders' && op.body.datetime){item.datetime_local=op.body.datetime;item.next_run_utc_ts=Math.floor(Date.parse(op.body.datetime+'+03:00')/1000);}
       if(kind==='todos' && op.body.list && !Array.isArray(value) && Array.isArray(value[op.body.list]) && Object.values(value).some(v=>Array.isArray(v)&&v.includes(item))){for(const list of Object.values(value))if(Array.isArray(list)){const index=list.indexOf(item);if(index>=0)list.splice(index,1);}value[op.body.list].push(item);}
       item.pending_sync=true;
+      if(op.state==='review') item.pending_review=true;
     }
     return value;
   }
