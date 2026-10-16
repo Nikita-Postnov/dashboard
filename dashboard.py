@@ -3831,6 +3831,15 @@ async def api_shared_history(list_id: int, before: int = 0, request: Request = N
     return {"ok": True, **result} if ok else result
 
 
+#НП: Удаляем выбранное событие истории только с правами владельца списка.
+@app.delete("/api/shared/{list_id}/history/{event_id}")
+async def api_shared_history_delete(list_id: int, event_id: int, request: Request = None):
+    ok, result = await _shared_call(
+        _shared().delete_history_event, list_id, _shared_uid(request), event_id
+    )
+    return {"ok": True, **result} if ok else JSONResponse(result, status_code=404)
+
+
 @app.get("/api/shared/{list_id}/reminders")
 async def api_shared_personal_reminders(list_id: int, request: Request = None):
     uid = _shared_uid(request)

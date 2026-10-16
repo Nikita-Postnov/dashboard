@@ -171,7 +171,29 @@
           const buttons=[...box.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);
           try {await request('/api/records/'+kind+'/'+id+'/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:version.version,expected:data.revision})});notify('Версия восстановлена');$('records-sheet')?.remove();await reload(kind);}
           catch(error){notify(error.message);buttons.forEach(b=>b.disabled=false);if(error.status===409)R.history(kind,id);}
-        });restore.dataset.restoreVersion=version.version;row.append(restore);box.append(row);
+        });restore.dataset.restoreVersion=version.version;
+        //НП: Удаляем только выбранную версию истории, сохраняя текущую запись.
+        const remove=button('Удалить',async()=>{
+          if(!confirm('Удалить эту версию истории без возможности восстановления?'))return;
+          const buttons=[...box.querySelectorAll('button')];
+          buttons.forEach(b=>b.disabled=true);
+          try {
+            await request('/api/records/'+kind+'/'+id+'/history',{
+              method:'DELETE',
+              headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({version:version.version,expected:data.revision})
+            });
+            notify('Версия удалена');
+            row.remove();
+            R.history(kind,id);
+          }catch(error){
+            notify(error.message);
+            buttons.forEach(b=>b.disabled=false);
+            if(error.status===409)R.history(kind,id);
+          }
+        });
+        remove.classList.add('np-action-danger');
+        row.append(restore,remove);box.append(row);
       });
     } catch(error){message.textContent=error.message;}
   };
