@@ -84,6 +84,13 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
         return json({ok:true});
       }
       if (!w.navigator.onLine && !server.reachable) throw Error('offline');
+      if (path==='/api/workspace/update') {
+        const envelope=JSON.parse(opt.body), item=server.notes.find(n=>envelope.path==='/api/notes/'+n.id);
+        if(!item)return json({ok:false,error:'Record missing'},404);
+        if(item.text!==envelope.base.text)return json({ok:false,review:true,conflict:true,error:'Changed on other device'},409);
+        Object.assign(item,{text:envelope.body.text,tags:envelope.body.tags});
+        return json({ok:true});
+      }
       if (path==='/api/workspace/create' || path==='/api/workspace/attachments') {
         if (server.workspaceTransport) return server.workspaceTransport(opt,w);
         if (server.status) return json({ok:false,error:'test failure',review:server.status===409},server.status);
