@@ -634,6 +634,21 @@ test('keyboard, sample question and AI mode never send an automatic AI request w
  }finally{await f.close();}
 });
 
+test('switching tabs does not rewrite the style of an already hidden section',async()=>{
+ const f=await fixture();try{
+  f.w.showTab('notes');await delay(20);
+  const hidden=f.$('search-list'),changes=[];
+  assert.equal(hidden.style.display,'none');
+  const watch=new f.w.MutationObserver(records=>changes.push(...records));
+  watch.observe(hidden,{attributes:true,attributeFilter:['style']});
+  try{
+   f.w.showTab('todos');await delay(20);
+   assert.equal(f.$('notes-list').style.display,'none');
+   assert.equal(f.$('todos-list').style.display,'');
+   assert.equal(changes.length,0,'unrelated hidden tabs should not be mutated');
+  }finally{watch.disconnect();}
+ }finally{await f.close();}
+});
 test('full application boots with original tabs and no favorite-tab settings',async()=>{
  const f=await fixture();try {assert.deepEqual(f.errors,[]);assert.ok(f.w.document.querySelectorAll('.tabs .tab').length>20);assert.ok(f.$('workspace-drafts'));assert.ok(f.$('workspace-today-settings'));assert.equal(f.w.document.querySelector('[data-favorite-tab]'),null);assert.equal(f.W.preferences().favorites,undefined);}finally{await f.close();}
 });

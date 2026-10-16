@@ -5,16 +5,28 @@ function fixture(width,height){
  const d=new JSDOM('<body><button id="qadd-fab"></button><button id="fab"></button><button id="scroll-top"></button><div id="sel-bar"></div><div id="undo-bar"></div></body>',{runScripts:'outside-only'}),w=d.window;
  Object.defineProperty(w,'innerWidth',{value:width,writable:true});Object.defineProperty(w,'innerHeight',{value:height,writable:true});
  w.Telegram={WebApp:{safeAreaInset:{top:28,bottom:24},contentSafeAreaInset:{top:0,bottom:0},onEvent:()=>{}}};
- let callback;w.requestAnimationFrame=fn=>{callback=fn;return 1;};
+ let callback,scheduled=0;w.requestAnimationFrame=fn=>{scheduled++;callback=fn;return scheduled;};
  for(const [id,size]of [['qadd-fab',44],['fab',44],['scroll-top',44]]){const el=w.document.getElementById(id);el.style.left=(width-62)+'px';el.style.top=(height-110)+'px';el.getBoundingClientRect=()=>{let left=parseFloat(el.style.left),top=parseFloat(el.style.top);return{left,top,width:size,height:size,right:left+size,bottom:top+size};};}
  w.document.getElementById('sel-bar').getBoundingClientRect=()=>({left:12,right:width-12,top:height-108,bottom:height-16,height:92});
  w.document.getElementById('undo-bar').getBoundingClientRect=()=>{let bottom=height-(parseFloat(w.document.getElementById('undo-bar').style.bottom)||16);return{left:12,right:width-12,top:bottom-52,bottom,height:52};};
- w.eval(source);return{d,w,flush(){if(callback){let f=callback;callback=null;f();}}};
+ w.eval(source);return{d,w,scheduled:()=>scheduled,flush(){if(callback){let f=callback;callback=null;f();}}};
 }
 function separated(a,b){return a.right+10<=b.left||b.right+10<=a.left||a.bottom+10<=b.top||b.bottom+10<=a.top;}
 function check(f){const boxes=['qadd-fab','fab','scroll-top'].map(id=>f.w.document.getElementById(id).getBoundingClientRect());for(let i=0;i<boxes.length;i++){const b=boxes[i];assert.ok(b.left>=8&&b.right<=f.w.innerWidth-8);assert.ok(b.top>=36&&b.bottom<=f.w.innerHeight-32);for(let j=i+1;j<boxes.length;j++)assert.ok(separated(b,boxes[j]),JSON.stringify(boxes));}return boxes;}
 test('saved quick button position cannot overlap create or scroll-top controls at phone sizes',()=>{
  for(const [width,height]of [[320,568],[360,640],[390,844],[412,915],[844,390]]){const f=fixture(width,height);try{f.flush();check(f);}finally{f.d.window.close();}}
+});
+test('idle mouse motion never schedules floating layout, dragging does',()=>{
+ const f=fixture(390,844);try{
+  f.flush();
+  const before=f.scheduled();
+  for(let i=0;i<50;i++)f.w.document.dispatchEvent(new f.w.Event('pointermove'));
+  assert.equal(f.scheduled(),before,'idle mouse motion must not request layout frames');
+  f.w.document.getElementById('qadd-fab').classList.add('dragging');
+  f.w.document.dispatchEvent(new f.w.Event('pointermove'));
+  assert.equal(f.scheduled(),before+1,'moving a dragged button still requests one frame');
+  f.flush();
+ }finally{f.d.window.close();}
 });
 test('floating create and scroll-top buttons respect visibility on other tabs and at page top',()=>{
  const css=html.slice(html.indexOf('<style>')+7,html.indexOf('</style>'));
