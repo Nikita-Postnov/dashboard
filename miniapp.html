@@ -10506,8 +10506,8 @@ function showTab(tab, focusId) {
     t.classList.toggle('active', t.dataset.tab === tab);
   });
   ['today', 'reminders', 'notes', 'memes', 'todos', 'checks', 'checks2', 'calendar', 'search', 'birthdays', 'help', 'qa', 'dev', 'system', 'shop', 'subs', 'expenses', 'meters', 'shared', 'colleagues', 'watch', 'recall', 'words', 'spell', 'translator', 'vault', 'gpt', 'storage', 'map', 'calculator'].forEach(t => {
-    document.getElementById(t + '-list').style.display =
-      tab === t ? '' : 'none';
+    var section = document.getElementById(t + '-list'), nextDisplay = tab === t ? '' : 'none';
+    if (section.style.display !== nextDisplay) section.style.display = nextDisplay;
   });
   if (tab === 'calculator') window.NPCalculator?.init();
   var _sw = document.getElementById('shared-widget');
@@ -17817,7 +17817,11 @@ window.loadDev = async function _devLazy () {
   window._layoutFloatingControls=schedule;
   window.addEventListener('resize',function(){wanted=null;schedule();});
   window.addEventListener('scroll',schedule,{passive:true});
-  document.addEventListener('pointermove',schedule,{passive:true});
+  // A normal mouse move does not change fixed button geometry.
+  // Recalculate during a floating-button drag, but never on idle pointer traffic.
+  document.addEventListener('pointermove',function(){
+    if(document.querySelector('#qadd-fab.dragging,#fab.dragging,#scroll-top.dragging'))schedule();
+  },{passive:true});
   document.addEventListener('pointerup',function(e){if(e.target && e.target.closest('#qadd-fab')) {var r=e.target.closest('#qadd-fab').getBoundingClientRect();wanted={x:r.left,y:r.top};}schedule();});
   if(window.visualViewport) window.visualViewport.addEventListener('resize',schedule);
   if(window.ResizeObserver) {var resize=new ResizeObserver(schedule);ids.concat(['sel-bar','undo-bar']).forEach(function(id){var e=document.getElementById(id);if(e)resize.observe(e);});}
