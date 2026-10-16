@@ -799,6 +799,45 @@ test('notes refresh preserves unchanged cards and updates edited notes',async()=
   assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
+test('todos refresh retains unchanged cards and updates changed tasks',async()=>{
+ const server=state();
+ server.todos=[
+  {id:1,text:'Первая задача',list:'default',done:false},
+  {id:2,text:'Вторая задача',list:'default',done:false}
+ ];
+ const f=await fixture({server});
+ try {
+  f.w.showTab('todos');
+  await f.w.loadTodos();
+  const first=f.$('todo-1');
+  const second=f.$('todo-2');
+  assert.ok(first);
+  assert.ok(second);
+
+  await f.w.loadTodos();
+  assert.equal(f.$('todo-1'),first);
+  assert.equal(f.$('todo-2'),second);
+
+  server.todos[1]={...server.todos[1],text:'Обновлённая задача'};
+  await f.w.loadTodos();
+  assert.equal(f.$('todo-1'),first);
+  assert.match(f.$('todo-2').textContent,/Обновлённая задача/);
+
+  server.todos.push({
+    id:3,text:'Третья задача',list:'default',done:false
+  });
+  await f.w.loadTodos();
+  assert.equal(f.$('todo-1'),first);
+  assert.ok(f.$('todo-3'));
+
+  server.todos=server.todos.filter(t=>t.id!==1);
+  await f.w.loadTodos();
+  assert.equal(f.$('todo-1'),null);
+  assert.ok(f.$('todo-2'));
+  assert.ok(f.$('todo-3'));
+  assert.deepEqual(f.errors,[]);
+ }finally{await f.close();}
+});
 test('foreground sync defers during typing and preserves scroll after it resumes',async()=>{
  const f=await fixture();try{f.w.showTab('shop');await f.w.loadShop();await delay(20);f.$('shop-in').focus();f.type('shop-in','Набираю');f.server.shop.push({id:44,text:'С другого устройства'});f.server.revision='changed';await f.W.sync();assert.equal(f.$('shop-in').value,'Набираю');assert.equal(f.$('shop-44'),null);f.$('shop-in').blur();await f.W.sync();await delay(10);assert.equal(f.$('shop-in').value,'Набираю');assert.ok(f.$('shop-44'));}finally{await f.close();}
 });

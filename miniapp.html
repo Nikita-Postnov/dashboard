@@ -13659,6 +13659,62 @@ function todosToggleSort() {
 }
 
 window.loadTodos = loadTodos;
+
+//НП: Сохраняем неизменённые карточки и панель задач при обновлении.
+function _patchTodosDOM(container, html) {
+  const template = document.createElement('div');
+  template.innerHTML = html;
+
+  const oldCards = new Map();
+  for (const node of container.children) {
+    if (node.id && node.id.startsWith('todo-') &&
+        node.classList.contains('card')) {
+      oldCards.set(node.id, node);
+    }
+  }
+
+  const desiredNodes = Array.from(template.children);
+  const result = [];
+
+  for (let i = 0; i < desiredNodes.length; i++) {
+    const desired = desiredNodes[i];
+    let node = desired;
+
+    if (desired.id && oldCards.has(desired.id)) {
+      const existing = oldCards.get(desired.id);
+
+      if (existing.outerHTML === desired.outerHTML) {
+        node = existing;
+      }
+    }
+
+    //НП: Сохраняем неизменённые элементы панели управления.
+    if (!desired.id && desired.classList.contains('rem-toolbar')) {
+      const existing = Array.from(container.children).find(
+        el => el.classList.contains('rem-toolbar') &&
+              el.outerHTML === desired.outerHTML &&
+              !result.includes(el)
+      );
+      if (existing) node = existing;
+    }
+
+    result.push(node);
+  }
+
+  //НП: Устанавливаем нужный порядок без пересоздания сохранённых элементов.
+  for (let i = 0; i < result.length; i++) {
+    const node = result[i];
+    const current = container.children[i];
+    if (current !== node) container.insertBefore(node, current || null);
+  }
+
+  const retained = new Set(result);
+
+  for (const node of Array.from(container.children)) {
+    if (!retained.has(node)) node.remove();
+  }
+}
+
 async function loadTodos() {
   const el = document.getElementById('todos-list');
   _keepScroll('todos-list');
@@ -13680,7 +13736,7 @@ async function loadTodos() {
     const toolbar = `<div class="rem-toolbar"><select aria-label="Порядок задач" onchange="NPRecords.sortChange(this.value)"><option value="created" ${_orderMode==='created'?'selected':''}>По созданию</option><option value="plan" ${_orderMode==='plan'?'selected':''}>По сроку и важности</option><option value="manual" ${_orderMode==='manual'?'selected':''}>Мой порядок</option></select><button ${_orderMode!=='created'?'hidden':''} onclick="todosToggleSort()" style="background:rgba(98,163,255,0.15);color:var(--link);border:none;padding:6px 12px;border-radius:6px;cursor:pointer;margin-right:6px;">${_sortLbl}</button><button onclick="enterSelMode('todo')">Выбрать</button><button onclick="openListsManager()" style="background:rgba(98,163,255,0.15);color:var(--link);border:none;padding:6px 12px;border-radius:6px;cursor:pointer;">📋 Списки</button><button onclick="clearDoneTodos()" style="background:rgba(255,107,107,0.15);color:#ff6b6b;border:none;padding:6px 12px;border-radius:6px;cursor:pointer;margin-left:6px;">🧹 Выполненные</button></div><div class="rem-toolbar" style="margin-top:6px;font-size:13px;align-items:center;gap:6px;"><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="todos-autoclean-on" onchange="saveTodosAutoclean()" style="width:16px;height:16px;accent-color:var(--btn);">🗑️ Авто-очистка выполненных старше</label><input type="number" id="todos-autoclean-days" min="1" max="3650" value="30" onchange="saveTodosAutoclean()" style="width:56px;text-align:center;padding:4px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--text);"><span style="opacity:0.6;">дней (безвозвратно)</span></div>`;
     if (!todos.length) {
       window._todosDisplayed=[];
-      el.innerHTML = toolbar + '<div class="empty">Задач нет</div>';
+      _patchTodosDOM(el, toolbar + '<div class="empty">Задач нет</div>');
       return;
     }
     _activeRemTexts().then(function (set) {
@@ -13753,7 +13809,7 @@ async function loadTodos() {
       if(title)_body += `<div class="todo-group-hd" style="font-size:13px;font-weight:600;opacity:0.7;margin:14px 0 6px;padding-left:2px;">${escHtml(title)} · ${items.length}</div>`;
       _body += items.map(_renderTodoCard).join('');
     });
-    el.innerHTML = toolbar + _body;
+    _patchTodosDOM(el, toolbar + _body);
   } catch (e) {
     window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing()) el.innerHTML = '<div class="empty">Ошибка загрузки</div>';
   }
