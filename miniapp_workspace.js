@@ -480,7 +480,7 @@
   }
   async function loadPreferences() {
     if (!owned() || prefsBusy || prefsDirty) return;
-    try { const response = await timedFetch('/api/workspace/preferences',{cache:'no-store'}); const value = await response.json(); if (response.ok && value.ok && !prefsBusy && !prefsDirty) { prefs = value; write('preferences',value); applyToday(); } } catch (_) {}
+    try { const response = await timedFetch('/api/workspace/preferences',{cache:'no-store'}); const value = await response.json(); if (response.ok && value.ok && !prefsBusy && !prefsDirty && JSON.stringify(value) !== JSON.stringify(prefs)) { prefs = value; write('preferences',value); applyToday(); } } catch (_) {}
   }
   W.saveToday = async function (today) {
     if (!owned()) throw Error('Открыть приложение заново');
