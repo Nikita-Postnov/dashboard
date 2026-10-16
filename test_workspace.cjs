@@ -724,6 +724,50 @@ test('unchanged workspace preferences skip redundant storage and DOM updates',as
 test('offline today settings stay pending and a version conflict adopts the latest server settings',async()=>{
  const f=await fixture();try{f.w.navigator.onLine=false;await f.W.saveToday({order:[],hidden:['weather'],compact:false});assert.ok(f.saved()['npcore_workspace_v1:507121583:pending-today']);f.server.prefs={ok:true,today:{order:['qr'],hidden:['shared'],compact:true},version:'changed'};f.w.navigator.onLine=true;f.w.dispatchEvent(new f.w.Event('online'));await waitFor(()=>f.W.preferences().today.hidden.includes('shared'),'Latest Today preferences did not load');assert.deepEqual(Array.from(f.W.preferences().today.hidden),['shared']);}finally{await f.close();}
 });
+test('shop refresh retains input and unchanged cards while patching changed purchases',async()=>{
+ const server=state();
+ server.shop=[
+  {id:1,text:'Молоко',done:false},
+  {id:2,text:'Хлеб',done:false}
+ ];
+ const f=await fixture({server});
+ try {
+  f.w.showTab('shop');
+  await f.w.loadShop();
+  const input=f.$('shop-in');
+  const first=f.$('shop-1');
+  const second=f.$('shop-2');
+  input.focus();
+  f.type('shop-in','Купить яблоки');
+  input.setSelectionRange(3,7);
+
+  await f.w.loadShop();
+  assert.equal(f.$('shop-in'),input);
+  assert.equal(f.$('shop-1'),first);
+  assert.equal(f.$('shop-2'),second);
+  assert.equal(input.value,'Купить яблоки');
+  assert.equal(f.w.document.activeElement,input);
+  assert.equal(input.selectionStart,3);
+  assert.equal(input.selectionEnd,7);
+
+  server.shop[1]={id:2,text:'Ржаной хлеб',done:true};
+  server.shop.push({id:3,text:'Яблоки',done:false});
+  await f.w.loadShop();
+  assert.equal(f.$('shop-1'),first);
+  assert.equal(f.$('shop-2'),second);
+  assert.equal(f.$('shop-2').querySelector('.shop-text').textContent,'Ржаной хлеб');
+  assert.ok(f.$('shop-2').classList.contains('done'));
+  assert.ok(f.$('shop-3'));
+  assert.equal(f.$('shop-in'),input);
+
+  server.shop=server.shop.filter(x=>x.id!==1);
+  await f.w.loadShop();
+  assert.equal(f.$('shop-1'),null);
+  assert.equal(f.$('shop-2'),second);
+  assert.equal(f.$('shop-in'),input);
+  assert.deepEqual(f.errors,[]);
+ }finally{await f.close();}
+});
 test('foreground sync defers during typing and preserves scroll after it resumes',async()=>{
  const f=await fixture();try{f.w.showTab('shop');await f.w.loadShop();await delay(20);f.$('shop-in').focus();f.type('shop-in','Набираю');f.server.shop.push({id:44,text:'С другого устройства'});f.server.revision='changed';await f.W.sync();assert.equal(f.$('shop-in').value,'Набираю');assert.equal(f.$('shop-44'),null);f.$('shop-in').blur();await f.W.sync();await delay(10);assert.equal(f.$('shop-in').value,'Набираю');assert.ok(f.$('shop-44'));}finally{await f.close();}
 });

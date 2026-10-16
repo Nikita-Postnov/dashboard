@@ -4721,6 +4721,67 @@ window.doUndo = async function () {
 };
 
 window.loadShop = loadShop;
+
+// Preserve unchanged purchase nodes, input focus and caret during refresh.
+function _shopPatchDOM(box, html) {
+  const template = document.createElement('div');
+  template.innerHTML = html;
+
+  const keyOf = node => {
+    if (node.classList.contains('shop-add')) return 'add';
+    if (node.classList.contains('shop-item')) return 'item:' + node.id;
+    if (node.classList.contains('shop-clear')) return 'clear';
+    if (node.classList.contains('empty')) return 'empty';
+    return null;
+  };
+
+  const existing = new Map();
+  for (const node of Array.from(box.children)) {
+    const key = keyOf(node);
+    if (key) existing.set(key, node);
+  }
+
+  const retained = new Set();
+  let cursor = box.firstElementChild;
+
+  for (const desired of Array.from(template.children)) {
+    const key = keyOf(desired);
+    let node = key ? existing.get(key) : null;
+
+    if (node && key.startsWith('item:')) {
+      const oldText = node.querySelector('.shop-text');
+      const newText = desired.querySelector('.shop-text');
+      if (oldText && newText && oldText.textContent !== newText.textContent) {
+        oldText.textContent = newText.textContent;
+      }
+      node.classList.toggle('done', desired.classList.contains('done'));
+      const oldCheck = node.querySelector('.shop-check');
+      const newCheck = desired.querySelector('.shop-check');
+      if (oldCheck && newCheck) {
+        oldCheck.classList.toggle('done', newCheck.classList.contains('done'));
+      }
+    } else if (node && key === 'clear') {
+      if (node.textContent !== desired.textContent) {
+        node.textContent = desired.textContent;
+      }
+    } else if (node && key === 'empty') {
+      if (node.textContent !== desired.textContent) {
+        node.textContent = desired.textContent;
+      }
+    }
+
+    if (!node) node = desired;
+
+    if (node !== cursor) box.insertBefore(node, cursor);
+    retained.add(node);
+    cursor = node.nextElementSibling;
+  }
+
+  for (const node of Array.from(box.children)) {
+    if (!retained.has(node)) node.remove();
+  }
+}
+
 async function loadShop() {
   var box = document.getElementById('shop-list');
   if (!box) return;
@@ -4741,7 +4802,7 @@ async function loadShop() {
       '</div>';
 
     if (!items.length) {
-      box.innerHTML = html + '<div class="empty">Список пуст</div>';
+      _shopPatchDOM(box, html + '<div class="empty">Список пуст</div>');
       return;
     }
 
@@ -4757,7 +4818,7 @@ async function loadShop() {
     if (d.done) {
       html += '<button class="shop-clear" onclick="shopClearDone()">🧹 Убрать купленное (' + d.done + ')</button>';
     }
-    box.innerHTML = html;
+    _shopPatchDOM(box, html);
   } catch (e) {
     window.NPWorkspace?.snapshot(box); window.NPWorkspace?.refreshFailed(); toast('Не удалось обновить списки. Введённый текст остаётся в форме');
   }
