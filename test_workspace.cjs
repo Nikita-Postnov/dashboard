@@ -695,6 +695,25 @@ test('offline quick capture offers a manual type and persists the parsed draft',
 test('today blocks can be hidden, reordered, compacted and shared across devices',async()=>{
  const f=await fixture();try{f.w.showTab('today');await f.w.loadToday();await delay(15);await f.W.saveToday({order:['qr','shared'],hidden:['weather','countdown'],compact:true});assert.equal(f.$('cd-box').hidden,true);assert.equal(f.$('today-qr').style.order,'0');assert.ok(f.$('workspace-today').classList.contains('workspace-compact'));const r=await fixture({server:f.server});try{assert.deepEqual(Array.from(r.W.preferences().today.hidden),['weather','countdown']);}finally{await r.close();}}finally{await f.close();}
 });
+test('unchanged workspace preferences skip redundant storage and DOM updates',async()=>{
+ const f=await fixture();
+ try {
+  await f.W.sync();
+  const original=f.w.Storage.prototype.setItem;
+  let writes=0;
+  f.w.Storage.prototype.setItem=function(key,value){if(key==='npcore_workspace_v1:507121583:preferences')writes++;return original.call(this,key,value);};
+  try {
+   await f.W.sync();await f.W.sync();
+   assert.equal(writes,0,'unchanged settings must not rewrite local storage');
+   f.server.prefs={ok:true,today:{order:['shared'],hidden:['weather'],compact:true},version:'two'};
+   await f.W.sync();
+   assert.equal(writes,1,'changed settings must persist once');
+   assert.equal(f.W.preferences().today.compact,true);
+   assert.equal(f.$('workspace-today').classList.contains('workspace-compact'),true);
+   assert.equal(f.$('workspace-today').querySelector('[data-workspace-block="weather"]')?.hidden,true);
+  }finally{f.w.Storage.prototype.setItem=original;}
+ }finally{await f.close();}
+});
 test('offline today settings stay pending and a version conflict adopts the latest server settings',async()=>{
  const f=await fixture();try{f.w.navigator.onLine=false;await f.W.saveToday({order:[],hidden:['weather'],compact:false});assert.ok(f.saved()['npcore_workspace_v1:507121583:pending-today']);f.server.prefs={ok:true,today:{order:['qr'],hidden:['shared'],compact:true},version:'changed'};f.w.navigator.onLine=true;f.w.dispatchEvent(new f.w.Event('online'));await waitFor(()=>f.W.preferences().today.hidden.includes('shared'),'Latest Today preferences did not load');assert.deepEqual(Array.from(f.W.preferences().today.hidden),['shared']);}finally{await f.close();}
 });
