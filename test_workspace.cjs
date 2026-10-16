@@ -720,6 +720,26 @@ test('offline today settings stay pending and a version conflict adopts the late
 test('foreground sync defers during typing and preserves scroll after it resumes',async()=>{
  const f=await fixture();try{f.w.showTab('shop');await f.w.loadShop();await delay(20);f.$('shop-in').focus();f.type('shop-in','Набираю');f.server.shop.push({id:44,text:'С другого устройства'});f.server.revision='changed';await f.W.sync();assert.equal(f.$('shop-in').value,'Набираю');assert.equal(f.$('shop-44'),null);f.$('shop-in').blur();await f.W.sync();await delay(10);assert.equal(f.$('shop-in').value,'Набираю');assert.ok(f.$('shop-44'));}finally{await f.close();}
 });
+test('conflicted offline edit remains visible in cached list while awaiting review',async()=>{
+ const server=state();server.notes=[{id:1,text:'Исходная',tags:[]}];
+ const f=await fixture({server});try{
+  await f.W.readJson('/api/notes');
+  f.w.navigator.onLine=false;
+  const response=await f.w.fetch('/api/notes/1',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:'Моя правка',tags:[],expected_text:'Исходная',expected_tags:[]})});
+  assert.equal(response.status,202);
+  server.notes[0].text='Изменение с другого устройства';
+  f.w.navigator.onLine=true;
+  await f.W.flush();
+  const ops=await f.W.operations();
+  assert.equal(ops.length,1);
+  assert.equal(ops[0].state,'review');
+  const visible=await f.W.readJson('/api/notes');
+  assert.equal(visible[0].text,'Моя правка');
+  assert.equal(visible[0].pending_sync,true);
+  assert.equal(visible[0].pending_review,true);
+  assert.equal(server.notes[0].text,'Изменение с другого устройства');
+ }finally{await f.close();}
+});
 test('typing that begins while refresh waits for HTTP is not overwritten',async()=>{
  const f=await fixture();try{f.w.showTab('shop');await f.w.loadShop();await delay(20);f.server.revision='changed';let resolve;f.server.waitShop=new Promise(r=>resolve=r);const updating=f.W.sync();await delay(10);f.$('shop-in').focus();f.type('shop-in','Начал во время запроса');resolve();await updating;assert.equal(f.$('shop-in').value,'Начал во время запроса');}finally{await f.close();}
 });
