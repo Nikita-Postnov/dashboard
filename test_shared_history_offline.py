@@ -20,9 +20,19 @@ def test_history_is_private_paginated_and_survives_notification_cleanup(cl):
     S=D._shared()
     with sqlite3.connect(D.DB_PATH) as c:
         c.execute('DELETE FROM shared_events')
-    assert cl(222,'GET',f'/api/shared/{lid}/history')[1]==first
+    #НП: Содержимое журнала одинаково, права удаления зависят от роли.
+    member_history = cl(222,'GET',f'/api/shared/{lid}/history')[1]
+    assert member_history['items'] == first['items']
+    assert member_history['next_before'] == first['next_before']
+    assert first['can_delete'] is True
+    assert member_history['can_delete'] is False
     S.init_db()
-    assert cl(222,'GET',f'/api/shared/{lid}/history')[1]==first
+    #НП: Содержимое журнала одинаково, права удаления зависят от роли.
+    member_history = cl(222,'GET',f'/api/shared/{lid}/history')[1]
+    assert member_history['items'] == first['items']
+    assert member_history['next_before'] == first['next_before']
+    assert first['can_delete'] is True
+    assert member_history['can_delete'] is False
     for i in range(52):S.add_items(lid,111,[f'Пункт {i}'])
     page=cl(111,'GET',f'/api/shared/{lid}/history')[1]
     older=cl(111,'GET',f"/api/shared/{lid}/history?before={page['next_before']}")[1]
@@ -78,3 +88,43 @@ def test_other_offline_edit_types_and_stale_baseline(workspace,kind,path,body,ba
     assert client.post('/api/workspace/update',json=envelope).json()==result.json()
     stale=client.post('/api/workspace/update',json=dict(envelope,request_id='offline-types-conflict-'+kind))
     assert stale.status_code==409
+
+
+def test_delete_single_shared_history_event_api(cl):
+    #НП: Проверяем удаление события через API на изолированной базе.
+    lid = _setup(cl)
+
+    item = cl(111, 'POST', f'/api/shared/{lid}/items',
+              {'text': 'Тестовая покупка'})[1]['ids'][0]
+    cl(222, 'PATCH', f'/api/shared/items/{item}', {'done': True})
+
+    history = cl(111, 'GET', f'/api/shared/{lid}/history')[1]
+    assert history['can_delete'] is True
+    assert cl(222, 'GET', f'/api/shared/{lid}/history')[1]['can_delete'] is False
+
+    events = history['items']
+    assert len(events) >= 2
+    selected = events[0]['id']
+    preserved = events[1]['id']
+
+    #НП: Участник не имеет права удалять журнал.
+    assert cl(222, 'DELETE', f'/api/shared/{lid}/history/{selected}')[0] == 403
+
+    #НП: Владелец удаляет ровно одно событие.
+    status, result = cl(111, 'DELETE',
+                        f'/api/shared/{lid}/history/{selected}')
+    assert status == 200
+    assert result == {'ok': True, 'deleted': selected}
+
+    remaining = cl(111, 'GET', f'/api/shared/{lid}/history')[1]['items']
+    ids = [event['id'] for event in remaining]
+    assert selected not in ids
+    assert preserved in ids
+
+    #НП: Основной пункт общего списка остаётся доступным.
+    detail = cl(111, 'GET', f'/api/shared/{lid}')[1]
+    assert any(entry['id'] == item for entry in detail['items'])
+
+    D._shared().init_db()
+    remaining = cl(111, 'GET', f'/api/shared/{lid}/history')[1]['items']
+    assert selected not in [event['id'] for event in remaining]

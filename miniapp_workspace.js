@@ -718,7 +718,27 @@
       try{const data=await W.readJson('/api/shared/'+listId+'/history'+(before?'?before='+before:''));if(!overlay.isConnected || !owned())return;
         for(const event of data.items || []){if(seen.has(event.id))continue;seen.add(event.id);const row=document.createElement('div');row.className='workspace-card';
           const text=document.createElement('p');text.textContent=event.actor+' · '+(labels[event.action] || event.action)+(event.target?' · '+event.target:'')+(event.text?' · '+event.text:'');
-          const time=document.createElement('small');time.textContent=new Date(event.ts*1000).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК';row.append(text,time);rows.append(row);}
+          const time=document.createElement('small');time.textContent=new Date(event.ts*1000).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК';row.append(text,time);
+          if(data.can_delete===true){
+            const remove=button('Удалить',async()=>{
+              if(!confirm('Удалить только это событие из истории?'))return;
+              remove.disabled=true;
+              try {
+                const response=await fetch('/api/shared/'+listId+'/history/'+event.id,{method:'DELETE'});
+                const result=await response.json();
+                if(!response.ok || !result.ok)throw Error(result.error || result.detail || 'Не удалось удалить событие');
+                seen.delete(event.id);
+                row.remove();
+                message.textContent=seen.size?'':'История пока пуста';
+              }catch(error){
+                message.textContent=error.message;
+                remove.disabled=false;
+              }
+            });
+            remove.classList.add('np-action-danger');
+            row.append(remove);
+          }
+          rows.append(row);}
         before=data.next_before;more.hidden=!before;message.textContent=seen.size?'':'История пока пуста';
       }catch(error){if(overlay.isConnected)message.textContent=error.message || 'Не удалось загрузить историю';}
       finally{busy=false;more.disabled=false;}}

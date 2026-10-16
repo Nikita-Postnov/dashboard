@@ -55,9 +55,11 @@ class Management:
         return path, raw, data, container, rows
 
     @staticmethod
-    def save(path, raw, data):
+    def save(path, raw, data, *, removed_versions=None):
         try:
-            record_attachments._write(path, raw, data)
+            record_attachments._write(
+                path, raw, data, removed_versions=removed_versions
+            )
         except quick_notes.NoteConflict as error:
             raise json_storage.StorageConflict('Записи изменились во время сохранения. Обновить список') from error
         except (OSError, quick_notes.NoteStorageError) as error:
@@ -89,6 +91,24 @@ class Management:
                             'at': item.get('_history_at') or item.get('edited_at') or item.get('created_at')},
                 'versions': list(reversed(item.get('_history') or [])),
                 'trimmed': bool(item.get('_history_trimmed'))}
+
+    def delete_history_version(self, uid, kind, rid, body):
+        #НП: Удаление версии выполняется под блокировкой хранилища.
+        version = body.get('version')
+        expected = body.get('expected')
+        if not isinstance(version, str) or not version:
+            invalid('Нужна версия истории')
+        with quick_notes._locked(self.path(kind)):
+            path, raw, data, _, rows = self.read(uid, kind)
+            name, item = self.find(rows, rid)
+            self.check(item, kind, name, expected)
+            versions = item.get('_history') or []
+            if sum(row.get('version') == version for row in versions) != 1:
+                raise HTTPException(404, 'Версия истории не найдена')
+            owner = str(item.get('user_id') or H.OWNER) if kind == 'note' else str(uid)
+            self.save(path, raw, data, removed_versions={(owner, rid): {version}})
+        return {'ok': True, 'deleted': version}
+
 
     def restore(self, uid, kind, rid, body):
         with quick_notes._locked(self.path(kind)):
@@ -224,6 +244,11 @@ def register(app, env):
     @app.get('/api/records/{kind}/{rid}/history')
     async def history(kind: str, rid: int, request: Request):
         return service.history(request.state.uid, kind, rid)
+
+    #НП: Удаляем выбранную историческую версию, сохраняя текущую запись.
+    @app.delete('/api/records/{kind}/{rid}/history')
+    async def delete_history_version(kind: str, rid: int, body: dict, request: Request):
+        return service.delete_history_version(request.state.uid, kind, rid, body)
 
     @app.post('/api/records/{kind}/{rid}/restore')
     async def restore(kind: str, rid: int, body: dict, request: Request):
