@@ -1,7 +1,7 @@
 // ─────── DEVTAB v1: «🛠 Разработка» — 🚀 выкатки и git, 🧰 инструменты, 📚 конспекты ───────
 (function () {
   var SEC_KEY = 'dev_sec_v1', LAST_KEY = 'dev_last_v1';
-  var timer = null, lastStatus = null;
+  var timer = null, lastStatus = null, opsHtml = null, opsRequest = 0;
   function $(id) { return document.getElementById(id); }
   function esc(t) { return escHtml(String(t == null ? '' : t)); }
   function copy(t) { if (typeof copyNoteText === 'function') copyNoteText(String(t)); }
@@ -51,13 +51,22 @@
              empty: ['…', 'лог пустой', ''], unknown: ['❔', 'не закончился (оборвался?)', 'warn'] };
   window.devLoadOps = async function (quiet) {
     var el = $('dev-ops'); if (!el) return;
+    var ticket = ++opsRequest;
     if (!quiet && !lastStatus) el.innerHTML = '<div class="loading">Загрузка…</div>';
     try {
       var r = await fetch('/api/dev/status'); var d = await r.json();
+      if (ticket !== opsRequest || !el.isConnected) return;
       if (!d || !d.ok) throw new Error('bad');
       lastStatus = d;
-      el.innerHTML = _devOpsHtml(d);
-    } catch (e) { if (!lastStatus) el.innerHTML = '<div class="empty">Не загрузилось</div>'; }
+      var nextHtml = _devOpsHtml(d);
+      if (nextHtml !== opsHtml || !el.querySelector('.sys-sec')) {
+        //НП: Сохраняем развёрнутые репозитории при живом обновлении статуса.
+        var expanded = new Set(Array.from(el.querySelectorAll('details.dev-repo[open]'), function (node) { return node.dataset.repo; }));
+        el.innerHTML = nextHtml;
+        el.querySelectorAll('details.dev-repo').forEach(function (node) { if (expanded.has(node.dataset.repo)) node.open = true; });
+        opsHtml = nextHtml;
+      }
+    } catch (e) { if (ticket !== opsRequest) return; if (!lastStatus) el.innerHTML = '<div class="empty">Не загрузилось</div>'; }
     clearTimeout(timer);
     var busy = lastStatus && (lastStatus.deploys.some(function (x) { return x.status === 'running' || x.status === 'waiting'; })
       || lastStatus.tests.some(function (t) { return t.running; }));
@@ -121,7 +130,7 @@
       if (r.behind) flags.push('<span class="dev-pill warn">↓ ' + r.behind + ' на GitHub новее</span>');
       if (!flags.length) flags.push('<span class="dev-pill ok">✓ как на GitHub</span>');
       var c0 = r.commits[0];
-      h += '<details class="dev-repo"><summary><b>' + esc(r.name) + '</b>'
+      h += '<details class="dev-repo" data-repo="' + esc(r.name) + '"><summary><b>' + esc(r.name) + '</b>'
         + (r.branch && r.branch !== 'master' ? ' <span class="dev-pill warn">ветка ' + esc(r.branch) + '</span>' : '')
         + ' ' + flags.join(' ')
         + (c0 ? '<div class="dev-last">' + esc(c0.subject) + ' · ' + esc(ago(c0.ts, now)) + '</div>' : '') + '</summary>'
