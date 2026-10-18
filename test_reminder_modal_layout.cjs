@@ -27,8 +27,15 @@ test('both reminder calendars keep date numbers unbroken at phone widths',()=>{
     const f=fixture(width);
     try {
       for(const id of ['rem-cal','rem-cal2']) {
-        const grid=f.by('#'+id+' > div');
-        assert.match(grid.gridTemplateColumns,/repeat\(7,\s*minmax\(0,\s*1fr\)\)/,id+' columns '+width);
+        //НП: JSDOM оставляет inline-сетку в getComputedStyle даже при CSS !important.
+        //НП: Проверяем приоритет настоящего правила, которое браузер применяет поверх inline.
+        const grid=f.w.document.querySelector('#'+id+' > div');
+        assert.equal(grid.style.gridTemplateColumns,'repeat(7,1fr)');
+        const rule=Array.from(f.w.document.styleSheets[0].cssRules).find(item=>
+          item.selectorText?.includes(':is(#rem-cal,#rem-cal2) > div[style*="display:grid"]'));
+        assert.ok(rule,'mobile calendar grid override exists');
+        assert.match(rule.style.getPropertyValue('grid-template-columns'),/repeat\(7,\s*minmax\(0,\s*1fr\)\)/,id+' columns '+width);
+        assert.equal(rule.style.getPropertyPriority('grid-template-columns'),'important',id+' priority '+width);
         for(const day of [14,30]) {
           const button=f.by('#'+id+' button[onclick$="('+day+')"]');
           assert.equal(button.whiteSpace,'nowrap',id+' day '+day+' '+width);
