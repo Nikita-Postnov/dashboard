@@ -6081,12 +6081,14 @@ function _shRenderList(box, d, people) {
   if (!d.items.length) html += '<div class="empty">Пусто</div>';
   function renderItem(it) {
     var group = (it.done ? done : open).filter(value=>(value.group_id || null)===(it.group_id || null)), index = group.indexOf(it);
-    var row='<div data-sh-image-item="'+it.id+'" class="shop-item' + (it.done ? ' done' : '') + '">' +
+    var row='<div id="sh-item-'+it.id+'" data-sh-image-item="'+it.id+'" class="shop-item' + (it.done ? ' done' : '') + '">' +
       '<div class="shop-check' + (it.done ? ' done' : '') + '" onclick="shDone(' + it.id + ',' + (!it.done) + ')"></div>' +
       '<div class="shop-text" onclick="shDone(' + it.id + ',' + (!it.done) + ')">' + escHtml(it.text) +
         '<span class="sh-by">' + escHtml(it.done ? '✓ ' + it.done_by : it.added_by) + '</span></div>' +
       '<div class="sh-item-order"><button class="icon-btn sh-item-move" onclick="shMoveItem(' + it.id + ',-1)" aria-label="Переместить пункт вверх"' + (index === 0 ? ' disabled' : '') + '>↑</button>' +
       '<button class="icon-btn sh-item-move" onclick="shMoveItem(' + it.id + ',1)" aria-label="Переместить пункт вниз"' + (index === group.length - 1 ? ' disabled' : '') + '>↓</button></div>' +
+      //НП: Связи пункта открываются в общем интерфейсе связанных записей.
+      '<button class="icon-btn" onclick="NPRecords.open(\\'shared_item\\',' + it.id + ')" aria-label="Связанные записи" title="Связанные записи">🔗</button>' +
       '<button class="icon-btn" onclick="shEdit(' + it.id + ')" aria-label="Изменить пункт">✎</button>' +
       '<button class="icon-btn del" onclick="shDel(' + it.id + ')">' + _icon('trash') + '</button></div>';
     if(d.kind!=='shop')return '<div class="sh-task-entry">'+row+'</div>';
