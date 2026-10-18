@@ -164,3 +164,18 @@ test('bulk removal fails closed if link summary cannot be checked',async()=>{
     assert.match(f.toasts.join(' '),/Связи не проверены/);
   }finally{f.dom.window.close();}
 });
+
+test('Today widget uses same one-off completion offer after a confirmed item change',async()=>{
+  const f=fixture({links:[once,repeat]});
+  try{
+    const begin=html.indexOf('window.shWidgetDone = async function');
+    const finish=html.indexOf("document.addEventListener('visibilitychange'",begin);
+    assert.ok(begin>0 && finish>begin);
+    f.w.eval('var mutating=false;var detail=window._shCurrentDetail;var selected=7;var sequence=0;var busy=false;var render=function(){};var loadSharedWidget=async function(){};var _shRev=-1;');
+    f.w.eval(html.slice(begin,finish));
+    await f.w.shWidgetDone(12,true);
+    assert.equal(f.prompts.length,1);
+    assert.deepEqual(f.calls.filter(c=>c.url.startsWith('/api/reminders/')).map(c=>c.url),['/api/reminders/51/done']);
+    assert.equal(f.item.done,true);
+  }finally{f.dom.window.close();}
+});
