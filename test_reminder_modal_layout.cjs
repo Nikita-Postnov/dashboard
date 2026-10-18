@@ -40,7 +40,7 @@ test('both reminder calendars keep date numbers unbroken at phone widths',()=>{
         const dayRule=Array.from(f.w.document.styleSheets[0].cssRules).find(item=>
           item.selectorText?.includes('#'+id+' button[onclick^="'+(id==='rem-cal'?'_calPickDay(':'_cal2PickDay(')+'"]'));
         assert.ok(dayRule,id+' date-button style exists');
-        for(const [property,value] of [['padding','0px'],['font-size','13px']]) {
+        for(const [property,value] of [['padding','0'],['font-size','13px']]) {
           assert.equal(dayRule.style.getPropertyValue(property),value,id+' '+property+' '+width);
           assert.equal(dayRule.style.getPropertyPriority(property),'important',id+' '+property+' priority '+width);
         }
