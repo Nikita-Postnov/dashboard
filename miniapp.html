@@ -1487,6 +1487,20 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
   overflow-wrap:normal !important;
   word-break:normal !important;
 }
+
+/* НП: Длинные сообщения об ошибке помещаются в экран и не закрывают нижние действия формы. */
+#npcore-miniapp body #toast {
+  box-sizing:border-box;
+  width:max-content;
+  max-width:calc(100vw - 32px);
+  text-align:center;
+  overflow-wrap:anywhere;
+  word-break:normal;
+}
+#npcore-miniapp body:has(#modal-overlay.show) #toast.show {
+  top:calc(env(safe-area-inset-top, 0px) + 12px);
+  bottom:auto;
+}
 </style>
 <style>
 #__dbg__ {
