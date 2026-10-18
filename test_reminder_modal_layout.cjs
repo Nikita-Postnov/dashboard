@@ -51,7 +51,7 @@ test('both reminder calendars keep date numbers unbroken at phone widths',()=>{
           assert.equal(button.whiteSpace,'nowrap',id+' day '+day+' '+width);
           assert.equal(button.overflowWrap,'normal',id+' day '+day+' '+width);
           assert.equal(button.wordBreak,'normal',id+' day '+day+' '+width);
-          assert.equal(button.minWidth,'0px',id+' day '+day+' '+width);
+          assert.match(button.minWidth,/^0(?:px)?$/,id+' day '+day+' '+width);
           assert.equal(button.width,'100%',id+' day '+day+' '+width);
         }
       }
