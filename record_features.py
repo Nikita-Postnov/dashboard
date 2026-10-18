@@ -21,6 +21,7 @@ import record_attachments
 import task_fields
 
 KINDS = ('note', 'todo', 'reminder')
+LINK_KINDS = (*KINDS, 'shared_item')
 GROUPS = {'note': 'notes', 'todo': 'todos', 'reminder': 'reminders', 'check': 'checks'}
 STOP = {'что', 'как', 'где', 'когда', 'нужно', 'мне', 'мой', 'мои', 'про', 'для', 'это',
         'все', 'чем', 'найди', 'записи', 'запись', 'the', 'and', 'what', 'with', 'about'}
@@ -87,6 +88,26 @@ class Records:
 
     def collection(self, uid, kind):
         e = self.env
+        if kind == 'shared_item':
+            #НП: Связанные пункты общих списков доступны только действующим участникам.
+            #НП: Проверяем права непосредственно в запросе, не раскрывая чужие списки.
+            with closing(sqlite3.connect(e['DB_PATH'])) as connection:
+                connection.row_factory = sqlite3.Row
+                required = {'shared_items', 'shared_lists', 'shared_members'}
+                existing = {row[0] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+                if not required.issubset(existing):
+                    return []
+                rows = connection.execute("""
+                    SELECT i.id,i.list_id,i.text,i.done,i.created_at,
+                           l.title AS list_title,l.kind AS list_kind
+                    FROM shared_items AS i
+                    JOIN shared_lists AS l ON l.id=i.list_id
+                    JOIN shared_members AS m ON m.list_id=i.list_id
+                    WHERE m.uid=? AND m.status='active' AND l.archived=0
+                    ORDER BY i.id
+                """, (uid,)).fetchall()
+            return [dict(row, type='shared_item', done=bool(row['done'])) for row in rows]
         if kind == 'note':
             values = e['_read_json'](e['_NOTES_PATH'])
             return [dict(item, type=kind) for item in values if isinstance(item, dict) and e['_note_owned'](item, uid)]
@@ -116,7 +137,7 @@ class Records:
         raise HTTPException(422, 'Неверный тип записи')
 
     def get(self, uid, kind, rid):
-        if kind not in KINDS or type(rid) is not int or rid < 1:
+        if kind not in LINK_KINDS or type(rid) is not int or rid < 1:
             raise HTTPException(422, 'Неверная запись')
         found = [item for item in self.collection(uid, kind) if item.get('id') == rid]
         if not found:
@@ -127,6 +148,9 @@ class Records:
 
     def identity(self, uid, kind, rid):
         item = self.get(uid, kind, rid)
+        if kind == 'shared_item':
+            #НП: ID пункта глобален (AUTOINCREMENT), время создания защищает от восстановления из старой БД.
+            return self.reference(item)
         if kind == 'reminder':
             value = str(item['created_at_utc_ts'])
         else:
@@ -152,16 +176,19 @@ class Records:
 
     @staticmethod
     def reference(item):
+        if item['type'] == 'shared_item':
+            return f"shared_item:{item['id']}:{item['list_id']}:{item['created_at']}"
         identity = item.get('record_uid') if item['type'] != 'reminder' else str(item.get('created_at_utc_ts', ''))
         return f"{item['type']}:{item['id']}:{identity}" if identity else None
 
     @staticmethod
     def public(item):
         return {key: item[key] for key in ('type', 'id', 'text', 'list', 'done', 'status', 'tags',
-            'created_at', 'edited_at', 'priority', 'deadline_at', 'datetime_local', 'next_run_utc_ts', 'attachments') if key in item}
+            'created_at', 'edited_at', 'priority', 'deadline_at', 'datetime_local', 'next_run_utc_ts', 'attachments',
+            'list_id', 'list_title', 'list_kind') if key in item}
 
     def candidates(self, uid):
-        return [self.public(item) for kind in KINDS for item in self.collection(uid, kind)]
+        return [self.public(item) for kind in LINK_KINDS for item in self.collection(uid, kind)]
 
     def linked(self, uid, kind, rid):
         item = self.get(uid, kind, rid)
@@ -172,7 +199,7 @@ class Records:
             rows = connection.execute('SELECT a,b FROM links WHERE uid=? AND (a=? OR b=?)', (uid, key, key)).fetchall()
         refs = {row['b'] if row['a'] == key else row['a'] for row in rows}
         # Compare stable identity, not text or a reusable numeric ID.
-        return [self.public(value) for target in KINDS for value in self.collection(uid, target)
+        return [self.public(value) for target in LINK_KINDS for value in self.collection(uid, target)
                 if self.reference(value) in refs]
 
     def validate_source(self, uid, value):
@@ -270,7 +297,7 @@ def register(app, env):
     async def summary(request: Request):
         def read():
             uid = request.state.uid
-            values = {store.reference(item): item for kind in KINDS for item in store.collection(uid, kind) if store.reference(item)}
+            values = {store.reference(item): item for kind in LINK_KINDS for item in store.collection(uid, kind) if store.reference(item)}
             result = {}
             with store.database() as connection:
                 rows = connection.execute('SELECT a,b FROM links WHERE uid=?', (uid,)).fetchall()
