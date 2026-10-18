@@ -13,6 +13,8 @@ function fixture() {
     +'<div id="shared-list"></div></body>',{url:'https://miniapp.test/',runScripts:'outside-only'});
   const w=dom.window,tabs=[],lists=[],scrolls=[],requests=[];
   w.toast=()=>{};
+  //НП: Тестовая форма воспроизводит штатную функцию фокуса MiniApp.
+  w._focusField=node=>node?.focus();
   w.showTab=async name=>{tabs.push(name);};
   w.shOpen=async id=>{lists.push(id);const row=w.document.createElement('div');row.id='sh-item-27';w.document.getElementById('shared-list').append(row);};
   w._srScrollTo=(id)=>scrolls.push(id);
@@ -51,7 +53,8 @@ test('ordinary reminder can retain a shared-item source identity',async()=>{
   try{
     await f.w.NPRecords.remind('shared_item',27,'Купить корм');
     assert.equal(f.w.document.getElementById('rem-text').value,'Купить корм');
-    assert.deepEqual(f.w.NPRecords.reminderLink(),{type:'shared_item',id:27,key:'shared_item:27:6:123.5'});
+    //НП: Объект из окна JSDOM имеет другой прототип, сравниваем его содержимое.
+    assert.deepEqual(JSON.parse(JSON.stringify(f.w.NPRecords.reminderLink())),{type:'shared_item',id:27,key:'shared_item:27:6:123.5'});
     assert.match(f.w.document.getElementById('rem-link-caption').textContent,/Пункт общего списка/);
   }finally{f.dom.window.close();}
 });
