@@ -36,12 +36,21 @@ test('both reminder calendars keep date numbers unbroken at phone widths',()=>{
         assert.ok(rule,'mobile calendar grid override exists');
         assert.match(rule.style.getPropertyValue('grid-template-columns'),/repeat\(7,\s*minmax\(0,\s*1fr\)\)/,id+' columns '+width);
         assert.equal(rule.style.getPropertyPriority('grid-template-columns'),'important',id+' priority '+width);
+        //НП: Браузер применяет !important поверх встроенного padding, но JSDOM показывает inline-значение.
+        const dayRule=Array.from(f.w.document.styleSheets[0].cssRules).find(item=>
+          item.selectorText?.includes('#'+id+' button[onclick^="'+(id==='rem-cal'?'_calPickDay(':'_cal2PickDay(')+'"]'));
+        assert.ok(dayRule,id+' date-button style exists');
+        for(const [property,value] of [['padding','0px'],['font-size','13px']]) {
+          assert.equal(dayRule.style.getPropertyValue(property),value,id+' '+property+' '+width);
+          assert.equal(dayRule.style.getPropertyPriority(property),'important',id+' '+property+' priority '+width);
+        }
         for(const day of [14,30]) {
-          const button=f.by('#'+id+' button[onclick$="('+day+')"]');
+          const node=f.w.document.querySelector('#'+id+' button[onclick$="('+day+')"]');
+          assert.ok(node.matches(dayRule.selectorText),id+' day '+day+' style selector matches');
+          const button=f.w.getComputedStyle(node);
           assert.equal(button.whiteSpace,'nowrap',id+' day '+day+' '+width);
           assert.equal(button.overflowWrap,'normal',id+' day '+day+' '+width);
           assert.equal(button.wordBreak,'normal',id+' day '+day+' '+width);
-          assert.equal(button.padding,'0px',id+' day '+day+' '+width);
           assert.equal(button.minWidth,'0px',id+' day '+day+' '+width);
           assert.equal(button.width,'100%',id+' day '+day+' '+width);
         }
