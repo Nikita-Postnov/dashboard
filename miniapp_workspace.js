@@ -462,12 +462,21 @@
       if (typeof loader !== 'function') { revision = data.revision; deferred = false; return; }
       W.captureAll(); const y = window.scrollY, oldFields = fields($(tab+'-list') || document.body);
       const details = Array.from(document.querySelectorAll('details[id]')).map(e => [e.id,e.open]);
+      //НП: Учитываем прокрутку пользователя во время запроса, чтобы фоновое обновление не возвращало экран назад.
+      let userNavigated = false;
+      const markNavigation = () => { userNavigated = true; };
+      const scrollInputs = ['wheel','touchmove','pointerdown','keydown'];
+      scrollInputs.forEach(type => window.addEventListener(type,markNavigation,{passive:true}));
       refreshing = true; refreshSkipped = false;
       try { await (tab === 'checks2' ? loader('general','checks2-list') : loader()); }
-      finally { refreshing = false; }
+      finally {
+        refreshing = false;
+        scrollInputs.forEach(type => window.removeEventListener(type,markNavigation));
+      }
       if (!refreshSkipped) {
         const root = $(tab+'-list'); if (root) apply(root,{fields:oldFields});
-        details.forEach(([id,open]) => { if ($(id)) $(id).open = open; }); window.scrollTo(0,y);
+        details.forEach(([id,open]) => { if ($(id)) $(id).open = open; });
+        if (!userNavigated && Math.abs(window.scrollY-y)>1) window.scrollTo(0,y);
         revision = data.revision; deferred = false; applyToday();
       }
     } catch (_) { /* Existing data and drafts stay visible. */ }
