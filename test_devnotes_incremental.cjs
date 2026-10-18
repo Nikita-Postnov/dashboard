@@ -9,7 +9,8 @@ const sample=(id,text)=>({id,text,tags:['Dev'],created_at:'2026-10-18'});
 
 function fixture(fetchNotes) {
   const dom=new JSDOM('<!doctype html><body><div id="dev-learn"></div></body>',{
-    url:'https://miniapp.test/',runScripts:'outside-only',
+    //НП: Выполняем встроенный oninput, как в реальном MiniApp, при вводе каждого символа.
+    url:'https://miniapp.test/',runScripts:'dangerously',
   });
   const w=dom.window;
   w.escHtml=function(input) {
