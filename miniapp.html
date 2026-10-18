@@ -6469,16 +6469,110 @@ window.shEdit = async function(iid) {
   var result=await _shPost('/api/shared/items/'+iid,'PATCH',{text:text.trim()});
   if(result){if(result.queued)toast('Правка сохранена на устройстве · ждёт отправки');_shLoadList(true);}
 };
+// SHARED-LINK-ACTIONS:START
+//НП: Показываем только личные связи участника; чужие личные записи недоступны.
+var _shLinkBusy = new Set(), _shLinkClearBusy = false;
+async function _shLinksForItem(iid) {
+  var response = await fetch('/api/records/shared_item/' + iid + '/links', {cache:'no-store'});
+  var data = await response.json();
+  if (!response.ok || !data.ok || !Array.isArray(data.items)) throw Error(data.error || data.detail || 'Не удалось проверить связи');
+  return data.items;
+}
+async function _shLinkSummary() {
+  var response = await fetch('/api/records/link-summary', {cache:'no-store'});
+  var data = await response.json();
+  if (!response.ok || !data.ok || !data.items) throw Error(data.error || data.detail || 'Не удалось проверить связи');
+  return data.items;
+}
+function _shLinkItem(iid) {
+  var detail = window._shCurrentDetail;
+  return detail && detail.id === _shOpen ? detail.items.find(function(item){return item.id===iid;}) : null;
+}
+function _shLinkError(error) { toast('Связи не проверены: ' + (error.message || 'нет связи')); }
 window.shDone = async function (iid, done) {
-  if (await _shPost('/api/shared/items/' + iid, 'PATCH', { done: done })) _shLoadList(true);
+  if (_shLinkBusy.has(iid)) return;
+  var item = _shLinkItem(iid);
+  if (!item || !!item.done === !!done) return;
+  _shLinkBusy.add(iid);
+  try {
+    var result = await _shPost('/api/shared/items/' + iid, 'PATCH', {done:done});
+    if (!result) return;
+    _shLoadList(true);
+    if (!done || result.changed !== true) return;
+    //НП: Повторяющиеся напоминания не завершаем: их кнопка «Выполнено» сдвигает расписание.
+    var links;
+    try { links = await _shLinksForItem(iid); }
+    catch (error) { _shLinkError(error); return; }
+    var reminders = links.filter(function(link) {
+      return link.type === 'reminder' && link.kind === 'once' && link.status === 'active';
+    });
+    if (!reminders.length) return;
+    var question = reminders.length === 1
+      ? 'Пункт «' + item.text.slice(0,100) + '» выполнен. Завершить связанное разовое напоминание «' + reminders[0].text.slice(0,100) + '»?'
+      : 'Пункт «' + item.text.slice(0,100) + '» выполнен. Завершить связанные разовые напоминания (' + reminders.length + ')?';
+    if (!confirm(question + '\n\nОтмена оставит напоминания без изменений.')) return;
+    var completed = 0;
+    for (var reminder of reminders) {
+      var response = await _shPost('/api/reminders/' + reminder.id + '/done', 'POST');
+      if (response?.ok) completed++;
+    }
+    if (completed) {
+      toast('Завершено напоминаний: ' + completed);
+      window.NPRecords?.summaryDrop();
+      window.NPRecords?.loadSummary();
+    }
+  } finally { _shLinkBusy.delete(iid); }
 };
 window.shDel = async function (iid) {
-  if (await _shPost('/api/shared/items/' + iid, 'DELETE')) _shLoadList(true);
+  if (_shLinkBusy.has(iid)) return;
+  var item = _shLinkItem(iid);
+  if (!item) return;
+  _shLinkBusy.add(iid);
+  try {
+    var links;
+    try { links = await _shLinksForItem(iid); }
+    catch (error) { _shLinkError(error); return; }
+    if (links.length) {
+      var labels = {note:'Заметка',todo:'Задача',reminder:'Напоминание',shared_item:'Пункт'};
+      var samples = links.slice(0,3).map(function(link) {return '• ' + (labels[link.type] || 'Запись') + ': ' + String(link.text || '').slice(0,100);}).join('\n');
+      if (!confirm('У пункта «' + item.text.slice(0,100) + '» есть ваши связанные записи (' + links.length + '):\n' +
+                   samples + (links.length>3?'\n…':'') +
+                   '\n\nУдалить только пункт? Остальные записи сохранятся, но связь с пунктом исчезнет.')) return;
+    }
+    if (!_shLinkItem(iid)) return;
+    if (await _shPost('/api/shared/items/' + iid, 'DELETE')) {
+      window.NPRecords?.summaryDrop();
+      _shLoadList(true);
+    }
+  } finally { _shLinkBusy.delete(iid); }
 };
 window.shClear = async function (id) {
-  var d = await _shPost('/api/shared/' + id + '/clear_done', 'POST');
-  if (d) { toast('Убрано: ' + d.count); _shLoadList(true); }
+  if (_shLinkClearBusy) return;
+  var detail = window._shCurrentDetail;
+  if (!detail || detail.id !== id || id !== _shOpen) return;
+  var done = detail.items.filter(function(item){return item.done;});
+  if (!done.length) return;
+  _shLinkClearBusy = true;
+  try {
+    //НП: Массовая очистка тоже предупреждает об оставшихся личных связях.
+    var summary;
+    try { summary = await _shLinkSummary(); }
+    catch (error) { _shLinkError(error); return; }
+    var linked = done.filter(function(item) {return (summary['shared_item:' + item.id]?.count || 0) > 0;});
+    if (linked.length && !confirm('Среди выполненных пунктов есть связанные с вашими записями (' + linked.length + ').\n' +
+        linked.slice(0,3).map(function(item){return '• ' + item.text.slice(0,100);}).join('\n') +
+        (linked.length>3?'\n…':'') +
+        '\n\nУбрать выполненные пункты? Заметки, задачи и напоминания сохранятся.')) return;
+    if (_shOpen !== id || window._shCurrentDetail?.id !== id) return;
+    var result = await _shPost('/api/shared/' + id + '/clear_done', 'POST');
+    if (result) {
+      toast('Убрано: ' + result.count);
+      window.NPRecords?.summaryDrop();
+      _shLoadList(true);
+    }
+  } finally { _shLinkClearBusy = false; }
 };
+// SHARED-LINK-ACTIONS:END
 window.shMute = async function (id, muted) {
   if (await _shPost('/api/shared/' + id, 'PATCH', { muted: muted })) {
     toast(muted ? 'Уведомления выключены' : 'Уведомления включены');
