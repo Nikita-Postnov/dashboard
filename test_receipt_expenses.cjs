@@ -42,6 +42,38 @@ test('review does not save, first focus works, markup stays text, backdrop prese
   }finally{f.dom.window.close();}
 });
 
+test('receipt recognition creates item fields once, without rebuilding them in finally',async()=>{
+  const f=fixture();try{
+    await f.w.NPReceipts.open();
+    f.w.NPReceipts.pick({files:[new f.w.File(['image'],'receipt.png',{type:'image/png'})],value:''});
+    const container=f.$('receipt-items');
+    const original=container.replaceChildren.bind(container);
+    let redraws=0;
+    container.replaceChildren=(...nodes)=>{redraws++;return original(...nodes);};
+    await f.w.NPReceipts.recognize();
+    assert.equal(redraws,1,'recognition should rebuild the items only when the receipt arrives');
+    assert.equal(container.children.length,1);
+    assert.equal(f.$('receipt-save').disabled,false);
+    assert.equal(f.$('receipt-merchant').disabled,false);
+  }finally{f.dom.window.close();}
+});
+
+test('failed receipt recognition unlocks controls without rebuilding unrelated DOM',async()=>{
+  const f=fixture();try{
+    await f.w.NPReceipts.open();
+    f.w.NPReceipts.pick({files:[new f.w.File(['image'],'receipt.png',{type:'image/png'})],value:''});
+    const container=f.$('receipt-items');
+    const original=container.replaceChildren.bind(container);
+    let redraws=0;
+    container.replaceChildren=(...nodes)=>{redraws++;return original(...nodes);};
+    f.w.fetch=async()=>{throw Error('Нет сети');};
+    await f.w.NPReceipts.recognize();
+    assert.equal(redraws,0,'network failure must not recreate empty fields');
+    assert.match(f.$('receipt-status').textContent,/Нет сети/);
+    assert.equal(f.$('receipt-recognize').disabled,false);
+  }finally{f.dom.window.close();}
+});
+
 test('receipt totals and editable positions are checked before persistence',async()=>{
   const f=fixture();try{
     await f.recognize();f.write('receipt-amount','200');assert.equal(f.$('receipt-save').disabled,false);
