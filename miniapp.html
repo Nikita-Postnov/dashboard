@@ -1438,6 +1438,55 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
   --np-control-foreground:var(--btn-text);
 }
 
+
+/* НП: Сохраняем семь ровных колонок календаря напоминаний на узких экранах. */
+#npcore-miniapp body #modal-overlay :is(#rem-cal,#rem-cal2) {
+  min-width:0;
+  max-width:100%;
+}
+#npcore-miniapp body #modal-overlay :is(#rem-cal,#rem-cal2) > div[style*="display:grid"] {
+  grid-template-columns:repeat(7,minmax(0,1fr)) !important;
+  min-width:0;
+  width:100%;
+}
+#npcore-miniapp body #modal-overlay #rem-cal button[onclick^="_calPickDay("],
+#npcore-miniapp body #modal-overlay #rem-cal2 button[onclick^="_cal2PickDay("] {
+  box-sizing:border-box;
+  display:block;
+  width:100%;
+  min-width:0 !important;
+  max-width:100%;
+  min-height:40px;
+  padding:0 !important;
+  font-size:13px !important;
+  line-height:1 !important;
+  white-space:nowrap !important;
+  overflow-wrap:normal !important;
+  word-break:normal !important;
+  font-variant-numeric:tabular-nums;
+}
+/* НП: Кнопка вложений в напоминании остаётся целой рядом с заголовком. */
+#npcore-miniapp body #modal-overlay #rem-attach-sec > div:first-child {
+  flex-wrap:nowrap !important;
+  gap:8px;
+  min-width:0;
+}
+#npcore-miniapp body #modal-overlay #rem-attach-sec > div:first-child > span {
+  flex:1 1 auto;
+  min-width:0;
+}
+#npcore-miniapp body #modal-overlay #rem-attach-sec button.icon-btn {
+  box-sizing:border-box;
+  flex:0 0 auto;
+  min-width:72px !important;
+  min-height:40px !important;
+  padding:6px 10px !important;
+  font-size:13px !important;
+  line-height:1.2 !important;
+  white-space:nowrap !important;
+  overflow-wrap:normal !important;
+  word-break:normal !important;
+}
 </style>
 <style>
 #__dbg__ {
