@@ -659,7 +659,9 @@
     //НП: При посимвольном поиске скрываем карточки локально без пересоздания DOM.
     var q = (($('dl-ns') || {}).value || '').toLowerCase().trim();
     Array.from(box.children).forEach(function (node, index) {
-      node.hidden = !!q && String(notes[index].text || '').toLowerCase().indexOf(q) < 0;
+      var hide = !!q && String(notes[index].text || '').toLowerCase().indexOf(q) < 0;
+      node.hidden = hide;
+      node.style.display = hide ? 'none' : '';
     });
   };
   window.devNoteAdd = async function () {
