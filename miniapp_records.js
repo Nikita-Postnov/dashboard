@@ -3,7 +3,7 @@
   'use strict';
   const R = window.NPRecords = {};
   const $ = id => document.getElementById(id);
-  const LABELS = {note:'Заметка',todo:'Задача',reminder:'Напоминание'};
+  const LABELS = {note:'Заметка',todo:'Задача',reminder:'Напоминание',shared_item:'Пункт общего списка'};
   const TABS = {note:'notes',todo:'todos',reminder:'reminders'};
   const PRIORITY = {low:'Низкая',normal:'Обычная',high:'Высокая'};
   const esc = value => String(value ?? '').replace(/[&<>"']/g, character=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]));
@@ -248,6 +248,13 @@
     $('records-sheet')?.remove();
     const data=await request('/api/records/'+type+'/'+id).catch(e=>{notify(e.message);return null;});if(!data)return;
     window._srGotoActive=true;
+    if(type==='shared_item'){
+      //НП: Переходим к конкретному пункту доступного пользователю общего списка.
+      await window.showTab('shared');
+      await window.shOpen(data.record.list_id);
+      window._srScrollTo?.('sh-item-'+id,0);
+      return;
+    }
     if(type==='note' && data.record.collection==='memes'){await window.showTab('memes');window._srScrollTo?.('meme-'+id,0);return;}
     await window.showTab(TABS[type]);
     if(type==='note')window.revealLinkedNote(data.record);
@@ -273,7 +280,7 @@
     try {
       const data=await request('/api/records/'+type+'/'+id+'/links');if(!box.isConnected)return;message.textContent=data.items.length?'':'Связанных записей пока нет';
       data.items.forEach(item=>{
-        const row=document.createElement('div');row.className='workspace-card';const text=document.createElement('p');text.textContent=LABELS[item.type]+' №'+item.id+' · '+(item.text || 'Вложения');
+        const row=document.createElement('div');row.className='workspace-card';const text=document.createElement('p');text.textContent=(item.type==='shared_item' ? (item.list_title || 'Общий список')+' → ' : '')+LABELS[item.type]+' №'+item.id+' · '+(item.text || 'Вложения');
         row.append(text,button('Открыть',()=>R.goto(item.type,item.id).catch(e=>notify(e.message))),button('Убрать связь',async()=>{
           try{await request('/api/records/'+type+'/'+id+'/links',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:item.type,id:item.id})});R.open(type,id);}catch(e){notify(e.message);}
         }));box.append(row);
@@ -290,7 +297,7 @@
     try{
       const data=await request('/api/records/candidates');if(!box.isConnected)return;
       function draw(){rows.replaceChildren();const query=input.value.trim().toLocaleLowerCase();const matches=data.items.filter(x=>!(x.type===type&&x.id===id)&&(x.text || '').toLocaleLowerCase().includes(query));
-        matches.slice(0,100).forEach(item=>rows.append(button(LABELS[item.type]+' №'+item.id+' · '+(item.text || 'Вложения').slice(0,140),async()=>{
+        matches.slice(0,100).forEach(item=>rows.append(button((item.type==='shared_item' ? (item.list_title || 'Общий список')+' → ' : '')+LABELS[item.type]+' №'+item.id+' · '+(item.text || 'Вложения').slice(0,140),async()=>{
           try{await request('/api/records/'+type+'/'+id+'/links',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:item.type,id:item.id})});R.open(type,id);}catch(e){notify(e.message);}
         })));
         if(!matches.length)rows.textContent='Записей не найдено';else if(matches.length>100){const text=document.createElement('p');text.textContent='Уточнить запрос, чтобы найти остальные записи';rows.append(text);}
