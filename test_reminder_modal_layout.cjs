@@ -57,3 +57,18 @@ test('reminder attachment picker keeps the full File label on phones',()=>{
     } finally {f.dom.window.close();}
   }
 });
+
+test('long reminder errors stay legible away from modal save controls',()=>{
+  const f=fixture(320);
+  try {
+    const toast=f.w.document.createElement('div');
+    toast.id='toast';toast.className='toast show';
+    toast.textContent='Ошибка: Для правки повторяющегося или геонапоминания нужна связь';
+    f.w.document.body.appendChild(toast);
+    const style=f.w.getComputedStyle(toast);
+    assert.equal(style.width,'max-content');
+    assert.match(style.maxWidth,/calc\(100vw - 32px\)/);
+    assert.equal(style.bottom,'auto');
+    assert.match(style.top,/calc\(/);
+  } finally {f.dom.window.close();}
+});
