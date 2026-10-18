@@ -6489,6 +6489,31 @@ function _shLinkItem(iid) {
   return detail && detail.id === _shOpen ? detail.items.find(function(item){return item.id===iid;}) : null;
 }
 function _shLinkError(error) { toast('Связи не проверены: ' + (error.message || 'нет связи')); }
+//НП: Единое предложение для вкладки «Общие» и виджета на «Сегодня».
+async function _shOfferLinkedReminderCompletion(item) {
+  var links;
+  try { links = await _shLinksForItem(item.id); }
+  catch (error) { _shLinkError(error); return; }
+  //НП: Повторяющиеся напоминания не завершаем: их «Выполнено» сдвигает расписание.
+  var reminders = links.filter(function(link) {
+    return link.type === 'reminder' && link.kind === 'once' && link.status === 'active';
+  });
+  if (!reminders.length) return;
+  var question = reminders.length === 1
+    ? 'Пункт «' + item.text.slice(0,100) + '» выполнен. Завершить связанное разовое напоминание «' + reminders[0].text.slice(0,100) + '»?'
+    : 'Пункт «' + item.text.slice(0,100) + '» выполнен. Завершить связанные разовые напоминания (' + reminders.length + ')?';
+  if (!confirm(question + '\\n\\nОтмена оставит напоминания без изменений.')) return;
+  var completed = 0;
+  for (var reminder of reminders) {
+    var response = await _shPost('/api/reminders/' + reminder.id + '/done', 'POST');
+    if (response?.ok) completed++;
+  }
+  if (completed) {
+    toast('Завершено напоминаний: ' + completed);
+    window.NPRecords?.summaryDrop();
+    window.NPRecords?.loadSummary();
+  }
+}
 window.shDone = async function (iid, done) {
   if (_shLinkBusy.has(iid)) return;
   var item = _shLinkItem(iid);
@@ -6498,29 +6523,7 @@ window.shDone = async function (iid, done) {
     var result = await _shPost('/api/shared/items/' + iid, 'PATCH', {done:done});
     if (!result) return;
     _shLoadList(true);
-    if (!done || result.changed !== true) return;
-    //НП: Повторяющиеся напоминания не завершаем: их кнопка «Выполнено» сдвигает расписание.
-    var links;
-    try { links = await _shLinksForItem(iid); }
-    catch (error) { _shLinkError(error); return; }
-    var reminders = links.filter(function(link) {
-      return link.type === 'reminder' && link.kind === 'once' && link.status === 'active';
-    });
-    if (!reminders.length) return;
-    var question = reminders.length === 1
-      ? 'Пункт «' + item.text.slice(0,100) + '» выполнен. Завершить связанное разовое напоминание «' + reminders[0].text.slice(0,100) + '»?'
-      : 'Пункт «' + item.text.slice(0,100) + '» выполнен. Завершить связанные разовые напоминания (' + reminders.length + ')?';
-    if (!confirm(question + '\n\nОтмена оставит напоминания без изменений.')) return;
-    var completed = 0;
-    for (var reminder of reminders) {
-      var response = await _shPost('/api/reminders/' + reminder.id + '/done', 'POST');
-      if (response?.ok) completed++;
-    }
-    if (completed) {
-      toast('Завершено напоминаний: ' + completed);
-      window.NPRecords?.summaryDrop();
-      window.NPRecords?.loadSummary();
-    }
+    if (done && result.changed === true) await _shOfferLinkedReminderCompletion(item);
   } finally { _shLinkBusy.delete(iid); }
 };
 window.shDel = async function (iid) {
@@ -6713,12 +6716,15 @@ function _shStartPoll() {
     _shOpen = selected; _shRev = -1; _shPicker = false; showTab('shared');
   };
   window.shWidgetDone = async function (id, done) {
-    if (mutating || !detail || !detail.items.some(function (it) { return it.id === id; })) return;
+    var item=detail?.items?.find(function(it){return it.id===id;});
+    if (mutating || !item || !!item.done === !!done) return;
     var listId = selected;
     mutating = true; ++sequence; busy = false; render();
     try {
       var d = await _shPost('/api/shared/items/' + id, 'PATCH', { done: !!done });
       if (d && _shOpen === listId) _shRev = -1;
+      //НП: Из виджета «Сегодня» предлагаем завершить разовое напоминание так же, как в «Общие».
+      if (d?.changed && done) await _shOfferLinkedReminderCompletion(item);
     } finally {
       mutating = false; render(); await loadSharedWidget(true);
     }
