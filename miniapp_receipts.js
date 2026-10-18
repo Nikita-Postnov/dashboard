@@ -257,7 +257,8 @@
       if(turn!==generation)return;
       state=Object.assign(data.receipt,{request_id:token()});render();remember();status('');
     }catch(error){status(error.message);}
-    finally{busy=false;render();}
+    //НП: После распознавания обновляем только блокировку и подсказки; поля уже построены.
+    finally{busy=false;controls();warning();}
   };
   R.add=function(){if(busy || !state)return;if($('receipt-items').children.length>=100){status('До 100 позиций');return;}addRow({name:'',quantity:'1',price:'',amount:''});changed();_focusField($('receipt-items').lastChild.querySelector('input'));};
   R.save=async function(){
