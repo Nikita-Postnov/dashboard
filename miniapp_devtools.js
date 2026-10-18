@@ -630,23 +630,37 @@
       toast(d.ok ? 'Сохранено в заметки' : 'Ошибка сохранения'); if (d.ok) _devNotesLoad();
     } catch (e) { toast('Ошибка сохранения'); }
   };
-  var notes = [];
+  var notes = [], notesRequest = 0;
   async function _devNotesLoad() {
+    var ticket = ++notesRequest;
     try { var r = await fetch('/api/notes'); var a = await r.json();
+      if (ticket !== notesRequest) return;
       notes = (Array.isArray(a) ? a : []).filter(function (n) { return (n.tags || []).some(function (t) { return String(t).toLowerCase() === 'dev'; }); });
-    } catch (e) { notes = []; }
+    } catch (e) { if (ticket !== notesRequest) return; notes = []; }
     _devNotesRender();
   }
   window._devNotesRender = function () {
     var box = $('dl-notes'); if (!box) return;
+    var version = JSON.stringify(notes.map(function (n) { return [n.id, n.text, n.created_at]; }));
+    if (box._devNotesVersion !== version) {
+      //НП: Создаём карточки только при изменении заметок, сохраняя раскрытое состояние.
+      var classes = new Map(Array.from(box.children, function (node) { return [node.dataset.noteId, node.className]; }));
+      box.innerHTML = notes.map(function (n) {
+        return '<div class="qa-note" data-note-id="' + esc(String(n.id)) + '" onclick="toggleQANote(this)"><div class="qa-note-text">' + esc(_mdPlain(n.text)) + '</div>'
+          + (n.created_at ? '<span class="qa-note-date">' + esc(n.created_at) + '</span>' : '')
+          + '<div class="qa-note-actions"><button class="qa-note-btn qa-note-copy" onclick="event.stopPropagation();copyQANote(this)">Копировать</button>'
+          + '<button class="qa-note-btn qa-note-del" onclick="event.stopPropagation();devNoteDel(' + (+n.id) + ')">Удалить</button></div></div>';
+      }).join('');
+      Array.from(box.children).forEach(function (node) {
+        if (classes.has(node.dataset.noteId)) node.className = classes.get(node.dataset.noteId);
+      });
+      box._devNotesVersion = version;
+    }
+    //НП: При посимвольном поиске скрываем карточки локально без пересоздания DOM.
     var q = (($('dl-ns') || {}).value || '').toLowerCase().trim();
-    var it = notes.filter(function (n) { return !q || String(n.text || '').toLowerCase().indexOf(q) >= 0; });
-    box.innerHTML = it.length ? it.map(function (n) {
-      return '<div class="qa-note" onclick="toggleQANote(this)"><div class="qa-note-text">' + esc(_mdPlain(n.text)) + '</div>'
-        + (n.created_at ? '<span class="qa-note-date">' + esc(n.created_at) + '</span>' : '')
-        + '<div class="qa-note-actions"><button class="qa-note-btn qa-note-copy" onclick="event.stopPropagation();copyQANote(this)">Копировать</button>'
-        + '<button class="qa-note-btn qa-note-del" onclick="event.stopPropagation();devNoteDel(' + (+n.id) + ')">Удалить</button></div></div>';
-    }).join('') : '';
+    Array.from(box.children).forEach(function (node, index) {
+      node.hidden = !!q && String(notes[index].text || '').toLowerCase().indexOf(q) < 0;
+    });
   };
   window.devNoteAdd = async function () {
     var t = prompt('Заметка по разработке:'); if (!t || !t.trim()) return;
