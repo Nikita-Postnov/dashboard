@@ -218,14 +218,20 @@
     $('receipt-overlay').classList.add('show');status('');render();
     if(id){
       state=null;busy=true;render();controls();status('Загрузка чека…');
+      let needsRender=true;
       try{
         const data=await api('/api/expenses/receipts/'+id);if(turn!==generation)return;
         state=Object.assign(data.receipt,{request_id:token()});savingBody=null;render();fields();baseline=JSON.stringify(state);
+        needsRender=false;
         let saved;try{saved=JSON.parse(_personalLocal.getItem(draftKey()) || 'null');}catch(_){}
-        if(saved?.id===id){state=saved;status('Восстановлены мои незавершённые правки');}else status('');
+        if(saved?.id===id){state=saved;needsRender=true;status('Восстановлены мои незавершённые правки');}else status('');
       }
       catch(error){status(error.message);}
-      finally{busy=false;render();}
+      finally{
+        busy=false;
+        //НП: При загрузке готовой формы обновляем только кнопки; черновик требует заполнения полей.
+        if(needsRender)render();else{controls();warning();}
+      }
     }
   };
   R.close=function(){if(busy)return;stopCamera();remember();$('receipt-overlay').classList.remove('show');release();loadExpenses();};
