@@ -435,7 +435,15 @@
   };
   window.addEventListener('pagehide',M.leave);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)releasePlayer();});
-  M.changed = function() {sequence++;controller?.abort();clearCopy();clearTimeout(timer);M.items=[];M.render();timer=setTimeout(()=>M.search(1),450);};
+  M.changed = function() {
+    sequence++;controller?.abort();clearCopy();clearTimeout(timer);
+    const gallery=$('memes-gallery');
+    //НП: Очищаем прежнюю выдачу один раз, а не пересоздаём заглушку на каждый символ поиска.
+    const needsRender=M.items.length>0 || !!(gallery && !gallery.querySelector('.empty'));
+    M.items=[];
+    if(needsRender)M.render();
+    timer=setTimeout(()=>M.search(1),450);
+  };
   M.browserSearch = function() {
     const {q,kind}=settings(),query=(q || 'смешные мемы')+(kind==='gif'?' GIF':kind==='video'?' видео':' мем');
     source({url:'https://www.google.com/search?'+new URLSearchParams({q:query,tbm:kind==='video'?'vid':'isch'})});
