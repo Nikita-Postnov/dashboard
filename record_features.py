@@ -183,7 +183,7 @@ class Records:
 
     @staticmethod
     def public(item):
-        return {key: item[key] for key in ('type', 'id', 'text', 'list', 'done', 'status', 'tags',
+        return {key: item[key] for key in ('type', 'id', 'text', 'list', 'done', 'status', 'kind', 'tags',
             'created_at', 'edited_at', 'priority', 'deadline_at', 'datetime_local', 'next_run_utc_ts', 'attachments',
             'list_id', 'list_title', 'list_kind') if key in item}
 
