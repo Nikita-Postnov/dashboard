@@ -1,6 +1,6 @@
 """НП: Сквозные связи личных записей и пунктов общих списков."""
 import json
-import time
+import sqlite3
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -13,6 +13,11 @@ from test_creation_attachments import attachment_client  # noqa: F401
 @pytest.fixture
 def linked(attachment_client, monkeypatch, tmp_path):
     client, notes, todos, _files, database, _wakeups = attachment_client
+    #НП: Базовая фикстура вложений создаёт упрощённую таблицу напоминаний.
+    #НП: Добавляем поля, обязательные для API создания обычного напоминания.
+    with sqlite3.connect(database) as connection:
+        connection.execute('ALTER TABLE reminders ADD COLUMN interval_seconds INTEGER')
+        connection.execute('ALTER TABLE reminders ADD COLUMN weekday_time_hhmm TEXT')
     #НП: Изолируем общие списки и имена участников в тестовой БД.
     monkeypatch.setattr(D, '_shared_mod', None)
     users = tmp_path / 'users.json'
