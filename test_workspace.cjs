@@ -841,6 +841,51 @@ test('todos refresh retains unchanged cards and updates changed tasks',async()=>
 test('foreground sync defers during typing and preserves scroll after it resumes',async()=>{
  const f=await fixture();try{f.w.showTab('shop');await f.w.loadShop();await delay(20);f.$('shop-in').focus();f.type('shop-in','Набираю');f.server.shop.push({id:44,text:'С другого устройства'});f.server.revision='changed';await f.W.sync();assert.equal(f.$('shop-in').value,'Набираю');assert.equal(f.$('shop-44'),null);f.$('shop-in').blur();await f.W.sync();await delay(10);assert.equal(f.$('shop-in').value,'Набираю');assert.ok(f.$('shop-44'));}finally{await f.close();}
 });
+test('background refresh preserves a newer scroll position chosen while waiting for HTTP',async()=>{
+ const f=await fixture();
+ let resume;
+ try{
+  f.w.showTab('shop');await f.w.loadShop();
+  let y=180;const jumps=[];
+  Object.defineProperty(f.w,'scrollY',{configurable:true,get:()=>y});
+  f.w.scrollTo=(x,next)=>{jumps.push(next);y=next;};
+  f.server.shop.push({id:211,text:'Изменение другого участника'});
+  f.server.revision='scroll-remote-change';
+  f.server.waitShop=new Promise(resolve=>{resume=resolve;});
+  const since=f.server.requests.length;
+  const refreshing=f.W.sync();
+  await waitFor(()=>f.server.requests.slice(since).some(([path])=>path==='/api/shop'),'Shop refresh did not start');
+  y=650;
+  f.w.dispatchEvent(new f.w.WheelEvent('wheel',{deltaY:470,bubbles:true}));
+  resume();resume=null;
+  await refreshing;
+  assert.equal(y,650,'background update must not jump to the position captured earlier');
+  assert.ok(f.$('shop-211'),'fresh remote item must still be rendered');
+  assert.deepEqual(jumps,[],'user scrolling should not trigger window.scrollTo');
+ }finally{if(resume)resume();await f.close();}
+});
+test('background refresh corrects a passive layout shift without user scrolling',async()=>{
+ const f=await fixture();
+ let resume;
+ try{
+  f.w.showTab('shop');await f.w.loadShop();
+  let y=240;const jumps=[];
+  Object.defineProperty(f.w,'scrollY',{configurable:true,get:()=>y});
+  f.w.scrollTo=(x,next)=>{jumps.push(next);y=next;};
+  f.server.shop.push({id:212,text:'Ещё одна покупка'});
+  f.server.revision='layout-remote-change';
+  f.server.waitShop=new Promise(resolve=>{resume=resolve;});
+  const since=f.server.requests.length;
+  const refreshing=f.W.sync();
+  await waitFor(()=>f.server.requests.slice(since).some(([path])=>path==='/api/shop'),'Shop refresh did not start');
+  y=295;
+  resume();resume=null;
+  await refreshing;
+  assert.equal(y,240,'layout shift without user action should restore the previous scroll');
+  assert.deepEqual(jumps,[240]);
+  assert.ok(f.$('shop-212'));
+ }finally{if(resume)resume();await f.close();}
+});
 test('conflicted offline edit remains visible in cached list while awaiting review',async()=>{
  const server=state();server.notes=[{id:1,text:'Исходная',tags:[]}];
  const f=await fixture({server});try{
