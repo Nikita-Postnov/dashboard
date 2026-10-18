@@ -74,6 +74,26 @@ test('failed receipt recognition unlocks controls without rebuilding unrelated D
   }finally{f.dom.window.close();}
 });
 
+test('opening a saved receipt builds rows once and still restores user draft',async()=>{
+  const f=fixture();try{
+    const container=f.$('receipt-items');
+    const original=container.replaceChildren.bind(container);
+    let redraws=0;
+    container.replaceChildren=(...nodes)=>{redraws++;return original(...nodes);};
+    await f.w.NPReceipts.open(7);
+    assert.equal(redraws,1,'a clean receipt should populate item fields once');
+    assert.equal(container.children.length,1);
+    assert.equal(f.$('receipt-save').disabled,false);
+    f.write('receipt-note','Мой изменённый комментарий');
+    f.w.NPReceipts.close();
+    redraws=0;
+    await f.w.NPReceipts.open(7);
+    assert.equal(f.$('receipt-note').value,'Мой изменённый комментарий');
+    assert.equal(container.children.length,1);
+    assert.ok(redraws>=1,'saved draft still updates the rendered form');
+  }finally{f.dom.window.close();}
+});
+
 test('receipt totals and editable positions are checked before persistence',async()=>{
   const f=fixture();try{
     await f.recognize();f.write('receipt-amount','200');assert.equal(f.$('receipt-save').disabled,false);
