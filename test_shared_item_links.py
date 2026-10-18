@@ -96,8 +96,13 @@ def test_reminder_linked_to_shared_item_and_deleted_item_never_reused(linked):
     assert client.get(f'/api/records/reminder/{result["id"]}/links').json()['items'] == []
     added = client.post(f'/api/shared/{lid}/items', json={'text': 'Новая покупка'}).json()
     assert added['ids'][0] != iid
+    #НП: Удалённый источник возвращает HTTP 404 с detail, а не JSON ok=false.
     invalid = client.post('/api/reminders', json={
         'text': 'Несуществующая покупка', 'datetime': when,
         'link_to': {'type': 'shared_item', 'id': iid, 'key': key},
-    }).json()
-    assert invalid['ok'] is False
+    })
+    assert invalid.status_code == 404
+    assert invalid.json()['detail'] == 'Запись удалена или недоступна'
+    #НП: Отказ создать связь не должен создавать второе напоминание.
+    with sqlite3.connect(database) as connection:
+        assert connection.execute('SELECT count(*) FROM reminders').fetchone()[0] == 1
