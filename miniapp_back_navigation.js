@@ -17,9 +17,46 @@
   let restoring = false;
   let initialized = false;
   let pending = false;
-  let restoringEditorPosition = false;
 
+  //НП: Ищем верхнее открытое окно, включая динамические формы.
   function editor() {
+    //НП: При уничтожении документа обработчик наблюдателя безопасно завершается.
+    if (!document || typeof document.getElementById !== 'function') {
+      return null;
+    }
+    if (typeof document.querySelectorAll === 'function') {
+      const nodes = Array.from(document.querySelectorAll(
+        '.modal-overlay.show, .workspace-sheet, #attach-lightbox, #tpl-overlay'
+      )).filter(function (node) {
+        if (node.id === 'tpl-overlay') {
+          return node.style.display !== 'none';
+        }
+        return true;
+      });
+
+      if (nodes.length) {
+        //НП: Учитываем фактический порядок наложения окон.
+        const ranked = nodes.map(function (node, order) {
+          const style = typeof getComputedStyle === 'function'
+            ? getComputedStyle(node) : null;
+          const z = style ? Number.parseInt(style.zIndex, 10) : NaN;
+          return {
+            node: node,
+            order: order,
+            z: Number.isFinite(z) ? z : 0
+          };
+        });
+        ranked.sort(function (a, b) {
+          return b.z - a.z || b.order - a.order;
+        });
+        const node = ranked[0].node;
+        const known = closers.find(function (entry) {
+          return entry[0] === node.id;
+        });
+        return known || [node, null];
+      }
+    }
+
     return closers.find(function (entry) {
       const node = document.getElementById(entry[0]);
       return node && node.classList.contains('show');
@@ -65,11 +102,35 @@
     sync();
   }
 
+  //НП: Вызываем штатное закрытие; не удаляем окно вручную.
   function closeEditor() {
     const active = editor();
     if (!active) return false;
-    const close = window[active[1]];
-    if (typeof close === 'function') close();
+
+    if (typeof active[0] === 'string') {
+      const close = window[active[1]];
+      if (typeof close === 'function') close();
+    } else {
+      const node = active[0];
+      if (node.id === 'tpl-overlay' &&
+          typeof window.closeTemplatePicker === 'function') {
+        window.closeTemplatePicker();
+      } else {
+        const buttons = Array.from(
+          node.querySelectorAll('button, [role="button"]')
+        );
+        const close = buttons.find(function (button) {
+          const label = (
+            button.getAttribute('aria-label') ||
+            button.textContent || ''
+          ).trim();
+          return /^(Закрыть|Отмена|✖|✕|×)$/i.test(label) &&
+            !button.disabled;
+        });
+        if (close) close.click();
+      }
+    }
+
     sync();
     return true;
   }
@@ -88,30 +149,25 @@
   }
 
   //НП: Системное событие браузера восстанавливает нужную вкладку.
+  //НП: Закрываем верхнее окно, сохраняя текущую вкладку.
   function onPopState(event) {
     pending = false;
-    //НП: Возврат к записи вкладки не запускает закрытие повторно.
-    if (restoringEditorPosition) {
-      restoringEditorPosition = false;
-      sync();
-      return;
-    }
+
     if (closeEditor()) {
-      //НП: Закрытие редактора не должно расходовать запись вкладки.
-      restoringEditorPosition = true;
+      //НП: Восстанавливаем запись текущей вкладки без перехода вперёд.
       try {
-        history.forward();
-      } catch (_) {
-        restoringEditorPosition = false;
-      }
+        history.pushState(state(index), '');
+      } catch (_) {}
+      sync();
       return;
     }
 
     const target = event.state && event.state[key];
-    if (Number.isInteger(target) && restore(target)) return;
-
-    //НП: Начальная запись браузера соответствует первому экрану.
-    if (target == null && index === 0) sync();
+    if (Number.isInteger(target)) {
+      restore(target);
+    } else {
+      sync();
+    }
   }
 
   function back() {
@@ -142,7 +198,8 @@
       observer.observe(document.body, {
         subtree: true,
         attributes: true,
-        attributeFilter: ['class']
+        attributeFilter: ['class', 'style'],
+        childList: true
       });
     }
     sync();
