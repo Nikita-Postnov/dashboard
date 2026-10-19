@@ -5240,33 +5240,16 @@ def _quick_merge_reminder(text, items):
 
 
 def _quick_next_saturday(text, items, now):
-    # НП: «Следующий» день недели относится к следующей календарной неделе.
-    # НП: Поддерживаем все семь дней, включая переход месяца и года.
-    weekdays = {
-        "понедельник": 0,
-        "вторник": 1,
-        "среду": 2,
-        "четверг": 3,
-        "пятницу": 4,
-        "субботу": 5,
-        "воскресенье": 6,
-    }
+    # НП: Общее вычисление относительных дат вместо отдельных дней.
+    from quick_relative_dates import parse_date
 
-    m = _re_qr.match(
-        r"^\s*напом(?:ни|ню|ните|нить)\b[\s,]*(?:мне\s+)?"
-        r"в\s+следующ(?:ий|ую|ее)\s+"
-        r"(понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье)\b",
-        text or "",
-        _re_qr.I,
-    )
-
-    if not m or len(items) != 1:
+    target = parse_date(text, now)
+    if target is None or len(items) != 1:
         return items
 
     item = items[0]
     if item.get("type") != "reminder":
         return items
-
     if not item.get("when") or not item.get("at_ts"):
         return items
 
@@ -5274,18 +5257,13 @@ def _quick_next_saturday(text, items, now):
         parsed = datetime.strptime(
             item["when"], "%Y-%m-%dT%H:%M"
         )
-    except ValueError:
+        corrected = datetime(
+            target.year, target.month, target.day,
+            parsed.hour, parsed.minute,
+            tzinfo=now.tzinfo,
+        )
+    except (ValueError, OverflowError):
         return items
-
-    weekday = weekdays[m.group(1).lower()]
-    days = 7 - now.weekday() + weekday
-    target = (now + timedelta(days=days)).date()
-
-    corrected = datetime(
-        target.year, target.month, target.day,
-        parsed.hour, parsed.minute,
-        tzinfo=now.tzinfo,
-    )
 
     item["when"] = corrected.strftime("%Y-%m-%dT%H:%M")
     item["at_ts"] = int(corrected.timestamp())
