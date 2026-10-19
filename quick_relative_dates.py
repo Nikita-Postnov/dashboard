@@ -41,7 +41,9 @@ DAY_PATTERN = "|".join(
 NUMBER_PATTERN = r"[1-9]\d{0,2}"
 
 PREFIX = (
-    r"^\s*(?:напомни|напомню|напомните|напомнить)"
+    r"^\s*(?:напомни|напомню|напомните|напомнить|"
+    r"запиши|запишу|запишите|записать|"
+    r"добавь|добавьте|создай|создайте)"
     r"\b[\s,]*(?:мне\s+)?"
 )
 
@@ -79,7 +81,14 @@ def parse_date(text, now):
     """Возвращает дату или None, если выражение не поддерживается."""
     text = " ".join(str(text or "").lower().split())
 
-    # НП: Убираем команду напоминания, сохраняя выражение даты.
+    # НП: Для команд записи допускаем дату после названия события.
+    middle_allowed = bool(re.match(
+        r"^\s*(?:запиши|запишу|запишите|записать|"
+        r"добавь|добавьте|создай|создайте)\b",
+        text,
+    ))
+
+    # НП: Убираем вводную голосовую команду, сохраняя выражение даты.
     text = re.sub(PREFIX, "", text, count=1)
 
     match = WEEKDAY.match(text)
@@ -111,5 +120,22 @@ def parse_date(text, now):
         if unit.startswith("недел"):
             return now.date() + timedelta(weeks=count)
         return now.date() + timedelta(days=count)
+
+    # НП: Ищем относительную дату после описания события.
+    # НП: При нескольких датах не выбираем произвольную.
+    if middle_allowed:
+        if re.search(r"\b(?:сегодня|завтра|послезавтра)\b", text):
+            return None
+
+        found = []
+        for pattern in (WEEKDAY, COUNTED_WEEKDAY, RELATIVE):
+            search_pattern = r"(?<!\w)" + pattern.pattern.lstrip("^")
+            found.extend(
+                m.group(0) for m in
+                re.finditer(search_pattern, text, re.I)
+            )
+
+        if len(found) == 1:
+            return parse_date(found[0], now)
 
     return None
