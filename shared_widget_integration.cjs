@@ -27,6 +27,11 @@ const html = fs.readFileSync(path.join(__dirname, 'miniapp.html'), 'utf8');
 const start = html.indexOf('// ─────── Общий список на «Сегодня»');
 assert.ok(start >= 0);
 const source = html.slice(start, html.indexOf('// ─────── PAGEWATCH v1:', start));
+//НП: Загружаем настоящий обработчик связанных напоминаний из MiniApp.
+const linkStart = html.indexOf('async function _shLinksForItem(');
+const linkEnd = html.indexOf('window.shDone = async function', linkStart);
+assert.ok(linkStart >= 0 && linkEnd > linkStart);
+const linkSource = html.slice(linkStart, linkEnd);
 function widget(uid) {
   const elements = new Map(), timers = [], listeners = {}, calls = [], loads = new Set();
   let now = 0;
@@ -44,7 +49,9 @@ function widget(uid) {
       return {ok: r.status < 400, status: r.status, json: async () => r.data};
     },
     _shPost: async (url, method, body) => api(uid, method, url, body)};
-  runtime.window = runtime; vm.createContext(runtime); vm.runInContext(source, runtime);
+  runtime.window = runtime; vm.createContext(runtime);
+  vm.runInContext(linkSource, runtime);
+  vm.runInContext(source, runtime);
   const load = runtime.loadSharedWidget;
   runtime.loadSharedWidget = function (force) {
     const promise = load(force); loads.add(promise); promise.finally(() => loads.delete(promise)); return promise;

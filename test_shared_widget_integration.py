@@ -33,6 +33,19 @@ def test_two_users_widget_sync(monkeypatch, tmp_path):
     users = tmp_path / 'users.json'
     users.write_text(json.dumps({'111': {'name': 'Owner'}, '222': {'name': 'Member'}, '333': {'name': 'Outsider'}}))
     D._shared().USERS_PATH = users
+    #НП: Создаём таблицу напоминаний только во временной базе интеграционного теста.
+    import re
+    import sqlite3
+
+    db_source = (root.parent / "telegram_bot" / "db.py").read_text(encoding="utf-8")
+    match = re.search(
+        r"CREATE TABLE IF NOT EXISTS reminders\s*\(.*?\);",
+        db_source,
+        re.DOTALL,
+    )
+    assert match is not None, "Не найдена схема reminders"
+    with sqlite3.connect(D.DB_PATH) as connection:
+        connection.execute(match.group(0))
     messages = queue.Queue()
     with TestClient(D.app) as client, subprocess.Popen(
         [node, str(root / 'shared_widget_integration.cjs')], stdin=subprocess.PIPE,
