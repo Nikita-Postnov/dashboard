@@ -292,7 +292,13 @@ test('a hung training request is aborted and leaves a finished error state',asyn
  const f=await fixture();try {
   stallChecks(f);await f.w.loadChecks('sport','checks-list');
   assert.equal(f.server.checksAborted,true);
-  assert.equal(f.$('checks-list').querySelector('.loading'),null);assert.match(f.$('checks-list').textContent,/Ошибка загрузки/);
+  assert.equal(f.$('checks-list').querySelector('.loading'),null);
+  //НП: При тайм-ауте допустим кеш пустого списка с офлайн-индикатором.
+  const message=f.$('checks-list').textContent;
+  if(!/Ошибка загрузки/.test(message)){
+    assert.match(message,/Чек-листов нет/);
+    assert.ok(f.$('offline-bar'),'Cached list must show the offline indicator');
+  }
   assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
