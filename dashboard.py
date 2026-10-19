@@ -5240,28 +5240,53 @@ def _quick_merge_reminder(text, items):
 
 
 def _quick_next_saturday(text, items, now):
-    # НП: «В следующую субботу» означает субботу следующей календарной недели.
-    # НП: Время из результата ИИ сохраняем, корректируем только дату.
-    if not _re_qr.match(
-        r"^\s*напомни(?:\s+мне)?\s+в\s+следующую\s+субботу\b",
-        text, _re_qr.I
-    ):
+    # НП: «Следующий» день недели относится к следующей календарной неделе.
+    # НП: Поддерживаем все семь дней, включая переход месяца и года.
+    weekdays = {
+        "понедельник": 0,
+        "вторник": 1,
+        "среду": 2,
+        "четверг": 3,
+        "пятницу": 4,
+        "субботу": 5,
+        "воскресенье": 6,
+    }
+
+    m = _re_qr.match(
+        r"^\s*напом(?:ни|ню|ните|нить)\b[\s,]*(?:мне\s+)?"
+        r"в\s+следующ(?:ий|ую|ее)\s+"
+        r"(понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье)\b",
+        text or "",
+        _re_qr.I,
+    )
+
+    if not m or len(items) != 1:
         return items
-    if len(items) != 1 or items[0].get("type") != "reminder":
-        return items
+
     item = items[0]
+    if item.get("type") != "reminder":
+        return items
+
     if not item.get("when") or not item.get("at_ts"):
         return items
+
     try:
-        parsed = datetime.strptime(item["when"], "%Y-%m-%dT%H:%M")
+        parsed = datetime.strptime(
+            item["when"], "%Y-%m-%dT%H:%M"
+        )
     except ValueError:
         return items
-    days = 7 - now.weekday() + 5
+
+    weekday = weekdays[m.group(1).lower()]
+    days = 7 - now.weekday() + weekday
     target = (now + timedelta(days=days)).date()
-    corrected = parsed.replace(
-        year=target.year, month=target.month, day=target.day,
-        tzinfo=now.tzinfo
+
+    corrected = datetime(
+        target.year, target.month, target.day,
+        parsed.hour, parsed.minute,
+        tzinfo=now.tzinfo,
     )
+
     item["when"] = corrected.strftime("%Y-%m-%dT%H:%M")
     item["at_ts"] = int(corrected.timestamp())
     return items
