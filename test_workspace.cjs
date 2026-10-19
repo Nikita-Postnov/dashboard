@@ -60,7 +60,11 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
   const errors = [], toasts=[], pending=new Set(), lifecycle=new AbortController();
   function track(task) { const promise=Promise.resolve(task).finally(()=>pending.delete(promise));pending.add(promise);return promise; }
   const vc = new VirtualConsole(); vc.on('jsdomError',e => errors.push(e.message));
-  const html = htmlSource.replace(/<script\b[^>]*\bsrc=[^>]*>\s*<\/script>/g,'').replace('</body>','<script>'+recordsSource+'</script><script>'+moduleSource+'</script></body>');
+  //НП: Убираем CSS только при ускоренном тестировании.
+  const fixtureHtmlSource = process.env.NP_WORKSPACE_FAST === '1'
+    ? htmlSource.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+    : htmlSource;
+  const html = fixtureHtmlSource.replace(/<script\b[^>]*\bsrc=[^>]*>\s*<\/script>/g,'').replace('</body>','<script>'+recordsSource+'</script><script>'+moduleSource+'</script></body>');
   const dom = new JSDOM(html,{url:'https://miniapp.test/miniapp',runScripts:'dangerously',pretendToBeVisual:true,virtualConsole:vc,beforeParse(w) {
     Object.entries(storage).forEach(([k,v]) => w.localStorage.setItem(k,v));
     w.indexedDB=db; w.structuredClone=structuredClone; w.Response=Response; w.Headers=Headers; w.AbortController=AbortController; w.Blob=Blob; w.File=File; w.FormData=FormData;
