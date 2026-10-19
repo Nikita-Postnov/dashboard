@@ -80,5 +80,7 @@ def test_video_no_results_is_empty_not_server_failure():
     import sys
     from types import SimpleNamespace
 
-    with patch.dict(sys.modules, {"ddgs": SimpleNamespace(DDGS=FakeDDGS)}):
+    with patch.dict(sys.modules, {"ddgs": SimpleNamespace(DDGS=FakeDDGS)}), \
+         patch.object(meme_search, "bing_video_search", return_value=[]) as fallback:
         assert meme_search.search_web("кот", "video", 1) == []
+        fallback.assert_called_once_with("кот мем", 1)

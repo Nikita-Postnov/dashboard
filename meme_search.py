@@ -194,6 +194,54 @@ def embed_video(url):
     return None
 
 
+def bing_video_search(query, page):
+    #НП: Резервный поиск видеомемов через доступную HTML-выдачу Bing.
+    import json
+    import requests
+    from html.parser import HTMLParser
+
+    class Parser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.items = []
+            self.seen = set()
+
+        def handle_starttag(self, tag, attrs):
+            data = dict(attrs)
+            if 'mmeta' not in data:
+                return
+            try:
+                meta = json.loads(data['mmeta'])
+                media = meta.get('murl', '')
+                page_url = meta.get('pgurl', '')
+                thumb = meta.get('turl', '')
+                if not isinstance(media, str) or not media:
+                    return
+                content = media if direct_video(media) else (page_url or media)
+                content = web_url(content)
+                if content in self.seen:
+                    return
+                self.seen.add(content)
+                self.items.append({
+                    'content': content,
+                    'title': 'Видео: ' + query[:100],
+                    'images': {'small': thumb},
+                })
+            except (ValueError, TypeError, AttributeError):
+                return
+
+    response = requests.get(
+        'https://www.bing.com/videos/search',
+        params={'q': query, 'first': (page - 1) * 20 + 1},
+        headers={'User-Agent': 'Mozilla/5.0'},
+        timeout=12,
+    )
+    response.raise_for_status()
+    parser = Parser()
+    parser.feed(response.text)
+    return parser.items[:24]
+
+
 def search_web(query, kind, page, proxy=None):
     from ddgs import DDGS
     words = query.strip() or 'смешные мемы'
@@ -205,12 +253,14 @@ def search_web(query, kind, page, proxy=None):
     with SLOTS, DDGS(proxy=proxy, timeout=10) as search:
         options = {'region': 'ru-ru', 'safesearch': 'off', 'page': page, 'max_results': 24}
         if kind == 'video':
+            #НП: При пустой выдаче DDGS используем резервный видеопоиск.
             try:
-                return list(search.videos(words, duration='short', **options))
+                rows = list(search.videos(words, duration='short', **options))
             except Exception as exc:
-                if 'No results found' in str(exc):
-                    return []
-                raise
+                if 'No results found' not in str(exc):
+                    raise
+                rows = []
+            return rows if rows else bing_video_search(words, page)
         rows = list(search.images(words, type_image='gif' if kind == 'gif' else None, **options))
         if kind == 'gif':
             #НП: Не выдаём статические изображения за анимированные GIF.
