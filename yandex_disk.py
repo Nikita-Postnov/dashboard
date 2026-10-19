@@ -203,7 +203,9 @@ class Disk:
             mime = item.get("mime_type") or mimetypes.guess_type(name)[0] or "application/octet-stream"
             entry = {"name": name, "rel": (rel + "/" if rel else "") + name,
                      "is_dir": item["type"] == "dir", "size": item.get("size", 0),
-                     "mime": mime, "preview": preview(name, mime)}
+                     "mime": mime, "preview": preview(name, mime),
+                     "created": item.get("created"),
+                     "modified": item.get("modified")}
             (dirs if entry["is_dir"] else files).append(entry)
         total = embedded.get("total", offset + len(items))
         next_offset = offset + len(items) if items and offset + len(items) < total else None
