@@ -171,3 +171,26 @@ test('Начальная вкладка присутствует в HTML-заг�
     /NPBackNavigation\?\.setInitialTab\(window\._appUpdRestore\.tab\)/
   );
 });
+
+//НП: Проверяем безопасную обработку динамических окон.
+test('Навигация распознаёт динамические окна', () => {
+  assert.match(source, /\.workspace-sheet/);
+  assert.match(source, /#attach-lightbox/);
+  assert.match(source, /#tpl-overlay/);
+});
+
+test('Закрытие динамических окон вызывает штатную кнопку', () => {
+  assert.match(source, /close\.click\(\)/);
+  assert.doesNotMatch(
+    source.slice(
+      source.indexOf('function closeEditor()'),
+      source.indexOf('function restore(')
+    ),
+    /node\.remove\(\)|node\.style\.display\s*=/
+  );
+});
+
+test('Навигация следит за добавлением динамических окон', () => {
+  assert.match(source, /childList:\s*true/);
+  assert.match(source, /attributeFilter:\s*\['class', 'style'\]/);
+});
