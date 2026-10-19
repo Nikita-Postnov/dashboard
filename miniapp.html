@@ -16291,20 +16291,27 @@ window._qaddSync = function (tab) {
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();
-window.qaddOpen = function () {
+//НП: При открытии быстрого добавления сразу начинаем слушать команду.
+window.qaddOpen = function (options) {
   var ov = document.getElementById('qadd-ov');
+  var autoVoice = !(options && options.autoVoice === false);
+  var alreadyOpen = ov.classList.contains('show');
   var qb = document.getElementById('qadd-qr'); if (qb) qb.style.display = _qrAny() ? '' : 'none';
   ov.classList.add('show'); window.NPWorkspace?.formOpened('qadd-ov');
   if (!document.getElementById('qadd-go').disabled) _qaRender();
   var input = document.getElementById('qadd-in');
-  _focusField(input);
+  if (autoVoice && !alreadyOpen) {
+    window.qaddMic();
+  } else {
+    _focusField(input);
+  }
 };
 // QR is untrusted input: preview literal data, never parse/save/open it on scan.
 window._qaQrPreview = function (text) {
   if (typeof text !== 'string' || !text.trim()) return;
   if (document.getElementById('qadd-go').disabled) { toast('Дождусь завершения текущей операции'); return; }
   var overlay = document.getElementById('qadd-ov');
-  if (!overlay.classList.contains('show')) qaddOpen(); // restore a closed draft first
+  if (!overlay.classList.contains('show')) qaddOpen({ autoVoice: false }); // restore a closed draft first
   var input = document.getElementById('qadd-in');
   if (input.disabled || _qaItems.length) {
     toast('Сначала сохраню или уберу разобранные записи'); return;
@@ -16317,6 +16324,9 @@ window._qaQrPreview = function (text) {
   if (typeof input.setSelectionRange === 'function') input.setSelectionRange(input.value.length, input.value.length);
 };
 window.qaddClose = function () {
+  //НП: Отменяем даже ожидающий разрешения запрос микрофона.
+  window._qaMicRequest = (window._qaMicRequest || 0) + 1;
+  window._qaMicStarting = false;
   if (window._qaRec && window._qaRec.state === 'recording') { window._qaCancel = true; window._qaRec.stop(); }
   document.getElementById('qadd-ov').classList.remove('show');
 };
@@ -16482,8 +16492,16 @@ async function _qaSave() {
 window.qaddMic = async function () {
   var btn = document.getElementById('qadd-mic');
   if (window._qaRec && window._qaRec.state === 'recording') { window._qaRec.stop(); return; }
+  if (window._qaMicStarting || btn.disabled) return;
+  var request = window._qaMicRequest = (window._qaMicRequest || 0) + 1;
+  window._qaMicStarting = true;
   try {
     var stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (request !== window._qaMicRequest ||
+        !document.getElementById('qadd-ov').classList.contains('show')) {
+      stream.getTracks().forEach(function (track) { track.stop(); });
+      return;
+    }
     var mime = '', cands = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
     for (var i = 0; window.MediaRecorder && i < cands.length; i++) if (MediaRecorder.isTypeSupported(cands[i])) { mime = cands[i]; break; }
     var rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream), chunks = [];
@@ -16509,7 +16527,13 @@ window.qaddMic = async function () {
     rec.start();
     btn.classList.add('rec'); btn.textContent = '⏹';
     setTimeout(function () { if (rec.state === 'recording') rec.stop(); }, 120000);
-  } catch (e) { toast('Нет доступа к микрофону'); }
+  } catch (e) {
+    if (request === window._qaMicRequest) toast('Нет доступа к микрофону');
+  } finally {
+    if (request === window._qaMicRequest) {
+      window._qaMicStarting = false;
+    }
+  }
 };
 </script>
 <script>
