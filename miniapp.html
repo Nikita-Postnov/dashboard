@@ -11969,58 +11969,45 @@ window.gptToNote = async function (idx) {
   }
 };
 
-// === Свайп между вкладками (влево=следующая, вправо=предыдущая) ===
-const _SWIPE_TABS = ['today', 'reminders', 'notes', 'memes', 'todos', 'checks', 'checks2', 'calendar', 'birthdays', 'search', 'help', 'qa', 'dev', 'system', 'pos', 'shop', 'subs', 'expenses', 'meters', 'shared', 'colleagues', 'watch', 'words', 'spell', 'translator', 'map'];
-let _swipeX = 0, _swipeY = 0, _swipeT = 0;
+//НП: Горизонтальный свайп больше не переключает вкладки MiniApp.
+//НП: Вертикальное обновление страницы сохраняем.
+let _swipeY = 0, _swipeT = 0;
 
 function _pullRefresh() {
   try {
     var cur = (typeof currentTab !== 'undefined' && currentTab) ? currentTab : 'reminders';
     if (typeof showTab === 'function') showTab(cur);
-    if (typeof toast === 'function') toast('\u21bb \u041e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u043e');
+    if (typeof toast === 'function') toast('↻ Обновлено');
   } catch (e) {}
-}
-function _switchTabBy(delta) {
-  const cur = (typeof currentTab !== 'undefined' && currentTab) ? currentTab : 'reminders';
-  // порядок — как вкладки стоят сейчас (их можно переставлять)
-  const order = Array.prototype.filter.call(document.querySelectorAll('.tabs > .tab'), function (t) { return t.style.display !== 'none' && !t.classList.contains('np-tab-hidden'); }).map(function (t) { return t.dataset.tab; })
-    .filter(function (t) { return _SWIPE_TABS.indexOf(t) >= 0; });
-  let i = order.indexOf(cur);
-  if (i === -1) return;                 // game или неизвестная — не свайпаем
-  const ni = i + delta;
-  if (ni < 0 || ni >= order.length) return;  // край — ничего
-  showTab(order[ni]);
 }
 
 document.addEventListener('touchstart', function (e) {
-  if(document.getElementById('attach-lightbox')){_swipeT=0;return;}
+  if (document.getElementById('attach-lightbox')) {
+    _swipeT = 0;
+    return;
+  }
   if (e.touches.length !== 1) return;
-  _swipeX = e.touches[0].clientX;
   _swipeY = e.touches[0].clientY;
   _swipeT = Date.now();
 }, { passive: true });
 
 document.addEventListener('touchend', function (e) {
-  if(document.getElementById('attach-lightbox')){_swipeT=0;return;}
+  if (document.getElementById('attach-lightbox')) {
+    _swipeT = 0;
+    return;
+  }
   if (_swipeT === 0) return;
-  const dx = e.changedTouches[0].clientX - _swipeX;
   const dy = e.changedTouches[0].clientY - _swipeY;
   const dt = Date.now() - _swipeT;
   _swipeT = 0;
-  if (dy > 90 && dy > Math.abs(dx) * 1.5 && _swipeY < 160 && dt < 800) {
-    var _sy = window.pageYOffset || document.documentElement.scrollTop || 0;
-    if (_sy <= 4) { _pullRefresh(); return; }
-  }
-  // условия: горизонтальный жест доминирует, достаточно длинный, не слишком медленный,
-  // не начат на интерактивных элементах (кнопки/поля/модалки)
-  if (Math.abs(dx) < 60) return;
-  if (Math.abs(dx) < Math.abs(dy) * 1.5) return;  // это вертикальный скролл
-  if (dt > 600) return;                            // слишком медленно — не свайп
-  const tgt = e.target;
-  if (tgt.closest && tgt.closest('button, input, textarea, select, .modal, .fab, a')) return;
-  _switchTabBy(dx < 0 ? 1 : -1);   // влево(dx<0)=следующая, вправо=предыдущая
-}, { passive: true });
 
+  if (dy > 90 &&
+      _swipeY < 160 && dt < 800) {
+    var sy = window.pageYOffset ||
+      document.documentElement.scrollTop || 0;
+    if (sy <= 4) _pullRefresh();
+  }
+}, { passive: true });
 
 let _toastTimer = null;
 let _toastDismiss = null;
