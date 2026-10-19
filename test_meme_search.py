@@ -52,6 +52,7 @@ def test_provider_failure_is_explicit_without_exposing_details(attachment_client
 
 @pytest.mark.parametrize('kind', ['image', 'gif', 'video'])
 def test_search_uses_russian_region_pagination_and_correct_provider(kind, monkeypatch):
+    monkeypatch.setattr(M, 'bing_video_search', lambda query, page: [])
     calls = []
     class Search:
         def __init__(self, **options):
