@@ -70,7 +70,7 @@ def test_search_uses_russian_region_pagination_and_correct_provider(kind, monkey
     assert M.search_web('кот', kind, 2, 'socks5://proxy:1080') == []
     options = calls[1][2]
     assert calls[1][0] == ('videos' if kind == 'video' else 'images')
-    assert calls[1][1] == 'кот мем' and options['region'] == 'ru-ru' and options['page'] == 2
+    assert calls[1][1] == ('кот мем gif' if kind == 'gif' else 'кот мем') and options['region'] == 'ru-ru' and options['page'] == 2
     assert options['max_results'] == 24 and options['safesearch'] == 'off'
     if kind != 'video':
         assert options['type_image'] == ('gif' if kind == 'gif' else None)

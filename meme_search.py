@@ -199,11 +199,25 @@ def search_web(query, kind, page, proxy=None):
     words = query.strip() or 'смешные мемы'
     if not re.search(r'мем|meme', words, re.IGNORECASE):
         words += ' мем'
+    #НП: Для GIF уточняем запрос, поскольку один фильтр DDGS возвращает обычные JPG.
+    if kind == 'gif' and not re.search(r'\bgif\b|гиф', words, re.IGNORECASE):
+        words += ' gif'
     with SLOTS, DDGS(proxy=proxy, timeout=10) as search:
         options = {'region': 'ru-ru', 'safesearch': 'off', 'page': page, 'max_results': 24}
         if kind == 'video':
-            return list(search.videos(words, duration='short', **options))
-        return list(search.images(words, type_image='gif' if kind == 'gif' else None, **options))
+            try:
+                return list(search.videos(words, duration='short', **options))
+            except Exception as exc:
+                if 'No results found' in str(exc):
+                    return []
+                raise
+        rows = list(search.images(words, type_image='gif' if kind == 'gif' else None, **options))
+        if kind == 'gif':
+            #НП: Не выдаём статические изображения за анимированные GIF.
+            rows = [row for row in rows if isinstance(row, dict)
+                    and isinstance(row.get('image'), str)
+                    and re.search(r'\.gif(?:[?#]|$)', row['image'], re.IGNORECASE)]
+        return rows
 
 
 def normalize(rows, kind, uid):
