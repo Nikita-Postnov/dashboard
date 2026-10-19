@@ -5188,19 +5188,91 @@ def _quick_prompt(text, now):
     )
 
 
-def _quick_llm(prompt):
-    """→ сырой ответ модели (строка). Отдельная функция — тесты её подменяют."""
+def _quick_groq_llm(prompt):
+    # НП: Существующий основной провайдер быстрого добавления.
     import httpx
     key = open(_GROQ_KEY_PATH, encoding="utf-8").read().strip()
     with httpx.Client(proxy=_groq_proxy_url(), timeout=40) as c:
-        r = c.post("https://api.groq.com/openai/v1/chat/completions",
-                   headers={"Authorization": f"Bearer {key}"},
-                   json={"model": "openai/gpt-oss-120b", "temperature": 0,
-                         "response_format": {"type": "json_object"},
-                         "messages": [{"role": "user", "content": prompt}]})
+        r = c.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={"Authorization": f"Bearer {key}"},
+            json={
+                "model": "openai/gpt-oss-120b",
+                "temperature": 0,
+                "response_format": {"type": "json_object"},
+                "messages": [{"role": "user", "content": prompt}],
+            },
+        )
     if r.status_code != 200:
         raise ValueError(f"Groq ответил {r.status_code}")
     return r.json()["choices"][0]["message"]["content"] or ""
+
+
+def _quick_openrouter_llm(prompt):
+    # НП: Резервная бесплатная модель через существующий прокси.
+    import httpx
+    from pathlib import Path
+
+    key_path = Path("/root/.config/npcore/openrouter.key")
+    key = key_path.read_text(encoding="utf-8").strip()
+    if not key:
+        raise ValueError("Ключ OpenRouter пуст")
+
+    with httpx.Client(
+        proxy=_groq_proxy_url(), timeout=90, trust_env=False
+    ) as c:
+        r = c.post(
+            "https://openrouter.ai/api/v1/chat/completions",
+            headers={"Authorization": f"Bearer {key}"},
+            json={
+                "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+                "temperature": 0,
+                "max_tokens": 2000,
+                "messages": [{"role": "user", "content": prompt}],
+            },
+        )
+    if r.status_code != 200:
+        raise ValueError(f"OpenRouter ответил {r.status_code}")
+    return r.json()["choices"][0]["message"]["content"] or ""
+
+
+def _quick_valid_json(raw):
+    # НП: До передачи в обработчик проверяем структуру ответа.
+    data = _quick_json(raw)
+    if not isinstance(data, dict):
+        return False
+    items = data.get("items")
+    return (
+        isinstance(items, list)
+        and bool(items)
+        and any(
+            isinstance(item, dict)
+            and item.get("type") in _QUICK_TYPES
+            and isinstance(item.get("text"), str)
+            and bool(item["text"].strip())
+            for item in items
+        )
+    )
+
+
+def _quick_llm(prompt):
+    # НП: При сбое основного ИИ один раз пробуем резервный.
+    # НП: Ключи и содержимое пользовательских запросов не логируем.
+    for label, provider in (
+        ("Groq", _quick_groq_llm),
+        ("OpenRouter", _quick_openrouter_llm),
+    ):
+        try:
+            raw = provider(prompt)
+            if not _quick_valid_json(raw):
+                raise ValueError("Некорректный JSON")
+            return raw
+        except Exception as error:
+            print(
+                f"[quick_parse] {label}: {type(error).__name__}",
+                flush=True,
+            )
+    raise ValueError("Оба провайдера ИИ недоступны")
 
 
 def _quick_json(raw):
