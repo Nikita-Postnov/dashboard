@@ -114,9 +114,12 @@
         : (t.ts ? '<span class="dev-bad">оборвались — смотри лог</span>' : '<span class="dev-hint">ещё не запускались</span>');
       h += '<div class="dev-test"><div class="dev-test-top"><b>' + esc(TN[t.key] || t.key) + '</b>'
         + (t.ts ? '<span class="dev-time">' + esc(ago(t.ts, now)) + '</span>' : '') + '</div>'
-        + '<div class="dev-test-res">' + res + '</div>'
+        + '<div class="dev-test-res">' + res
+        + (t.running && t.progress ? ' · ' + esc(t.progress) : '')
+        + '</div>'
         + (t.failed.length && !t.running ? '<div class="dev-dep-err">' + t.failed.slice(0, 8).map(esc).join('<br>') + (t.failed.length > 8 ? '<br>… ещё ' + (t.failed.length - 8) : '') + '</div>' : '')
         + '<div class="dev-row-btns"><button class="sys-btn" ' + (t.running ? 'disabled' : '') + ' onclick="devTests(\'' + t.key + '\')">▶ Прогнать</button>'
+        + (t.key === 'dashboard' ? '<button class="sys-btn" ' + (t.running ? 'disabled' : '') + ' onclick="devTests(\'dashboard\',\'fast\')">⚡ Быстрая</button>' : '')
         + (t.ts ? '<button class="sys-btn" onclick="devLog(\'dev_tests_' + t.key + '\')">📄 Лог</button>' : '') + '</div></div>';
     });
     h += '</div>';
@@ -189,11 +192,11 @@
     } catch (e) { toast('Нет связи'); }
     devLoadOps(true);
   };
-  window.devTests = async function (key) {
+  window.devTests = async function (key, mode) {
     try {
-      var r = await fetch('/api/dev/tests', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repo: key }) });
+      var r = await fetch('/api/dev/tests', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repo: key, mode: mode || 'full' }) });
       var d = await r.json();
-      toast(d.ok ? '▶ Тесты запущены — займут 1–3 минуты' : (d.error || 'Ошибка'));
+      toast(d.ok ? '▶ Проверка запущена. Прогресс — в журнале' : (d.error || 'Ошибка'));
     } catch (e) { toast('Ошибка'); }
     setTimeout(function () { devLoadOps(true); }, 1500);
   };

@@ -3,6 +3,8 @@ import shutil
 import json
 import re
 import subprocess
+import os
+import time
 from pathlib import Path
 
 import pytest
@@ -34,20 +36,47 @@ process.stdout.write(JSON.stringify(names));
     assert names and len(names) == len(set(names)), 'Workspace cases must have unique names'
     # A fresh process per batch bounds accumulated JSDOM memory on the VPS.
     # Retain a deadline for each batch and verify every discovered case actually passed.
+    total_batches = (len(names) + 11) // 12
+    print(f"Workspace: {len(names)} JS-тестов, {total_batches} пакетов", flush=True)
     for offset in range(0, len(names), 12):
+        batch_number = offset // 12 + 1
+        batch_started = time.monotonic()
+        print(
+            f"Workspace: пакет {batch_number}/{total_batches}, "
+            f"тесты {offset + 1}-{min(offset + 12, len(names))}, запуск",
+            flush=True,
+        )
         batch = names[offset:offset + 12]
+        #НП: Оставляем CSS для проверок оформления и геометрии.
+        css_required = any(
+            name in ('My Today screen saves from a separate full-width final button below the compact option', 'ordinary desktop focus keeps modal geometry stable and stale scrolling is ignored')
+            for name in batch
+        )
+        environment = os.environ.copy()
+        if os.environ.get("NP_WORKSPACE_FAST") == "1" and not css_required:
+            environment["NP_WORKSPACE_FAST"] = "1"
+        else:
+            environment.pop("NP_WORKSPACE_FAST", None)
+        environment.pop("NP_BENCH_NO_CSS", None)
         pattern = '^(?:' + '|'.join(re.escape(name) for name in batch) + ')$'
         try:
             result = subprocess.run(
                 [node, '--test', '--test-reporter=tap', '--test-name-pattern', pattern,
                  str(root / 'test_workspace.cjs')],
-                cwd=root, capture_output=True, text=True, timeout=240, check=False)
+                cwd=root, capture_output=True, text=True, timeout=240,
+                check=False, env=environment)
         except subprocess.TimeoutExpired as error:
             output = (error.stdout or b'') + (error.stderr or b'')
-            pytest.fail('Workspace batch ' + str(offset // 40 + 1) +
+            pytest.fail('Workspace batch ' + str(batch_number) +
                         ' timed out after 240 seconds. Last output:\n' +
                         output.decode('utf-8', errors='replace')[-12000:])
         output = result.stdout + result.stderr
         assert result.returncode == 0, output
         passed = re.search(r'^# pass (\d+)\s*$', result.stdout, re.MULTILINE)
         assert passed and int(passed.group(1)) == len(batch), output
+        print(
+            f"Workspace: пакет {batch_number}/{total_batches} готов, "
+            f"{len(batch)} тестов, "
+            f"{time.monotonic() - batch_started:.1f} с",
+            flush=True,
+        )

@@ -1730,7 +1730,7 @@ _DEV_REPOS = [("telegram_bot", "/root/telegram_bot"), ("dashboard", "/root/dashb
 # с низким приоритетом, чтобы бот не тормозил
 _DEV_TESTS = {
     "telegram_bot": ("/root/telegram_bot", "venv/bin/python -m pytest -q --tb=line -p no:cacheprovider"),
-    "dashboard": ("/root/dashboard", "python3 -m pytest -q --tb=line -p no:cacheprovider"),
+    "dashboard": ("/root/dashboard", "python3 -m pytest -q -s --tb=line -p no:cacheprovider"),
     "vk_bot": ("/root/vk_bot", "venv/bin/python -m pytest -q --tb=line -p no:cacheprovider"),
 }
 _DEV_NAME_RX = _re_dev.compile(r"deploy_[a-z0-9_]{1,40}")
@@ -1878,12 +1878,27 @@ def _dev_tests_state(key):
         m = _re_dev.match(r"__RC=(-?\d+)", x)
         if m:
             st["rc"] = int(m.group(1))
+    #НП: Показываем последний этап проверки Workspace в карточке тестов.
+    if key == "dashboard" and st["running"]:
+        steps = _re_dev.findall(
+            r"Workspace: пакет (\d+)/(\d+)(?: готов|, тесты)",
+            text,
+        )
+        if steps:
+            current, total = map(int, steps[-1])
+            st["progress"] = f"Workspace: пакет {current}/{total}"
     st["failed"] = st["failed"][:30]
     return st
 
 
-def _dev_tests_start(key):
+def _dev_tests_start(key, mode='full'):
     cwd, cmd = _DEV_TESTS[key]
+    if mode not in ("full", "fast"):
+        return {"ok": False, "error": "bad mode"}
+    if mode == "fast" and key != "dashboard":
+        return {"ok": False, "error": "fast mode unavailable"}
+    if mode == "fast":
+        cmd = "NP_WORKSPACE_FAST=1 " + cmd
     unit = f"dev-tests-{key.replace('_', '-')}"
     log = os.path.join(_DEV_LOG_DIR, f"dev_tests_{key}.log")
     if _dev_tests_state(key)["running"]:
@@ -1978,7 +1993,10 @@ async def api_dev_tests(body: dict):
     key = str(body.get("repo") or "")
     if key not in _DEV_TESTS:
         return {"ok": False, "error": "bad repo"}
-    return await asyncio.to_thread(_dev_tests_start, key)
+    mode = str(body.get("mode") or "full")
+    if mode not in ("full", "fast"):
+        return {"ok": False, "error": "bad mode"}
+    return await asyncio.to_thread(_dev_tests_start, key, mode)
 
 
 @app.get("/api/help")
