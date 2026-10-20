@@ -2005,3 +2005,49 @@ test('drafts shortcut is hidden without work and only shown on editing tabs with
   assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
+
+test('training background refresh never forces scroll restoration', async () => {
+  for (const tab of ['checks', 'checks2']) {
+    const f = await fixture();
+    try {
+      f.w.showTab(tab);
+      await f.w.loadChecks(
+        tab === 'checks2' ? 'general' : 'sport',
+        tab + '-list'
+      );
+
+      // НП: Ожидаем завершения начального обновления.
+      await f.W.sync();
+      await delay(100);
+
+      let y = 240;
+      const jumps = [];
+      Object.defineProperty(f.w, 'scrollY', {
+        configurable: true,
+        get: () => y
+      });
+      f.w.scrollTo = (x, next) => {
+        jumps.push(next);
+        y = next;
+      };
+
+      // НП: Имитируем смещение прокрутки при настоящей загрузке списка.
+      const original = f.w.loadChecks;
+      let loaderCalled = false;
+      f.w.loadChecks = async (...args) => {
+        loaderCalled = true;
+        y = 295;
+        return original(...args);
+      };
+
+      f.server.revision = 'training-scroll-' + tab;
+      await f.W.sync();
+
+      assert.equal(loaderCalled, true);
+      assert.equal(y, 295);
+      assert.deepEqual(jumps, []);
+    } finally {
+      await f.close();
+    }
+  }
+});
