@@ -9,7 +9,51 @@
   const path=(lid,iid,aid)=>'/api/shared/'+lid+'/items/'+iid+'/images'+(aid?'/'+aid:'');
   async function refreshShared(lid){if(window._shOpen===lid&&typeof window._shLoadList==='function')await window._shLoadList(true);}
   async function bytes(url){const r=await fetch(url);if(!r.ok)throw Error('Изображение недоступно (HTTP '+r.status+')');return URL.createObjectURL(await r.blob());}
-  async function open(lid,iid,images,index,control){control.disabled=true;const full=[];try{for(const image of images)full.push({url:await bytes(path(lid,iid,image.id)),name:image.name});if(!control.isConnected){full.forEach(i=>URL.revokeObjectURL(i.url));return;}window.openAttachLightbox(full[index].url,full[index].name,full,index);const viewer=document.getElementById('attach-lightbox');const observer=new MutationObserver(()=>{if(!viewer?.isConnected){full.forEach(i=>URL.revokeObjectURL(i.url));observer.disconnect();}});observer.observe(document.body,{childList:true});}catch(error){full.forEach(i=>URL.revokeObjectURL(i.url));toast(error.message);}finally{control.disabled=false;}}
+  async function open(lid,iid,images,index,control){
+    // НП: Загружаем изображения параллельно, а не последовательно.
+    // НП: Обновление общего списка не должно отменять открытие фотографии.
+    if(control.disabled)return;
+    control.disabled=true;
+    const full=[];
+    try{
+      const loaded=await Promise.all(images.map(async image=>({
+        url:await bytes(path(lid,iid,image.id)),
+        name:image.name
+      })));
+      full.push(...loaded);
+
+      if(typeof window.openAttachLightbox!=='function'){
+        throw Error('Просмотр изображений недоступен');
+      }
+
+      window.openAttachLightbox(
+        full[index].url,
+        full[index].name,
+        full,
+        index
+      );
+
+      const viewer=document.getElementById('attach-lightbox');
+      if(!viewer)throw Error('Не удалось открыть фотографию');
+
+      // НП: Освобождаем blob-адреса после закрытия просмотрщика.
+      const release=()=>{
+        full.forEach(image=>URL.revokeObjectURL(image.url));
+      };
+      const observer=new MutationObserver(()=>{
+        if(!viewer.isConnected){
+          observer.disconnect();
+          release();
+        }
+      });
+      observer.observe(document.body,{childList:true,subtree:true});
+    }catch(error){
+      full.forEach(image=>URL.revokeObjectURL(image.url));
+      toast(error.message);
+    }finally{
+      control.disabled=false;
+    }
+  }
   function upload(lid,iid,existing){
     if(document.getElementById('shared-image-sheet'))return;
     const wrap=node('div');wrap.id='shared-image-sheet';wrap.className='workspace-sheet';const box=node('div');box.className='workspace-sheet-box';box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-label','Изображение пункта списка');
