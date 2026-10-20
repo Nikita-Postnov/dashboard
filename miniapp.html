@@ -16285,6 +16285,31 @@ function _qaTarget(item) {
 }
 function _qaDestination(item, index, disabled) {
   if (item.type === 'shared') {
+    if (item.shared_title !== undefined) {
+      var candidates = item.shared_candidates || [];
+      var choices = candidates.map(function (candidate, position) {
+        return '<option value="' + position + '"' +
+          (Number(item.shared_id) === candidate.id &&
+           Number(item.shared_participant_uid) === candidate.participant_uid
+            ? ' selected' : '') + '>' +
+          escHtml(candidate.title + ' — с пользователем ' +
+            candidate.participant_name + ' (список №' + candidate.id + ')') +
+          '</option>';
+      }).join('');
+      return '<div class="qadd-destination">' +
+        '<div class="qadd-note">Назначение: общий список «' +
+        escHtml(item.shared_title) + '», пользователь «' +
+        escHtml(item.shared_person || '') + '»</div>' +
+        '<select aria-label="Подтвердить общий список и участника"' +
+        disabled + ' onchange="_qaChooseShared(' + index + ',this.value)">' +
+        '<option value="">Выбрать список и участника…</option>' +
+        choices + '</select>' +
+        '<label class="qadd-confirm"><input type="checkbox" id="qa-shared-confirm-' +
+        index + '"' + (item.shared_confirmed ? ' checked' : '') +
+        (disabled || !item.shared_id ? ' disabled' : '') +
+        ' onchange="_qaConfirmShared(' + index + ',this.checked)">' +
+        'Подтверждаю добавление в этот список</label></div>';
+    }
     var choices = (_qaSharedLists || []).map(function (list) {
       return '<option value="' + Number(list.id) + '"' + (Number(item.shared_id) === list.id ? ' selected' : '') + '>' + escHtml(list.title) + '</option>';
     }).join('');
@@ -16517,9 +16542,42 @@ function _qaRender() {
     if (typeof cursor === 'number' && restored.setSelectionRange) restored.setSelectionRange(cursor, cursor);
   }
 }
+//НП: Адресный общий список выбирается только из проверенных кандидатов.
+window._qaChooseShared = function (index, value) {
+  var item = _qaItems[index];
+  if (!item || item.type !== 'shared' ||
+      item.shared_title === undefined ||
+      document.getElementById('qadd-go').disabled) return;
+  var position = value === '' ? -1 : Number(value);
+  var candidate = Number.isSafeInteger(position) &&
+    position >= 0 ? (item.shared_candidates || [])[position] : null;
+  item.shared_id = candidate ? candidate.id : null;
+  item.shared_participant_uid = candidate ? candidate.participant_uid : null;
+  item.shared_confirmed = false;
+  item.shared_request_id = null;
+  item.err = '';
+  _qaRender();
+};
+window._qaConfirmShared = function (index, checked) {
+  var item = _qaItems[index];
+  if (!item || item.type !== 'shared' ||
+      item.shared_title === undefined ||
+      document.getElementById('qadd-go').disabled) return;
+  var candidate = (item.shared_candidates || []).some(function (c) {
+    return c.id === Number(item.shared_id) &&
+      c.participant_uid === Number(item.shared_participant_uid);
+  });
+  item.shared_confirmed = Boolean(checked && candidate);
+  _qaRender();
+};
 window._qaSet = function (i, k, v, quiet) {
   var it = _qaItems[i]; if (!it || document.getElementById('qadd-go').disabled) return;
   it[k] = v; it.err = '';
+  if (it.shared_title !== undefined &&
+      (k === 'type' || k === 'text' || k === 'shared_id')) {
+    it.shared_confirmed = false;
+    it.shared_request_id = null;
+  }
   if (k === 'type' || k === 'note_id' || k === 'text') {
     it.confirmed = false; it.request_id = null;
     var confirmation = document.getElementById('qa-confirm-' + i); if (confirmation) confirmation.checked = false;
@@ -16588,8 +16646,48 @@ async function _qaSave() {
       else if (it.type === 'shop') await _qaPost('/api/shop', { text: text });
       else if (it.type === 'shared') {
         var listId = Number(it.shared_id);
-        if (!_qaSharedLists || !_qaSharedLists.some(function (list) { return list.id === listId; })) throw new Error('Выбрать доступный общий список');
-        await _qaPost('/api/shared/' + listId + '/items', { text: text });
+        if (it.shared_title !== undefined) {
+          var matchingCandidate = (it.shared_candidates || []).some(function (c) {
+            return c.id === listId &&
+              c.participant_uid === Number(it.shared_participant_uid);
+          });
+          if (!matchingCandidate || !it.shared_confirmed) {
+            throw new Error('Подтверди общий список и участника');
+          }
+          //НП: Передаём сохранённую личность участника, а не склонённое слово.
+          var selected = (it.shared_candidates || []).find(function (c) {
+            return c.id === listId &&
+              c.participant_uid === Number(it.shared_participant_uid);
+          });
+          if (!selected || typeof selected.participant_name !== 'string' ||
+              !selected.participant_name.trim()) {
+            throw new Error('Не удалось проверить участника списка');
+          }
+          if (!it.shared_request_id) {
+            if (!window.crypto || !window.crypto.getRandomValues) {
+              throw new Error('Для безопасного сохранения нужен HTTPS');
+            }
+            var bytes = new Uint8Array(16);
+            window.crypto.getRandomValues(bytes);
+            it.shared_request_id = Array.from(bytes, function (value) {
+              return value.toString(16).padStart(2, '0');
+            }).join('');
+          }
+          await _qaPost('/api/quick_shared_add', {
+            request_id: it.shared_request_id,
+            list_id: listId,
+            participant_uid: selected.participant_uid,
+            title: selected.title,
+            participant_name: selected.participant_name,
+            text: text,
+            confirmed: true
+          });
+        } else {
+          if (!_qaSharedLists || !_qaSharedLists.some(function (list) {
+            return list.id === listId;
+          })) throw new Error('Выбрать доступный общий список');
+          await _qaPost('/api/shared/' + listId + '/items', { text: text });
+        }
       }
       else if (it.type === 'note_append') {
         var target = _qaTarget(it);
