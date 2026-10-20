@@ -16084,7 +16084,8 @@ window._storagePreview=function(rel,name,kind){
 <button id="qadd-fab" title="Быстро распознать" onclick="_qaddFabClick()">✨</button>
 <div id="qadd-ov" class="modal-overlay">
   <div class="modal">
-    <textarea id="qadd-in" placeholder="Что записать?" spellcheck="true" lang="ru" oninput="_qaResetParsed()"></textarea>
+    <div id="qadd-voice-error" role="status" aria-live="polite" style="display:none;margin-bottom:8px;font-weight:600;">Ты мне?</div>
+    <textarea id="qadd-in" placeholder="Что записать?" spellcheck="true" lang="ru" oninput="_qaVoiceError(false);_qaResetParsed()"></textarea>
     <div class="qadd-row">
       <button class="qadd-mic" id="qadd-mic" onclick="qaddMic()" title="Голосом">🎤</button>
       <button class="qadd-mic" id="qadd-qr" onclick="qaddQr()" title="Сканировать QR-код" style="display:none;font-size:14px">📷 QR</button>
@@ -16575,7 +16576,12 @@ async function _qaSave() {
   }
   _qaRender();
 }
+window._qaVoiceError = function (visible) {
+  var el = document.getElementById('qadd-voice-error');
+  if (el) el.style.display = visible ? '' : 'none';
+};
 window.qaddMic = async function () {
+  window._qaVoiceError(false);
   var btn = document.getElementById('qadd-mic');
   if (window._qaRec && window._qaRec.state === 'recording') { window._qaRec.stop(); return; }
   if (window._qaMicStarting || btn.disabled) return;
@@ -16603,11 +16609,14 @@ window.qaddMic = async function () {
       try {
         var fd = new FormData(); fd.append('file', new Blob(chunks, { type: mt }), 'voice.' + ext);
         var d = await (await fetch('/api/quick_voice', { method: 'POST', body: fd })).json();
-        if (!d.ok) { toast(d.error || 'Не разобрал'); return; }
+        if (!d.ok || typeof d.text !== 'string' || !d.text.trim()) {
+          window._qaVoiceError(true);
+          return;
+        }
         var inp = document.getElementById('qadd-in');
         inp.value = (inp.value.trim() ? inp.value.trim() + ' ' : '') + d.text;
         _qaResetParsed(); qaddGo();
-      } catch (e) { toast('Нет связи'); }
+      } catch (e) { window._qaVoiceError(true); }
       finally { btn.disabled = false; btn.textContent = '🎤'; }
     };
     rec.start();
