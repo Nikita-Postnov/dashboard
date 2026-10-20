@@ -5454,11 +5454,30 @@ async def api_quick_parse(body: dict, request: Request = None):
     # НП: Адресная команда общего списка проверяется без ИИ.
     import quick_shared_voice
     shared_command = quick_shared_voice.parse_command(original)
-    if shared_command is not None:
+    spoken_without_colon = (
+        shared_command is None
+        and quick_shared_voice.looks_like_spoken_command(original)
+    )
+    if shared_command is not None or spoken_without_colon:
         uid = _shared_uid(request)
         ok, available = await _shared_call(_shared().lists_for, uid)
         if not ok:
             return {"ok": False, "error": "Не удалось получить доступные общие списки"}
+
+        if spoken_without_colon:
+            shared_command = quick_shared_voice.parse_spoken_command(
+                original, available.get("lists", [])
+            )
+            if shared_command.get("ambiguous"):
+                return {
+                    "ok": False,
+                    "error": "Неоднозначное имя участника — уточни команду",
+                }
+            if shared_command.get("unresolved"):
+                return {
+                    "ok": False,
+                    "error": "Не удалось определить участника и текст покупки",
+                }
 
         matches = quick_shared_voice.match_lists(
             available.get("lists", []),
