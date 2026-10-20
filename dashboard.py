@@ -5466,6 +5466,13 @@ async def api_quick_reminder_ts(body: dict, request: Request = None):
     return {"ok": True, "at_ts": int(w.timestamp())}
 
 
+def _quick_voice_valid_text(text):
+    """Отсекает пустые и известные ложные результаты распознавания."""
+    import re
+    value = re.sub(r"[\\s.!?…,:;«»\"'\\-]+", " ", str(text or "").casefold()).strip()
+    return bool(value) and value not in {"продолжение следует"}
+
+
 @app.post("/api/quick_voice")
 async def api_quick_voice(file: UploadFile = File(...)):
     """Голос → текст (Whisper). Разбор — тем же /api/quick_parse."""
@@ -5477,7 +5484,7 @@ async def api_quick_voice(file: UploadFile = File(...)):
     src_ext = (_safe_filename(file.filename or "voice.webm").rsplit(".", 1)[-1] or "webm").lower()
     audio, ext, _m = await asyncio.to_thread(_fix_audio_duration, raw, src_ext)
     text = await asyncio.to_thread(_whisper_transcribe, audio, "voice." + ext)
-    if not text:
+    if not _quick_voice_valid_text(text):
         return {"ok": False, "error": "не разобрал речь"}
     return {"ok": True, "text": text}
 
