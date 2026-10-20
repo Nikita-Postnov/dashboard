@@ -373,6 +373,16 @@ body {
   background: var(--secondary); border-radius: 14px; padding: 18px;
   width: 100%; max-width: 420px;
   max-height: 90vh; overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.modal-overlay.kb-open {
+  height: var(--np-visible-height, 100dvh);
+  max-height: var(--np-visible-height, 100dvh);
+  box-sizing: border-box;
+  overscroll-behavior: contain;
+}
+.modal-overlay.kb-open .modal {
+  max-height: calc(var(--np-visible-height, 100dvh) - 24px);
 }
 .modal h3 { margin: 0 0 12px 0; font-size: 16px; }
 .modal label { display: block; font-size: 12px; color: var(--hint);
@@ -2832,6 +2842,12 @@ const tg = window.Telegram?.WebApp;
            (document.getElementById('qc-overlay') || {}).classList && document.getElementById('qc-overlay').classList.contains('show');
   }
   function setKb(open) {
+    //НП: Ограничиваем форму фактически видимой высотой WebView.
+    var vv = window.visualViewport;
+    var height = vv ? vv.height : window.innerHeight;
+    document.documentElement.style.setProperty(
+      '--np-visible-height', Math.max(120, Math.round(height)) + 'px'
+    );
     document.querySelectorAll('.modal-overlay').forEach(function (m) {
       m.classList.toggle('kb-open', open);
     });
@@ -3586,7 +3602,10 @@ async function loadChecks(kindFilter, elId) {
   }
   kindFilter = kindFilter || 'sport';
   const el = document.getElementById(elId);
-    if (!window.NPWorkspace?.isRefreshing()) el.innerHTML = '<div class="loading">Загрузка...</div>';
+    // НП: При повторной загрузке сохраняем существующие карточки.
+    if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.card')) {
+      el.innerHTML = '<div class="loading">Загрузка...</div>';
+    }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 20000);
   try {
@@ -3594,6 +3613,12 @@ async function loadChecks(kindFilter, elId) {
     if (window.NPWorkspace?.deferRender((elId === 'checks2-list' ? 'checks2' : 'checks'))) return;
     window._checksCache = Array.isArray(lists) ? lists : [];
     var _mine = window._checksCache.filter(x => (x.kind || 'sport') === kindFilter);
+    // НП: Одинаковые данные не требуют пересоздания элементов тренировки.
+    var _signature = JSON.stringify(_mine);
+    if (el.dataset.checksSignature === _signature && el.querySelector('.rem-toolbar')) {
+      return;
+    }
+
     var _cntId = (elId === 'checks2-list') ? 'checks2-count' : 'checks-count';
     var _cntEl = document.getElementById(_cntId);
     if (_cntEl) _cntEl.textContent = _mine.length || '';
@@ -3602,7 +3627,11 @@ async function loadChecks(kindFilter, elId) {
       + '<input id="' + _inpId + '" placeholder="Новый чек-лист..." style="flex:1;padding:8px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--text);">'
       + '<button onclick="createCheck(&#39;' + kindFilter + '&#39;,&#39;' + elId + '&#39;)" style="background:var(--btn);color:var(--btn-text);border:none;padding:8px 14px;border-radius:6px;cursor:pointer;">＋</button>'
       + ((kindFilter === 'sport') ? '<button onclick="openCheckTemplatePicker()" title="\u0418\u0437 \u0448\u0430\u0431\u043b\u043e\u043d\u0430" style="background:transparent;border:1px solid var(--border);color:var(--text);padding:8px 12px;border-radius:6px;cursor:pointer;">\u2b50</button>' : '') + '</div>';
-    if (!_mine.length) { el.innerHTML = bar + '<div class="empty">Чек-листов нет</div>'; return; }
+    if (!_mine.length) {
+      el.innerHTML = bar + '<div class="empty">Чек-листов нет</div>';
+      el.dataset.checksSignature = _signature;
+      return;
+    }
     el.innerHTML = bar + window._checksCache.map((cl, li) => { if ((cl.kind || 'sport') !== kindFilter) return '';
       const items = cl.items || [];
       const rows = items.map((it, ii) => {
@@ -3644,6 +3673,7 @@ async function loadChecks(kindFilter, elId) {
         + '<button onclick="addCheckItem(' + li + ')" style="background:rgba(98,163,255,0.15);color:var(--link);border:none;padding:6px 12px;border-radius:6px;cursor:pointer;">＋</button></div>'
         + '</div>';
     }).join('');
+    el.dataset.checksSignature = _signature;
     } catch (e) { window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing()) el.innerHTML = '<div class="empty">Ошибка загрузки</div>'; }
     finally { clearTimeout(timeout); }
 }
