@@ -16084,6 +16084,41 @@ window._storagePreview=function(rel,name,kind){
 <button id="qadd-fab" title="Быстро распознать" onclick="_qaddFabClick()">✨</button>
 <div id="qadd-ov" class="modal-overlay">
   <div class="modal">
+    <details id="qadd-examples" style="margin-bottom:12px;">
+  <summary style="cursor:pointer;user-select:none;padding:8px 0;font-weight:600;">💡 Примеры команд</summary>
+  <div style="display:grid;gap:8px;margin:5px 0 10px;">
+    <button type="button" class="qadd-example" onclick="qaddExample(this)" data-command="Напомни завтра в 9 позвонить маме" style="display:block;width:100%;box-sizing:border-box;padding:10px;text-align:left;background:var(--card,#222);color:inherit;border:1px solid var(--border,#555);border-radius:10px;white-space:normal;cursor:pointer;">
+      <strong style="display:block;margin-bottom:4px;">🔔 Напоминание</strong>
+      <span style="display:block;">Напомни завтра в 9 позвонить маме</span>
+      <small style="display:block;opacity:.7;margin-top:4px;">Результат: Напоминание на завтра, 09:00</small>
+    </button>
+    <button type="button" class="qadd-example" onclick="qaddExample(this)" data-command="Добавь задачу починить кран" style="display:block;width:100%;box-sizing:border-box;padding:10px;text-align:left;background:var(--card,#222);color:inherit;border:1px solid var(--border,#555);border-radius:10px;white-space:normal;cursor:pointer;">
+      <strong style="display:block;margin-bottom:4px;">✅ Задача</strong>
+      <span style="display:block;">Добавь задачу починить кран</span>
+      <small style="display:block;opacity:.7;margin-top:4px;">Результат: Задача «Починить кран»</small>
+    </button>
+    <button type="button" class="qadd-example" onclick="qaddExample(this)" data-command="Запиши идею для проекта" style="display:block;width:100%;box-sizing:border-box;padding:10px;text-align:left;background:var(--card,#222);color:inherit;border:1px solid var(--border,#555);border-radius:10px;white-space:normal;cursor:pointer;">
+      <strong style="display:block;margin-bottom:4px;">📝 Заметка</strong>
+      <span style="display:block;">Запиши идею для проекта</span>
+      <small style="display:block;opacity:.7;margin-top:4px;">Результат: Заметка «Идея для проекта»</small>
+    </button>
+    <button type="button" class="qadd-example" onclick="qaddExample(this)" data-command="Купить молоко и хлеб" style="display:block;width:100%;box-sizing:border-box;padding:10px;text-align:left;background:var(--card,#222);color:inherit;border:1px solid var(--border,#555);border-radius:10px;white-space:normal;cursor:pointer;">
+      <strong style="display:block;margin-bottom:4px;">🛒 Покупки</strong>
+      <span style="display:block;">Купить молоко и хлеб</span>
+      <small style="display:block;opacity:.7;margin-top:4px;">Результат: Две покупки: «Молоко» и «Хлеб»</small>
+    </button>
+    <button type="button" class="qadd-example" onclick="qaddExample(this)" data-command="Потратил 450 рублей на такси" style="display:block;width:100%;box-sizing:border-box;padding:10px;text-align:left;background:var(--card,#222);color:inherit;border:1px solid var(--border,#555);border-radius:10px;white-space:normal;cursor:pointer;">
+      <strong style="display:block;margin-bottom:4px;">💸 Расход</strong>
+      <span style="display:block;">Потратил 450 рублей на такси</span>
+      <small style="display:block;opacity:.7;margin-top:4px;">Результат: Расход «Такси», 450 ₽</small>
+    </button>
+    <button type="button" class="qadd-example" onclick="qaddExample(this)" data-command="Допиши в заметку №123: Проверить документы" style="display:block;width:100%;box-sizing:border-box;padding:10px;text-align:left;background:var(--card,#222);color:inherit;border:1px solid var(--border,#555);border-radius:10px;white-space:normal;cursor:pointer;">
+      <strong style="display:block;margin-bottom:4px;">✍️ Дополнить заметку</strong>
+      <span style="display:block;">Допиши в заметку №123: Проверить документы</span>
+      <small style="display:block;opacity:.7;margin-top:4px;">Результат: Дополнение заметки №123 после подтверждения</small>
+    </button>
+  </div>
+</details>
     <div id="qadd-voice-error" role="status" aria-live="polite" style="display:none;margin-bottom:8px;font-weight:600;">Ты мне?</div>
     <textarea id="qadd-in" placeholder="Что записать?" spellcheck="true" lang="ru" oninput="_qaVoiceError(false);_qaResetParsed()"></textarea>
     <div class="qadd-row">
@@ -16378,6 +16413,25 @@ window._qaddSync = function (tab) {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();
 //НП: При открытии быстрого добавления сразу начинаем слушать команду.
+//НП: Пример подставляется без разбора и без потери текущего текста.
+window.qaddExample = function (button) {
+  var input = document.getElementById('qadd-in');
+  var go = document.getElementById('qadd-go');
+  var command = button && button.getAttribute('data-command');
+  if (!input || !go || !command) return;
+  if (input.disabled || go.disabled || _qaItems.length) {
+    toast('Сначала заверши работу с разобранными записями');
+    return;
+  }
+  input.value += (input.value && !/\n$/.test(input.value) ? '\n' : '') + command;
+  window._qaVoiceError(false);
+  window._qaNoAi = false;
+  _qaRender();
+  _focusField(input);
+  if (typeof input.setSelectionRange === 'function') {
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+};
 window.qaddOpen = function (options) {
   var ov = document.getElementById('qadd-ov');
   var autoVoice = !(options && options.autoVoice === false);
