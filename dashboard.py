@@ -3827,6 +3827,61 @@ async def api_shared_archive(list_id: int, request: Request = None):
     return {"ok": True} if ok else r
 
 
+@app.post("/api/quick_shared_add")
+async def api_quick_shared_add(body: dict, request: Request = None):
+    #НП: Подтверждение и адресат проверяются на сервере.
+    uid = _shared_uid(request)
+    if not isinstance(body, dict):
+        return JSONResponse(
+            {"ok": False, "error": "Неверные данные"},
+            status_code=422,
+        )
+
+    list_id = body.get("list_id")
+    participant_uid = body.get("participant_uid")
+    title = body.get("title")
+    participant_name = body.get("participant_name")
+    text = body.get("text")
+    confirmed = body.get("confirmed")
+    request_id = body.get("request_id")
+
+    valid = (
+        type(list_id) is int and list_id > 0
+        and type(participant_uid) is int and participant_uid > 0
+        and participant_uid != uid
+        and isinstance(title, str) and bool(title.strip())
+        and isinstance(participant_name, str)
+        and bool(participant_name.strip())
+        and isinstance(text, str) and bool(text.strip())
+        and confirmed is True
+        and isinstance(request_id, str)
+        and len(request_id) == 32
+        and all(ch in "0123456789abcdef" for ch in request_id)
+    )
+    if not valid:
+        return JSONResponse(
+            {"ok": False, "error": "Подтверди список и участника"},
+            status_code=422,
+        )
+
+    S = _shared()
+    ok, result = await _shared_call(
+        S.add_items,
+        list_id,
+        uid,
+        [text],
+        None,
+        None,
+        title,
+        participant_uid,
+        participant_name,
+        request_id,
+    )
+    return {"ok": True, "ids": result} if ok else JSONResponse(
+        result, status_code=409 if result.get("conflict") else 422
+    )
+
+
 @app.post("/api/shared/{list_id}/items")
 async def api_shared_add(list_id: int, body: dict, request: Request = None):
     uid = _shared_uid(request)
@@ -5395,6 +5450,46 @@ def _quick_clean(data, tz, now):
 async def api_quick_parse(body: dict, request: Request = None):
     import quick_notes
     original = str((body or {}).get("text") or "").strip()
+
+    # НП: Адресная команда общего списка проверяется без ИИ.
+    import quick_shared_voice
+    shared_command = quick_shared_voice.parse_command(original)
+    if shared_command is not None:
+        uid = _shared_uid(request)
+        ok, available = await _shared_call(_shared().lists_for, uid)
+        if not ok:
+            return {"ok": False, "error": "Не удалось получить доступные общие списки"}
+
+        matches = quick_shared_voice.match_lists(
+            available.get("lists", []),
+            shared_command["title"],
+            shared_command["person"],
+        )
+        shared_id = matches[0]["id"] if len(matches) == 1 else None
+        error = (
+            "" if len(matches) == 1 else
+            "Найдено несколько подходящих участников или списков — уточни выбор"
+            if matches else
+            "Не найден доступный общий список с указанным участником"
+        )
+        item = {
+            "type": "shared",
+            "text": shared_command["text"],
+            "shared_id": shared_id,
+            "shared_participant_uid": (
+                matches[0]["participant_uid"] if len(matches) == 1 else None
+            ),
+            "shared_confirmed": False,
+            "shared_title": shared_command["title"],
+            "shared_person": shared_command["person"],
+            "shared_candidates": matches,
+            "when": None,
+            "at_ts": None,
+        }
+        if error:
+            item["err"] = error
+        return {"ok": True, "ai": False, "direct": True, "items": [item]}
+
     try:
         command = quick_notes.parse_command(original)
         if command is not None:
