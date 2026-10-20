@@ -1401,7 +1401,7 @@ def _gpt_call(messages: list, model: str = "") -> dict:
     model = (model or "").strip()
     if model == "openrouter":
         return {"content": _gpt_chat_openrouter(full),
-                "model": "nemotron-3-super-120b"}
+                "model": "nemotron-3-ultra-550b"}
     try:
         key = open(_GROQ_KEY_PATH, encoding="utf-8").read().strip()
     except Exception:
@@ -1419,10 +1419,10 @@ def _gpt_call(messages: list, model: str = "") -> dict:
                     "model": use}
         # фоллбэк на OpenRouter при ошибке Groq
         return {"content": _gpt_chat_openrouter(full),
-                "model": "nemotron-3-super-120b"}
+                "model": "nemotron-3-ultra-550b"}
     except Exception:
         return {"content": _gpt_chat_openrouter(full),
-                "model": "nemotron-3-super-120b"}
+                "model": "nemotron-3-ultra-550b"}
 
 
 def _gpt_chat(messages: list) -> str:
@@ -1525,7 +1525,7 @@ def _gpt_chat_openrouter(messages: list) -> str:
     """\u0417\u0430\u043f\u0430\u0441\u043d\u043e\u0439 \u043f\u0440\u043e\u0432\u0430\u0439\u0434\u0435\u0440 (OpenRouter, :free)."""
     import httpx
     try:
-        key = open("/root/telegram_bot/Data/openrouter_key.txt", encoding="utf-8").read().strip()
+        key = open("/root/.config/npcore/openrouter.key", encoding="utf-8").read().strip()
     except Exception:
         return "\u041e\u0448\u0438\u0431\u043a\u0430: AI \u043d\u0435\u0434\u043e\u0441\u0442\u0443\u043f\u0435\u043d"
     proxy = _groq_proxy_url()
@@ -1533,7 +1533,7 @@ def _gpt_chat_openrouter(messages: list) -> str:
         with httpx.Client(proxy=proxy, timeout=60) as c:
             r = c.post("https://openrouter.ai/api/v1/chat/completions",
                 headers={"Authorization": f"Bearer {key}"},
-                json={"model": "nvidia/nemotron-3-super-120b-a12b:free",
+                json={"model": "nvidia/nemotron-3-ultra-550b-a55b:free",
                       "messages": messages,
                       "max_tokens": 4000, "temperature": 0.6})
         if r.status_code == 200:
@@ -1548,8 +1548,8 @@ def _gpt_chat_openrouter(messages: list) -> str:
 # перехватываем httpx на отправке. Ответ OpenRouter в том же формате OpenAI, вызывающий код ничего не замечает.
 # Распознавание речи (audio/transcriptions) так не спасти — у OpenRouter его нет.
 _OR_URL = "https://openrouter.ai/api/v1/chat/completions"
-_OR_MODEL = "nvidia/nemotron-3-super-120b-a12b:free"
-_OR_KEY_PATH = "/root/telegram_bot/Data/openrouter_key.txt"
+_OR_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
+_OR_KEY_PATH = "/root/.config/npcore/openrouter.key"
 _GROQ_FALLBACK_CODES = {403, 429, 500, 502, 503, 504}
 _GROQ_FB_STATS = {"used": 0, "ok": 0, "last": ""}
 
