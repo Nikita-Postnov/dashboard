@@ -2074,7 +2074,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 @media (max-width:350px){.npc-panel{padding:9px}.npc-key-grid{gap:5px}.npc-sci-grid{gap:3px}
 .npc-sci-grid .npc-key{font-size:11px;min-height:40px}}
 </style>
-<!-- WORKSPACE-ASSETS:940e53a1c8184f918b0930961c11453b4b9441d157d863d393d3b447f798aff5 -->
+<!-- WORKSPACE-ASSETS:ecb2d2edeb68ec6c3007581eabd8ec7e25922c5321c297348c8f306a4ceddb23 -->
 </head>
 <body>
 
@@ -12724,6 +12724,9 @@ function _focusField(target) {
   for (var node = el; node && node !== document.body; node = node.parentElement) {
     if (node.hidden || getComputedStyle(node).display === 'none' || getComputedStyle(node).visibility === 'hidden') return;
   }
+  //НП: Закрытая форма не должна перехватывать фокус у открытой.
+  var qcOverlay = el.closest('#qc-overlay');
+  if (qcOverlay && !qcOverlay.classList.contains('show')) return;
   var sheet = document.getElementById('records-sheet') || document.getElementById('workspace-sheet');
   if (sheet && !sheet.contains(el)) return;
   // Меню «+» находится выше форм и иначе съедает первое нажатие на поле.
@@ -16382,6 +16385,7 @@ window.qaddOpen = function (options) {
   ov.classList.add('show'); window.NPWorkspace?.formOpened('qadd-ov');
   if (!document.getElementById('qadd-go').disabled) _qaRender();
   var input = document.getElementById('qadd-in');
+  if (!alreadyOpen && !input.disabled) _focusField(input);
   if (autoVoice && !alreadyOpen) {
     window.qaddMic();
   } else {
