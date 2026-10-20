@@ -476,7 +476,9 @@
       if (!refreshSkipped) {
         const root = $(tab+'-list'); if (root) apply(root,{fields:oldFields});
         details.forEach(([id,open]) => { if ($(id)) $(id).open = open; });
-        if (!userNavigated && Math.abs(window.scrollY-y)>1) window.scrollTo(0,y);
+        // НП: На тренировке не возвращаем прокрутку принудительно.
+        // НП: Остальные вкладки сохраняют прежнее поведение.
+        if (!['checks','checks2'].includes(tab) && !userNavigated && Math.abs(window.scrollY-y)>1) window.scrollTo(0,y);
         revision = data.revision; deferred = false; applyToday();
       }
     } catch (_) { /* Existing data and drafts stay visible. */ }
