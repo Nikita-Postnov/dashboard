@@ -3707,21 +3707,35 @@ async function toggleSubCheck(li, ii, si){
     var _rspan = document.getElementById('reps-' + li + '-' + ii);
     if (_rspan) _rspan.textContent = '[' + Math.min(_cur, _reps) + '/' + _reps + ']';
     if (_cur < _reps) {
-      // не последний подход — сбросить подпункты на сервере и локально
-      (async function () {
-        try {
-          await fetch('/api/checks/sub_reset_item', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name: cl.name, idx: ii})});
-        } catch (e) {}
-        it.s.forEach(function (x, _si) { x.d = false; _chkMark('sub-' + li + '-' + ii + '-' + _si, false); });
-        it.d = false; _chkMark('itm-' + li + '-' + ii, false); _chkRefreshCounts(li, ii);
-      })();
+      // НП: Следующий подход начинаем локально без перестроения карточки.
+      // НП: Серверный сброс выполняется после сохранения последней отметки.
+      it.s.forEach(function (x, _si) {
+        x.d = false;
+        _chkMark('sub-' + li + '-' + ii + '-' + _si, false);
+      });
+      it.d = false;
+      _chkMark('itm-' + li + '-' + ii, false);
+      _chkRefreshCounts(li, ii);
+      var _resetAfterToggle = true;
     }
   }
   try {
     const r = await fetch('/api/checks/sub_toggle', {method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({name: cl.name, idx: ii, sidx: si})});
     const j = await r.json();
-    if (j && j.ok === false) loadChecks();
+    if (j && j.ok === false) {
+      loadChecks();
+      return;
+    }
+    if (_resetAfterToggle) {
+      const reset = await fetch('/api/checks/sub_reset_item', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({name: cl.name, idx: ii})
+      });
+      const result = await reset.json();
+      if (!reset.ok || result.ok !== true) loadChecks();
+    }
   } catch (e) { loadChecks(); }
 }
 async function addSubCheck(li, ii){
