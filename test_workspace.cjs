@@ -1682,7 +1682,11 @@ test('personal tabs hide only requested buttons, skip swipes and keep System acc
   f.w.showTab('system');await delay(20);for (const id of ['today','system']) {const input=f.$('personal-tabs').querySelector('[data-tab-setting="'+id+'"]');assert.equal(input.checked,true);assert.equal(input.disabled,true);}
   f.w.showTab('notes');f.w.NPPersonal.change({hidden_tabs:['notes','memes','system','today']});await delay(20);
   assert.equal(f.w.eval('currentTab'),'system');assert.equal(f.w.document.querySelector('[data-tab="notes"]').classList.contains('np-tab-hidden'),true);assert.equal(f.w.document.querySelector('[data-tab="system"]').classList.contains('np-tab-hidden'),false);
-  assert.deepEqual(f.server.uiPrefs.personal.hidden_tabs,['notes','memes']);f.w.showTab('reminders');f.w._switchTabBy(1);assert.equal(f.w.eval('currentTab'),'todos');
+  assert.deepEqual(f.server.uiPrefs.personal.hidden_tabs,['notes','memes']);f.w.showTab('reminders');
+  assert.equal(typeof f.w._switchTabBy,'undefined');
+  assert.equal(f.w.eval('currentTab'),'reminders');
+  f.w.showTab('todos');
+  assert.equal(f.w.eval('currentTab'),'todos');
   f.w.showTab('system');await delay(20);f.$('personal-tabs').querySelector('button').click();await delay(20);assert.equal(f.w.document.querySelectorAll('.np-tab-hidden').length,0);assert.equal(f.errors.length,0);
  }finally{await delay(50);await f.close();}
 });
@@ -1691,7 +1695,9 @@ test('personal settings merge fields, restore on another device and retain guest
   f.w.NPPersonal.change({hidden_tabs:['game','map']});f.w.NPPersonal.change({rest_seconds:45});await delay(30);assert.deepEqual(server.uiPrefs.personal,{hidden_tabs:['game','map'],rest_seconds:45});
   second=await fixture({server});assert.equal(second.w.document.querySelector('[data-tab="map"]').classList.contains('np-tab-hidden'),true);assert.equal(second.$('rest-seconds').value,'45');
   guest=await fixture({uid:333,server,storage:f.saved()});assert.equal(guest.w.document.querySelectorAll('.np-tab-hidden').length,0);assert.equal(guest.w.document.querySelector('[data-tab="system"]').style.display,'none');
-  guest.w._switchTabBy(1);assert.equal(guest.w.eval('currentTab'),'reminders');guest.W.captureAll();assert.equal(Object.keys(guest.W.drafts()).length,0);
+  assert.equal(typeof guest.w._switchTabBy,'undefined');
+  guest.w.showTab('reminders');
+  assert.equal(guest.w.eval('currentTab'),'reminders');guest.W.captureAll();assert.equal(Object.keys(guest.W.drafts()).length,0);
  }finally{await delay(50);await f.close();second?.close();guest?.close();}
 });
 test('personal offline preferences survive reopening and stale reads cannot revert local edits',async()=>{
