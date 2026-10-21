@@ -515,6 +515,56 @@ body {
 .qa-note-del { border: 1px solid #c0392b; color: #e74c3c; }
 .today-head { font-size: 17px; font-weight: 600; margin: 4px 0 14px; color: var(--text); }
 .today-sec { margin-bottom: 18px; }
+
+/* Постнов Никита
+   Цветные мини-карточки прогноза. */
+.wx-days {
+  display:flex;
+  gap:7px;
+  overflow-x:auto;
+  margin-top:11px;
+  padding:2px 1px 9px;
+  scrollbar-width:thin;
+  -webkit-overflow-scrolling:touch;
+}
+.wx-day {
+  flex:0 0 55px;
+  box-sizing:border-box;
+  padding:9px 3px 8px;
+  text-align:center;
+  border:1px solid rgba(150,170,195,.13);
+  border-radius:11px;
+  background:rgba(145,165,195,.06);
+}
+.wx-day:first-child {
+  border-color:rgba(139,115,230,.65);
+  background:rgba(139,115,230,.15);
+}
+.wx-dow {font-size:11px;color:var(--hint)}
+.wx-day:first-child .wx-dow {color:#cbbaff;font-weight:600}
+.wx-symbol {
+  display:flex;
+  justify-content:center;
+  align-items:center;
+  height:31px;
+  font-size:22px;
+}
+.wx-symbol svg {width:25px;height:25px;stroke:currentColor}
+.wx-symbol.sunny {color:#ffca65}
+.wx-symbol.cloudy {color:#b4c9df}
+.wx-symbol.rainy {color:#68b9ff}
+.wx-symbol.snowy {color:#9de1ff}
+.wx-symbol.stormy {color:#cca7ff}
+.wx-max {font-size:13px;font-weight:700}
+.wx-max.warm {color:#ffd18b}
+.wx-max.cold {color:#9fd8ff}
+.wx-min {font-size:11px;color:#92a9c3;margin-top:2px}
+.wx-rates {
+  margin-top:6px;
+  padding-top:9px;
+  border-top:1px solid rgba(150,170,195,.16);
+}
+
 .today-sec-hd { font-size: 14px; font-weight: 500; opacity: 0.7; margin-bottom: 8px; }
 .today-card { background: var(--secondary); border-radius: 10px; padding: 11px 13px; margin-bottom: 7px;
   cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -10972,17 +11022,26 @@ function _renderToday(d) {
   return S + g + E;
 }
 function _wxForecastHtml(w) {
+  // Постнов Никита
+  // Отображаем прогноз компактными цветными карточками.
   var fc = (w && w.forecast) || [];
   if (!fc.length) return '';
   var cells = fc.map(function (f) {
-    return '<div style="flex:0 0 auto;text-align:center;min-width:42px;padding:2px 0;">'
-      + '<div style="font-size:11px;opacity:.6;">' + escHtml(String(f.dow || '')) + '</div>'
-      + '<div style="font-size:17px;line-height:1.4;">' + _wxIcon(f.code) + '</div>'
-      + '<div style="font-size:12px;font-weight:600;">' + escHtml(String(f.max)) + '\u00b0</div>'
-      + '<div style="font-size:11px;opacity:.5;">' + escHtml(String(f.min)) + '\u00b0</div>'
+    var code = Number(f.code);
+    var kind = code >= 95 ? 'stormy'
+      : code >= 71 && code <= 86 ? 'snowy'
+      : code >= 51 && code <= 67 || code >= 80 && code <= 82 ? 'rainy'
+      : code <= 1 ? 'sunny' : 'cloudy';
+    var temp = Number(f.max);
+    var tone = Number.isFinite(temp) && temp < 0 ? 'cold' : 'warm';
+    return '<div class="wx-day">'
+      + '<div class="wx-dow">' + escHtml(String(f.dow || '')) + '</div>'
+      + '<div class="wx-symbol ' + kind + '">' + _wxIcon(f.code) + '</div>'
+      + '<div class="wx-max ' + tone + '">' + escHtml(String(f.max)) + '\u00b0</div>'
+      + '<div class="wx-min">' + escHtml(String(f.min)) + '\u00b0</div>'
       + '</div>';
   }).join('');
-  return '<div style="display:flex;gap:4px;overflow-x:auto;margin-top:8px;padding-bottom:2px;-webkit-overflow-scrolling:touch;">' + cells + '</div>';
+  return '<div class="wx-days">' + cells + '</div>';
 }
   var quote = _todayFxData || d.fx;
   var ratesHtml = _ratesLine(quote ? (quote.ok ? quote.rates : null) : d.rates, quote);
@@ -10997,7 +11056,7 @@ function _wxForecastHtml(w) {
       '<span style="font-size:13px;opacity:.6;font-weight:400;margin-left:8px;">' + escHtml(String(w.desc || '')) + '</span></div>' +
       '<div style="font-size:12px;opacity:.55;margin-top:3px;">' + _wt + '</div>'
       + _wxForecastHtml(w)
-      + '<div data-today-rates>' + ratesHtml + '</div></div>';
+      + '<div class="wx-rates" data-today-rates>' + ratesHtml + '</div></div>';
   } else {
     // Погоды нет — курс показываем отдельной карточкой.
     html += '<div data-workspace-block="weather" data-today-rates-card' + (ratesHtml ? '' : ' hidden') + ' style="background:var(--secondary);border-radius:12px;padding:10px 14px;margin-bottom:12px;">'
