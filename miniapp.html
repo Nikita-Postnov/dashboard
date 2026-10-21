@@ -18913,16 +18913,119 @@ window.loadDev = async function _devLazy () {
 <script>
 (function(){
   'use strict';
+  // Постнов Никита
+  // Открываем камеру внутри MiniApp вместо системного выбора файлов.
   window.todayOcrPick = function(source){
-    var input=document.getElementById(
-      source==='camera'?'today-ocr-camera':'today-ocr-gallery'
-    );
-    if(input)input.click();
+    if(source !== 'camera'){
+      var gallery=document.getElementById('today-ocr-gallery');
+      if(gallery)gallery.click();
+      return;
+    }
+
+    var previous=document.getElementById('today-ocr-camera-dialog');
+    if(previous)previous.remove();
+
+    var overlay=document.createElement('div');
+    overlay.id='today-ocr-camera-dialog';
+    overlay.style.cssText='position:fixed;inset:0;z-index:99999;background:#000d;display:flex;align-items:center;justify-content:center;padding:12px;box-sizing:border-box';
+
+    var panel=document.createElement('section');
+    panel.style.cssText='width:100%;max-width:550px;background:var(--bg);color:var(--text);padding:16px;border-radius:14px;box-sizing:border-box';
+    panel.setAttribute('role','dialog');
+    panel.setAttribute('aria-modal','true');
+    panel.setAttribute('aria-label','Камера');
+
+    var title=document.createElement('h3');
+    title.textContent='📷 Камера';
+
+    var video=document.createElement('video');
+    video.autoplay=true;
+    video.playsInline=true;
+    video.muted=true;
+    video.style.cssText='display:block;width:100%;max-height:65dvh;object-fit:contain;background:#000;border-radius:10px';
+
+    var status=document.createElement('p');
+    status.setAttribute('role','status');
+    status.textContent='Открываю камеру…';
+
+    var actions=document.createElement('div');
+    actions.style.cssText='display:flex;gap:8px;margin-top:12px;flex-wrap:wrap';
+
+    var stream=null;
+    var closed=false;
+
+    function close(){
+      closed=true;
+      if(stream)stream.getTracks().forEach(function(track){track.stop();});
+      video.srcObject=null;
+      overlay.remove();
+    }
+
+    var shoot=document.createElement('button');
+    shoot.type='button';
+    shoot.textContent='Сфотографировать';
+    shoot.disabled=true;
+    shoot.onclick=function(){
+      if(!stream || !video.videoWidth || !video.videoHeight)return;
+
+      var canvas=document.createElement('canvas');
+      var scale=Math.min(1,2400/video.videoWidth,2400/video.videoHeight);
+      canvas.width=Math.round(video.videoWidth*scale);
+      canvas.height=Math.round(video.videoHeight*scale);
+      canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height);
+
+      canvas.toBlob(function(blob){
+        if(!blob)return;
+        var file=new File([blob],'photo.jpg',{type:'image/jpeg'});
+        close();
+        window.todayOcrProcess(file);
+      },'image/jpeg',0.92);
+    };
+
+    var cancel=document.createElement('button');
+    cancel.type='button';
+    cancel.textContent='Закрыть';
+    cancel.onclick=close;
+
+    actions.append(shoot,cancel);
+    panel.append(title,video,status,actions);
+    overlay.append(panel);
+    document.body.append(overlay);
+
+    if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+      status.textContent='Telegram не предоставил доступ к камере';
+      return;
+    }
+
+    navigator.mediaDevices.getUserMedia({
+      audio:false,
+      video:{facingMode:{ideal:'environment'}}
+    }).then(function(camera){
+      if(closed){
+        camera.getTracks().forEach(function(track){track.stop();});
+        return;
+      }
+      stream=camera;
+      video.srcObject=camera;
+      video.play().catch(function(){});
+      video.onloadedmetadata=function(){
+        shoot.disabled=false;
+        status.textContent='Наведите камеру на текст';
+      };
+    }).catch(function(){
+      if(!closed)status.textContent='Нет доступа к камере. Проверьте разрешение камеры для Telegram.';
+    });
   };
 
-  window.todayOcrRead = async function(input){
+  window.todayOcrRead = function(input){
     var file=input.files && input.files[0];
     input.value='';
+    if(file)window.todayOcrProcess(file);
+  };
+
+  // Постнов Никита
+  // Камера и галерея используют один обработчик распознавания.
+  window.todayOcrProcess = async function(file){
     if(!file)return;
 
     var old=document.getElementById('today-ocr-dialog');
