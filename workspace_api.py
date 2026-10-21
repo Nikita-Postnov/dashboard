@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 import quick_notes
 import record_attachments
 
-BLOCKS = ('reminders', 'todos', 'birthdays', 'weather', 'shared', 'quiet', 'countdown', 'fx', 'time', 'qr', 'ocr', 'separator1', 'separator2', 'separator3')
+BLOCKS = ('reminders', 'todos', 'birthdays', 'weather', 'shared', 'quiet', 'countdown', 'fx', 'time', 'qr', 'ocr', 'separator1', 'separator2', 'separator3', 'separator4', 'separator5', 'separator6', 'separator7', 'separator8', 'separator9', 'separator10', 'separator11', 'separator12', 'separator13')
 CREATORS = {
     '/api/shop': 'api_shop_create', '/api/expenses': 'api_expenses_add',
     '/api/subs': 'api_subs_create', '/api/birthdays': 'api_birthday_create',
