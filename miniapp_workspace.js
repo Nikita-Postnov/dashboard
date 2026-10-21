@@ -783,6 +783,27 @@
           options = Object.assign({},options,{body:JSON.stringify(body)});
         }
       }
+      // НП: Изменения геонапоминаний обрабатывает штатный API.
+      // НП: Офлайн-очередь не поддерживает геопараметры.
+      const reminderGeoEdit =
+        method === 'PATCH' &&
+        /^\/api\/reminders\/[1-9]\d*$/.test(url.pathname) &&
+        body &&
+        Object.keys(body).some(
+          key=>key.startsWith('geo_') && body[key] != null
+        );
+
+      if(reminderGeoEdit) {
+        const response = await nativeFetch(input,options);
+        if(response.ok &&
+           (await response.clone().json().catch(()=>({}))).ok===true) {
+          window.NPRecords?.summaryDrop();
+          W.refreshReadCache(url.pathname);
+          if(root)W.clearContext(root.id);
+        }
+        return response;
+      }
+
       if(body && updatePath(url.pathname,method)) {
         const base=await mutationBase(url.pathname);
         if(base){
@@ -793,7 +814,13 @@
           if(body.expected_planning){base.priority=body.expected_planning.priority;base.deadline_at=body.expected_planning.deadline_at;}
           if(Array.isArray(body.expected_subtasks))base.subtasks=body.expected_subtasks;
           // Existing editor guards stay attached; the durable envelope carries the original snapshot too.
-          const result=await enqueue(url.pathname,body,undefined,method,base);
+          // НП: Пустые геополя не нужны офлайн-очереди обычных напоминаний.
+          const queuedBody = /^\/api\/reminders\/[1-9]\d*$/.test(url.pathname)
+            ? Object.fromEntries(Object.entries(body).filter(
+                ([key,value])=>!key.startsWith('geo_') || value != null
+              ))
+            : body;
+          const result=await enqueue(url.pathname,queuedBody,undefined,method,base);
           if(root && result.ok && (await result.clone().json()).ok)W.clearContext(root.id);
           return result;
         }
