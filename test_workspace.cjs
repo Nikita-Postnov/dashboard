@@ -178,6 +178,44 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
       if(path==='/api/meters')return json({ok:true,meters:[]});
       return json({ok:true,items:[],notes:[],todos:[],order:[],blocks:[],lists:[],channels:[],kind:'sport'});
     };
+    // НП: Тестовый XMLHttpRequest использует тот же сервер, что и fetch.
+    w.XMLHttpRequest = class {
+      constructor() {
+        this.upload = {};
+        this.headers = {};
+        this.status = 0;
+        this.responseText = '';
+        this.aborted = false;
+      }
+      open(method,url) {
+        this.method = method;
+        this.url = url;
+      }
+      setRequestHeader(name,value) {
+        this.headers[name] = value;
+      }
+      send(body) {
+        Promise.resolve().then(() =>
+          fetchMock(this.url,{
+            method:this.method,
+            headers:this.headers,
+            body
+          })
+        ).then(async response => {
+          if(this.aborted)return;
+          this.upload.onload?.();
+          this.status = response.status;
+          this.responseText = await response.text();
+          if(!this.aborted)this.onload?.();
+        }).catch(() => {
+          if(!this.aborted)this.onerror?.();
+        });
+      }
+      abort() {
+        this.aborted = true;
+        this.onabort?.();
+      }
+    };
     w.fetch=(...args)=>track(new Promise((resolve,reject)=>{
       const abort=()=>reject(new w.DOMException('Test window closed','AbortError'));
       if(lifecycle.signal.aborted){abort();return;}
