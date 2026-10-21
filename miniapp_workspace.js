@@ -2,8 +2,8 @@
 (function () {
   'use strict';
   const W = window.NPWorkspace = {};
-  const BLOCKS = ['reminders','todos','birthdays','weather','shared','quiet','countdown','fx','time','qr','ocr'];
-  const LABELS = ['Напоминания','Задачи','Дни рождения','Погода','Общий список','Тихие часы','Отсчёты','Валюты','Расчёт времени','QR','Текст с изображения'];
+  const BLOCKS = ['reminders','todos','birthdays','weather','shared','quiet','countdown','fx','time','qr','ocr','separator1','separator2','separator3'];
+  const LABELS = ['Напоминания','Задачи','Дни рождения','Погода','Общий список','Тихие часы','Отсчёты','Валюты','Расчёт времени','QR','Текст с изображения','Разделитель 1','Разделитель 2','Разделитель 3'];
   const ROOTS = ['shared-quantity-sheet','shared-template-sheet','shared-group-sheet','colleagues-sheet','colleague-import-sheet','qc-overlay','modal-overlay','rec-overlay','bday-overlay','subs-overlay','exp-overlay','mtr-add-overlay','mtr-overlay','shop-edit-overlay','wd-ed-ov','qadd-ov','notes-list','todos-list','shop-list','shared-list','cd-box','watch-list','expenses-list','subs-list','birthdays-list','checks-list','checks2-list','translator-list','gpt-list','recall-list','words-list','qa-list','dev-list'];
   // Dates, currencies and other form defaults are not unfinished records.
   const CONTENT = {
@@ -520,7 +520,9 @@
     host.classList.toggle('workspace-compact',today.compact);
     const order = Array.from(new Set([...today.order,...BLOCKS]));
     host.querySelectorAll('[data-workspace-block]').forEach(node => {
-      const id = node.dataset.workspaceBlock, hide = today.hidden.includes(id) || node.hasAttribute('data-today-rates-card') && !node.querySelector('[data-today-rates]')?.innerHTML;
+      const id = node.dataset.workspaceBlock,
+        hide = today.hidden.includes(id) ||
+          (id.startsWith('separator') && !today.order.includes(id)) || node.hasAttribute('data-today-rates-card') && !node.querySelector('[data-today-rates]')?.innerHTML;
       if (node.hidden !== hide) node.hidden = hide;
       const index = String(order.indexOf(id)); if (node.style.order !== index) node.style.order = index;
     });
@@ -535,7 +537,13 @@
   }
   function button(label,fn) { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = fn; return b; }
   W.showToday = function () {
-    const box = sheet('Мой экран «Сегодня»'), value = JSON.parse(JSON.stringify(prefs.today)); value.order = Array.from(new Set([...value.order,...BLOCKS]));
+    const box = sheet('Мой экран «Сегодня»'), value = JSON.parse(JSON.stringify(prefs.today));
+    // Постнов Никита
+    // Новые разделители изначально выключены для существующих пользователей.
+    for (const id of ['separator1','separator2','separator3']) {
+      if (!value.order.includes(id) && !value.hidden.includes(id)) value.hidden.push(id);
+    }
+    value.order = Array.from(new Set([...value.order,...BLOCKS]));
     const rows = document.createElement('div'); box.appendChild(rows);
     function draw() { rows.replaceChildren(); value.order.forEach((id,i) => {
       const row = document.createElement('div'); row.className = 'workspace-row'; const label = document.createElement('label'), check = document.createElement('input'); check.type = 'checkbox'; check.checked = !value.hidden.includes(id);
@@ -836,7 +844,21 @@
     const drafts = button('Мои черновики',W.showDrafts); drafts.id = 'workspace-drafts'; const state = document.createElement('span'); state.id = 'workspace-status'; state.setAttribute('role','status'); bar.append(drafts,state);
     const tabs = document.querySelector('.tabs'); if (tabs) tabs.after(bar); else document.body.prepend(bar);
     const host = document.createElement('section'); host.id = 'workspace-today'; const today = $('today-list');
-    if (today) { today.before(host); const settings = button('⚙ Мой экран',W.showToday); settings.id = 'workspace-today-settings'; host.append(settings); host.append(today); ['shared-widget','quiet-box','cd-box','fx-box','time-calc-box','today-qr','today-ocr'].forEach((id,i) => { const node = $(id); if (node) { node.dataset.workspaceBlock = ['shared','quiet','countdown','fx','time','qr','ocr'][i]; host.appendChild(node); } }); }
+    if (today) { today.before(host); const settings = button('⚙ Мой экран',W.showToday); settings.id = 'workspace-today-settings'; host.append(settings); host.append(today); ['shared-widget','quiet-box','cd-box','fx-box','time-calc-box','today-qr','today-ocr'].forEach((id,i) => { const node = $(id); if (node) { node.dataset.workspaceBlock = ['shared','quiet','countdown','fx','time','qr','ocr'][i]; host.appendChild(node); } });
+      ['separator1','separator2','separator3'].forEach(id => {
+        const line = document.createElement('div');
+        line.dataset.workspaceBlock = id;
+        line.className = 'workspace-today-separator';
+        line.setAttribute('role','separator');
+        line.setAttribute('aria-label', 'Разделитель');
+        host.appendChild(line);
+      });
+    }
+    // Постнов Никита
+    // Нейтральная горизонтальная линия для визуального разделения блоков.
+    const separatorStyle = document.createElement('style');
+    separatorStyle.textContent = '#workspace-today .workspace-today-separator{display:block;height:0;min-height:0;border:0;border-top:1px solid var(--border);margin:14px 0;pointer-events:none}#workspace-today .workspace-today-separator[hidden]{display:none!important}';
+    document.head.appendChild(separatorStyle);
     const style = document.createElement('style'); style.textContent = '#workspace-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 12px;font-size:12px;color:var(--hint)}#workspace-bar button,#workspace-today-settings,.workspace-sheet button{padding:8px 12px;border-radius:9px;border:1px solid var(--border);background:var(--secondary);color:var(--text);cursor:pointer}#workspace-today{display:flex;flex-direction:column}#workspace-today[hidden],[data-workspace-block][hidden]{display:none!important}#workspace-today #today-list:not([style*="display: none"]){display:contents}#workspace-today-settings{align-self:flex-end;margin-bottom:8px;order:-2}#workspace-today .today-head,#workspace-today .today-sum,#workspace-today .today-empty{order:-1}.workspace-compact .today-item{padding:7px 9px}.workspace-compact .today-sec{margin-bottom:6px}.workspace-sheet{position:fixed;inset:0;z-index:99990;background:#0009;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}.workspace-sheet-box{font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:540px;width:100%;max-height:85dvh;overflow:auto;background:var(--bg);color:var(--text);border-radius:16px;padding:18px;box-sizing:border-box}.workspace-sheet-box h2{font-size:18px}.workspace-sheet-box p{overflow-wrap:anywhere}.workspace-sheet-box button{font:inherit;min-height:44px;margin:4px}.workspace-sheet-box button:disabled{opacity:.6;cursor:wait}.workspace-sheet-box [data-remove-confirm]{margin-top:8px;padding:10px;border:1px solid var(--border);border-radius:10px}.workspace-sheet-box textarea{width:95%;min-height:90px}.workspace-card{padding:10px 0;border-bottom:1px solid var(--border)}.workspace-row{display:flex;align-items:center;gap:4px}.workspace-row label{flex:1}.workspace-row input{width:auto}'; document.head.appendChild(style);
     style.textContent += '#workspace-bar[hidden]{display:none!important}';
     style.textContent += '.workspace-sheet-box .workspace-compact-toggle{display:flex;align-items:center;gap:8px;margin-top:12px}.workspace-compact-toggle input{width:auto;margin:0;flex-shrink:0}.workspace-sheet-box button.workspace-today-save{display:block;width:100%;box-sizing:border-box;margin:14px 0 0;background:var(--btn);color:var(--btn-text);border-color:var(--btn)}';
