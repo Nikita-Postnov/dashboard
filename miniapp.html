@@ -17478,7 +17478,7 @@ window.wdOwnSave = async function () {
     var box = document.getElementById('spell-list'); if (!box) return;
     if (!document.getElementById('sp-in')) {
       box.innerHTML =
-        '<div class="sp-form"><input id="sp-in" maxlength="100" placeholder="Слово или фраза" autocomplete="off" ' +
+        '<div class="sp-form"><input id="sp-in" maxlength="500" placeholder="Слово, фраза или предложение" autocomplete="off" ' +
           'autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" ' +
           'onkeydown="if(event.key===\'Enter\'){event.preventDefault();spellCheck();}">' +
           '<button id="sp-btn" onclick="spellCheck()">Проверить</button></div>' +

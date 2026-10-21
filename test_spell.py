@@ -84,7 +84,7 @@ def test_cache(cl, monkeypatch):
 def test_validation(cl, monkeypatch):
     fake(monkeypatch, cl, [], {"correct": True})
     assert cl(O, "   ")[1] == {"ok": False, "error": "Введи слово"}
-    assert "до 100" in cl(O, "а" * 101)[1]["error"]
+    assert "до 500" in cl(O, "а" * 501)[1]["error"]
     assert cl(O, "12345 !!")[1]["error"] == "Нужны буквы"
     assert cl.llm_calls == []
     fake(monkeypatch, cl, [], {"variants": []})                    # нет поля correct → ответ ИИ не понят
@@ -102,7 +102,7 @@ def test_prompt_allows_obscene():
 def test_no_hint_line_and_short_placeholder():
     html = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
     assert "Проверяю любые слова" not in html and "sp-hint" not in html      # подпись убрана по просьбе
-    assert 'placeholder="Слово или фраза"' in html
+    assert 'placeholder="Слово, фраза или предложение"' in html
 
 
 def test_meanings_with_examples(cl, monkeypatch):
