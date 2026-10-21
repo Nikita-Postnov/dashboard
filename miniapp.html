@@ -17474,19 +17474,25 @@ window.wdOwnSave = async function () {
           '<button class="sp-hist-x" title="Удалить" onclick="event.stopPropagation();spellDelHist(' + i + ')">✕</button></div>';
       }).join('') + '</div>';
   }
+  window.spellResize = function (el) {
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = Math.min(200, Math.max(64, el.scrollHeight)) + 'px';
+  };
   window.loadSpell = function () {
     var box = document.getElementById('spell-list'); if (!box) return;
     if (!document.getElementById('sp-in')) {
       box.innerHTML =
-        '<div class="sp-form"><input id="sp-in" maxlength="500" placeholder="Слово, фраза или предложение" autocomplete="off" ' +
-          'autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" ' +
-          'onkeydown="if(event.key===\'Enter\'){event.preventDefault();spellCheck();}">' +
-          '<button id="sp-btn" onclick="spellCheck()">Проверить</button></div>' +
+        '<div class="sp-form"><textarea id="sp-in" rows="2" maxlength="500" placeholder="Слово, фраза или предложение" autocomplete="off" ' +
+        'autocapitalize="off" autocorrect="off" spellcheck="false" ' +
+        'style="flex:1;min-width:0;min-height:64px;max-height:200px;box-sizing:border-box;resize:none;overflow-y:auto;" ' +
+        'oninput="spellResize(this)"></textarea>' +
+      '<button id="sp-btn" onclick="spellCheck()">Проверить</button></div>' +
         '<div id="sp-res"></div><div id="sp-hist-box"></div>';
     }
     renderHist();
   };
-  window.spellAgain = function (el) { var i = document.getElementById('sp-in'); i.value = el.getAttribute('data-w'); spellCheck(); };
+  window.spellAgain = function (el) { var i = document.getElementById('sp-in'); i.value = el.getAttribute('data-w'); spellResize(i); spellCheck(); };
   window.spellClearHist = function () { saveHist([]); renderHist(); };
   window.spellDelHist = function (i) {         // SPELLHISTDEL v1: удалить одну запись из «Недавних»
     var h = hist(); if (i < 0 || i >= h.length) return;
