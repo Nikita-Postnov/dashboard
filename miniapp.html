@@ -15846,6 +15846,84 @@ async function _storageJson(url,options){
   if(!response.ok || value.ok===false) throw new Error(value.detail||value.error||'Хранилище недоступно');
   return value;
 }
+
+// НП: Прогресс отправки файлов и ожидание подтверждения хранилища.
+var _storageProgress = null;
+
+function _storagePaintProgress(){
+  var host = document.getElementById('storage-upload-progress');
+  if(!host)return;
+  var state = _storageProgress;
+  host.hidden = !state;
+  if(!state)return;
+  var percent = Math.max(0,Math.min(100,state.percent||0));
+  var label = host.querySelector('[data-upload-label]');
+  var detail = host.querySelector('[data-upload-detail]');
+  var meter = host.querySelector('progress');
+  label.textContent = state.name;
+  meter.value = percent;
+  detail.textContent = state.phase==='sending'
+    ? percent+'% · '+_fmtBytes(state.loaded)+' / '+_fmtBytes(state.total)
+    : state.phase==='processing'
+      ? 'Передано на VPS · '+(state.source==='yandex'
+        ? 'ожидаю сохранения на Яндекс.Диске'
+        : 'ожидаю сохранения файла')
+      : state.phase==='done' ? 'Загрузка завершена' : 'Загрузка прервана';
+}
+
+function _storageUploadRequest(url, form, file, source){
+  return new Promise(function(resolve,reject){
+    var xhr = new XMLHttpRequest();
+    var settled = false;
+    function fail(message){
+      if(settled)return;
+      settled=true;
+      reject(new Error(message));
+    }
+    xhr.open('POST',url,true);
+    var auth = typeof window._getInitData==='function'
+      ? window._getInitData() : (window._tgInitData||'');
+    if(auth)xhr.setRequestHeader('X-Telegram-Init-Data',auth);
+    xhr.upload.onprogress=function(event){
+      if(!event.lengthComputable)return;
+      _storageProgress={
+        name:file.name,source:source,phase:'sending',
+        loaded:Math.min(file.size,event.loaded),
+        total:file.size,
+        percent:Math.min(100,Math.floor(event.loaded/event.total*100))
+      };
+      _storagePaintProgress();
+    };
+    xhr.upload.onload=function(){
+      _storageProgress={
+        name:file.name,source:source,phase:'processing',
+        loaded:file.size,total:file.size,percent:100
+      };
+      _storagePaintProgress();
+    };
+    xhr.onerror=function(){fail('Ошибка сети при загрузке');};
+    xhr.onabort=function(){fail('Загрузка прервана');};
+    xhr.ontimeout=function(){fail('Превышено время ожидания');};
+    xhr.onload=function(){
+      if(settled)return;
+      var result;
+      try{result=JSON.parse(xhr.responseText);}
+      catch(_){
+        fail(xhr.status===413?'Файл превышает лимит загрузки сервера'
+          :'Не удалось прочитать ответ хранилища');
+        return;
+      }
+      if(xhr.status<200||xhr.status>=300||result.ok===false){
+        fail(result.detail||result.error||'Ошибка загрузки (HTTP '+xhr.status+')');
+        return;
+      }
+      settled=true;
+      resolve(result);
+    };
+    xhr.send(form);
+  });
+}
+
 function _storageAttr(s){ return escHtml(String(s).replace(/\\/g,"\\\\").replace(/'/g,"\\'")); }
 function _fmtBytes(n){
   if(n<1024) return n+" B";
@@ -15951,7 +16029,12 @@ async function loadStorage(){
       if(d.next_offset!==null && d.next_offset!==undefined) h+='<button class="sys-btn" onclick="_storagePage('+Number(d.next_offset)+')">Дальше →</button>';
       h+='</div>';
     }
+    h += '<div id="storage-upload-progress" role="status" aria-live="polite" hidden style="padding:12px;margin:10px 0;border:1px solid var(--border);border-radius:10px;">'
+      + '<div data-upload-label style="overflow-wrap:anywhere;font-weight:600;"></div>'
+      + '<progress max="100" value="0" style="width:100%;height:14px;margin:10px 0 4px;"></progress>'
+      + '<div data-upload-detail style="font-size:12px;opacity:.8;"></div></div>';
     host.innerHTML=h;
+    _storagePaintProgress();
     var drop=document.getElementById('storage-drop');
     if(drop){
       drop.ondragover=function(e){ e.preventDefault(); drop.style.background='rgba(120,120,255,.08)'; };
@@ -15983,12 +16066,30 @@ window._storageUpload=async function(files){
     var fd=new FormData(); fd.append('file',files[i]);
     toast('\u2b06\ufe0f '+files[i].name);
     try{
-      var r=await _storageJson(_storageApi('upload',source)+'?path='+encodeURIComponent(path),{method:'POST',body:fd});
+      _storageProgress={
+        name:files[i].name,source:source,phase:'sending',
+        loaded:0,total:files[i].size,percent:0
+      };
+      _storagePaintProgress();
+      var r=await _storageUploadRequest(
+        _storageApi('upload',source)+'?path='+encodeURIComponent(path),
+        fd,files[i],source
+      );
+      _storageProgress.phase='done';
+      _storagePaintProgress();
       if(r.ok) toast('✓ '+(r.name||files[i].name));
       if(!r.ok){ toast('\u2716 '+files[i].name+': '+(r.error||'')); }
-    }catch(e){ toast('✖ '+files[i].name+': '+e.message); }
+    }catch(e){
+      if(_storageProgress)_storageProgress.phase='error';
+      _storagePaintProgress();
+      toast('✖ '+files[i].name+': '+e.message);
+    }
   }
-  }finally{_storageBusy=false;loadStorage();}
+  }finally{
+    _storageBusy=false;
+    _storageProgress=null;
+    loadStorage();
+  }
 };
 window._storageMove=async function(rel,name){
   if(_storageBusy) return;
