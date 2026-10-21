@@ -2084,7 +2084,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #npcore-miniapp body .tabs > .tab .counter {top:2px;right:2px}
 }
 </style>
-<!-- WORKSPACE-ASSETS:85833aaf4fe48dd1dc53aa082d8f394378621c4faf6e5101b8fb6fea2def6390 -->
+<!-- WORKSPACE-ASSETS:d6d7af1537b932c9d19c43b725465f73de6c26b6e247eb27bfdf8f747bd30d76 -->
 </head>
 <body>
 
@@ -2244,6 +2244,15 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
   <button id="shared-widget-status" type="button" onclick="loadSharedWidget(true)" style="border:0;background:none;color:var(--hint);font-size:12px;text-align:left;padding:6px 0 0;">Загрузка…</button>
   </div>
 </details>
+<div id="today-ocr" style="padding:12px;margin:8px 0;border:1px solid var(--border);border-radius:12px">
+  <div style="font-weight:600;margin-bottom:10px">📄 Текст с изображения</div>
+  <div style="display:flex;gap:8px">
+    <button type="button" class="today-qr" style="flex:1;margin:0" onclick="todayOcrPick('camera')">📷 Камера</button>
+    <button type="button" class="today-qr" style="flex:1;margin:0" onclick="todayOcrPick('gallery')">🖼 Галерея</button>
+  </div>
+  <input id="today-ocr-camera" type="file" accept="image/*" capture="environment" hidden onchange="todayOcrRead(this)">
+  <input id="today-ocr-gallery" type="file" accept="image/*" hidden onchange="todayOcrRead(this)">
+</div>
 <div id="today-list" style="padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <div class="vc-bar" id="vc-bar-reminder" style="display:none"><button class="vc-btn" id="vc-btn-reminder" onclick="toggleVoiceCreate('reminder')">🎤 Голос</button><button class="vc-btn" id="vc-tpl-reminder" onclick="if(typeof openRemTemplatePicker==='function')openRemTemplatePicker()" style="margin-left:8px;">⭐ Из шаблона</button></div>
 <div id="reminders-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
@@ -18898,6 +18907,124 @@ window.loadDev = async function _devLazy () {
   window.addEventListener('pagehide',function(){observer.disconnect();if(resize)resize.disconnect();if(frame)cancelAnimationFrame(frame);frame=0;});
   if(app && app.onEvent) ['safeAreaChanged','contentSafeAreaChanged','viewportChanged'].forEach(function(event){app.onEvent(event,schedule);});
   schedule();
+})();
+</script>
+
+<script>
+(function(){
+  'use strict';
+  window.todayOcrPick = function(source){
+    var input=document.getElementById(
+      source==='camera'?'today-ocr-camera':'today-ocr-gallery'
+    );
+    if(input)input.click();
+  };
+
+  window.todayOcrRead = async function(input){
+    var file=input.files && input.files[0];
+    input.value='';
+    if(!file)return;
+
+    var old=document.getElementById('today-ocr-dialog');
+    if(old)old.remove();
+
+    var overlay=document.createElement('div');
+    overlay.id='today-ocr-dialog';
+    overlay.style.cssText='position:fixed;inset:0;z-index:99999;background:#000a;display:flex;align-items:center;justify-content:center;padding:12px;box-sizing:border-box';
+
+    var panel=document.createElement('section');
+    panel.style.cssText='width:100%;max-width:550px;max-height:90dvh;overflow:auto;background:var(--bg);color:var(--text);padding:16px;border-radius:14px;box-sizing:border-box';
+    panel.setAttribute('role','dialog');
+    panel.setAttribute('aria-modal','true');
+    panel.setAttribute('aria-label','Текст с изображения');
+
+    var title=document.createElement('h3');
+    title.textContent='Текст с изображения';
+
+    var status=document.createElement('p');
+    status.setAttribute('role','status');
+    status.textContent='Распознаю изображение…';
+
+    var area=document.createElement('textarea');
+    area.rows=11;
+    area.placeholder='Здесь появится распознанный текст';
+    area.setAttribute('aria-label','Распознанный текст');
+    area.style.cssText='display:block;width:100%;box-sizing:border-box;min-height:170px;margin:10px 0;resize:vertical';
+    area.hidden=true;
+
+    var buttons=document.createElement('div');
+    buttons.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
+
+    function button(label,fn){
+      var b=document.createElement('button');
+      b.type='button';
+      b.className='sys-btn';
+      b.textContent=label;
+      b.onclick=fn;
+      buttons.appendChild(b);
+      return b;
+    }
+
+    var copy=button('Копировать текст',async function(){
+      if(!area.value.trim()){
+        status.textContent='Текст для копирования отсутствует';
+        return;
+      }
+      try{
+        if(navigator.clipboard && navigator.clipboard.writeText){
+          await navigator.clipboard.writeText(area.value);
+        }else{
+          area.focus();
+          area.select();
+          if(!document.execCommand('copy')){
+            throw Error('Копирование не поддерживается');
+          }
+        }
+        status.textContent='Текст скопирован в буфер обмена';
+      }catch(e){
+        status.textContent='Не удалось скопировать текст';
+      }
+    });
+    copy.disabled=true;
+
+    button('Закрыть',function(){overlay.remove();});
+
+    panel.append(title,status,area,buttons);
+    overlay.append(panel);
+    document.body.append(overlay);
+
+    if(file.size>20*1024*1024){
+      status.textContent='Изображение больше 20 МБ';
+      return;
+    }
+    if(!file.type.startsWith('image/')){
+      status.textContent='Выбрать изображение';
+      return;
+    }
+
+    var form=new FormData();
+    form.append('file',file,file.name);
+
+    try{
+      var response=await fetch('/api/ocr/image',{
+        method:'POST',
+        body:form
+      });
+      var data=await response.json();
+      if(!response.ok || data.ok===false){
+        throw Error(data.error || data.detail || 'Не удалось распознать текст');
+      }
+      if(!overlay.isConnected)return;
+      area.value=data.text || '';
+      area.hidden=false;
+      copy.disabled=!area.value.trim();
+      status.textContent=area.value.trim()
+        ? 'Распознано. Текст можно исправить и скопировать.'
+        : 'На изображении текст не найден';
+    }catch(error){
+      if(overlay.isConnected)status.textContent=error.message || 'Ошибка распознавания';
+    }
+  };
 })();
 </script>
 </body>
