@@ -8,10 +8,11 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import httpx
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, UploadFile, File
 from fastapi.responses import JSONResponse
 
 MAX_PAGES = 3
@@ -119,6 +120,77 @@ def complete(messages, env, *, parser=_content, max_tokens=8192):
 
 
 def register(app, env, records):
+    # Постнов Никита
+    # Распознаём изображение для вкладки Сегодня без сохранения в базе.
+    @app.post('/api/ocr/image')
+    async def recognize_image(request: Request, file: UploadFile = File(...)):
+        uid = request.state.uid
+        if not uid:
+            raise HTTPException(403, 'Нет доступа')
+        if file.content_type not in (
+            'image/jpeg', 'image/png', 'image/webp',
+            'image/heic', 'image/heif', 'image/gif'
+        ):
+            raise HTTPException(422, 'Выбрать изображение')
+
+        key = (uid, 'today-image', 0, 'temporary')
+        if any(value[0] == uid for value in RUNNING) or len(RUNNING) >= 2:
+            raise HTTPException(429, 'Дождаться текущего распознавания')
+
+        RUNNING.add(key)
+        path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                prefix='npcore-ocr-', suffix='.image', delete=False
+            ) as output:
+                path = Path(output.name)
+                total = 0
+                while True:
+                    chunk = await file.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > 20 * 1024 * 1024:
+                        raise HTTPException(413, 'Изображение больше 20 МБ')
+                    output.write(chunk)
+
+            if total == 0:
+                raise HTTPException(422, 'Изображение пустое')
+
+            # Постнов Никита
+            # Фоновое распознавание использует сохранённый путь файла.
+            saved_path = path
+
+            def work():
+                prepared = prepare(saved_path, 1, 1)
+                parts = prepared['pages'][0]
+                text, provider = vision(parts['images'], env)
+                return {'ok': True, 'text': text, 'provider': provider}
+
+            task = asyncio.create_task(asyncio.to_thread(work))
+
+            # Постнов Никита
+            # Удаляем временное изображение после завершения OCR.
+            def cleanup(done):
+                RUNNING.discard(key)
+                saved_path.unlink(missing_ok=True)
+                if not done.cancelled():
+                    done.exception()
+
+            task.add_done_callback(cleanup)
+            path = None
+            try:
+                return await asyncio.shield(task)
+            except (ValueError, OSError, subprocess.SubprocessError) as error:
+                return JSONResponse(
+                    {'ok': False, 'error': str(error)},
+                    status_code=503
+                )
+        finally:
+            if path is not None:
+                path.unlink(missing_ok=True)
+                RUNNING.discard(key)
+
     @app.post('/api/records/{kind}/{rid}/attachments/{aid}/text')
     async def extract(kind: str, rid: int, aid: str, body: dict, request: Request):
         uid = request.state.uid
