@@ -15111,9 +15111,9 @@ window._qcSetBusy = function (busy) {
     var draft = window._qcNewDraft();
     if (draft) {
       var isTask = window._qcMode === 'todo';
-      box.innerHTML = _draftFilesMarkup(draft.files, '_qcRemoveDraftFile') || (isTask ? '' : '<div class="qadd-note">Можно сохранить запись только с вложением</div>');
+      box.innerHTML = _draftFilesMarkup(draft.files, '_qcRemoveDraftFile');
       var draftHint = document.getElementById('qc-attach-hint');
-      if (draftHint) draftHint.textContent = isTask ? '' : 'Сохранить вместе с записью. До 10 файлов: каждый до 20 МБ, всего до 50 МБ.';
+      if (draftHint) draftHint.textContent = isTask ? '' : 'До 10 файлов: каждый до 20 МБ, всего до 50 МБ.';
       return;
     }
     var t = window._qcAttachTarget();
