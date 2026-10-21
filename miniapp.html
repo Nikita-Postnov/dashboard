@@ -18803,9 +18803,26 @@ window.loadDev = async function _devLazy () {
     try { Telegram.WebApp.HapticFeedback.notificationOccurred('success'); } catch (_) {}
     try {
       if (audio && audio.state === 'running') {
-        const oscillator = audio.createOscillator(), gain = audio.createGain();
-        oscillator.frequency.value = 880; gain.gain.value = 0.12;
-        oscillator.connect(gain); gain.connect(audio.destination); oscillator.start(); oscillator.stop(audio.currentTime + 0.5);
+        // Постнов Никита
+        // Шесть громких сигналов вместо одного короткого.
+        [880, 1320, 880, 1320, 880, 1320].forEach((frequency, index) => {
+          const oscillator = audio.createOscillator();
+          const gain = audio.createGain();
+          const start = audio.currentTime + index * 0.34;
+
+          oscillator.type = 'square';
+          oscillator.frequency.value = frequency;
+
+          gain.gain.setValueAtTime(0.0001, start);
+          gain.gain.exponentialRampToValueAtTime(0.4, start + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.30);
+
+          oscillator.connect(gain);
+          gain.connect(audio.destination);
+
+          oscillator.start(start);
+          oscillator.stop(start + 0.32);
+        });
       }
     } catch (_) {}
     toast('Отдых закончен — следующий подход');

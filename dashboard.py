@@ -7224,6 +7224,25 @@ async def api_todos_lists(request: Request = None):
 
 
 
+
+# Постнов Никита
+# Привязываем напоминание к задаче, учитывая владельца записи.
+def _todo_sync_reminder(uid, todo, removed=False):
+    from todo_auto_reminders import sync
+
+    rid, created, changed = sync(
+        uid, todo, DB_PATH, _user_chat_thread, removed=removed
+    )
+    if created:
+        _record_features.link(
+            uid,
+            {"type": "todo", "id": todo["id"]},
+            {"type": "reminder", "id": rid},
+        )
+    if changed:
+        _wake_bot()
+
+
 @app.put("/api/todos/{todo_id}")
 async def api_todo_update(todo_id: int, payload: dict, request: Request = None):
     _uid = getattr(request.state, "uid", _ADMIN_USER_ID) if request is not None else _ADMIN_USER_ID
@@ -7260,6 +7279,7 @@ async def api_todo_update(todo_id: int, payload: dict, request: Request = None):
     if "expected_subtasks" in payload and payload["expected_subtasks"] != found_todo.get("subtasks", []):
         return JSONResponse({"ok": False, "conflict": True, "error": "Шаги уже изменились. Черновик сохранён"}, status_code=409)
     found_todo.update(planning)
+    found_todo.setdefault("record_uid", __import__("uuid").uuid4().hex)
     found_todo["text"] = text
     found_todo["edited_at"] = _dt.now().strftime("%Y-%m-%dT%H:%M:%S")
     if new_list == found_list:
@@ -7270,6 +7290,7 @@ async def api_todo_update(todo_id: int, payload: dict, request: Request = None):
             cont[new_list] = []
         cont[new_list].append(found_todo)
     _write_json(_TODOS_PATH, data)
+    _todo_sync_reminder(_uid, found_todo)
     return {"ok": True, "id": todo_id, "old_list": found_list, "new_list": new_list}
 
 
@@ -7309,6 +7330,7 @@ async def api_todos_create(body: dict, request: Request = None):
     item["record_uid"] = __import__("uuid").uuid4().hex
     cont[list_name].append(item)
     _write_json(_TODOS_PATH, data)
+    _todo_sync_reminder(_uid, item)
     return {"ok": True, "id": next_id, "list": list_name}
 
 
@@ -7329,6 +7351,7 @@ async def api_todo_done(todo_id: int, request: Request = None):
                 else:
                     item.pop("done_at", None)
                 _write_json(_TODOS_PATH, data)
+                _todo_sync_reminder(_uid, item)
                 return {"ok": True}
     return {"ok": False}
 
@@ -7436,6 +7459,7 @@ async def api_todo_delete(todo_id: int, request: Request = None):
     if changed:
         _write_json(_TODOS_PATH, data)
         if victim:
+            _todo_sync_reminder(_uid, victim, removed=True)
             _undo_record("todo_delete", {"todo": victim, "list": victim_list},
                          "задача «" + str(victim.get("text", ""))[:40] + "»")
         return {"ok": True}
