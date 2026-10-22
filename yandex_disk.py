@@ -25,7 +25,9 @@ CONFIG_PATH = Path("/root/.config/npcore/yandex-disk.json")
 API = "https://cloud-api.yandex.net/v1/disk"
 ROOT = "app:"
 LEGACY_ROOT = "app:/NPCore"
-UPLOAD_LIMIT = 512 * 1024 * 1024
+# Постнов Никита
+# Предельный размер одного файла на Яндекс.Диске — 2 ГиБ.
+UPLOAD_LIMIT = 2 * 1024 * 1024 * 1024
 PAGE_SIZE = 100
 
 
@@ -219,7 +221,7 @@ class Disk:
         relative(rel)
         quota = await self.quota()
         if size is None or size < 0 or size > min(UPLOAD_LIMIT, quota["free_for_upload"]):
-            raise failure(413, "Недостаточно места или файл больше 512 МБ")
+            raise failure(413, "Недостаточно места или файл больше 2 ГБ")
         await self.locate()
         parent = await self.api("GET", "/resources", path=self.path(rel))
         if parent.get("type") != "dir":
