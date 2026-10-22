@@ -3741,16 +3741,7 @@ function _ymOpen() {
   try {
     var tg = window.Telegram?.WebApp;
     if (tg && typeof tg.openLink === 'function') {
-      // Постнов Никита
-      // На Android запрашиваем внешний Chrome вместо браузера Telegram.
-      if (tg.platform === 'android') {
-        tg.openLink(url, {
-          try_browser: 'chrome',
-          try_instant_view: false
-        });
-      } else {
-        tg.openLink(url);
-      }
+      tg.openLink(url);
     } else {
       window.open(url, '_blank', 'noopener,noreferrer');
     }
