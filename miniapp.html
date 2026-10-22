@@ -11061,7 +11061,15 @@ async function loadToday() {
     var d = await _cachedJson('/api/today');
     if (window.NPWorkspace?.deferRender('today')) return;
     if (d.fx) _todayFxApply(d.fx, fxSequence);
-    box.innerHTML = _renderToday(d);
+    // Постнов Никита
+    // Сохраняем элементы экрана, если данные не изменились.
+    var markup = _renderToday(d);
+    if (box._npcoreTodayMarkup !== markup ||
+        !box.firstElementChild ||
+        box.firstElementChild.classList.contains('loading')) {
+      box.innerHTML = markup;
+      box._npcoreTodayMarkup = markup;
+    }
     window.NPWorkspace?.applyToday();
     _updateTodayBadge(d);
   } catch (e) {
