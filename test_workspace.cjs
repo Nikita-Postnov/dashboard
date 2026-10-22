@@ -2276,3 +2276,33 @@ test('todo reads after completion fetch fresh server data', async () => {
     await f.close();
   }
 });
+
+// Постнов Никита
+// При неизменных данных сохраняем существующие элементы экрана Сегодня.
+test('unchanged Today data preserves existing DOM nodes', async () => {
+  const server = state();
+  server.todos = [{id:1,text:'Проверка Сегодня',done:false}];
+  const f = await fixture({server});
+
+  try {
+    f.w.showTab('today');
+    await f.w.loadToday();
+
+    const box = f.$('today-list');
+    const first = box.firstElementChild;
+
+    assert.ok(first);
+
+    await f.w.loadToday();
+
+    assert.equal(box.firstElementChild, first);
+
+    server.todos = [{id:1,text:'Обновлённая задача',done:false}];
+    await f.w.loadToday();
+
+    assert.match(box.textContent,/Обновлённая задача/);
+    assert.deepEqual(f.errors,[]);
+  } finally {
+    await f.close();
+  }
+});
