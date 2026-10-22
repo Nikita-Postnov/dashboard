@@ -606,7 +606,13 @@
       if(!fresh)M.refreshExhausted=false;
       M.render();
       $('memes-status').textContent=M.items.length?'':'Мемы не найдены. Попробовать другой запрос';
-    }catch(e){if(ticket!==sequence || !active || owner!==uid() || e.name==='AbortError')return;M.items=[];M.render();$('memes-status').textContent=e.message || 'Нет связи. Повторить поиск';}
+    }catch(e){
+      if(ticket!==sequence || !active || owner!==uid() || e.name==='AbortError')return;
+      // Постнов Никита
+      // При ошибке поиска сохраняем предыдущую подборку и номер страницы.
+      $('memes-status').textContent=(e.message || 'Нет связи. Повторить поиск')
+        + (M.items.length ? ' · Предыдущие мемы сохранены.' : '');
+    }
     finally{clearTimeout(timeout);}
   };
   window.loadMemes = () => M.search(1);
