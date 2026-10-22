@@ -691,7 +691,7 @@
     const entries=(await transaction('readonly',store=>store.getAll())).filter(e=>e.uid===bootUID&&e.kind==='read-cache').sort((a,b)=>b.updated-a.updated);
     if(entries.length>80)await transaction('readwrite',store=>entries.slice(80).forEach(e=>store.delete(e.id)));
   }
-  W.readJson = async function (input, options, onCached) {
+  async function readJsonOriginal(input, options, onCached) {
     const url=new URL(input,location.href);
     if(!owned() || !cacheable(url)) { const r=await fetch(input,options);if(!r.ok)throw Error('Данные недоступны');return r.json(); }
     try {
@@ -708,6 +708,44 @@
       if(!owned() || !saved || saved.uid!==bootUID || saved.kind!=='read-cache')throw error;
       window._offlineBar?.(saved.updated, url.pathname + url.search);onCached?.(saved.updated);return previewRead(url.pathname,saved.data);
     }
+  }
+
+  // Постнов Никита
+  // Объединяем только одновременные обычные чтения списка задач.
+  let sharedTodoRead = null;
+  W.readJson = async function (input, options, onCached) {
+    const url = new URL(input, location.href);
+    if (
+      url.origin !== location.origin ||
+      url.pathname !== '/api/todos' ||
+      url.search ||
+      options != null ||
+      onCached != null ||
+      !owned() ||
+      readAuthBlocked
+    ) {
+      return readJsonOriginal(input, options, onCached);
+    }
+
+    if (!sharedTodoRead) {
+      const request = readJsonOriginal(input, options, onCached);
+      sharedTodoRead = request;
+
+      // Постнов Никита
+      // После завершения разрешаем новый запрос за свежими данными.
+      request.then(
+        () => {
+          if (sharedTodoRead === request) sharedTodoRead = null;
+        },
+        () => {
+          if (sharedTodoRead === request) sharedTodoRead = null;
+        }
+      );
+    }
+
+    // Постнов Никита
+    // Каждый вызывающий получает собственную копию списка.
+    return structuredClone(await sharedTodoRead);
   };
   W.searchOffline = async function (query,options={}) {
     if(!owned() || readAuthBlocked)throw Error('Открыть приложение заново');
