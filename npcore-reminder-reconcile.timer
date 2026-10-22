@@ -1,0 +1,12 @@
+[Unit]
+Description=NPCore Todo Reminder Reconciliation Timer
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=5min
+AccuracySec=1min
+Persistent=false
+Unit=npcore-reminder-reconcile.service
+
+[Install]
+WantedBy=timers.target

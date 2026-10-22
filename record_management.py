@@ -229,6 +229,13 @@ class Management:
                     count += 1
             if count:
                 self.save(path, raw, data)
+        # Постнов Никита
+        # Синхронизируем автоматические напоминания после массового изменения задач.
+        if kind == 'todo' and count:
+            for _, item in selected:
+                self.env['_todo_sync_reminder'](
+                    uid, item, removed=action == 'delete'
+                )
         if victims:
             self.env['_undo_record'](kind + '_delete_bulk', {'notes' if kind == 'note' else 'todos': victims},
                                      ('заметок: ' if kind == 'note' else 'задач: ') + str(count))
