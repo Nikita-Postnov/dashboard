@@ -157,7 +157,12 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
         if(server.orderWrite){const failure=await server.orderWrite(body);if(failure)return json({ok:false,error:failure},409);}
         body.ids.forEach((id,index)=>{server.todos.find(t=>t.id===id).position=index;});server.revision='ordered';return json({ok:true});
       }
-      if(path==='/api/todos')return json(server.todos);
+      if(path==='/api/todos') {
+        // Постнов Никита
+        // Имитируем задержку ответа при параллельных чтениях.
+        if(server.waitTodosRead) await server.waitTodosRead;
+        return json(server.todos);
+      }
       if(path==='/api/checks')return server.checksTransport ? server.checksTransport(opt,w,json) : json(server.checks || []);
       if(path==='/api/todos/lists')return json(server.todoLists ? await server.todoLists() : ['default']);
       if(path==='/api/shop') { if(server.waitShop) await server.waitShop; return json({ok:true,items:server.shop}); }
@@ -2201,6 +2206,73 @@ test('workspace revision request runs while preferences response is delayed', as
     assert.deepEqual(f.errors, []);
   } finally {
     if (release) release();
+    await f.close();
+  }
+});
+
+// Постнов Никита
+// Одновременные чтения задач должны использовать один HTTP-запрос.
+test('simultaneous todo reads use one HTTP request', async () => {
+  const server = state();
+  server.todos = [{id:1,text:'Проверка',done:false}];
+  const f = await fixture({server});
+  let release;
+  try {
+    await f.W.ready;
+
+    server.waitTodosRead = new Promise(resolve => {
+      release = resolve;
+    });
+
+    const before = server.requests.filter(
+      ([path]) => path === '/api/todos'
+    ).length;
+
+    const first = f.W.readJson('/api/todos');
+    const second = f.W.readJson('/api/todos');
+
+    await delay(30);
+
+    const count = server.requests.filter(
+      ([path]) => path === '/api/todos'
+    ).length - before;
+
+    release();
+    const [a,b] = await Promise.all([first,second]);
+
+    assert.deepEqual(a,b);
+    assert.equal(count,1,
+      'Одновременные чтения создают лишние HTTP-запросы');
+  } finally {
+    if(release) release();
+    await f.close();
+  }
+});
+
+// Постнов Никита
+// После завершения первого чтения следующий запрос получает свежие задачи.
+test('todo reads after completion fetch fresh server data', async () => {
+  const server = state();
+  server.todos = [{id:1,text:'Старая задача',done:false}];
+  const f = await fixture({server});
+  try {
+    const before = server.requests.filter(
+      ([path]) => path === '/api/todos'
+    ).length;
+
+    const first = await f.W.readJson('/api/todos');
+    server.todos = [{id:1,text:'Новая задача',done:false}];
+    const second = await f.W.readJson('/api/todos');
+
+    const count = server.requests.filter(
+      ([path]) => path === '/api/todos'
+    ).length - before;
+
+    assert.equal(count,2);
+    assert.equal(first[0].text,'Старая задача');
+    assert.equal(second[0].text,'Новая задача');
+    assert.deepEqual(f.errors,[]);
+  } finally {
     await f.close();
   }
 });
