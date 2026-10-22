@@ -1695,6 +1695,35 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
 .cal-cell.other { opacity:0.25; }
 .cal-cell.today { background:rgba(100,150,255,0.18); border-color:#6cf; font-weight:bold; }
 .cal-cell.has-events { cursor:pointer; }
+/* Постнов Никита */
+/* Цветовые обозначения производственного календаря. */
+.cal-cell.prod-off, .cal-cell.prod-holiday {
+  background:rgba(220,65,65,.13);
+  border-color:rgba(220,65,65,.38);
+}
+.cal-cell.prod-short {
+  border-color:#e5a43b;
+  box-shadow:inset 0 -3px 0 #e5a43b;
+}
+#prod-controls {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:10px;
+}
+#prod-year {
+  min-height:36px;
+  border:1px solid var(--sep,#444);
+  border-radius:7px;
+  background:var(--card);
+  color:var(--text);
+}
+#prod-summary {
+  margin:4px 0 12px;
+  font-size:12px;
+  line-height:1.5;
+  color:var(--text);
+}
 .cal-cell.selected { outline:2px solid var(--btn,#5b8cff); }
 .cal-dots { display:flex; gap:2px; margin-top:2px; flex-wrap:wrap; justify-content:center; }
 .cal-dot { width:6px; height:6px; border-radius:50%; }
@@ -2678,11 +2707,99 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
       🎂 Показывать ДР
     </label>
   </div>
+  <div class="rem-toolbar" id="prod-controls">
+    <label><input type="checkbox" id="prod-enabled"
+      checked onchange="npProdToggle(this.checked)">
+      Производственный календарь РФ</label>
+    <select id="prod-year" aria-label="Год производственного календаря"
+      onchange="npProdChangeYear(this.value)"></select>
+  </div>
   <div id="cal-grid" class="cal-grid"></div>
+  <div id="prod-summary"></div>
   <div id="cal-events"></div>
 </div>
 
 
+<script>
+// Постнов Никита
+// Производственный календарь РФ для пятидневной рабочей недели.
+(function (root) {
+  'use strict';
+
+  const years = {
+    2026: {
+      off: ['01-09','03-09','05-11','12-31'],
+      short: ['04-30','05-08','06-11','11-03']
+    },
+    2027: {
+      off: ['02-22','05-03','05-10','06-14','11-05','12-31'],
+      work: ['02-20'],
+      short: ['02-20','04-30','06-11','11-03']
+    }
+  };
+
+  const holidays = {
+    '01-01':'Новый год',
+    '01-02':'Новогодние каникулы',
+    '01-03':'Новогодние каникулы',
+    '01-04':'Новогодние каникулы',
+    '01-05':'Новогодние каникулы',
+    '01-06':'Новогодние каникулы',
+    '01-07':'Рождество Христово',
+    '01-08':'Новогодние каникулы',
+    '02-23':'День защитника Отечества',
+    '03-08':'Международный женский день',
+    '05-01':'Праздник Весны и Труда',
+    '05-09':'День Победы',
+    '06-12':'День России',
+    '11-04':'День народного единства'
+  };
+
+  function availableYears() {
+    return Object.keys(years).map(Number).sort();
+  }
+
+  function dayInfo(year, month, day) {
+    if (!years[year]) return null;
+    const key = String(month).padStart(2,'0') + '-' +
+                String(day).padStart(2,'0');
+    const data = years[year];
+    const weekday = new Date(year, month - 1, day).getDay();
+    const holiday = holidays[key];
+    const work = (data.work || []).includes(key);
+    const off = !work && (Boolean(holiday) ||
+                data.off.includes(key) ||
+                weekday === 0 || weekday === 6);
+    const short = !off && data.short.includes(key);
+
+    return {
+      type: holiday ? 'holiday' :
+            off ? 'off' : short ? 'short' : 'work',
+      working: !off,
+      hours: off ? 0 : short ? 7 : 8,
+      title: holiday || (off ? 'Выходной день' :
+             short ? 'Сокращённый рабочий день' : 'Рабочий день')
+    };
+  }
+
+  function monthInfo(year, month) {
+    if (!years[year] || month < 1 || month > 12) return null;
+    const count = new Date(year, month, 0).getDate();
+    const result = {working:0, off:0, hours:0, short:0};
+    for (let day=1; day<=count; day++) {
+      const info=dayInfo(year,month,day);
+      if (info.working) result.working++;
+      else result.off++;
+      if (info.hours===7) result.short++;
+      result.hours+=info.hours;
+    }
+    return result;
+  }
+
+  root.NPProductionCalendar = {availableYears, dayInfo, monthInfo};
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
 <div id="lm-overlay" class="modal-overlay">
   <div class="modal">
     <h3>📋 Списки задач</h3>
@@ -14825,6 +14942,59 @@ document.addEventListener("DOMContentLoaded", () => {
 
 
 
+
+// Постнов Никита
+// Показываем производственный календарь только для доступных годов.
+let npProdEnabled = true;
+
+function npProdToggle(enabled) {
+  npProdEnabled = Boolean(enabled);
+  renderCalGrid();
+}
+
+function npProdChangeYear(value) {
+  const year = Number(value);
+  if (!window.NPProductionCalendar.availableYears().includes(year)) return;
+  calYear = year;
+  loadCalendar();
+}
+
+function npProdUpdateControls() {
+  const select = document.getElementById('prod-year');
+  if (!select) return;
+
+  const years = window.NPProductionCalendar.availableYears();
+  select.innerHTML = '';
+  years.forEach(year => {
+    const option = document.createElement('option');
+    option.value = String(year);
+    option.textContent = String(year);
+    select.appendChild(option);
+  });
+
+  select.value = years.includes(calData.year)
+    ? String(calData.year) : '';
+  select.disabled = !npProdEnabled;
+  document.getElementById('prod-enabled').checked = npProdEnabled;
+}
+
+function npProdShowSummary() {
+  const host = document.getElementById('prod-summary');
+  if (!host) return;
+  const info = npProdEnabled
+    ? window.NPProductionCalendar.monthInfo(calData.year, calData.month)
+    : null;
+
+  host.textContent = info
+    ? 'Рабочих дней: ' + info.working +
+      ' · Выходных: ' + info.off +
+      ' · Рабочих часов: ' + info.hours +
+      ' · Сокращённых дней: ' + info.short
+    : npProdEnabled
+      ? 'Производственный календарь для этого года пока недоступен'
+      : '';
+}
+
 // === Calendar ===
 let calYear = new Date().getFullYear();
 let calMonth = new Date().getMonth() + 1;
@@ -14854,6 +15024,8 @@ function renderCalGrid() {
   document.getElementById('cal-title').textContent = monthNames[calData.month] + ' ' + calData.year;
   const _cbCal = document.getElementById('cb-show-bdays-cal');
   if (_cbCal) _cbCal.checked = getShowBirthdays();
+  npProdUpdateControls();
+  npProdShowSummary();
   const grid = document.getElementById('cal-grid');
   grid.innerHTML = '';
   ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].forEach(d => {
@@ -14877,6 +15049,16 @@ function renderCalGrid() {
     if (day === today.getDate() && calData.year === today.getFullYear() && calData.month === today.getMonth() + 1) {
       c.classList.add('today');
     }
+    // Постнов Никита
+    // Помечаем рабочие, выходные и сокращённые дни.
+    const prod = npProdEnabled
+      ? window.NPProductionCalendar.dayInfo(
+          calData.year, calData.month, day)
+      : null;
+    if (prod) {
+      c.classList.add('prod-' + prod.type);
+      c.title = prod.title;
+    }
     const num = document.createElement('div');
     num.textContent = day;
     c.appendChild(num);
@@ -14899,6 +15081,8 @@ function renderCalGrid() {
         dots.appendChild(more);
       }
       c.appendChild(dots);
+    }
+    if (events.length || prod) {
       c.onclick = () => {
         document.querySelectorAll('.cal-cell').forEach(x => x.classList.remove('selected'));
         c.classList.add('selected');
@@ -14913,6 +15097,17 @@ function showDayEvents(day, events) {
   const m = ['','января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
   const div = document.getElementById('cal-events');
   let out = '<h3 style="margin:8px 0">' + day + ' ' + m[calData.month] + ' — событий: ' + events.length + '</h3>';
+  // Постнов Никита
+  // Показываем статус дня вместе с существующими событиями.
+  const prod = npProdEnabled
+    ? window.NPProductionCalendar.dayInfo(
+        calData.year, calData.month, day)
+    : null;
+  if (prod) {
+    out += '<div class="cal-event-item">' +
+      escCal(prod.title) + ' · ' + prod.hours +
+      ' ч.</div>';
+  }
   events.forEach(e => {
     let icon, txt;
     if (e.type === 'reminder') {
