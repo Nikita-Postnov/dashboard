@@ -109,6 +109,9 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
         return json(server.receipts.get(token));
       }
       if(path==='/api/workspace/preferences') {
+        // Постнов Никита
+        // Позволяем задержать ответ настроек при проверке параллельных запросов.
+        if (!opt.method && server.waitWorkspacePrefs) await server.waitWorkspacePrefs;
         if(opt.method==='PUT') { const value=JSON.parse(opt.body);if(value.version!==server.prefs.version)return json({ok:false,current:server.prefs},409); server.prefs={ok:true,today:value.today,version:server.prefs.version+'!'}; }
         return json(server.prefs);
       }
@@ -2160,6 +2163,44 @@ test('offline sequential edits cannot overwrite a newer server version', async (
     assert.equal(ops.length, 2);
     assert.ok(ops.some(op => op.state === 'review'));
   } finally {
+    await f.close();
+  }
+});
+
+// Постнов Никита
+// Проверяем, что запрос изменений не ждёт ответа настроек.
+test('workspace revision request runs while preferences response is delayed', async () => {
+  const f = await fixture();
+  let release;
+  try {
+    await f.W.ready;
+    await f.W.sync();
+    await delay(50);
+
+    f.server.waitWorkspacePrefs = new Promise(resolve => {
+      release = resolve;
+    });
+
+    const before = f.server.requests.length;
+    const syncing = f.W.sync();
+
+    await waitFor(
+      () => f.server.requests.slice(before)
+        .some(([path]) => path === '/api/workspace/preferences'),
+      'Запрос настроек не начался'
+    );
+
+    assert.ok(
+      f.server.requests.slice(before)
+        .some(([path]) => path === '/api/workspace/revision'),
+      'Проверка версии ожидает ответа настроек'
+    );
+
+    release();
+    await syncing;
+    assert.deepEqual(f.errors, []);
+  } finally {
+    if (release) release();
     await f.close();
   }
 });
