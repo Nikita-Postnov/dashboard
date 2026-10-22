@@ -3662,6 +3662,116 @@ window._repsGet = function (listName, itemText) {
 window._repsSet = function (listName, itemText, n) {
   try { localStorage.setItem(window._repsKey(listName, itemText), String(n)); } catch (e) {}
 };
+
+// NPCORE_YANDEX_MUSIC_START
+// Постнов Никита
+// Сохраняем ссылку на плейлист локально для текущего пользователя.
+function _ymKey() {
+  var uid = window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
+  if (!Number.isSafeInteger(Number(uid)) || Number(uid) <= 0) return null;
+  return 'npcore_yandex_music_v1_' + String(uid);
+}
+
+function _ymRead() {
+  var key = _ymKey();
+  if (!key) return '';
+  try { return localStorage.getItem(key) || ''; }
+  catch (e) { return ''; }
+}
+
+// Постнов Никита
+// Разрешаем только защищённые ссылки официального сайта Яндекс Музыки.
+function _ymValidate(value) {
+  try {
+    var url = new URL(String(value || '').trim());
+    if (url.protocol !== 'https:' ||
+        url.hostname !== 'music.yandex.ru' ||
+        url.username || url.password || url.port) return null;
+    return url.href;
+  } catch (e) {
+    return null;
+  }
+}
+
+function _ymSave() {
+  var input = document.getElementById('ym-playlist');
+  if (!input) return false;
+  var value = input.value.trim();
+  var url = value ? _ymValidate(value) : '';
+  if (value && !url) {
+    if (typeof toast === 'function')
+      toast('Нужна ссылка https://music.yandex.ru/...');
+    return false;
+  }
+  var key = _ymKey();
+  if (!key) {
+    if (typeof toast === 'function')
+      toast('Открой NPCore через свой аккаунт Telegram');
+    return false;
+  }
+  try {
+    if (url) localStorage.setItem(key, url);
+    else localStorage.removeItem(key);
+    if (typeof toast === 'function')
+      toast(url ? 'Плейлист сохранён' : 'Ссылка удалена');
+    return true;
+  } catch (e) {
+    if (typeof toast === 'function')
+      toast('Не удалось сохранить ссылку на устройстве');
+    return false;
+  }
+}
+
+// Постнов Никита
+// Открываем музыку с помощью штатного механизма Telegram.
+function _ymOpen() {
+  var input = document.getElementById('ym-playlist');
+  var typed = String(input?.value || '').trim();
+  var url = typed ? _ymValidate(typed) : null;
+
+  if (typed && !url) {
+    if (typeof toast === 'function')
+      toast('Проверь ссылку на Яндекс Музыку');
+    return false;
+  }
+
+  url = url || _ymValidate(_ymRead()) || 'https://music.yandex.ru/';
+
+  try {
+    var tg = window.Telegram?.WebApp;
+    if (tg && typeof tg.openLink === 'function') {
+      tg.openLink(url);
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+    return true;
+  } catch (e) {
+    if (typeof toast === 'function')
+      toast('Не удалось открыть Яндекс Музыку');
+    return false;
+  }
+}
+
+function _ymMarkup() {
+  // Постнов Никита
+  // Не включаем блок в список карточек, но сохраняем его в шапке тренировки.
+  var saved = _ymRead();
+  var safe = escHtml(saved).replace(/"/g, '&quot;');
+  return '<section id="ym-music-box" ' +
+    'style="border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:12px;">' +
+    '<div style="font-weight:600;margin-bottom:8px;">🎵 Яндекс Музыка</div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+    '<input type="url" id="ym-playlist" maxlength="1000" ' +
+    'aria-label="Ссылка на плейлист Яндекс Музыки" ' +
+    'placeholder="https://music.yandex.ru/..." value="' + safe + '" ' +
+    'style="flex:1;min-width:160px;padding:9px;border-radius:8px;' +
+    'border:1px solid var(--border);background:var(--bg);color:var(--text);">' +
+    '<button type="button" onclick="_ymSave()">Сохранить</button>' +
+    '<button type="button" onclick="_ymOpen()">🎵 Открыть</button>' +
+    '</div></section>';
+}
+// NPCORE_YANDEX_MUSIC_END
+
 window.loadChecks = loadChecks;
 async function loadChecks(kindFilter, elId) {
   if (!elId) {
@@ -3692,7 +3802,8 @@ async function loadChecks(kindFilter, elId) {
     var _cntEl = document.getElementById(_cntId);
     if (_cntEl) _cntEl.textContent = _mine.length || '';
     var _inpId = (elId === 'checks2-list') ? 'new-check2-name' : 'new-check-name';
-    const bar = '<div class="rem-toolbar" style="display:flex;gap:6px;margin-bottom:10px;">'
+    const bar = (kindFilter === 'sport' ? _ymMarkup() : '')
+      + '<div class="rem-toolbar" style="display:flex;gap:6px;margin-bottom:10px;">'
       + '<input id="' + _inpId + '" placeholder="' + (kindFilter === 'sport' ? 'Новая тренировка...' : 'Новый чек-лист...') + '" style="flex:1;padding:8px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--text);">'
       + '<button onclick="createCheck(&#39;' + kindFilter + '&#39;,&#39;' + elId + '&#39;)" style="background:var(--btn);color:var(--btn-text);border:none;padding:8px 14px;border-radius:6px;cursor:pointer;">＋</button>'
       + ((kindFilter === 'sport') ? '<button onclick="openCheckTemplatePicker()" title="\u0418\u0437 \u0448\u0430\u0431\u043b\u043e\u043d\u0430" style="background:transparent;border:1px solid var(--border);color:var(--text);padding:8px 12px;border-radius:6px;cursor:pointer;">\u2b50</button>' : '') + '</div>';
@@ -10145,7 +10256,10 @@ function _radioTick() {
     if (_radioList.length) _radioPaint(); else radioLoad();
   }
 }
-setInterval(_radioTick, 1000);
+// Постнов Никита
+// Радио больше не создаётся во вкладке «Тренировка».
+// Вместо него отображается Яндекс Музыка.
+
 
 
 // Отдельный тик: обновляем только цифры, не трогая разметку.
