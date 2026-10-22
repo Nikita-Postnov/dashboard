@@ -34,7 +34,11 @@ function setup() {
       Telegram: {
         WebApp: {
           initDataUnsafe: {user},
-          openLink: url => opened.push(url),
+          platform: 'android',
+          openLink: (url, options) => {
+            opened.push(url);
+            context.lastOpenOptions = options;
+          },
         },
       },
     },
@@ -123,4 +127,22 @@ test('сохранённый плейлист скрывает форму до �
   assert.match(x.context._ymMarkup(), /Изменить/);
   assert.doesNotMatch(x.context._ymMarkup(), /id="ym-playlist"/);
   assert.match(x.context._ymMarkup(true), /id="ym-playlist"/);
+});
+
+test('на Android плейлист открывается через внешний Chrome', () => {
+  const x = setup();
+  x.input.value = 'https://music.yandex.ru/users/test/playlists/1';
+
+  assert.equal(x.context._ymOpen(), true);
+  assert.equal(x.opened[0], x.input.value);
+  assert.equal(x.context.lastOpenOptions.try_browser, 'chrome');
+  assert.equal(x.context.lastOpenOptions.try_instant_view, false);
+});
+
+test('на других платформах сохраняется прежнее открытие', () => {
+  const x = setup();
+  x.context.window.Telegram.WebApp.platform = 'ios';
+
+  assert.equal(x.context._ymOpen(), true);
+  assert.equal(x.context.lastOpenOptions, undefined);
 });
