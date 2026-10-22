@@ -32,7 +32,12 @@ public final class Rows extends RemoteViewsService {
                 Bitmap preview = Previews.decode(item.optString("image_preview"));
                 row.setImageViewBitmap(R.id.image_preview, preview);
                 row.setViewVisibility(R.id.image_preview, preview == null ? View.GONE : View.VISIBLE);
-                row.setContentDescription(R.id.image_preview, "Изображение: " + item.optString("text"));
+                row.setContentDescription(R.id.image_preview, "Открыть изображение: " + item.optString("text"));
+                // Постнов Никита
+                // Нажатие на фотографию открывает просмотр вместо отметки пункта.
+                row.setOnClickFillInIntent(R.id.image_preview,
+                        new Intent().putExtra("item", item.optLong("id"))
+                                .putExtra("operation", "image"));
                 row.setTextViewText(R.id.check, done ? "✓" : "○");
                 row.setTextColor(R.id.text, done ? 0xff9eacbe : 0xffffffff);
                 row.setContentDescription(R.id.row, (done ? "Вернуть: " : "Отметить: ") + item.optString("text"));

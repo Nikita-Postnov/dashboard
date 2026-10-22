@@ -3,6 +3,7 @@ package ru.npcore.widget;
 import android.app.Activity;
 import android.appwidget.AppWidgetManager;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.os.Bundle;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -10,6 +11,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -41,6 +43,42 @@ public final class EditItem extends Activity {
         generation = intent.getStringExtra("generation");
         JSONObject config = current();
         if (config == null) { finish(); return; }
+        // Постнов Никита
+        // Просмотр миниатюры не отправляет запрос изменения пункта.
+        if (Widget.ITEM.equals(intent.getAction()) && "image".equals(intent.getStringExtra("operation"))) {
+            long requestedItem = intent.getLongExtra("item", 0);
+            JSONObject snapshot = config.optJSONObject("snapshot");
+            JSONArray items = snapshot == null ? null : snapshot.optJSONArray("items");
+            Bitmap preview = null;
+            if (items != null) for (int i = 0; i < items.length(); i++) {
+                JSONObject entry = items.optJSONObject(i);
+                if (entry != null && entry.optLong("id") == requestedItem) {
+                    preview = Previews.decode(entry.optString("image_preview"));
+                    break;
+                }
+            }
+            if (preview == null) { finish(); return; }
+
+            int padding = (int)(16 * getResources().getDisplayMetrics().density);
+            LinearLayout body = new LinearLayout(this);
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.setPadding(padding, padding, padding, padding);
+
+            ImageView image = new ImageView(this);
+            image.setImageBitmap(preview);
+            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            image.setContentDescription("Изображение пункта");
+            body.addView(image, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    (int)(280 * getResources().getDisplayMetrics().density)));
+
+            Button closeImage = new Button(this);
+            closeImage.setText("Закрыть");
+            closeImage.setOnClickListener(v -> finish());
+            body.addView(closeImage);
+            setContentView(body);
+            return;
+        }
         if (Widget.ITEM.equals(intent.getAction()) && "mark".equals(intent.getStringExtra("operation"))) {
             SyncJob.now(this, id, Widget.target(this, Widget.class, id, generation).setAction(Widget.MARK)
                     .putExtra("item", intent.getLongExtra("item", 0)).putExtra("version", intent.getIntExtra("version", 0))
