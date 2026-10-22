@@ -6454,6 +6454,9 @@ async def _apply_undo(action):
         lname = data.get("list", "default")
         cont.setdefault(lname, []).append(data["todo"])
         _write_undo_json(_TODOS_PATH, todos, [n.get("record_uid") for n in [data["todo"]] if n.get("record_uid")])
+        # Постнов Никита
+        # Восстанавливаем автоматическое напоминание вместе с задачей.
+        _todo_sync_reminder(_cur_uid(), data["todo"])
         return {"ok": True, "restored": "todo", "desc": action.get("desc", "")}
 
     # Восстановление покупки
@@ -6503,6 +6506,10 @@ async def _apply_undo(action):
         for rec in records:
             cont.setdefault(rec.get("list", "default"), []).append(rec["todo"])
         _write_undo_json(_TODOS_PATH, todos, [n.get("record_uid") for n in [r["todo"] for r in records] if n.get("record_uid")])
+        # Постнов Никита
+        # Согласуем напоминания после массового восстановления.
+        for rec in records:
+            _todo_sync_reminder(_cur_uid(), rec["todo"])
         return {"ok": True, "restored": "todo", "count": len(records),
                 "desc": action.get("desc", "")}
 
@@ -7206,6 +7213,13 @@ async def api_list_delete(name: str, move_to_default: bool = False, request: Req
         deleted_count = 0
     del cont[name]
     _write_json(_TODOS_PATH, data)
+    # Постнов Никита
+    # При удалении списка отменяем автоматические напоминания его задач.
+    # При переносе задач в другой список сохраняем их напоминания.
+    if not move_to_default:
+        for item in items:
+            if isinstance(item, dict):
+                _todo_sync_reminder(_uid, item, removed=True)
     return {"ok": True, "deleted_todos": deleted_count, "moved_to_default": moved}
 
 

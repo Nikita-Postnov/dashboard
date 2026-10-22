@@ -17,6 +17,8 @@
 Безвозвратно: у джоба нет undo. Единственная страховка — бэкап json (файлы не вернуть).
 """
 import json, os, sys, shutil, glob
+import quick_notes
+import record_attachments
 from datetime import datetime, timezone, timedelta
 
 TODOS   = "/root/telegram_bot/Data/todos.json"
@@ -54,96 +56,104 @@ def main():
     cutoff = datetime.now(MSK) - timedelta(days=days)
     log(f"enabled, порог {days} дн., cutoff={cutoff.strftime(FMT)}")
 
-    data = load_json(TODOS, None)
-    if not isinstance(data, dict):
-        log("todos.json не dict или не читается — НИЧЕГО не делаем")
-        return 0
+    # Постнов Никита
+    # Читаем и изменяем задачи под общей блокировкой хранилища.
+    with quick_notes._locked(TODOS):
+        raw, data = record_attachments._read(TODOS, dict)
 
-    victims = []  # (owner, list_name, task)
-    for owner, cont in data.items():
-        if not isinstance(cont, dict):
-            continue
-        for lname, items in cont.items():
-            if not isinstance(items, list):
+        victims = []  # (owner, list_name, task)
+        for owner, cont in data.items():
+            if not isinstance(cont, dict):
                 continue
-            for t in items:
-                if not (isinstance(t, dict) and t.get("done")):
+            for lname, items in cont.items():
+                if not isinstance(items, list):
                     continue
-                da = t.get("done_at")
-                if not da:
-                    continue  # нет даты — не трогаем
-                try:
-                    dt = datetime.strptime(str(da)[:16], FMT).replace(tzinfo=MSK)
-                except Exception:
-                    continue  # кривая дата — не трогаем
-                if dt < cutoff:
-                    victims.append((owner, lname, t))
-
-    if not victims:
-        log("нет задач старше порога — выходим")
-        return 0
-
-    log(f"под удаление: {len(victims)} задач")
-
-    # бэкап json ПЕРЕД правкой
-    os.makedirs(BKP_DIR, exist_ok=True)
-    stamp = datetime.now(MSK).strftime("%Y%m%d_%H%M%S")
-    bkp = os.path.join(BKP_DIR, f"todos_{stamp}.json")
-    try:
-        shutil.copy2(TODOS, bkp)
-        log(f"бэкап: {bkp}")
-    except Exception as e:
-        log(f"НЕ смог сделать бэкап ({e}) — прерываемся, ничего не удаляем")
-        return 1
-
-    # удаляем записи
-    vic_ids = set()
-    for owner, lname, t in victims:
-        vic_ids.add(t.get("id"))
-    for owner, cont in data.items():
-        if not isinstance(cont, dict):
-            continue
-        for lname, items in list(cont.items()):
-            if not isinstance(items, list):
-                continue
-            cont[lname] = [i for i in items
-                           if not (isinstance(i, dict) and i.get("done")
-                                   and i.get("id") in vic_ids and i.get("done_at"))]
-
-    try:
-        with open(TODOS, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-    except Exception as e:
-        log(f"ошибка записи todos.json ({e}) — вложения НЕ трогаем")
-        return 1
-
-    # удаляем ровно папки этих задач
-    freed = 0
-    folders = 0
-    for tid in vic_ids:
-        if tid is None:
-            continue
-        p = os.path.join(ATTACH, f"todo_{tid}")
-        if os.path.isdir(p):
-            for root, _, files in os.walk(p):
-                for fn in files:
+                for t in items:
+                    if not (isinstance(t, dict) and t.get("done")):
+                        continue
+                    da = t.get("done_at")
+                    if not da:
+                        continue  # нет даты — не трогаем
                     try:
-                        freed += os.path.getsize(os.path.join(root, fn))
+                        dt = datetime.strptime(str(da)[:16], FMT).replace(tzinfo=MSK)
                     except Exception:
-                        pass
-            shutil.rmtree(p, ignore_errors=True)
-            folders += 1
+                        continue  # кривая дата — не трогаем
+                    if dt < cutoff:
+                        victims.append((owner, lname, t))
 
-    log(f"удалено задач={len(vic_ids)}, папок={folders}, освобождено={freed/1048576:.1f} МБ")
+        if not victims:
+            log("нет задач старше порога — выходим")
+            return 0
 
-    # ретеншн бэкапов
-    baks = sorted(glob.glob(os.path.join(BKP_DIR, "todos_*.json")))
-    for old in baks[:-KEEP_BACKUPS]:
+        log(f"под удаление: {len(victims)} задач")
+
+        # бэкап json ПЕРЕД правкой
+        os.makedirs(BKP_DIR, exist_ok=True)
+        stamp = datetime.now(MSK).strftime("%Y%m%d_%H%M%S")
+        bkp = os.path.join(BKP_DIR, f"todos_{stamp}.json")
         try:
-            os.remove(old)
-            log(f"удалён старый бэкап: {os.path.basename(old)}")
-        except Exception:
-            pass
+            shutil.copy2(TODOS, bkp)
+            log(f"бэкап: {bkp}")
+        except Exception as e:
+            log(f"НЕ смог сделать бэкап ({e}) — прерываемся, ничего не удаляем")
+            return 1
+
+        # удаляем записи
+        # Постнов Никита
+        # Удаляем только выбранные записи конкретного владельца и списка.
+        victim_objects = {id(t) for _, _, t in victims}
+        vic_ids = {t.get("id") for _, _, t in victims}
+        for owner, cont in data.items():
+            if not isinstance(cont, dict):
+                continue
+            for lname, items in list(cont.items()):
+                if not isinstance(items, list):
+                    continue
+                cont[lname] = [
+                    item for item in items
+                    if id(item) not in victim_objects
+                ]
+
+        # Постнов Никита
+        # Записываем атомарно с проверкой исходного содержимого.
+        record_attachments._write(TODOS, raw, data)
+
+        # Постнов Никита
+        # Сохраняем вложения, если такой номер задачи ещё используется.
+        remaining_ids = {
+            item.get("id")
+            for lists in data.values() if isinstance(lists, dict)
+            for items in lists.values() if isinstance(items, list)
+            for item in items if isinstance(item, dict)
+        }
+        vic_ids.difference_update(remaining_ids)
+
+        freed = 0
+        folders = 0
+        for tid in vic_ids:
+            if tid is None:
+                continue
+            p = os.path.join(ATTACH, f"todo_{tid}")
+            if os.path.isdir(p):
+                for root, _, files in os.walk(p):
+                    for fn in files:
+                        try:
+                            freed += os.path.getsize(os.path.join(root, fn))
+                        except Exception:
+                            pass
+                shutil.rmtree(p, ignore_errors=True)
+                folders += 1
+
+        log(f"удалено задач={len(vic_ids)}, папок={folders}, освобождено={freed/1048576:.1f} МБ")
+
+        # ретеншн бэкапов
+        baks = sorted(glob.glob(os.path.join(BKP_DIR, "todos_*.json")))
+        for old in baks[:-KEEP_BACKUPS]:
+            try:
+                os.remove(old)
+                log(f"удалён старый бэкап: {os.path.basename(old)}")
+            except Exception:
+                pass
 
     return 0
 

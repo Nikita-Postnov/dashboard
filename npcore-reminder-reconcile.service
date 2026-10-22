@@ -1,0 +1,10 @@
+[Unit]
+Description=NPCore Todo Reminder Reconciliation
+After=network.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/root/dashboard
+ExecStart=/usr/bin/flock -n /run/lock/npcore-reminder-reconcile.lock /usr/bin/python3 /root/dashboard/todo_reminder_reconcile_job.py
+TimeoutStartSec=120
