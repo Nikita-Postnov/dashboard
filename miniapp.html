@@ -3831,6 +3831,12 @@ async function loadChecks(kindFilter, elId) {
   const timeout = setTimeout(() => controller.abort(), 20000);
   try {
     const lists = await _cachedJson('/api/checks', { signal: controller.signal });
+    // Постнов Никита
+    // При тайм-ауте сохраняем восстановленные из кеша тренировки.
+    // Без офлайн-копии показываем ошибку загрузки.
+    if (controller.signal.aborted && !document.getElementById('offline-bar')) {
+      throw new Error('Превышено время ожидания');
+    }
     if (window.NPWorkspace?.deferRender((elId === 'checks2-list' ? 'checks2' : 'checks'))) return;
     window._checksCache = Array.isArray(lists) ? lists : [];
     var _mine = window._checksCache.filter(x => (x.kind || 'sport') === kindFilter);
