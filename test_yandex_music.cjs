@@ -62,7 +62,9 @@ test('сохраняет плейлист и открывает через Teleg
   assert.equal(x.context._ymSave(), true);
   assert.equal(x.context._ymOpen(), true);
   assert.equal(x.opened[0], x.input.value);
-  assert.match(x.context._ymMarkup(), /ym-playlist/);
+  assert.match(x.context._ymMarkup(), /Открыть плейлист/);
+  assert.doesNotMatch(x.context._ymMarkup(), /id="ym-playlist"/);
+  assert.match(x.context._ymMarkup(true), /id="ym-playlist"/);
 });
 
 test('не принимает посторонние сайты и небезопасные ссылки', () => {
@@ -106,4 +108,19 @@ test('музыкальный блок используется только в �
   const render = source.slice(begin, end);
   assert.ok(render.includes("kindFilter === 'sport' ? _ymMarkup() : ''"));
   assert.equal(render.split('_ymMarkup()').length - 1, 1);
+});
+
+test('без сохранённого плейлиста показывается форма', () => {
+  const x = setup();
+  assert.match(x.context._ymMarkup(), /Сохранить плейлист/);
+  assert.match(x.context._ymMarkup(), /id="ym-playlist"/);
+});
+
+test('сохранённый плейлист скрывает форму до редактирования', () => {
+  const x = setup();
+  x.input.value = 'https://music.yandex.ru/users/test/playlists/1';
+  assert.equal(x.context._ymSave(), true);
+  assert.match(x.context._ymMarkup(), /Изменить/);
+  assert.doesNotMatch(x.context._ymMarkup(), /id="ym-playlist"/);
+  assert.match(x.context._ymMarkup(true), /id="ym-playlist"/);
 });

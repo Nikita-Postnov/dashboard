@@ -3714,6 +3714,7 @@ function _ymSave() {
     else localStorage.removeItem(key);
     if (typeof toast === 'function')
       toast(url ? 'Плейлист сохранён' : 'Ссылка удалена');
+    _ymRefresh();
     return true;
   } catch (e) {
     if (typeof toast === 'function')
@@ -3752,23 +3753,64 @@ function _ymOpen() {
   }
 }
 
-function _ymMarkup() {
-  // Постнов Никита
-  // Не включаем блок в список карточек, но сохраняем его в шапке тренировки.
-  var saved = _ymRead();
-  var safe = escHtml(saved).replace(/"/g, '&quot;');
+// Постнов Никита
+// Обновляем только музыкальную карточку, не трогая тренировку.
+function _ymRefresh() {
+  var box = document.getElementById('ym-music-box');
+  if (box) box.outerHTML = _ymMarkup();
+}
+
+// Постнов Никита
+// Переключаем карточку в режим редактирования.
+function _ymEdit() {
+  var box = document.getElementById('ym-music-box');
+  if (box) box.outerHTML = _ymMarkup(true);
+}
+
+function _ymMarkup(editing) {
+  var saved = _ymValidate(_ymRead()) || '';
+  var form = !saved || editing;
+  var content = '';
+
+  if (form) {
+    var safe = escHtml(saved).replace(/"/g, '&quot;');
+    content =
+      '<div style="font-size:13px;opacity:.75;margin-bottom:8px;">' +
+      'Вставь ссылку на плейлист для тренировок</div>' +
+      '<input id="ym-playlist" type="url" maxlength="1000" ' +
+      'aria-label="Ссылка на плейлист Яндекс Музыки" ' +
+      'placeholder="https://music.yandex.ru/..." value="' + safe + '" ' +
+      'style="width:100%;min-width:0;padding:10px;margin-bottom:10px;' +
+      'border-radius:8px;border:1px solid var(--border);' +
+      'background:var(--bg);color:var(--text);">' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+      '<button type="button" onclick="_ymSave()">' +
+      'Сохранить плейлист</button>' +
+      (saved ? '<button type="button" onclick="_ymRefresh()">' +
+        'Отмена</button>' : '') +
+      '</div>';
+  } else {
+    content =
+      '<div style="display:flex;align-items:center;gap:10px;' +
+      'margin-bottom:12px;">' +
+      '<span style="font-size:24px;">🎧</span>' +
+      '<div style="flex:1;min-width:0;">' +
+      '<div style="font-weight:600;">Мой плейлист для тренировок</div>' +
+      '<div style="font-size:12px;opacity:.65;">' +
+      'Ссылка сохранена на устройстве</div></div></div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+      '<button type="button" onclick="_ymOpen()">' +
+      '▶ Открыть плейлист</button>' +
+      '<button type="button" onclick="_ymEdit()">' +
+      '✎ Изменить</button>' +
+      '</div>';
+  }
+
   return '<section id="ym-music-box" ' +
-    'style="border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:12px;">' +
-    '<div style="font-weight:600;margin-bottom:8px;">🎵 Яндекс Музыка</div>' +
-    '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
-    '<input type="url" id="ym-playlist" maxlength="1000" ' +
-    'aria-label="Ссылка на плейлист Яндекс Музыки" ' +
-    'placeholder="https://music.yandex.ru/..." value="' + safe + '" ' +
-    'style="flex:1;min-width:160px;padding:9px;border-radius:8px;' +
-    'border:1px solid var(--border);background:var(--bg);color:var(--text);">' +
-    '<button type="button" onclick="_ymSave()">Сохранить</button>' +
-    '<button type="button" onclick="_ymOpen()">🎵 Открыть</button>' +
-    '</div></section>';
+    'style="border:1px solid var(--border);border-radius:12px;' +
+    'padding:12px;margin-bottom:12px;">' +
+    '<div style="font-weight:600;margin-bottom:10px;">' +
+    '🎵 Яндекс Музыка</div>' + content + '</section>';
 }
 // NPCORE_YANDEX_MUSIC_END
 
