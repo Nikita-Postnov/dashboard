@@ -38,13 +38,17 @@ test('unchanged training data keeps the same DOM cards and input', async () => {
   const loadChecks = new Function(
     'window', 'document', '_cachedJson', 'escHtml', '_icon',
     'AbortController', 'setTimeout', 'clearTimeout',
+    '_ymMarkup',
     source + '\nreturn loadChecks;'
   )(
     window, document,
     async () => JSON.parse(JSON.stringify(lists)),
     s => String(s),
     () => '',
-    AbortController, setTimeout, clearTimeout
+    AbortController, setTimeout, clearTimeout,
+    // Постнов Никита
+    // В изолированном тесте имитируем независимую панель музыки.
+    () => '<section id="ym-music-box"></section>'
   );
 
   await loadChecks('sport', 'checks-list');
