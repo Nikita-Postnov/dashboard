@@ -453,9 +453,16 @@
   const LOADERS = {today:'loadToday',notes:'loadNotes',todos:'loadTodos',reminders:'loadReminders',shop:'loadShop',birthdays:'loadBirthdays',shared:'loadShared',colleagues:'loadColleagues',subs:'loadSubs',expenses:'loadExpenses',meters:'loadMeters',watch:'loadWatch',words:'loadWords',checks:'loadChecks',checks2:'loadChecks',calendar:'loadCalendar'};
   async function sync() {
     if (!owned() || document.hidden) return;
-    await W.flush(); if (!owned()) return; await loadPreferences(); if (!owned()) return;
+    await W.flush(); if (!owned()) return;
     try {
-      const r = await timedFetch('/api/workspace/revision',{cache:'no-store'}); if (!r.ok) return; const data = await r.json();
+      // Постнов Никита
+      // Проверяем настройки и изменения данных параллельно.
+      const [r] = await Promise.all([
+        timedFetch('/api/workspace/revision',{cache:'no-store'}),
+        loadPreferences()
+      ]);
+      if (!owned() || !r.ok) return;
+      const data = await r.json();
       if (!data.ok || !data.revision || data.revision === revision && !deferred) return;
       if (busy()) { deferred = true; return; }
       const tab = typeof currentTab !== 'undefined' ? currentTab : 'today', loader = window[LOADERS[tab]];
