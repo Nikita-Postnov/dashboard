@@ -2095,3 +2095,71 @@ test('training background refresh never forces scroll restoration', async () => 
     }
   }
 });
+
+// Постнов Никита
+// Проверяем последовательные изменения одной записи без интернета.
+// NPCORE_OFFLINE_MULTI_EDIT_TEST
+test('offline sequential note edits preserve their order and final content', async () => {
+  const server = state();
+  server.notes = [{id:1,text:'Исходная',tags:[]}];
+  const f = await fixture({server});
+  try {
+    await f.W.readJson('/api/notes');
+    f.w.navigator.onLine = false;
+
+    const edit = text => f.w.fetch('/api/notes/1', {
+      method:'PUT',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({text,tags:[]})
+    });
+
+    assert.equal((await edit('Первая правка')).status, 202);
+    assert.equal((await edit('Вторая правка')).status, 202);
+
+    const ops = await f.W.operations();
+    assert.equal(ops.length, 2);
+    assert.equal(ops[0].base.text, 'Исходная');
+    assert.equal(ops[1].base.text, 'Первая правка');
+
+    f.w.navigator.onLine = true;
+    await f.W.flush();
+
+    assert.equal(server.notes[0].text, 'Вторая правка');
+    assert.equal((await f.W.operations()).length, 0);
+  } finally {
+    await f.close();
+  }
+});
+
+// Постнов Никита
+// Чужая правка не должна быть перезаписана офлайн-очередью.
+test('offline sequential edits cannot overwrite a newer server version', async () => {
+  const server = state();
+  server.notes = [{id:1,text:'Исходная',tags:[]}];
+  const f = await fixture({server});
+  try {
+    await f.W.readJson('/api/notes');
+    f.w.navigator.onLine = false;
+
+    for (const value of ['Первая правка','Вторая правка']) {
+      const response = await f.w.fetch('/api/notes/1', {
+        method:'PUT',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({text:value,tags:[]})
+      });
+      assert.equal(response.status, 202);
+    }
+
+    server.notes[0].text = 'Изменено на другом устройстве';
+    f.w.navigator.onLine = true;
+    await f.W.flush();
+
+    assert.equal(server.notes[0].text, 'Изменено на другом устройстве');
+
+    const ops = await f.W.operations();
+    assert.equal(ops.length, 2);
+    assert.ok(ops.some(op => op.state === 'review'));
+  } finally {
+    await f.close();
+  }
+});
