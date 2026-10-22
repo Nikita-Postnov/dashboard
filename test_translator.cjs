@@ -76,8 +76,8 @@ test('all inline scripts remain valid and new tab joins help, switching and swip
   assert.match(html, /data-tab="translator" onclick="showTab\('translator'\)"/);
   assert.match(html, /else if \(tab === 'translator'\) loadTranslator\(\)/);
   assert.match(html, /\['translator', '🌐 Переводчик'/);
-  assert.match(html, /const _SWIPE_TABS = .*'translator'/);
-  assert.match(html, /tab === 'game' \|\| tab === 'translator'/);
+  assert.doesNotMatch(html, /const _SWIPE_TABS =/);
+  assert.match(html, /document\.addEventListener\('touchstart'/);
   assert.match(source, /textarea id="translator-output" dir="auto" readonly/);
   assert.doesNotMatch(source, /sessionStorage|\/api\/notes|\/api\/gpt/);
 });

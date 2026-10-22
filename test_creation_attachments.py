@@ -26,6 +26,7 @@ def attachment_client(monkeypatch, tmp_path):
     with sqlite3.connect(database) as connection:
         connection.execute("CREATE TABLE reminders (id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL, "
                            "user_id INTEGER NOT NULL, thread_id INTEGER, text TEXT NOT NULL, kind TEXT NOT NULL, "
+                           "interval_seconds INTEGER, weekday_time_hhmm TEXT, "
                            "next_run_utc_ts INTEGER NOT NULL, enabled INTEGER NOT NULL, created_at_utc_ts INTEGER NOT NULL, "
                            "source TEXT NOT NULL, attachments TEXT)")
     monkeypatch.setattr(D, "_NOTES_PATH", str(notes))
