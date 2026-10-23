@@ -16,7 +16,7 @@ test('Задачи участвуют в общей сортировке Сег�
 test('порядок восстанавливается после обновления Сегодня', () => {
   assert.match(
     html,
-    /box\.innerHTML = _renderToday\(d\);\s*window\.NPWorkspace\?\.applyToday\(\)/
+    /_patchTodayDOM\(box, markup\);[\s\S]*?window\.NPWorkspace\?\.applyToday\(\)/
   );
 });
 
