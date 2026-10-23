@@ -11189,6 +11189,39 @@ function _todayFxApply(data, sequence) {
   return true;
 }
 
+// Постнов Никита
+// Сохраняем неизменившиеся секции Сегодня и их DOM-состояние.
+function _patchTodayDOM(container, html) {
+  const template = document.createElement('div');
+  template.innerHTML = html;
+  const existing = new Map();
+  for (const node of Array.from(container.children)) {
+    const key = node.getAttribute('data-workspace-block');
+    if (key) existing.set(key, node);
+  }
+  const result = [];
+  let cursor = container.firstChild;
+  for (const desired of Array.from(template.children)) {
+    const key = desired.getAttribute('data-workspace-block');
+    const old = key && existing.get(key);
+    // Постнов Никита
+    // Сравниваем с последней серверной разметкой, а не с DOM,
+    // где пользователь мог изменить локальное состояние.
+    const sourceMarkup = desired.outerHTML;
+    const node = old && (
+      old._npcoreSourceMarkup === sourceMarkup ||
+      (!old._npcoreSourceMarkup && old.outerHTML === sourceMarkup)
+    ) ? old : desired;
+    node._npcoreSourceMarkup = sourceMarkup;
+    if (node !== cursor) container.insertBefore(node, cursor);
+    result.push(node);
+    cursor = node.nextSibling;
+  }
+  const keep = new Set(result);
+  for (const node of Array.from(container.childNodes)) {
+    if (!keep.has(node)) node.remove();
+  }
+}
 async function loadToday() {
   loadSharedWidget(false);
   var box = document.getElementById('today-list');
@@ -11205,7 +11238,9 @@ async function loadToday() {
     if (box._npcoreTodayMarkup !== markup ||
         !box.firstElementChild ||
         box.firstElementChild.classList.contains('loading')) {
-      box.innerHTML = markup;
+      // Постнов Никита
+      // Обновляем только изменившиеся секции экрана Сегодня.
+      _patchTodayDOM(box, markup);
       box._npcoreTodayMarkup = markup;
     }
     window.NPWorkspace?.applyToday();
