@@ -16612,11 +16612,97 @@ function _storageFileDate(file, source) {
     ? 'Загружено: ' : 'Изменено: ';
   return label + formatted;
 }
+// Постнов Никита
+// Обновляем содержимое хранилища без пересоздания неизменённых элементов.
+// Постнов Никита
+// Обновляем элементы хранилища без уничтожения неизменившихся строк.
+// Постнов Никита
+// Сохраняем DOM файлов и папок по устойчивому ключу.
+function _storagePatchDOM(host, html, sameView) {
+  const template = document.createElement('div');
+  template.innerHTML = html;
+
+  if (!sameView) {
+    host.replaceChildren(...Array.from(template.childNodes));
+    return;
+  }
+
+  function keyOf(node) {
+    return node.getAttribute('data-storage-key') ||
+           node.getAttribute('data-file') || '';
+  }
+
+  function patch(parent, freshParent) {
+    const previous = Array.from(parent.children);
+    const next = Array.from(freshParent.children);
+    const keyed = new Map();
+
+    for (const node of previous) {
+      const key = keyOf(node);
+      if (key) keyed.set(key, node);
+    }
+
+    const retained = new Set();
+    let cursor = parent.firstChild;
+
+    for (let i = 0; i < next.length; i++) {
+      const fresh = next[i];
+      const key = keyOf(fresh);
+      const old = key
+        ? keyed.get(key)
+        : previous[i] && !keyOf(previous[i])
+          ? previous[i] : null;
+
+      let node = fresh;
+
+      if (old && old.tagName === fresh.tagName &&
+          (!key || keyOf(old) === key)) {
+        if (old.outerHTML === fresh.outerHTML) {
+          node = old;
+        } else if (old.id === 'storage-drop') {
+          patch(old, fresh);
+          node = old;
+        } else if (old.querySelector('#storage-file-input') &&
+                   fresh.querySelector('#storage-file-input')) {
+          const buttons = old.querySelectorAll('button');
+          const updates = fresh.querySelectorAll('button');
+          if (buttons.length === updates.length) {
+            buttons.forEach((button, index) => {
+              button.disabled = updates[index].disabled;
+            });
+            node = old;
+          }
+        } else if (old.id === 'storage-upload-progress') {
+          // Постнов Никита
+          // Индикатор обновляется через _storagePaintProgress.
+          node = old;
+        }
+      }
+
+      if (node !== cursor) parent.insertBefore(node, cursor);
+      retained.add(node);
+      cursor = node.nextSibling;
+    }
+
+    for (const node of Array.from(parent.childNodes)) {
+      if (!retained.has(node)) node.remove();
+    }
+  }
+
+  patch(host, template);
+}
+
 async function loadStorage(){
   var host=document.getElementById('storage-list');
   if(!host) return;
   var source=_storageBackend, path=_storagePath, page=_storageOffset, generation=++_storageLoad;
-  host.innerHTML=_storageSelector()+'<div style="opacity:.6;padding:16px;">Загружаю…</div>';
+  // Постнов Никита
+  // При обновлении открытой папки оставляем существующий интерфейс.
+  var viewKey = JSON.stringify([source,path,page]);
+  if(host.dataset.storageView !== viewKey ||
+     !host.querySelector('#storage-drop')){
+    host.innerHTML=_storageSelector()+'<div style="opacity:.6;padding:16px;">Загружаю…</div>';
+  }
   try{
     var q=await _storageJson(_storageApi('quota',source));
     if(generation!==_storageLoad) return;
@@ -16651,7 +16737,7 @@ async function loadStorage(){
       h+='<div style="opacity:.5;text-align:center;padding:16px;">\u041f\u0443\u0441\u0442\u043e</div>';
     }
     d.dirs.forEach(function(dir){
-      h+='<div class="sys-row" style="align-items:center;">'
+      h+='<div class="sys-row" data-storage-key="d:'+encodeURIComponent(dir.rel)+'" style="align-items:center;">'
         +'<a href="#" onclick="_storageGo(\''+_storageAttr(dir.rel)+'\');return false;" style="flex:1;">\ud83d\udcc1 '+escHtml(dir.name)+'</a>'
         +'<button class="icon-btn del" onclick="_storageDel(\''+_storageAttr(dir.rel)+'\',true)">'+_icon('trash')+'</button>'
         +'</div>';
@@ -16659,7 +16745,7 @@ async function loadStorage(){
     d.files.forEach(function(f){
       var icon=({image:'\ud83d\uddbc\ufe0f',pdf:'\ud83d\udcc4',text:'\ud83d\udcdd',video:'\ud83c\udfac',audio:'\ud83c\udfb5'})[f.preview]||'\ud83d\udcce';
       var fileDate = _storageFileDate(f, source);
-      h+='<div class="sys-row" style="align-items:center;">'
+      h+='<div class="sys-row" data-storage-key="f:'+encodeURIComponent(f.rel)+'" style="align-items:center;">'
         +'<a href="#" onclick="_storagePreview(\''+_storageAttr(f.rel)+'\',\''+_storageAttr(f.name)+'\',\''+f.preview+'\');return false;" style="flex:1;">'
         +'<span>'+icon+' '+escHtml(f.name)+'</span>'
         +'<span style="display:block;opacity:.6;font-size:11px;margin-top:4px;">'
@@ -16681,7 +16767,17 @@ async function loadStorage(){
       + '<div data-upload-label style="overflow-wrap:anywhere;font-weight:600;"></div>'
       + '<progress max="100" value="0" style="width:100%;height:14px;margin:10px 0 4px;"></progress>'
       + '<div data-upload-detail style="font-size:12px;opacity:.8;"></div></div>';
-    host.innerHTML=h;
+    // Постнов Никита
+    // Обновляем только изменившиеся элементы текущей папки.
+    // Постнов Никита
+    // Убираем прежнее предупреждение после успешной загрузки.
+    var oldWarning=host.querySelector('[data-storage-error]');
+    if(oldWarning) oldWarning.remove();
+    _storagePatchDOM(
+      host, h,
+      host.dataset.storageView === viewKey
+    );
+    host.dataset.storageView=viewKey;
     _storagePaintProgress();
     var drop=document.getElementById('storage-drop');
     if(drop){
@@ -16689,7 +16785,33 @@ async function loadStorage(){
       drop.ondragleave=function(){ drop.style.background=''; };
       drop.ondrop=function(e){ e.preventDefault(); drop.style.background=''; if(e.dataTransfer&&e.dataTransfer.files) _storageUpload(e.dataTransfer.files); };
     }
-  }catch(e){ if(generation!==_storageLoad) return; host.innerHTML=_storageSelector()+'<div class="sys-row">\u041e\u0448\u0438\u0431\u043a\u0430: '+escHtml(e.message||String(e))+'</div>'; }
+  }catch(e){
+    if(generation!==_storageLoad) return;
+
+    // Постнов Никита
+    // Сохраняем отображаемые файлы при временном сбое сети.
+    var errorText='Ошибка: '+(e.message||String(e));
+
+    if(host.dataset.storageView===viewKey &&
+       host.querySelector('#storage-drop')){
+
+      var warning=host.querySelector('[data-storage-error]');
+
+      if(!warning){
+        warning=document.createElement('div');
+        warning.setAttribute('data-storage-error','');
+        warning.setAttribute('role','alert');
+        warning.className='sys-row';
+        host.prepend(warning);
+      }
+
+      warning.textContent=errorText;
+    }else{
+      host.innerHTML=_storageSelector()+
+        '<div class="sys-row">'+escHtml(errorText)+'</div>';
+      delete host.dataset.storageView;
+    }
+  }
 }
 window._storageGo=function(rel){ _storagePath=rel; _storageOffset=0; loadStorage(); };
 window._storagePage=function(offset){ _storageOffset=offset; loadStorage(); };
