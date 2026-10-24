@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const {JSDOM} = require('jsdom');
 
 const html = fs.readFileSync('miniapp.html','utf8');
-const start = html.indexOf('function _patchTodayDOM(');
+const start = html.indexOf('function _patchTodayCardChildren(');
 const end = html.indexOf('async function loadToday()',start);
 assert.ok(start > 0 && end > start);
 
