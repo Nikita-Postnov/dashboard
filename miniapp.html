@@ -11191,6 +11191,33 @@ function _todayFxApply(data, sequence) {
 
 // Постнов Никита
 // Сохраняем неизменившиеся секции Сегодня и их DOM-состояние.
+// Постнов Никита
+// Сохраняем неизменившиеся карточки по идентификатору записи.
+function _patchTodayCardChildren(oldSection, newSection) {
+  const cards = new Map();
+
+  for (const card of oldSection.querySelectorAll(':scope > .today-card')) {
+    const key = card.getAttribute('onclick');
+    if (key) cards.set(key, card);
+  }
+
+  for (const wanted of newSection.querySelectorAll(':scope > .today-card')) {
+    const key = wanted.getAttribute('onclick');
+    const old = key && cards.get(key);
+    const source = wanted.outerHTML;
+
+    if (old && (
+      old._npcoreCardSource === source ||
+      (!old._npcoreCardSource && old.outerHTML === source)
+    )) {
+      old._npcoreCardSource = source;
+      wanted.replaceWith(old);
+    } else {
+      wanted._npcoreCardSource = source;
+    }
+  }
+}
+
 function _patchTodayDOM(container, html) {
   const template = document.createElement('div');
   template.innerHTML = html;
@@ -11213,6 +11240,23 @@ function _patchTodayDOM(container, html) {
       (!old._npcoreSourceMarkup && old.outerHTML === sourceMarkup)
     ) ? old : desired;
     node._npcoreSourceMarkup = sourceMarkup;
+    // Постнов Никита
+    // Не пересоздаём неизменившиеся карточки внутри секции.
+    if (node === desired && old &&
+        (key === 'todos' || key === 'reminders')) {
+      _patchTodayCardChildren(old, desired);
+    }
+
+    // Постнов Никита
+    // Запоминаем серверную разметку новых карточек.
+    if (key === 'todos' || key === 'reminders') {
+      for (const card of node.querySelectorAll(':scope > .today-card')) {
+        if (!card._npcoreCardSource) {
+          card._npcoreCardSource = card.outerHTML;
+        }
+      }
+    }
+
     if (node !== cursor) container.insertBefore(node, cursor);
     result.push(node);
     cursor = node.nextSibling;
