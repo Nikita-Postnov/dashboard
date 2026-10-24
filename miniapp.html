@@ -15110,18 +15110,105 @@ function changeMonth(delta) {
   loadCalendar();
 }
 
+// Постнов Никита
+// Отбрасываем запоздавшие ответы и сохраняем календарь при обновлении.
+let _calLoadSequence = 0;
 async function loadCalendar() {
   const grid = document.getElementById('cal-grid');
-    if (!window.NPWorkspace?.isRefreshing()) grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:20px;color:#999">Загрузка...</div>';
-  document.getElementById('cal-events').innerHTML = '';
+  const year = calYear;
+  const month = calMonth;
+  const sequence = ++_calLoadSequence;
+  const sameMonth = grid.dataset.npcoreCalMonth === year + '-' + month;
+
+  if (!sameMonth && !window.NPWorkspace?.isRefreshing()) {
+    grid.innerHTML = '<div class="loading">Загрузка...</div>';
+    document.getElementById('cal-events').innerHTML = '';
+  }
+
   try {
-    calData = await _cachedJson('/api/calendar/' + calYear + '/' + calMonth);
+    const data = await _cachedJson('/api/calendar/' + year + '/' + month);
+
+    if (sequence !== _calLoadSequence ||
+        year !== calYear || month !== calMonth) return;
+
     if (window.NPWorkspace?.deferRender('calendar')) return;
+
+    calData = data;
     renderCalGrid();
   } catch (e) {
-    grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;color:#f66">Ошибка: ' + e + '</div>';
+    if (sequence !== _calLoadSequence) return;
+    window.NPWorkspace?.refreshFailed();
+    if (!grid.querySelector('.cal-cell')) {
+      grid.textContent = 'Ошибка загрузки календаря';
+    }
   }
 }
+// Постнов Никита
+// Обновляем только изменившиеся ячейки календаря.
+function _patchCalGrid(host, next, year, month) {
+  const key = year + '-' + month;
+  const sameMonth = host.dataset.npcoreCalMonth === key;
+  const selected = sameMonth
+    ? host.querySelector('.cal-cell.selected[data-cal-day]')?.dataset.calDay
+    : null;
+
+  const oldNodes = sameMonth ? Array.from(host.children) : [];
+  const wanted = Array.from(next.children);
+  const keep = new Set();
+  let cursor = host.firstChild;
+
+  wanted.forEach((fresh, index) => {
+    const old = oldNodes[index];
+    const signature = fresh.outerHTML;
+    const node = old &&
+      old.dataset.calDay === fresh.dataset.calDay &&
+      old._npcoreCalSignature === signature &&
+      old._npcoreCalEvents === (fresh._npcoreCalEvents || '')
+        ? old : fresh;
+
+    node._npcoreCalSignature = signature;
+    node._npcoreCalEvents = fresh._npcoreCalEvents || '';
+
+    if (node !== cursor) host.insertBefore(node, cursor);
+    keep.add(node);
+    cursor = node.nextSibling;
+  });
+
+  for (const node of Array.from(host.childNodes)) {
+    if (!keep.has(node)) node.remove();
+  }
+
+  host.dataset.npcoreCalMonth = key;
+
+  // Постнов Никита
+  // Убираем события предыдущего месяца.
+  const details = document.getElementById('cal-events');
+  if (!sameMonth && details) details.replaceChildren();
+
+  if (selected) {
+    const cell = host.querySelector(
+      '.cal-cell[data-cal-day="' + selected + '"]'
+    );
+    if (cell) {
+      cell.classList.add('selected');
+      // Постнов Никита
+      // Не закрываем форму, в которой пользователь редактирует данные.
+      if (details && !details.querySelector('input,textarea,select')) {
+        let events = calData.days[selected] || [];
+        if (!getShowBirthdays()) {
+          events = events.filter(e => e.type !== 'birthday');
+        }
+        const signature = JSON.stringify([
+          calData.year, calData.month, String(selected), events, npProdEnabled
+        ]);
+        if (details.dataset.calSignature !== signature) {
+          showDayEvents(Number(selected), events);
+        }
+      }
+    }
+  }
+}
+
 function renderCalGrid() {
   const monthNames = ['','Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
   document.getElementById('cal-title').textContent = monthNames[calData.month] + ' ' + calData.year;
@@ -15129,8 +15216,9 @@ function renderCalGrid() {
   if (_cbCal) _cbCal.checked = getShowBirthdays();
   npProdUpdateControls();
   npProdShowSummary();
-  const grid = document.getElementById('cal-grid');
-  grid.innerHTML = '';
+  // Постнов Никита
+  // Формируем сетку отдельно от видимого календаря.
+  const grid = document.createElement('div');
   ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].forEach(d => {
     const c = document.createElement('div');
     c.className = 'cal-head';
@@ -15149,6 +15237,9 @@ function renderCalGrid() {
   for (let day = 1; day <= lastDay; day++) {
     const c = document.createElement('div');
     c.className = 'cal-cell';
+    // Постнов Никита
+    // Идентификатор дня для точечного обновления календаря.
+    c.dataset.calDay = String(day);
     if (day === today.getDate() && calData.year === today.getFullYear() && calData.month === today.getMonth() + 1) {
       c.classList.add('today');
     }
@@ -15185,6 +15276,9 @@ function renderCalGrid() {
       }
       c.appendChild(dots);
     }
+    // Постнов Никита
+    // Учитываем содержимое событий при сравнении ячеек.
+    c._npcoreCalEvents = JSON.stringify(events);
     if (events.length || prod) {
       c.onclick = () => {
         document.querySelectorAll('.cal-cell').forEach(x => x.classList.remove('selected'));
@@ -15194,6 +15288,12 @@ function renderCalGrid() {
     }
     grid.appendChild(c);
   }
+  _patchCalGrid(
+    document.getElementById('cal-grid'),
+    grid,
+    calData.year,
+    calData.month
+  );
 }
 
 function showDayEvents(day, events) {
@@ -15240,6 +15340,11 @@ function showDayEvents(day, events) {
       actions + '</div>';
   });
   div.innerHTML = out;
+  // Постнов Никита
+  // Запоминаем данные выбранного дня для локального обновления.
+  div.dataset.calSignature = JSON.stringify([
+    calData.year, calData.month, String(day), events, npProdEnabled
+  ]);
 }
 
 function escAttr(s){return String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;');}
@@ -15247,6 +15352,12 @@ async function reloadCalThenDay(day){
   const r = await fetch('/api/calendar/' + calYear + '/' + calMonth);
   calData = await r.json();
   renderCalGrid();
+  const cell = document.querySelector(
+    '#cal-grid .cal-cell[data-cal-day="' + day + '"]'
+  );
+  document.querySelectorAll('#cal-grid .cal-cell.selected')
+    .forEach(node => node.classList.remove('selected'));
+  if (cell) cell.classList.add('selected');
   let evs = calData.days[String(day)] || [];
   if (!getShowBirthdays()) evs = evs.filter(e => e.type !== 'birthday');
   showDayEvents(day, evs);
