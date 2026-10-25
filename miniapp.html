@@ -2374,6 +2374,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
   <input id="today-ocr-camera" type="file" accept="image/*" capture="environment" hidden onchange="todayOcrRead(this)">
   <input id="today-ocr-gallery" type="file" accept="image/*" hidden onchange="todayOcrRead(this)">
 </div>
+<div id="today-timer-host"></div>
 <div id="today-list" style="padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <div class="vc-bar" id="vc-bar-reminder" style="display:none"><button class="vc-btn" id="vc-btn-reminder" onclick="toggleVoiceCreate('reminder')">🎤 Голос</button><button class="vc-btn" id="vc-tpl-reminder" onclick="if(typeof openRemTemplatePicker==='function')openRemTemplatePicker()" style="margin-left:8px;">⭐ Из шаблона</button></div>
 <div id="reminders-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
@@ -10278,9 +10279,13 @@ function _tmPaint() {
 // Вкладки, где показываем секундомер/таймер.
 var _TM_HOSTS = ['today-list', 'checks-list'];
 function _tmHost() {
-  for (var i = 0; i < _TM_HOSTS.length; i++) {
-    var el = document.getElementById(_TM_HOSTS[i]);
-    if (el && el.offsetParent !== null) return el;
+  // Постнов Никита
+  // На Сегодня используем постоянный контейнер.
+  if (typeof currentTab === 'undefined' || currentTab === 'today') {
+    return document.getElementById('today-timer-host');
+  }
+  if (currentTab === 'checks') {
+    return document.getElementById('checks-list');
   }
   return null;
 }
@@ -11632,6 +11637,11 @@ function showTab(tab, focusId) {
     var section = document.getElementById(t + '-list'), nextDisplay = tab === t ? '' : 'none';
     if (section.style.display !== nextDisplay) section.style.display = nextDisplay;
   });
+  // Постнов Никита
+  // Таймер создаётся сразу и не зависит от обновления карточек.
+  var timerHost = document.getElementById('today-timer-host');
+  if (timerHost) timerHost.style.display = tab === 'today' ? '' : 'none';
+  if (tab === 'today' || tab === 'checks') _tmTick();
   if (tab === 'calculator') window.NPCalculator?.init();
   var _sw = document.getElementById('shared-widget');
   if (_sw) _sw.style.display = tab === 'today' ? '' : 'none';
