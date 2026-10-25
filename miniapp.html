@@ -574,6 +574,43 @@ body {
 .map-hit { background: var(--card); border-radius: 8px; padding: 8px 10px; margin-bottom: 4px; font-size: 13px; cursor: pointer; }
 .tm-box { background: var(--card); border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; }
 .tm-run { display: flex; align-items: center; gap: 8px; }
+
+/* Постнов Никита */
+/* Компактная кнопка закрытия таймера без перекрытия элементов. */
+.tm-run.tm-timer {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+  min-width: 0;
+}
+.tm-run.tm-timer .tm-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tm-run.tm-timer .tm-timer-close {
+  position: static;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  max-width: 40px;
+  max-height: 40px;
+  padding: 0;
+  margin: 0;
+  line-height: 1;
+  font-size: 20px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-sizing: border-box;
+  align-self: center;
+}
+.tm-run.tm-timer .tm-clock {
+  flex: 0 0 auto;
+}
+
 .tm-run input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--input-bg); color: var(--text); font-size: 14px; font-family: inherit; }
 .tm-clock { font-size: 20px; font-variant-numeric: tabular-nums; }
 .tm-modes { display: flex; gap: 6px; margin-bottom: 6px; }
@@ -10235,7 +10272,7 @@ function _tmPaint() {
     h += '<div class="tm-run tm-timer"><span class="tm-clock">' + _tmFmt(left) + '</span>'
       + '<span class="tm-name">\u23f3 ' + escHtml(_tmTimer.label || '') + '</span>'
       + _lo
-      + '<button class="tm-btn stop" onclick="tmTimerCancel()">\u2715</button></div>';
+      + '<button class="tm-btn stop tm-timer-close" type="button" aria-label="Закрыть таймер" onclick="tmTimerCancel()">\u2715</button></div>';
   }
   if (act) {
     var el = _tmNow() - (act.start || 0);
