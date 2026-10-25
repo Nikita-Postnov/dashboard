@@ -61,3 +61,33 @@ test('при отсутствии новых результатов прежня
     assert.match(f.w.document.getElementById('memes-status').textContent,/Новых мемов больше нет/);
   }finally{f.close();}
 });
+
+// Постнов Никита
+// Кнопка «Дальше» должна пропускать уже просмотренные мемы.
+
+// Постнов Никита
+// Следующая страница не должна повторять просмотренные мемы.
+test('следующая страница пропускает повторы',async()=>{
+  assert.match(
+    html,
+    /id="memes-next"[^>]+NPMemes\.search\(NPMemes\.page\+1,true\)/
+  );
+
+  const pages=[];
+  const f=setup(params=>{
+    const page=Number(params.get('page'));
+    pages.push(page);
+    if(page===1)return [item(1),item(2)];
+    if(page===2)return [item(1),item(2)];
+    return [item(2),item(3)];
+  });
+
+  try {
+    await f.M.search(1);
+    await f.M.search(f.M.page+1,true);
+
+    assert.deepEqual(pages,[1,2,3]);
+    assert.deepEqual(Array.from(f.M.items,x=>x.id),['3']);
+    assert.equal(f.M.page,3);
+  }finally{f.close();}
+});

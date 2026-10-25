@@ -2402,7 +2402,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
   <form class="memes-toolbar" onsubmit="event.preventDefault();NPMemes.search(1)"><input id="memes-search" type="search" maxlength="160" placeholder="Какой мем найти?" aria-label="Найти мем в интернете" oninput="NPMemes.changed()"><button type="submit" class="btn-primary">Найти</button></form>
   <div class="meme-actions"><select id="memes-kind" aria-label="Тип мемов" onchange="NPMemes.changed()"><option value="image">Картинки</option><option value="gif">GIF</option><option value="video">Видео</option></select><button type="button" id="memes-refresh" onclick="NPMemes.refresh()">🔄 Обновить</button><button type="button" onclick="NPMemes.browserSearch()">Поиск в браузере</button></div>
   <div id="memes-status" class="meta" role="status"></div><div id="memes-gallery" class="memes-gallery"></div>
-  <div class="meme-actions"><button type="button" id="memes-prev" onclick="NPMemes.search(NPMemes.page-1)" disabled>← Назад</button><span id="memes-page">Страница 1</span><button type="button" id="memes-next" onclick="NPMemes.search(NPMemes.page+1)" disabled>Дальше →</button></div>
+  <div class="meme-actions"><button type="button" id="memes-prev" onclick="NPMemes.search(NPMemes.page-1)" disabled>← Назад</button><span id="memes-page">Страница 1</span><button type="button" id="memes-next" onclick="NPMemes.search(NPMemes.page+1,true)" disabled>Дальше →</button></div>
 </section>
 <div class="vc-bar" id="vc-bar-todo" style="display:none"><button class="vc-btn" id="vc-btn-todo" onclick="toggleVoiceCreate('todo')">🎤 Голос</button></div>
 <div id="todos-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
@@ -11312,10 +11312,23 @@ async function loadToday() {
         box.firstElementChild.classList.contains('loading')) {
       // Постнов Никита
       // Обновляем только изменившиеся секции экрана Сегодня.
-      _patchTodayDOM(box, markup);
-      box._npcoreTodayMarkup = markup;
+      // Постнов Никита
+      // Сохраняем таймер и секундомер вне обновляемых карточек.
+      const timerBox = box.querySelector('#tm-box');
+      if (timerBox) timerBox.remove();
+      try {
+        _patchTodayDOM(box, markup);
+        box._npcoreTodayMarkup = markup;
+      } finally {
+        if (timerBox && !timerBox.isConnected) {
+          box.insertBefore(timerBox, box.firstChild);
+        }
+      }
     }
     window.NPWorkspace?.applyToday();
+    // Постнов Никита
+    // Восстанавливаем блок сразу, а не через секундный интервал.
+    _tmTick();
     _updateTodayBadge(d);
   } catch (e) {
     window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing()) box.innerHTML = '<div class="empty">Ошибка загрузки</div>';
