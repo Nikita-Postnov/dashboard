@@ -627,6 +627,52 @@ body {
 .tm-name { flex: 1; min-width: 0; font-size: 13px; color: var(--hint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tm-btn { border: none; border-radius: 8px; background: var(--btn); color: var(--btn-text); font-size: 16px; padding: 8px 14px; cursor: pointer; }
 .tm-btn.stop { background: #b3453d; color: #fff; }
+/* Постнов Никита */
+/* Поднимаем кнопку закрытия таймера выше заголовка и центрируем крестик. */
+#npcore-miniapp body .tm-run.tm-timer{
+  position:relative;
+  display:flex;
+  align-items:center;
+  flex-wrap:nowrap;
+  gap:8px;
+  padding-right:76px;
+  min-height:56px;
+}
+#npcore-miniapp body .tm-run.tm-timer > span{
+  min-width:0;
+}
+#npcore-miniapp body .tm-run.tm-timer .tm-clock{
+  flex:0 0 auto;
+}
+#npcore-miniapp body .tm-run.tm-timer .tm-name{
+  flex:1 1 auto;
+  min-width:0;
+  overflow-wrap:anywhere;
+}
+#npcore-miniapp body .tm-run.tm-timer .tm-timer-close{
+  position:absolute;
+  right:0;
+  top:-10px;
+  display:inline-flex !important;
+  align-items:center;
+  justify-content:center;
+  width:56px !important;
+  height:56px !important;
+  min-width:56px !important;
+  min-height:56px !important;
+  max-width:56px !important;
+  max-height:56px !important;
+  padding:0 !important;
+  margin:0 !important;
+  box-sizing:border-box;
+  line-height:1 !important;
+  font-size:26px !important;
+}
+#npcore-miniapp body .tm-run.tm-timer .tm-timer-close:hover,
+#npcore-miniapp body .tm-run.tm-timer .tm-timer-close:active{
+  transform:none;
+}
+
 .tm-total { font-size: 12px; color: var(--hint); margin: 8px 0 4px; }
 .tm-item { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--hint); padding: 3px 0; }
 .tm-it-t { font-variant-numeric: tabular-nums; }
