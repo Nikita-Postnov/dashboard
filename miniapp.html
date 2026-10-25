@@ -2068,6 +2068,34 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 .sh-image-preview img{display:block;width:100%;height:100%;object-fit:cover}
 #shared-image-sheet input[type=file]{max-width:100%;width:100%;box-sizing:border-box}
 </style>
+<style>
+/* Постнов Никита
+   Кнопки напоминаний остаются внутри карточки на узких экранах. */
+#npcore-miniapp body #reminders-list .card {
+  min-width:0;
+  max-width:100%;
+  box-sizing:border-box;
+}
+#npcore-miniapp body #reminders-list .card .actions {
+  display:flex;
+  flex-wrap:wrap!important;
+  justify-content:flex-start;
+  gap:8px;
+  min-width:0;
+  max-width:100%;
+  box-sizing:border-box;
+}
+#npcore-miniapp body #reminders-list .card .actions > button {
+  flex-shrink:0;
+}
+/* Постнов Никита
+   Корзина остаётся справа, даже при переносе кнопок. */
+#npcore-miniapp body #reminders-list .card .actions > button.del {
+  margin-left:auto;
+  color:#ff7777;
+  opacity:1;
+}
+</style>
 <style>.record-planning{display:flex;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--hint);margin:4px 0}.record-overdue{color:#ff6b6b}.record-link-btn{background:var(--secondary);color:var(--link);border:1px solid var(--border);border-radius:8px;padding:6px 9px;cursor:pointer;font-size:12px}.note-att-row{flex-wrap:wrap;align-items:center}.note-att-item{display:inline-flex;align-items:center;gap:8px;max-width:100%;margin-right:6px}.note-att-item .note-att-thumb{display:block}.record-ocr-btn{display:inline-flex;align-items:center;justify-content:center;align-self:center;gap:6px;flex:0 0 auto;width:auto;min-height:36px;box-sizing:border-box;margin:0;padding:8px 10px;border:0;border-radius:8px;background:var(--overlay);color:var(--link);font-family:inherit;font-size:12px;font-weight:500;line-height:1.2;cursor:pointer;white-space:nowrap}.record-ocr-btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}.record-ocr-btn:hover{background:var(--overlay-strong)}.record-ocr-btn:focus-visible{outline:2px solid var(--link);outline-offset:2px}.record-ocr-btn:active{opacity:0.75}.record-ocr-preview{display:block;width:auto;max-width:min(180px,100%);max-height:120px;object-fit:contain;border-radius:8px;margin:12px 0}#qc-planning[hidden]{display:none!important}#records-sheet input{max-width:100%}#records-sheet .workspace-card button{min-height:40px}</style>
 <style>.search-filter-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}.search-filter-grid input,.search-filter-grid select{width:100%;box-sizing:border-box}#search-options[hidden]{display:none!important}.search-actions{flex-wrap:wrap}</style>
 <style>
@@ -13552,16 +13580,27 @@ async function resumeRem(id) {
   loadReminders();
 }
 
+// Постнов Никита
+// Подтверждаем удаление только после успешного ответа сервера.
 async function delRem(id) {
   if (!confirm('Удалить напоминание #' + id + '?')) return;
-  var _rr = await fetch(`/api/reminders/${id}`, { method: 'DELETE' });
-  try { var _rd = await _rr.json(); } catch (e) { var _rd = {}; }
-  if (_rd.ok !== false) showUndoBar('напоминание');
-  toast('🗑 Удалено');
-  loadReminders();
+  try {
+    const response = await fetch('/api/reminders/' + id, {
+      method: 'DELETE'
+    });
+    let result = {};
+    try { result = await response.json(); } catch (_) {}
+    if (!response.ok || result.ok === false) {
+      throw new Error(result.error || result.detail ||
+        'Ошибка удаления (HTTP ' + response.status + ')');
+    }
+    showUndoBar('напоминание');
+    toast('🗑 Удалено');
+    await loadReminders();
+  } catch (error) {
+    toast('Не удалось удалить: ' + (error.message || String(error)));
+  }
 }
-
-
 function onToggleBdaysCal(checked) {
   setShowBirthdays(checked);
   renderCalGrid();
