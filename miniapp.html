@@ -10696,29 +10696,138 @@ function _mapInit() {
   if (_mapLivePosition) _mapLiveApply(_mapLivePosition);
 }
 
+
+// Постнов Никита
+// Показываем все сохранённые места и ошибки загрузки.
 async function _placesLoad() {
   var box = document.getElementById('map-saved');
   if (!box) {
-    box = document.createElement('div');
+    box = document.createElement('section');
     box.id = 'map-saved';
-    var p = document.getElementById('map-panel');
-    if (p) p.appendChild(box);
+    var panel = document.getElementById('map-panel');
+    if (panel) panel.appendChild(box);
   }
+  if (!box) return;
+
+  box.replaceChildren();
+  box.style.cssText =
+    'margin:12px 0;padding:12px;border:1px solid var(--border);' +
+    'border-radius:12px;background:var(--card)';
+
+  var header = document.createElement('div');
+  header.style.cssText =
+    'display:flex;align-items:center;justify-content:space-between;' +
+    'flex-wrap:wrap;gap:8px;margin-bottom:10px';
+
+  var title = document.createElement('strong');
+  title.textContent = '⭐ Мои места';
+
+  var reload = document.createElement('button');
+  reload.type = 'button';
+  reload.textContent = 'Обновить';
+  reload.style.cssText =
+    'padding:8px 12px;border:1px solid var(--border);' +
+    'border-radius:8px;background:var(--secondary);color:var(--text)';
+  reload.onclick = function () { _placesLoad(); };
+  header.append(title, reload);
+  box.appendChild(header);
+
+  var content = document.createElement('div');
+  content.setAttribute('role', 'status');
+  content.textContent = 'Загрузка сохранённых мест…';
+  box.appendChild(content);
+
   try {
-    var d = await (await fetch('/api/map/places')).json();
-    var it = d.items || [];
-    box.innerHTML = it.length ? ('<div style="font-size:12px;color:var(--hint);margin:6px 0 4px">\u2b50 \u041c\u043e\u0438 \u043c\u0435\u0441\u0442\u0430</div>' +
-      it.map(function (x) {
-        return '<span class="map-chip" onclick="_mapAdd(' + x.lat + ',' + x.lon + ',' +
-          JSON.stringify(x.name).replace(/"/g, '&quot;') + ')">' + escHtml(x.name) +
-          ' <span onclick="event.stopPropagation();placeDel(' + JSON.stringify(x.name).replace(/"/g, '&quot;') + ')" style="opacity:.5">\u2715</span></span>';
-      }).join('')) : '';
-  } catch (e) {}
+    var response = await fetch('/api/map/places', {cache:'no-store'});
+    if (!response.ok) throw Error('HTTP ' + response.status);
+    var data = await response.json();
+    if (!data || !Array.isArray(data.items))
+      throw Error('Неверный ответ сервера');
+
+    content.replaceChildren();
+
+    if (!data.items.length) {
+      content.textContent = 'Сохранённых мест пока нет';
+      return;
+    }
+
+    data.items.forEach(function (place) {
+      if (!place || typeof place.name !== 'string') return;
+      var lat = Number(place.lat), lon = Number(place.lon);
+      var valid = Number.isFinite(lat) && Number.isFinite(lon);
+
+      var row = document.createElement('div');
+      row.style.cssText =
+        'display:flex;align-items:center;justify-content:space-between;' +
+        'flex-wrap:wrap;gap:8px;padding:9px 0;' +
+        'border-top:1px solid var(--border)';
+
+      var name = document.createElement('span');
+      name.textContent = place.name;
+      name.style.cssText =
+        'font-size:14px;font-weight:600;flex:1 1 110px;' +
+        'min-width:0;overflow-wrap:anywhere';
+
+      var actions = document.createElement('div');
+      actions.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap';
+
+      var show = document.createElement('button');
+      show.type = 'button';
+      show.textContent = 'Показать';
+      show.disabled = !valid;
+      show.style.cssText =
+        'padding:9px 10px;border:1px solid var(--border);' +
+        'border-radius:8px;background:var(--secondary);color:var(--text)';
+      show.onclick = function () {
+        _mapAdd(lat, lon, place.name);
+      };
+
+      var remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = 'Удалить';
+      remove.style.cssText =
+        'padding:9px 10px;border:1px solid #ed2537;' +
+        'border-radius:8px;background:transparent;color:#ed2537';
+      remove.onclick = function () { placeDel(place.name); };
+
+      actions.append(show, remove);
+      row.append(name, actions);
+      content.appendChild(row);
+    });
+  } catch (error) {
+    content.textContent =
+      'Не удалось загрузить сохранённые места: ' +
+      (error && error.message || 'ошибка подключения');
+  }
 }
 
+// Постнов Никита
+// Удаляем только выбранное место после подтверждения.
 window.placeDel = async function (name) {
-  try { await fetch('/api/map/places/' + encodeURIComponent(name), { method: 'DELETE' }); } catch (e) {}
-  _placesLoad();
+  if (!window.confirm('Удалить сохранённое место «' + name + '»?'))
+    return;
+
+  try {
+    var response = await fetch(
+      '/api/map/places/' + encodeURIComponent(name),
+      {method:'DELETE'}
+    );
+    if (!response.ok) throw Error('HTTP ' + response.status);
+    var data = await response.json();
+    if (!data.ok) throw Error('Место не удалено');
+    await _placesLoad();
+  } catch (error) {
+    var box = document.getElementById('map-saved');
+    if (box) {
+      var message = document.createElement('div');
+      message.setAttribute('role', 'alert');
+      message.style.cssText =
+        'color:#ed2537;font-size:13px;margin-top:8px';
+      message.textContent =
+        'Ошибка удаления: ' + (error.message || 'нет соединения');
+      box.appendChild(message);
+    }
+  }
 };
 
 window.mapSave = async function (i) {
