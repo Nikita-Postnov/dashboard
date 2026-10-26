@@ -6557,12 +6557,23 @@ async def api_notes_delete(note_id: int, request: Request = None):
     notes = [n for n in notes if not (isinstance(n, dict) and n.get("id") == note_id and _note_owned(n, _uid))]
     if len(notes) == before:
         return {"ok": False, "error": "not found"}
-    _write_json(_NOTES_PATH, notes)
+    # Постнов Никита
+    # Сохраняем удалённую заметку в постоянной корзине до записи основного JSON.
+    import trash_store as _trash_store_module
+    _trash = _trash_store_module.TrashStore(
+        os.path.join(os.path.dirname(_NOTES_PATH), "trash.db"))
+    _trash_id = _trash.put(int(_uid), "note", victim)
+    try:
+        _write_json(_NOTES_PATH, notes)
+    except Exception:
+        _trash.discard(int(_uid), _trash_id)
+        raise
     if victim:
         _undo_record("note_delete", {"note": victim},
                      "заметка «" + str(victim.get("text", ""))[:40] + "»")
-    _cleanup_orphan_attachments()
-    return {"ok": True}
+    # Постнов Никита
+    # Вложения удалённой заметки сохраняются для восстановления из корзины.
+    return {"ok": True, "trash_id": _trash_id}
 
 @app.post("/api/qa_cache_clear")
 async def api_qa_cache_clear():
@@ -10901,3 +10912,28 @@ colleague_import.register(app, lambda: DB_PATH, _shared_uid, globals())
 
 import shared_images
 shared_images.register(app, globals())
+
+# Постнов Никита
+# API корзины наследует проверку Telegram-подписи из middleware Dashboard.
+@app.get("/api/trash")
+async def api_trash_list(request: Request):
+    import trash_store
+    store = trash_store.TrashStore(os.path.join(os.path.dirname(_NOTES_PATH), "trash.db"))
+    return {"ok": True, "items": store.list(int(request.state.uid))}
+
+
+@app.post("/api/trash/{trash_id}/restore")
+async def api_trash_restore(trash_id: str, request: Request):
+    import trash_store
+    import trash_operations
+    uid = int(request.state.uid)
+    store = trash_store.TrashStore(os.path.join(os.path.dirname(_NOTES_PATH), "trash.db"))
+    try:
+        item = trash_operations.restore_note(
+            store, uid, trash_id, lambda: _read_json(_NOTES_PATH),
+            lambda notes, restored=(): _write_json(_NOTES_PATH, notes, restored=restored),
+            _note_owned)
+    except trash_operations.TrashConflict:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=409, detail="Запись недоступна или уже восстановлена")
+    return {"ok": True, "id": item["id"]}
