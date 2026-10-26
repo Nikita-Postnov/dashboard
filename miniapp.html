@@ -2460,6 +2460,13 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 <div id="today-timer-host"></div>
 <div id="today-list" style="padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <div class="vc-bar" id="vc-bar-reminder" style="display:none"><button class="vc-btn" id="vc-btn-reminder" onclick="toggleVoiceCreate('reminder')">🎤 Голос</button><button class="vc-btn" id="vc-tpl-reminder" onclick="if(typeof openRemTemplatePicker==='function')openRemTemplatePicker()" style="margin-left:8px;">⭐ Из шаблона</button></div>
+<details id="nicholas-pair-box" style="display:none;margin:8px 0 12px;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--secondary)">
+  <summary style="cursor:pointer;font-weight:600">💻 Николас на компьютере</summary>
+  <p style="font-size:13px;opacity:.8">Подключи Николаса к своим напоминаниям. Код действует 10 минут.</p>
+  <div class="rem-toolbar"><button type="button" onclick="npNicholasCode()">Получить код</button><button type="button" onclick="npNicholasCopy()">Копировать подключение</button><button type="button" onclick="npNicholasDevices()">Обновить список ПК</button></div>
+  <div id="nicholas-devices" style="margin-top:8px"></div>
+  <p id="nicholas-pair-status" role="status" style="font-size:13px;overflow-wrap:anywhere"></p>
+</details>
 <div id="reminders-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <div id="notes-filter" style="display:none">
   <select id="notes-sort" onchange="onNotesSort()">
@@ -20234,6 +20241,65 @@ window.loadDev = async function _devLazy () {
 
     field.dispatchEvent(new Event('input', { bubbles: true }));
   });
+})();
+</script>
+<script>
+(function(){
+  var code = '', connected = false;
+  function status(s){ var el=document.getElementById('nicholas-pair-status'); if(el)el.textContent=s; }
+  async function req(path, method){
+    var tg=window.Telegram && window.Telegram.WebApp;
+    var headers={'X-Telegram-Init-Data':(tg&&tg.initData)||''};
+    var vk=window.location.search && new URLSearchParams(location.search).get('vk_app_id');
+    if(vk && window.location.search) headers['X-VK-Params']=location.search.slice(1);
+    var r=await fetch(path,{method:method||'GET',headers:headers,cache:'no-store'});
+    var d=await r.json();
+    if(!r.ok||!d.ok)throw new Error(d.detail||d.error||'Ошибка сервера');
+    return d;
+  }
+  window.npNicholasCode=async function(){
+    try {var d=await req('/api/desk/code','POST');code=d.code;status('Код создан. Нажми «Копировать подключение».');}
+    catch(e){status(String(e.message||e));}
+  };
+  window.npNicholasCopy=async function(){
+    if(!code){status('Сначала нажми «Получить код».');return;}
+    try{await navigator.clipboard.writeText(JSON.stringify({server:location.origin,code:code}));status('Подключение скопировано. Вставь его в Николаса.');}
+    catch(e){status('Не удалось скопировать: '+String(e.message||e));}
+  };
+  window.npNicholasDevices=async function(){
+    try{
+      var d=await req('/api/desk/status'), node=document.getElementById('nicholas-devices');
+      if(!node)return;
+      node.replaceChildren();
+      if(!d.devices.length){node.textContent='Подключённых компьютеров пока нет.';return;}
+      d.devices.forEach(function(pc){
+        var row=document.createElement('div');row.style.cssText='display:flex;align-items:center;gap:8px;margin:6px 0;';
+        var label=document.createElement('span');label.textContent=pc.name;label.style.flex='1';
+        var btn=document.createElement('button');btn.type='button';btn.textContent='Отключить';
+        btn.onclick=async function(){
+          if(!confirm('Отключить компьютер «'+pc.name+'»?'))return;
+          try{
+            var tg=window.Telegram&&window.Telegram.WebApp;
+            var headers={'X-Telegram-Init-Data':(tg&&tg.initData)||'','Content-Type':'application/json'};
+            if(location.search.includes('vk_app_id'))headers['X-VK-Params']=location.search.slice(1);
+            var res=await fetch('/api/desk/revoke',{method:'POST',headers:headers,body:JSON.stringify({id:pc.id}),cache:'no-store'});
+            if(!res.ok)throw new Error('Не удалось отключить компьютер');
+            await window.npNicholasDevices();
+          }catch(e){status(String(e.message||e));}
+        };
+        row.append(label,btn);node.appendChild(row);
+      });
+    }catch(e){status(String(e.message||e));}
+  };
+  function sync(){
+    var rem=document.getElementById('reminders-list'),box=document.getElementById('nicholas-pair-box');
+    if(rem&&box) box.style.display=getComputedStyle(rem).display==='none'?'none':'block';
+  }
+  function init(){
+    var rem=document.getElementById('reminders-list');
+    if(rem){new MutationObserver(sync).observe(rem,{attributes:true,attributeFilter:['style','class']});sync();}
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();
 </script>
 </body>
