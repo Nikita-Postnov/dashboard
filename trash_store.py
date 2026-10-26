@@ -66,3 +66,12 @@ class TrashStore:
                                    WHERE owner_uid=? AND trash_id=? AND restored_at IS NULL""",
                                  (int(time.time()), owner_uid, trash_id))
             return result.rowcount == 1
+
+    def discard(self, owner_uid, trash_id):
+        # Постнов Никита
+        # Компенсация при неудачном удалении исходной записи.
+        with self._connect() as con:
+            result = con.execute("""DELETE FROM trash
+                                    WHERE owner_uid=? AND trash_id=? AND restored_at IS NULL""",
+                                 (owner_uid, trash_id))
+            return result.rowcount == 1
