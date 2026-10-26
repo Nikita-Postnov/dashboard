@@ -91,8 +91,10 @@ async def _admin_gate(request, call_next):
     # Native-widget operations authenticate their own scoped capability.
     # All other widget routes still require signed Telegram launch data.
     import android_widget
+    import desk_reminders
     if (android_widget.native_route(request.method, path)
-            or browser_watch.native_route(request.method, path)):
+            or browser_watch.native_route(request.method, path)
+            or desk_reminders.native_route(request.method, path)):
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         return response
@@ -10901,3 +10903,11 @@ colleague_import.register(app, lambda: DB_PATH, _shared_uid, globals())
 
 import shared_images
 shared_images.register(app, globals())
+
+
+# Подключение Николаса: отдельные ключи, только напоминания текущего пользователя.
+import desk_reminders as _nicholas_desk
+_nicholas_desk.install(app,
+    store_path="/root/telegram_bot/Data/nicholas_desktop.db",
+    reminders_path=DB_PATH,
+    done_handler=api_reminder_done)
