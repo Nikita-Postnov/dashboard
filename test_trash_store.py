@@ -47,3 +47,14 @@ def test_содержимое_удалённой_записи_не_возвра�
     store = TrashStore(tmp_path / "trash.db")
     store.put(111, "note", {"id": 1, "text": "Личная информация"})
     assert "Личная информация" not in str(store.list(111))
+
+
+def test_вложения_удалённых_записей_защищены(tmp_path):
+    store = TrashStore(tmp_path / "trash.db")
+    note = store.put(111, "note", {"id": 42, "text": "Вложение"})
+    todo = store.put(111, "todo", {"id": 17, "text": "Документ"})
+    assert store.protected_attachment_ids() == {"42", "todo_17"}
+    assert store.mark_restored(111, note)
+    assert store.protected_attachment_ids() == {"todo_17"}
+    assert store.mark_restored(111, todo)
+    assert store.protected_attachment_ids() == set()
