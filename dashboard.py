@@ -10936,4 +10936,9 @@ async def api_trash_restore(trash_id: str, request: Request):
     except trash_operations.TrashConflict:
         from fastapi import HTTPException
         raise HTTPException(status_code=409, detail="Запись недоступна или уже восстановлена")
+    # Постнов Никита
+    # Старое краткосрочное Undo не должно повторно возвращать ту же заметку.
+    slot = _undo_slot(uid)
+    if slot.get("kind") == "note_delete" and (slot.get("data") or {}).get("note", {}).get("id") == item["id"]:
+        slot.update({"kind": None, "data": None, "ts": 0.0, "desc": ""})
     return {"ok": True, "id": item["id"]}
