@@ -75,3 +75,12 @@ class TrashStore:
                                     WHERE owner_uid=? AND trash_id=? AND restored_at IS NULL""",
                                  (owner_uid, trash_id))
             return result.rowcount == 1
+
+    def protected_attachment_ids(self):
+        # Постнов Никита
+        # Удалённые заметки и задачи сохраняют связанные файлы до восстановления.
+        with self._connect() as con:
+            rows = con.execute("""SELECT kind, original_id FROM trash
+                                  WHERE restored_at IS NULL""").fetchall()
+        return {str(rid) if kind == "note" else "todo_" + str(rid)
+                for kind, rid in rows}
