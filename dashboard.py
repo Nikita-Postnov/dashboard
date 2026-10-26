@@ -16,6 +16,7 @@ import httpx
 import json_storage
 import task_fields
 import browser_watch
+import desk_link
 log = logging.getLogger("dashboard")
 
 from fastapi import FastAPI
@@ -91,8 +92,10 @@ async def _admin_gate(request, call_next):
     # Native-widget operations authenticate their own scoped capability.
     # All other widget routes still require signed Telegram launch data.
     import android_widget
+    import desk_link as _desk                 # локальный импорт, как android_widget: гейт тестируется отдельно
     if (android_widget.native_route(request.method, path)
-            or browser_watch.native_route(request.method, path)):
+            or browser_watch.native_route(request.method, path)
+            or _desk.native_route(request.method, path)):
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         return response
@@ -8936,6 +8939,11 @@ async def api_reminder_done(rid: int, request: Request = None):
         return {"ok": False, "error": "not updated"}
     removed = await asyncio.to_thread(_tg_cleanup_rem_msgs, rid)
     return {"ok": True, "next_run": nxt, "removed": removed}
+
+
+# Николас (Nicholas.py) на компьютере: свой отзываемый ключ, ближайшие напоминания и «Готово».
+desk_link.install(app, lambda: desk_link.Store(Path(_NOTES_PATH).parent / "desk_link.db"),
+                  lambda: DB_PATH, _watch_uid, _gate_uid_ok, api_reminder_done)
 
 
 @app.post("/api/reminders/{rid}/pause")
