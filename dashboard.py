@@ -6443,6 +6443,11 @@ async def _apply_undo(action):
         notes.append(data["note"])
         notes.sort(key=lambda n: n.get("id", 0) if isinstance(n, dict) else 0)
         _write_undo_json(_NOTES_PATH, notes, [n.get("record_uid") for n in (data.get("notes") or [data.get("note", {})]) if n.get("record_uid")])
+        if data.get("trash_id"):
+            import trash_store as _trash_store_module
+            _trash_store_module.TrashStore(
+                os.path.join(os.path.dirname(_NOTES_PATH), "trash.db")
+            ).mark_restored(_cur_uid(), data["trash_id"])
         return {"ok": True, "restored": "note", "desc": action.get("desc", "")}
 
     # Восстановление задачи
@@ -6569,7 +6574,7 @@ async def api_notes_delete(note_id: int, request: Request = None):
         _trash.discard(int(_uid), _trash_id)
         raise
     if victim:
-        _undo_record("note_delete", {"note": victim},
+        _undo_record("note_delete", {"note": victim, "trash_id": _trash_id},
                      "заметка «" + str(victim.get("text", ""))[:40] + "»")
     # Постнов Никита
     # Вложения удалённой заметки сохраняются для восстановления из корзины.
