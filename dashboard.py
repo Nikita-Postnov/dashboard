@@ -7615,6 +7615,15 @@ def _cleanup_orphan_attachments() -> int:
         _pend = _undo_pending_note_ids()
         alive |= _pend
         alive |= _undo_pending_todo_ids()
+        # Постнов Никита
+        # Корзина сохраняет вложения удалённых записей до восстановления.
+        try:
+            import trash_store as _trash_store_module
+            alive |= _trash_store_module.TrashStore(
+                os.path.join(os.path.dirname(_NOTES_PATH), "trash.db")
+            ).protected_attachment_ids()
+        except (OSError, sqlite3.Error):
+            return 0
 
         # Каталоги задач и напоминаний тоже живые — раньше их не было
         # в alive, и уборщик сносил их при удалении ЛЮБОЙ заметки.
