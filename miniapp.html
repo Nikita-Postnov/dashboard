@@ -18529,7 +18529,11 @@ window.wdOwnSave = async function () {
       var r = await fetch('/api/spell', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: t }) });
       var d = await r.json();
       if (!d || !d.ok) { res.innerHTML = '<div class="sp-card"><div class="sp-head">⚠️ ' + esc((d && (d.error || d.detail)) || 'Не получилось') + '</div></div>'; return; }
-      var head = d.correct
+      var head = d.partial
+      ? (d.correct
+        ? '⚠️ <span class="w">«' + esc(d.text) + '»</span> — проверка неполная: ошибок не обнаружено'
+        : '⚠️ <span class="w">«' + esc(d.text) + '»</span> — проверка неполная: возможны ошибки')
+      : d.correct
         ? (d.meanings && d.meanings.length
           ? '⚖️ <span class="w">«' + esc(d.text) + '»</span> — пишется по-разному в зависимости от значения'
           : '✅ <span class="w">«' + esc(d.text) + '»</span> — ошибок не найдено')
