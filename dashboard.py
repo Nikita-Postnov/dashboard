@@ -2118,6 +2118,9 @@ async def api_notes_create(body: dict, request: Request = None):
     return {"ok": True, "id": next_id}
 
 
+app.state.desk_note_create_handler = api_notes_create
+
+
 @app.post("/api/notes/{note_id}/duplicate")
 async def api_note_duplicate(note_id: int, request: Request = None):
     """Копия заметки: текст + теги + вложения (файлы физически копируются)."""
