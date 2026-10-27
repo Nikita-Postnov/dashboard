@@ -179,3 +179,104 @@ def test_native_route_matcher_is_exact():
                          ("POST", "/api/desk/reminders/0/done"), ("POST", "/api/desk/reminders/1/done/x"),
                          ("GET", "/api/desk/status"), ("POST", "/api/desk/code"), ("GET", "/api/desk/pair")]:
         assert not K.native_route(method, path), (method, path)
+
+
+def test_desk_items_keep_notes_and_reminders_and_fold_the_rest_into_notes():
+    parsed = {"ok": True, "ai": True, "items": [
+        {"type": "reminder", "text": "Позвонить", "when": "2030-01-01T10:00", "at_ts": 1893481200},
+        {"type": "reminder", "text": "Без времени", "when": None, "at_ts": None},
+        {"type": "note", "text": "  идея   для   поста "},
+        {"type": "expense", "text": "кофе", "amount": 250.0},
+        {"type": "shop", "text": "молоко"},
+        {"type": "weird", "text": "x"}, {"type": "note", "text": ""}, "junk"]}
+    out = K.desk_items(parsed, "исходный")
+    assert out["ok"] and out["ai"] and "Mini App" in out["hint"]
+    assert out["items"] == [
+        {"type": "reminder", "text": "Позвонить", "when": "2030-01-01T10:00", "at_ts": 1893481200},
+        {"type": "reminder", "text": "Без времени", "when": None, "at_ts": None},
+        {"type": "note", "text": "идея для поста"},
+        {"type": "note", "text": "Расход: кофе — 250 ₽"},
+        {"type": "note", "text": "Купить: молоко"}]
+    # direct MiniApp commands (shared lists, append to note) stay a plain note on the desktop
+    direct = K.desk_items({"ok": True, "direct": True, "items": [{"type": "shared", "text": "хлеб"}]}, "Маше: хлеб")
+    assert direct["items"] == [{"type": "note", "text": "Маше: хлеб"}] and "Mini App" in direct["hint"]
+    assert K.desk_items({"ok": True, "items": []}, "текст")["items"] == [{"type": "note", "text": "текст"}]
+    assert K.desk_items({"ok": False, "error": "пусто"}, "") == {"ok": False, "error": "пусто"}
+
+
+def test_quick_text_is_trimmed_and_bounded():
+    assert K.quick_text("  купить\n хлеб ") == "купить хлеб"
+    for bad in (None, 5, "", "   ", "я" * (K.QUICK_LEN + 1)):
+        with pytest.raises(HTTPException) as e:
+            K.quick_text(bad)
+        assert e.value.status_code == 422
+
+
+def test_rate_window_slides():
+    rate = K._Rate((2, 60))
+    rate.check(1, 0.0)
+    rate.check(1, 1.0)
+    rate.check(2, 1.0)                                  # another user has their own window
+    with pytest.raises(HTTPException) as e:
+        rate.check(1, 2.0)
+    assert e.value.status_code == 429
+    rate.check(1, 60.5)                                 # the first hit has left the window
+
+
+def test_quick_parse_and_save_go_through_miniapp_handlers(app, monkeypatch):
+    client, signed, db, _cleaned = app
+    woke = []
+    monkeypatch.setattr(D, "_wake_bot", lambda: woke.append(1))
+    at = int(time.time()) + 7200
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(at))
+    prompts = []
+    monkeypatch.setattr(D, "_quick_llm", lambda prompt: prompts.append(prompt) or json.dumps(
+        {"items": [{"type": "reminder", "text": "Позвонить врачу", "when": when}]}))
+    monkeypatch.setattr(D, "_quick_user_tz", lambda uid: D.datetime.now().astimezone().tzinfo)
+    bearer = pair_over_http(client, signed)
+
+    r = client.post("/api/desk/quick/parse", headers=bearer, json={"text": "через 2 часа позвонить врачу"}).json()
+    assert r["ok"] and r["ai"] and r["items"][0]["type"] == "reminder" and r["items"][0]["text"] == "Позвонить врачу"
+    assert abs(r["items"][0]["at_ts"] - at) < 60 and "через 2 часа позвонить врачу" in prompts[0]
+
+    saved = client.post("/api/desk/quick/save", headers=bearer,
+                        json={"type": "reminder", "text": "Позвонить врачу", "at_ts": at, "request_id": "abcd1234"})
+    assert saved.json()["ok"] and saved.json()["type"] == "reminder" and woke == [1]
+    again = client.post("/api/desk/quick/save", headers=bearer,
+                        json={"type": "reminder", "text": "Позвонить врачу", "at_ts": at, "request_id": "abcd1234"})
+    assert again.json() == saved.json() and woke == [1]                    # a retry is not a duplicate
+    with sqlite3.connect(db) as c:
+        row = c.execute("SELECT user_id, text, kind, next_run_utc_ts, enabled FROM reminders WHERE id=?",
+                        (saved.json()["id"],)).fetchone()
+        assert c.execute("SELECT COUNT(*) FROM reminders WHERE text='Позвонить врачу'").fetchone()[0] == 1
+    assert row == (OWNER, "Позвонить врачу", "once", at, D.ENABLED_ACTIVE)
+    assert any(i["text"] == "Позвонить врачу" for i in client.get("/api/desk/reminders", headers=bearer).json()["items"])
+
+    note = client.post("/api/desk/quick/save", headers=bearer, json={"type": "note", "text": " идея  для поста "}).json()
+    assert note["ok"] and note["type"] == "note"
+    notes = json.loads(open(D._NOTES_PATH, encoding="utf-8").read())
+    assert [(n["id"], n["text"], n["user_id"]) for n in notes] == [(note["id"], "идея для поста", OWNER)]
+
+
+def test_quick_routes_reject_bad_input_and_foreign_credentials(app, monkeypatch):
+    client, signed, _db, _cleaned = app
+    monkeypatch.setattr(D, "_wake_bot", lambda: None)
+    monkeypatch.setattr(D, "_quick_llm", lambda prompt: (_ for _ in ()).throw(RuntimeError("offline")))
+    for path in ("/api/desk/quick/parse", "/api/desk/quick/save"):
+        assert client.post(path, json={"text": "x"}).status_code == 401
+        assert client.post(path, headers=signed, json={"text": "x", "type": "note"}).status_code == 401
+    bearer = pair_over_http(client, signed)
+    # AI offline → one note with the text, like MiniApp
+    r = client.post("/api/desk/quick/parse", headers=bearer, json={"text": "купить хлеб"}).json()
+    assert r == {"ok": True, "ai": False, "items": [{"type": "note", "text": "купить хлеб"}]}
+    past = int(time.time()) - 60
+    for body in ({"type": "reminder", "text": "x", "at_ts": past}, {"type": "reminder", "text": "x", "at_ts": "soon"},
+                 {"type": "reminder", "text": "x"}, {"type": "expense", "text": "x"}, {"type": "note", "text": "  "},
+                 {"type": "note", "text": "я" * (K.QUICK_LEN + 1)}):
+        assert client.post("/api/desk/quick/save", headers=bearer, json=body).status_code == 422, body
+    assert client.post("/api/desk/quick/parse", headers=bearer, json={}).status_code == 422
+    far = int(time.time()) + 400 * 86400
+    r = client.post("/api/desk/quick/save", headers=bearer, json={"type": "reminder", "text": "x", "at_ts": far}).json()
+    assert r["ok"] is False and r["error"]
+    assert K.native_route("POST", "/api/desk/quick/parse") and K.native_route("POST", "/api/desk/quick/save")
+    assert not K.native_route("GET", "/api/desk/quick/parse") and not K.native_route("POST", "/api/desk/quick")
