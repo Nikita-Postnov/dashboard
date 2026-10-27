@@ -2,6 +2,7 @@
 import json
 import sqlite3
 import time
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -254,7 +255,7 @@ def test_quick_parse_and_save_go_through_miniapp_handlers(app, monkeypatch):
 
     note = client.post("/api/desk/quick/save", headers=bearer, json={"type": "note", "text": " идея  для поста "}).json()
     assert note["ok"] and note["type"] == "note"
-    notes = json.loads(open(D._NOTES_PATH, encoding="utf-8").read())
+    notes = json.loads(Path(D._NOTES_PATH).read_text(encoding="utf-8"))
     assert [(n["id"], n["text"], n["user_id"]) for n in notes] == [(note["id"], "идея для поста", OWNER)]
 
 
@@ -280,3 +281,33 @@ def test_quick_routes_reject_bad_input_and_foreign_credentials(app, monkeypatch)
     assert r["ok"] is False and r["error"]
     assert K.native_route("POST", "/api/desk/quick/parse") and K.native_route("POST", "/api/desk/quick/save")
     assert not K.native_route("GET", "/api/desk/quick/parse") and not K.native_route("POST", "/api/desk/quick")
+
+
+def test_weather_view_keeps_only_what_the_desktop_dresses_by():
+    full = {"temp": "-3", "feels": "-8", "desc": "Небольшой снег", "code": 71,
+            "today": {"min": "-6", "max": "-1"}, "forecast": [{"date": "2026-10-27"}], "lat": 55.7}
+    assert K.weather_view(full) == {"ok": True, "temp": -3.0, "feels": -8.0, "code": 71, "desc": "Небольшой снег",
+                                    "min": -6.0, "max": -1.0}
+    old_cache = {"temp": "12", "feels": "10", "desc": "Дождь"}           # cached before «code» existed
+    assert K.weather_view(old_cache)["code"] is None and K.weather_view(old_cache)["temp"] == 12.0
+    for bad in (None, {}, {"temp": "—"}, {"temp": "500"}, "rain"):
+        assert K.weather_view(bad) == {"ok": False, "error": "Погода сейчас недоступна"}
+    assert K.weather_view({"temp": "5", "code": 300})["code"] is None
+    assert K.weather_view({"temp": "5", "code": True})["code"] is None
+
+
+def test_weather_route_needs_the_desk_token_and_survives_an_outage(app, monkeypatch):
+    client, signed, _db, _cleaned = app
+    calls = []
+    monkeypatch.setattr(D, "_fetch_weather", lambda city=None: calls.append(1) or {
+        "temp": "18", "feels": "17", "desc": "Ливень", "code": 81, "today": {"min": "12", "max": "20"}})
+    assert client.get("/api/desk/weather").status_code == 401
+    assert client.get("/api/desk/weather", headers=signed).status_code == 401
+    bearer = pair_over_http(client, signed)
+    r = client.get("/api/desk/weather", headers=bearer)
+    assert r.status_code == 200 and r.json() == {"ok": True, "temp": 18.0, "feels": 17.0, "code": 81,
+                                                 "desc": "Ливень", "min": 12.0, "max": 20.0}
+    assert calls == [1]
+    monkeypatch.setattr(D, "_fetch_weather", lambda city=None: (_ for _ in ()).throw(RuntimeError("proxy down")))
+    assert client.get("/api/desk/weather", headers=bearer).json() == {"ok": False, "error": "Погода сейчас недоступна"}
+    assert K.native_route("GET", "/api/desk/weather") and not K.native_route("POST", "/api/desk/weather")
