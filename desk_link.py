@@ -3,8 +3,9 @@
 The desktop program never sees Telegram launch data. MiniApp issues a one-time
 code (10 minutes); the program exchanges it for its own revocable token. Only
 SHA-256 hashes of codes and tokens are stored. A token reads the owner's active
-timed reminders for the next 36 hours and can mark one of them done through the
-same handler as MiniApp; nothing else is reachable with it.
+timed reminders for the next 36 hours, mark one of them done, and add a note or a
+timed reminder typed on the desktop (parsed by the same /api/quick_parse as MiniApp,
+saved by the same handlers); nothing else is reachable with it.
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import secrets
 import sqlite3
 import threading
 import time
+from collections import deque
 from contextlib import closing, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,8 +30,14 @@ BEHIND = 3600              # still-active reminders that are a little overdue (e
 MAX_ITEMS = 100
 TEXT_LEN = 500
 NAME_LEN = 40
+QUICK_LEN = 1000           # desktop quick input: one thought, not a document
+PARSE_LIMIT = (30, 600)    # AI parses per user per 10 minutes
+SAVE_LIMIT = (60, 600)
 _DONE = re.compile(r"/api/desk/reminders/[1-9][0-9]{0,17}/done")
-_NATIVE = {("POST", "/api/desk/pair"), ("GET", "/api/desk/reminders"), ("POST", "/api/desk/disconnect")}
+_NATIVE = {("POST", "/api/desk/pair"), ("GET", "/api/desk/reminders"), ("POST", "/api/desk/disconnect"),
+           ("POST", "/api/desk/quick/parse"), ("POST", "/api/desk/quick/save")}
+# What the desktop cannot save itself becomes a note that keeps the meaning.
+_AS_NOTE = {"todo": "Задача: ", "shop": "Купить: ", "expense": "Расход: "}
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS desk_codes (
  uid INTEGER PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE, expires REAL NOT NULL);
@@ -169,9 +177,93 @@ def upcoming(reminders_db, uid, now=None):
     return [{"id": r[0], "text": (r[1] or "")[:TEXT_LEN], "kind": r[2], "ts": int(r[3])} for r in rows]
 
 
-def install(app, store, reminders_db, get_uid, allowed, mark_done):
+def quick_text(value):
+    if not isinstance(value, str):
+        raise HTTPException(422, "Пустой текст")
+    text = " ".join(value.split())
+    if not text:
+        raise HTTPException(422, "Пустой текст")
+    if len(text) > QUICK_LEN:
+        raise HTTPException(422, f"Слишком длинно: максимум {QUICK_LEN} символов")
+    return text
+
+
+def desk_items(result, original):
+    """quick_parse answer → only notes and timed reminders, which the desktop saves itself."""
+    if not isinstance(result, dict) or not result.get("ok"):
+        error = result.get("error") if isinstance(result, dict) else ""
+        return {"ok": False, "error": str(error or "Не удалось разобрать текст")[:200]}
+    raw = [it for it in result.get("items") or [] if isinstance(it, dict)]
+    if result.get("direct"):
+        # Shared-list and «append to note» commands need a confirmation step that lives in MiniApp.
+        return {"ok": True, "ai": False, "items": [{"type": "note", "text": original}],
+                "hint": "Команды общих списков и дописывания заметок — в Mini App"}
+    items, other = [], False
+    for it in raw[:10]:
+        typ, text = it.get("type"), " ".join(str(it.get("text") or "").split())[:QUICK_LEN]
+        if not text:
+            continue
+        if typ == "reminder":
+            at = it.get("at_ts")
+            items.append({"type": "reminder", "text": text, "when": it.get("when") if type(at) is int else None,
+                          "at_ts": at if type(at) is int else None})
+        elif typ == "note":
+            items.append({"type": "note", "text": text})
+        elif typ in _AS_NOTE:
+            other = True
+            if typ == "expense" and isinstance(it.get("amount"), (int, float)):
+                text = f"{text} — {it['amount']:g} ₽"
+            items.append({"type": "note", "text": _AS_NOTE[typ] + text})
+    if not items:
+        items = [{"type": "note", "text": original}]
+    out = {"ok": True, "ai": bool(result.get("ai")), "items": items}
+    if other:
+        out["hint"] = "Задачи, покупки и расходы пока сохраняю заметкой — разложишь в Mini App"
+    return out
+
+
+class _Rate:
+    """Sliding window per user (in memory: a restart only forgives a few requests)."""
+
+    def __init__(self, limit):
+        self.count, self.window = limit
+        self.hits: dict[int, deque] = {}
+        self.lock = threading.Lock()
+
+    def check(self, uid, now=None):
+        now = time.time() if now is None else now
+        with self.lock:
+            q = self.hits.setdefault(uid, deque())
+            while q and q[0] <= now - self.window:
+                q.popleft()
+            if len(q) >= self.count:
+                raise HTTPException(429, "Слишком часто — подожди пару минут")
+            q.append(now)
+
+
+class _Once:
+    """Retries of the same save (lost answer, flaky Wi-Fi) return the first result instead of a duplicate."""
+
+    def __init__(self, ttl=900, size=500):
+        self.ttl, self.size, self.done, self.lock = ttl, size, {}, threading.Lock()
+
+    def get(self, key, now):
+        with self.lock:
+            hit = self.done.get(key)
+            return hit[1] if hit and hit[0] > now else None
+
+    def put(self, key, value, now):
+        with self.lock:
+            if len(self.done) >= self.size:
+                for k in [k for k, v in self.done.items() if v[0] <= now] or list(self.done)[: self.size // 2]:
+                    self.done.pop(k, None)
+            self.done[key] = (now + self.ttl, value)
+
+
+def install(app, store, reminders_db, get_uid, allowed, mark_done, quick=None):
     """store/reminders_db — callables, so tests and deployments can point them elsewhere.
-    mark_done(rid, request_like) — the MiniApp «done» handler (uses request.state.uid)."""
+    mark_done(rid, request_like) — the MiniApp «done» handler (uses request.state.uid).
+    quick — {"parse": (text, req), "note": (text, req), "reminder": (text, at_ts, req)}: MiniApp handlers."""
     import asyncio
 
     def bearer(request):
@@ -216,3 +308,40 @@ def install(app, store, reminders_db, get_uid, allowed, mark_done):
         uid = await asyncio.to_thread(token_uid, store(), bearer(request), allowed)
         # Same handler as MiniApp: ownership check, once/recurring logic, Telegram cleanup.
         return await mark_done(rid, SimpleNamespace(state=SimpleNamespace(uid=uid)))
+
+    if quick is None:
+        return
+    parse_rate, save_rate, once = _Rate(PARSE_LIMIT), _Rate(SAVE_LIMIT), _Once()
+
+    @app.post("/api/desk/quick/parse")
+    async def desk_quick_parse(request: Request, body: dict | None = None):
+        uid = await asyncio.to_thread(token_uid, store(), bearer(request), allowed)
+        text = quick_text((body or {}).get("text"))
+        parse_rate.check(uid)
+        result = await quick["parse"](text, SimpleNamespace(state=SimpleNamespace(uid=uid)))
+        return desk_items(result, text)
+
+    @app.post("/api/desk/quick/save")
+    async def desk_quick_save(request: Request, body: dict | None = None):
+        uid = await asyncio.to_thread(token_uid, store(), bearer(request), allowed)
+        body = body or {}
+        kind, text, at = body.get("type"), quick_text(body.get("text")), body.get("at_ts")
+        rid = body.get("request_id")
+        key = (uid, rid) if isinstance(rid, str) and re.fullmatch(r"[A-Za-z0-9_-]{8,64}", rid) else None
+        now = time.time()
+        if key and (hit := once.get(key, now)) is not None:
+            return hit
+        if kind == "reminder":
+            if type(at) is not int or at <= now + 5:
+                raise HTTPException(422, "Время уже прошло — выбери другое")
+        elif kind != "note":
+            raise HTTPException(422, "Можно сохранить заметку или напоминание")
+        save_rate.check(uid)
+        req = SimpleNamespace(state=SimpleNamespace(uid=uid))
+        result = await (quick["reminder"](text, at, req) if kind == "reminder" else quick["note"](text, req))
+        out = {"ok": bool(result.get("ok")), "type": kind, "id": result.get("id")}
+        if not out["ok"]:
+            out["error"] = str(result.get("error") or "Не удалось сохранить")[:200]
+        elif key:
+            once.put(key, out, now)
+        return out

@@ -8941,9 +8941,24 @@ async def api_reminder_done(rid: int, request: Request = None):
     return {"ok": True, "next_run": nxt, "removed": removed}
 
 
-# Николас (Nicholas.py) на компьютере: свой отзываемый ключ, ближайшие напоминания и «Готово».
+async def _desk_quick_parse(text, request):
+    return await api_quick_parse({"text": text}, request)
+
+
+async def _desk_quick_note(text, request):
+    return await api_notes_create({"text": text}, request)
+
+
+async def _desk_quick_reminder(text, at_ts, request):
+    return await api_reminders_create(_RemCreateBody(text=text, datetime="", at_ts=at_ts), request)
+
+
+# Николас (Nicholas.py) на компьютере: свой отзываемый ключ, ближайшие напоминания и «Готово»,
+# быстрые заметки и напоминания с рабочего стола (тот же разбор и те же обработчики, что у MiniApp).
 desk_link.install(app, lambda: desk_link.Store(Path(_NOTES_PATH).parent / "desk_link.db"),
-                  lambda: DB_PATH, _watch_uid, _gate_uid_ok, api_reminder_done)
+                  lambda: DB_PATH, _watch_uid, _gate_uid_ok, api_reminder_done,
+                  quick={"parse": _desk_quick_parse, "note": _desk_quick_note,
+                         "reminder": _desk_quick_reminder})
 
 
 @app.post("/api/reminders/{rid}/pause")
