@@ -5,7 +5,9 @@ code (10 minutes); the program exchanges it for its own revocable token. Only
 SHA-256 hashes of codes and tokens are stored. A token reads the owner's active
 timed reminders for the next 36 hours, mark one of them done, and add a note or a
 timed reminder typed on the desktop (parsed by the same /api/quick_parse as MiniApp,
-saved by the same handlers); nothing else is reachable with it.
+saved by the same handlers), and read the current weather at home (the same cached
+Open-Meteo answer as the MiniApp widget, so Nicholas can dress for it); nothing else is
+reachable with it.
 """
 from __future__ import annotations
 
@@ -35,7 +37,7 @@ PARSE_LIMIT = (30, 600)    # AI parses per user per 10 minutes
 SAVE_LIMIT = (60, 600)
 _DONE = re.compile(r"/api/desk/reminders/[1-9][0-9]{0,17}/done")
 _NATIVE = {("POST", "/api/desk/pair"), ("GET", "/api/desk/reminders"), ("POST", "/api/desk/disconnect"),
-           ("POST", "/api/desk/quick/parse"), ("POST", "/api/desk/quick/save")}
+           ("POST", "/api/desk/quick/parse"), ("POST", "/api/desk/quick/save"), ("GET", "/api/desk/weather")}
 # What the desktop cannot save itself becomes a note that keeps the meaning.
 _AS_NOTE = {"todo": "Задача: ", "shop": "Купить: ", "expense": "Расход: "}
 _SCHEMA = """
@@ -222,6 +224,27 @@ def desk_items(result, original):
     return out
 
 
+def _num(value):
+    try:
+        x = float(value)
+    except (TypeError, ValueError):
+        return None
+    return x if -100.0 <= x <= 70.0 else None
+
+
+def weather_view(data):
+    """The MiniApp weather dict → only what the desktop dresses by: temperature, feels-like,
+    WMO code and the Russian description. No coordinates, no place name."""
+    if not isinstance(data, dict) or _num(data.get("temp")) is None:
+        return {"ok": False, "error": "Погода сейчас недоступна"}
+    code = data.get("code")
+    today = data.get("today") if isinstance(data.get("today"), dict) else {}
+    return {"ok": True, "temp": _num(data.get("temp")), "feels": _num(data.get("feels")),
+            "code": code if type(code) is int and 0 <= code <= 99 else None,
+            "desc": str(data.get("desc") or "")[:60],
+            "min": _num(today.get("min")), "max": _num(today.get("max"))}
+
+
 class _Rate:
     """Sliding window per user (in memory: a restart only forgives a few requests)."""
 
@@ -260,10 +283,11 @@ class _Once:
             self.done[key] = (now + self.ttl, value)
 
 
-def install(app, store, reminders_db, get_uid, allowed, mark_done, quick=None):
+def install(app, store, reminders_db, get_uid, allowed, mark_done, quick=None, weather=None):
     """store/reminders_db — callables, so tests and deployments can point them elsewhere.
     mark_done(rid, request_like) — the MiniApp «done» handler (uses request.state.uid).
-    quick — {"parse": (text, req), "note": (text, req), "reminder": (text, at_ts, req)}: MiniApp handlers."""
+    quick — {"parse": (text, req), "note": (text, req), "reminder": (text, at_ts, req)}: MiniApp handlers.
+    weather — () → the MiniApp weather dict (blocking, cached by the caller) or None."""
     import asyncio
 
     def bearer(request):
@@ -308,6 +332,16 @@ def install(app, store, reminders_db, get_uid, allowed, mark_done, quick=None):
         uid = await asyncio.to_thread(token_uid, store(), bearer(request), allowed)
         # Same handler as MiniApp: ownership check, once/recurring logic, Telegram cleanup.
         return await mark_done(rid, SimpleNamespace(state=SimpleNamespace(uid=uid)))
+
+    if weather is not None:
+        @app.get("/api/desk/weather")
+        async def desk_weather(request: Request):
+            await asyncio.to_thread(token_uid, store(), bearer(request), allowed)
+            try:
+                data = await asyncio.to_thread(weather)
+            except Exception:                          # noqa: BLE001 — a weather outage is not the client's fault
+                data = None
+            return weather_view(data)
 
     if quick is None:
         return

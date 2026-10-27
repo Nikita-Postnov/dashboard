@@ -8954,11 +8954,13 @@ async def _desk_quick_reminder(text, at_ts, request):
 
 
 # Николас (Nicholas.py) на компьютере: свой отзываемый ключ, ближайшие напоминания и «Готово»,
-# быстрые заметки и напоминания с рабочего стола (тот же разбор и те же обработчики, что у MiniApp).
+# быстрые заметки и напоминания с рабочего стола (тот же разбор и те же обработчики, что у MiniApp),
+# погода дома (тот же кэш, что у виджета) — чтобы одевался по погоде.
 desk_link.install(app, lambda: desk_link.Store(Path(_NOTES_PATH).parent / "desk_link.db"),
                   lambda: DB_PATH, _watch_uid, _gate_uid_ok, api_reminder_done,
                   quick={"parse": _desk_quick_parse, "note": _desk_quick_note,
-                         "reminder": _desk_quick_reminder})
+                         "reminder": _desk_quick_reminder},
+                  weather=lambda: _fetch_weather())
 
 
 @app.post("/api/reminders/{rid}/pause")
@@ -9860,6 +9862,7 @@ def _fetch_weather(city: str = None) -> dict | None:
             "temp": _r1(cur["temperature_2m"]),
             "feels": _r1(cur["apparent_temperature"]),
             "desc": _desc,
+            "code": _code,
             "today": {
                 "min": _r1(daily["temperature_2m_min"][0]),
                 "max": _r1(daily["temperature_2m_max"][0]),
