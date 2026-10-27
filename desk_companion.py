@@ -6,7 +6,7 @@ import json
 import re
 import time
 import asyncio
-from datetime import datetime
+from datetime import datetime, date, timedelta
 from zoneinfo import ZoneInfo
 from collections import defaultdict, deque
 
@@ -154,6 +154,108 @@ def build_context(question, datasets):
     return intro + json.dumps(selected, ensure_ascii=False), totals
 
 
+
+
+def tasks_list_query(question):
+    """General request for the user's tasks; don't hijack a question about one task."""
+    q = " ".join(str(question).casefold().split())
+    if re.search(r"(?<!\d)(?:№|#)\s*\d+", q):
+        return False
+    if not re.search(r"\b(?:задач[а-яё]*|дел[ао]|to\s*do)\b", q):
+        return False
+    return bool(re.search(r"\b(?:как[а-яё]*|какие|покажи|перечисли|список|все|всё|мои|моих|у меня|сколько)\b", q))
+
+
+def tasks_summary(tasks, max_items=80):
+    """Count every task, then show unfinished rows; never imply the unseen rows are absent."""
+    valid = [row for row in tasks if isinstance(row, dict)]
+    open_rows = [row for row in valid if not row.get("done")]
+    closed_count = len(valid) - len(open_rows)
+    if not open_rows:
+        return f"Активных задач нет. Выполненных: {closed_count}."
+    sorted_rows = sorted(open_rows, key=lambda row: (
+        row.get("deadline_at") is None, row.get("deadline_at") or 0,
+        row.get("id") or 0))
+    result = [f"Активных задач: {len(open_rows)}. Выполненных: {closed_count}."]
+    for row in sorted_rows[:max_items]:
+        txt = " ".join(str(row.get("text") or "").split())[:400]
+        deadline = row.get("deadline_at")
+        when = ""
+        if type(deadline) is int and deadline > 0:
+            try:
+                when = " · срок " + datetime.fromtimestamp(deadline, ZoneInfo("Europe/Moscow")).strftime("%d.%m.%Y %H:%M МСК")
+            except (ValueError, OSError, OverflowError):
+                pass
+        priority = " · высокий приоритет" if row.get("priority") == "high" else ""
+        result.append(f"• {txt} [№{row.get('id')}, список «{row.get('list') or 'default'}»]{when}{priority}")
+    if len(open_rows) > max_items:
+        result.append(f"Показаны первые {max_items} из {len(open_rows)} активных задач. Уточни список или тему.")
+    return "\n".join(result)
+
+def reminder_day_query(question, today=None):
+    """Parse a date only for queries about reminders. All dates use Moscow time."""
+    q = question.casefold()
+    if not re.search(r"напомин|напомн|напомни", q):
+        return None
+    if today is None:
+        today = datetime.now(ZoneInfo("Europe/Moscow")).date()
+    if re.search(r"\bпослезавтра\b", q):
+        return today + timedelta(days=2)
+    if re.search(r"\bзавтра(?:шн[а-яё]*)?\b", q):
+        return today + timedelta(days=1)
+    if re.search(r"\bсегодня(?:шн[а-яё]*)?\b", q):
+        return today
+    found = re.search(r"(?<!\d)(20\d{2})-(\d{1,2})-(\d{1,2})(?!\d)", q)
+    if found:
+        try:
+            return date(*(int(n) for n in found.groups()))
+        except ValueError:
+            return None
+    found = re.search(r"(?<!\d)(\d{1,2})[./](\d{1,2})[./](20\d{2})(?!\d)", q)
+    if found:
+        try:
+            day, month, year = (int(n) for n in found.groups())
+            return date(year, month, day)
+        except ValueError:
+            return None
+    month_names = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля",
+                   "августа", "сентября", "октября", "ноября", "декабря")
+    found = re.search(r"(?<!\d)(\d{1,2})\s+(" + "|".join(month_names) + r")(?:\s+(20\d{2}))?", q)
+    if found:
+        try:
+            year = int(found.group(3)) if found.group(3) else today.year
+            return date(year, month_names.index(found.group(2)) + 1, int(found.group(1)))
+        except ValueError:
+            return None
+    return None
+
+
+def reminders_for_date(question, reminders, today=None, max_items=45):
+    """Produce a complete date-filtered count before applying any display limit."""
+    wanted = reminder_day_query(question, today=today)
+    if wanted is None:
+        return None
+    iso = wanted.isoformat()
+    rows = [row for row in reminders
+            if isinstance(row, dict) and str(row.get("due") or "").startswith(iso)
+            and row.get("enabled") in (1, 2)]
+    rows.sort(key=lambda row: (str(row.get("due") or ""), int(row.get("id") or 0)))
+    heading = f"Напоминания на {wanted.strftime('%d.%m.%Y')} (МСК)"
+    if not rows:
+        return heading + ": активных или приостановленных напоминаний нет. Отключённые не учитываются."
+    output = [f"{heading}: {len(rows)}."]
+    for row in rows[:max_items]:
+        status = " (приостановлено)" if row.get("enabled") == 2 else ""
+        due = str(row.get("due") or "")
+        when = due[11:16] if len(due) >= 16 else "время не указано"
+        number = row.get("id")
+        content = " ".join(str(row.get("text") or "").split())[:500]
+        output.append(f"• {when} — {content} [№{number}]{status}")
+    if len(rows) > max_items:
+        output.append(f"Показаны первые {max_items} из {len(rows)}. Уточни время или тему, чтобы сузить список.")
+    return "\n".join(output)
+
+
 def install(app, store, allowed, tasks, toggle_done, create, ai,
             *, notes=None, reminders=None, shared=None):
     """Callbacks are user-scoped: each receives uid; shared returns only active member lists."""
@@ -234,6 +336,14 @@ def install(app, store, allowed, tasks, toggle_done, create, ai,
                 if not isinstance(source, list):
                     raise HTTPException(503, f"Некорректные данные раздела {name}")
                 datasets[name] = source
+        counts = {section: len(rows) for section, rows in datasets.items() if isinstance(rows, list)}
+        if isinstance(datasets.get("reminders"), list):
+            precise = reminders_for_date(text, datasets["reminders"])
+            if precise is not None:
+                return {"ok": True, "content": precise, "model": "npcore-records", "sources": counts}
+        if tasks_list_query(text):
+            return {"ok": True, "content": tasks_summary(datasets["tasks"]),
+                    "model": "npcore-records", "sources": counts}
         context, counts = build_context(text, datasets)
         prefix += context
         messages = [{"role": "user", "content": prefix}, *clean,
