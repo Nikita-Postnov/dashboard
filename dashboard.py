@@ -8979,10 +8979,61 @@ async def _desk_task_create(uid, text):
 async def _desk_chat_ai(uid, messages):
     return await api_gpt({"messages": messages})
 
+async def _desk_notes_context(uid):
+    rows = _read_json(_NOTES_PATH)
+    if not isinstance(rows, list):
+        return []
+    return [
+        {"id": row.get("id"), "text": str(row.get("text") or ""),
+         "created_at": row.get("created_at"), "tags": row.get("tags")}
+        for row in rows if _note_owned(row, uid) and row.get("collection") != "memes"
+    ]
+
+async def _desk_reminders_context(uid):
+    def read():
+        connection = sqlite3.connect(DB_PATH)
+        connection.row_factory = sqlite3.Row
+        try:
+            rows = connection.execute(
+                "SELECT id, text, enabled, next_run_utc_ts, kind "
+                "FROM reminders WHERE user_id=? ORDER BY id", (uid,)).fetchall()
+        finally:
+            connection.close()
+        output = []
+        for row in rows:
+            due = row["next_run_utc_ts"]
+            try:
+                due = datetime.fromtimestamp(due, MSK).strftime("%Y-%m-%d %H:%M МСК")
+            except (ValueError, OverflowError, OSError, TypeError):
+                due = str(due)
+            output.append({"id": row["id"], "text": row["text"],
+                           "enabled": row["enabled"], "due": due, "title": row["kind"]})
+        return output
+    return await asyncio.to_thread(read)
+
+async def _desk_shared_context(uid):
+    S = _shared()
+    listing = await asyncio.to_thread(S.lists_for, uid)
+    output = []
+    for listed in listing.get("lists", []):
+        detail = await asyncio.to_thread(S.list_detail, listed["id"], uid)
+        lid, title = detail["id"], detail["title"]
+        output.append({"id": lid, "list_id": lid, "list_title": title,
+                       "text": "Название общего списка: " + title})
+        groups = {row["id"]: row["title"] for row in detail.get("groups", [])}
+        for item in detail.get("items", []):
+            output.append({"id": item.get("id"), "list_id": lid, "list_title": title,
+                           "title": groups.get(item.get("group_id")) or "",
+                           "text": item.get("text"), "done": item.get("done"),
+                           "quantity": item.get("quantity"), "unit": item.get("unit")})
+    return output
+
 desk_companion.install(
     app, lambda: desk_link.Store(Path(_NOTES_PATH).parent / "desk_link.db",
                                 legacy=Path(_NOTES_PATH).parent / "nicholas_desktop.db"),
-    _gate_uid_ok, _desk_task_list, _desk_task_done, _desk_task_create, _desk_chat_ai)
+    _gate_uid_ok, _desk_task_list, _desk_task_done, _desk_task_create, _desk_chat_ai,
+    notes=_desk_notes_context, reminders=_desk_reminders_context,
+    shared=_desk_shared_context)
 
 
 @app.post("/api/reminders/{rid}/pause")
