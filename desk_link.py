@@ -36,9 +36,11 @@ QUICK_LEN = 1000           # desktop quick input: one thought, not a document
 PARSE_LIMIT = (30, 600)    # AI parses per user per 10 minutes
 SAVE_LIMIT = (60, 600)
 _DONE = re.compile(r"/api/desk/reminders/[1-9][0-9]{0,17}/done")
+_TODO_DONE = re.compile(r"/api/desk/todos/[1-9][0-9]{0,17}/done")
 _NATIVE = {("POST", "/api/desk/pair"), ("GET", "/api/desk/reminders"), ("POST", "/api/desk/disconnect"),
            ("POST", "/api/desk/quick/parse"), ("POST", "/api/desk/quick/save"), ("GET", "/api/desk/weather"),
-           ("POST", "/api/desk/notes")}
+           ("POST", "/api/desk/notes"), ("GET", "/api/desk/todos"), ("POST", "/api/desk/todos"),
+           ("POST", "/api/desk/chat")}
 LEGACY_NOTE_LEN = 20000    # POST /api/desk/notes — для Николаса старой сборки
 # What the desktop cannot save itself becomes a note that keeps the meaning.
 _AS_NOTE = {"todo": "Задача: ", "shop": "Купить: ", "expense": "Расход: "}
@@ -56,7 +58,8 @@ CREATE TABLE IF NOT EXISTS desk_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)
 
 def native_route(method, path):
     """Routes that authenticate with the desktop token instead of signed launch data."""
-    return (method, path) in _NATIVE or (method == "POST" and _DONE.fullmatch(path) is not None)
+    return (method, path) in _NATIVE or (method == "POST" and
+        (_DONE.fullmatch(path) is not None or _TODO_DONE.fullmatch(path) is not None))
 
 
 def digest(value):

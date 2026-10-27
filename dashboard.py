@@ -8963,6 +8963,27 @@ desk_link.install(app, lambda: desk_link.Store(Path(_NOTES_PATH).parent / "desk_
                          "reminder": _desk_quick_reminder},
                   weather=lambda: _fetch_weather())
 
+# Николас: задачи пользователя и существующий ИИ MiniApp, доступ только по ключу конкретного ПК.
+import desk_companion
+from types import SimpleNamespace as _DeskNS
+
+async def _desk_task_list(uid):
+    return await api_todos(_DeskNS(state=_DeskNS(uid=uid)))
+
+async def _desk_task_done(uid, tid):
+    return await api_todo_done(tid, _DeskNS(state=_DeskNS(uid=uid)))
+
+async def _desk_task_create(uid, text):
+    return await api_todos_create({"text": text, "list": "default"}, _DeskNS(state=_DeskNS(uid=uid)))
+
+async def _desk_chat_ai(uid, messages):
+    return await api_gpt({"messages": messages})
+
+desk_companion.install(
+    app, lambda: desk_link.Store(Path(_NOTES_PATH).parent / "desk_link.db",
+                                legacy=Path(_NOTES_PATH).parent / "nicholas_desktop.db"),
+    _gate_uid_ok, _desk_task_list, _desk_task_done, _desk_task_create, _desk_chat_ai)
+
 
 @app.post("/api/reminders/{rid}/pause")
 async def api_reminders_pause(rid: int, request: Request = None):
