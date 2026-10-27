@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import inspect
+import base64
+import binascii
+import io
+import wave
 import json
 import re
 import time
@@ -21,6 +25,7 @@ RATE_CHAT = 24
 RATE_WRITE = 40
 MAX_CONTEXT = 26000
 MAX_SELECTED = 90
+MAX_VOICE_BYTES = 2_050_000
 
 
 def clean_tasks(rows, limit=MAX_TASKS):
@@ -256,12 +261,68 @@ def reminders_for_date(question, reminders, today=None, max_items=45):
     return "\n".join(output)
 
 
+def checked_audio(body):
+    """Accept only bounded, standard PCM WAV from the desktop microphone."""
+    encoded = body.get("audio_b64") if isinstance(body, dict) else None
+    if not isinstance(encoded, str) or len(encoded) > 2_740_000 or len(encoded) < 512:
+        raise HTTPException(422, "Размер записи не поддерживается")
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except (ValueError, binascii.Error):
+        raise HTTPException(422, "Неверный формат аудио") from None
+    if len(raw) > MAX_VOICE_BYTES or not raw.startswith(b"RIFF") or raw[8:12] != b"WAVE":
+        raise HTTPException(422, "Требуется WAV, не более 2,05 МБ")
+    try:
+        with wave.open(io.BytesIO(raw), "rb") as reader:
+            channels, width, rate = reader.getnchannels(), reader.getsampwidth(), reader.getframerate()
+            frames, compression = reader.getnframes(), reader.getcomptype()
+    except (EOFError, wave.Error, ValueError):
+        raise HTTPException(422, "Повреждённая запись WAV") from None
+    if (channels != 1 or width != 2 or compression != "NONE"
+            or rate not in (16000, 44100, 48000) or not 0.3 <= frames / rate <= 20.5):
+        raise HTTPException(422, "Поддерживается только моно PCM, 16 бит, до 20 секунд")
+    return raw
+
+
+def voice_intent(spoken, ai_result):
+    """Validate AI's intent; never take action from its output without UI confirmation."""
+    fallback = {"intent": "chat", "text": spoken}
+    if not isinstance(ai_result, dict):
+        return fallback
+    content = str(ai_result.get("content") or "").strip()
+    if content.startswith("```"):
+        content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content).strip()
+    try:
+        item = json.loads(content)
+    except (TypeError, ValueError):
+        return fallback
+    if not isinstance(item, dict):
+        return fallback
+    intent = item.get("intent")
+    if intent == "task_create":
+        value = item.get("text")
+        if isinstance(value, str) and 0 < len(value.strip()) <= 500:
+            return {"intent": intent, "text": value.strip()}
+    if intent == "quick_save":
+        mode = item.get("mode")
+        value = item.get("text")
+        if mode in ("note", "auto") and isinstance(value, str) and 0 < len(value.strip()) <= 500:
+            return {"intent": intent, "mode": mode, "text": value.strip()}
+    if intent == "task_done":
+        number = item.get("id")
+        if (type(number) is int and 0 < number < 1_000_000_000
+                and re.search(r"(?<!\d)" + str(number) + r"(?!\d)", spoken)):
+            return {"intent": intent, "id": number, "text": spoken}
+    return fallback
+
+
 def install(app, store, allowed, tasks, toggle_done, create, ai,
-            *, notes=None, reminders=None, shared=None):
+            *, notes=None, reminders=None, shared=None, transcribe=None, interpret=None):
     """Callbacks are user-scoped: each receives uid; shared returns only active member lists."""
     done_lock = asyncio.Lock()
     chat_limit = Limiter(RATE_CHAT)
     write_limit = Limiter(RATE_WRITE)
+    voice_limit = Limiter(40)
 
     async def call(fn, *args):
         v = fn(*args)
@@ -271,6 +332,28 @@ def install(app, store, allowed, tasks, toggle_done, create, ai,
         auth = request.headers.get("Authorization", "")
         token = auth[7:] if auth.startswith("Bearer ") else ""
         return await asyncio.to_thread(desk_link.token_uid, store(), token, allowed)
+
+    @app.post("/api/desk/voice")
+    async def desk_voice(request: Request, body: dict):
+        uid = await current_uid(request)
+        if transcribe is None:
+            raise HTTPException(503, "Распознавание речи не настроено")
+        raw = checked_audio(body)
+        voice_limit.check(uid)
+        try:
+            spoken = await call(transcribe, uid, raw)
+        except Exception as error:
+            raise HTTPException(503, "Сервис распознавания речи недоступен") from error
+        if not isinstance(spoken, str) or not spoken.strip():
+            raise HTTPException(503, "Не удалось распознать речь. Можно ввести текст вручную")
+        spoken = spoken.strip()[:MAX_INPUT]
+        action = {"intent": "chat", "text": spoken}
+        if interpret is not None:
+            try:
+                action = voice_intent(spoken, await call(interpret, uid, spoken))
+            except Exception:
+                action = {"intent": "chat", "text": spoken}
+        return {"ok": True, "text": spoken, "action": action}
 
     @app.get("/api/desk/todos")
     async def desk_todos(request: Request):
