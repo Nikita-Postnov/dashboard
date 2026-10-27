@@ -9057,6 +9057,58 @@ desk_companion.install(
     interpret=_desk_voice_interpret)
 
 
+# NPCore desktop: two-step authenticated record management, no AI writes.
+import desk_record_commands
+
+async def _desk_record_read(uid, section, rid, list_id):
+    callbacks = {
+        "tasks": _desk_task_list,
+        "notes": _desk_notes_context,
+        "reminders": _desk_reminders_context,
+        "shared": _desk_shared_context,
+    }
+    rows = await callbacks[section](uid)
+    for row in rows:
+        if not isinstance(row, dict) or type(row.get("id")) is not int or row["id"] != rid:
+            continue
+        if section == "shared":
+            if row.get("list_id") != list_id:
+                continue
+            if str(row.get("text") or "").startswith("Название общего списка: "):
+                continue
+        return row
+    return None
+
+async def _desk_record_delete(uid, section, rid, list_id):
+    # Native calls must restore the request uid context for Undo and related hooks.
+    request = _DeskNS(state=_DeskNS(uid=uid))
+    current = _REQ_UID.set(uid)
+    try:
+        if section == "reminders":
+            result = await api_reminders_delete(rid, request)
+        elif section == "notes":
+            result = await api_notes_delete(rid, request)
+        elif section == "tasks":
+            result = await api_todo_delete(rid, request)
+        elif section == "shared":
+            result = await api_shared_item_delete(rid, request)
+        else:
+            return {"ok": False}
+        if isinstance(result, dict) and result.get("ok"):
+            log.info("Nicholas deleted %s #%s for uid=%s", section, rid, uid)
+        return result
+    finally:
+        _REQ_UID.reset(current)
+
+desk_record_commands.install(
+    app,
+    lambda: desk_link.Store(Path(_NOTES_PATH).parent / "desk_link.db",
+                            legacy=Path(_NOTES_PATH).parent / "nicholas_desktop.db"),
+    _gate_uid_ok,
+    _desk_record_read,
+    _desk_record_delete)
+
+
 @app.post("/api/reminders/{rid}/pause")
 async def api_reminders_pause(rid: int, request: Request = None):
     _uid = getattr(request.state, "uid", ADMIN_USER_ID_FOR_REMINDERS) if request is not None else ADMIN_USER_ID_FOR_REMINDERS

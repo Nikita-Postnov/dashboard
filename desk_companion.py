@@ -286,6 +286,10 @@ def checked_audio(body):
 
 def voice_intent(spoken, ai_result):
     """Validate AI's intent; never take action from its output without UI confirmation."""
+    from desk_record_commands import parse_delete_command
+    requested_delete = parse_delete_command(spoken)
+    if requested_delete is not None:
+        return requested_delete
     fallback = {"intent": "chat", "text": spoken}
     if not isinstance(ai_result, dict):
         return fallback
