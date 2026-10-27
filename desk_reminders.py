@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from fastapi import HTTPException, Request
 
 
-NATIVE = {('POST', '/api/desk/pair'), ('GET', '/api/desk/reminders'),
+NATIVE = {('POST', '/api/desk/pair'), ('GET', '/api/desk/reminders'), ('POST', '/api/desk/notes'),
           ('POST', '/api/desk/disconnect')}
 
 
@@ -153,6 +153,24 @@ def install(app, *, store_path, reminders_path, done_handler):
         if not active:
             raise HTTPException(401, 'Доступ отозван')
         return result
+
+    @app.post('/api/desk/notes')
+    async def desktop_note_create(body: dict, request: Request):
+        uid, token_digest = authorized(request)
+        note_text = body.get('text')
+        if not isinstance(note_text, str) or not note_text.strip():
+            raise HTTPException(422, 'Текст заметки обязателен')
+        if len(note_text) > 20000:
+            raise HTTPException(413, 'Слишком длинная заметка')
+        handler = getattr(app.state, 'desk_note_create_handler', None)
+        if handler is None:
+            raise HTTPException(503, 'Создание заметок временно недоступно')
+        with connect() as con:
+            active = con.execute('SELECT 1 FROM devices WHERE uid=? AND digest=?',
+                                 (uid, token_digest)).fetchone()
+        if not active:
+            raise HTTPException(401, 'Доступ отозван')
+        return await handler({'text': note_text}, SimpleNamespace(state=SimpleNamespace(uid=uid)))
 
     @app.post('/api/desk/disconnect')
     async def disconnect(request: Request):
