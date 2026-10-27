@@ -16,6 +16,7 @@ import httpx
 import json_storage
 import task_fields
 import browser_watch
+import desk_link
 log = logging.getLogger("dashboard")
 
 from fastapi import FastAPI
@@ -91,8 +92,10 @@ async def _admin_gate(request, call_next):
     # Native-widget operations authenticate their own scoped capability.
     # All other widget routes still require signed Telegram launch data.
     import android_widget
+    import desk_link as _desk                 # локальный импорт, как android_widget: гейт тестируется отдельно
     if (android_widget.native_route(request.method, path)
-            or browser_watch.native_route(request.method, path)):
+            or browser_watch.native_route(request.method, path)
+            or _desk.native_route(request.method, path)):
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         return response
@@ -8938,6 +8941,28 @@ async def api_reminder_done(rid: int, request: Request = None):
     return {"ok": True, "next_run": nxt, "removed": removed}
 
 
+async def _desk_quick_parse(text, request):
+    return await api_quick_parse({"text": text}, request)
+
+
+async def _desk_quick_note(text, request):
+    return await api_notes_create({"text": text}, request)
+
+
+async def _desk_quick_reminder(text, at_ts, request):
+    return await api_reminders_create(_RemCreateBody(text=text, datetime="", at_ts=at_ts), request)
+
+
+# Николас (Nicholas.py) на компьютере: свой отзываемый ключ, ближайшие напоминания и «Готово»,
+# быстрые заметки и напоминания с рабочего стола (тот же разбор и те же обработчики, что у MiniApp),
+# погода дома (тот же кэш, что у виджета) — чтобы одевался по погоде.
+desk_link.install(app, lambda: desk_link.Store(Path(_NOTES_PATH).parent / "desk_link.db"),
+                  lambda: DB_PATH, _watch_uid, _gate_uid_ok, api_reminder_done,
+                  quick={"parse": _desk_quick_parse, "note": _desk_quick_note,
+                         "reminder": _desk_quick_reminder},
+                  weather=lambda: _fetch_weather())
+
+
 @app.post("/api/reminders/{rid}/pause")
 async def api_reminders_pause(rid: int, request: Request = None):
     _uid = getattr(request.state, "uid", ADMIN_USER_ID_FOR_REMINDERS) if request is not None else ADMIN_USER_ID_FOR_REMINDERS
@@ -9837,6 +9862,7 @@ def _fetch_weather(city: str = None) -> dict | None:
             "temp": _r1(cur["temperature_2m"]),
             "feels": _r1(cur["apparent_temperature"]),
             "desc": _desc,
+            "code": _code,
             "today": {
                 "min": _r1(daily["temperature_2m_min"][0]),
                 "max": _r1(daily["temperature_2m_max"][0]),
