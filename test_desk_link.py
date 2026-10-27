@@ -311,3 +311,40 @@ def test_weather_route_needs_the_desk_token_and_survives_an_outage(app, monkeypa
     monkeypatch.setattr(D, "_fetch_weather", lambda city=None: (_ for _ in ()).throw(RuntimeError("proxy down")))
     assert client.get("/api/desk/weather", headers=bearer).json() == {"ok": False, "error": "Погода сейчас недоступна"}
     assert K.native_route("GET", "/api/desk/weather") and not K.native_route("POST", "/api/desk/weather")
+
+
+def test_computers_paired_by_the_earlier_server_build_keep_their_keys(tmp_path):
+    import hashlib
+    import secrets
+    legacy = tmp_path / "nicholas_desktop.db"
+    token = secrets.token_urlsafe(32)
+    with sqlite3.connect(legacy) as c:          # схема desk_reminders.py (серверная сборка 26.10)
+        c.execute("CREATE TABLE devices (uid INTEGER NOT NULL, digest TEXT NOT NULL UNIQUE, name TEXT NOT NULL,"
+                  " created INTEGER NOT NULL)")
+        c.executemany("INSERT INTO devices VALUES(?,?,?,?)", [
+            (OWNER, hashlib.sha256(token.encode()).hexdigest(), "NP-LAPTOP", 1000),
+            (OWNER, "not-a-hash", "мусор", 1000)])
+    store = K.Store(tmp_path / "desk_link.db", legacy=legacy)
+    assert K.token_uid(store, token, ALLOW, now=2000.0) == OWNER
+    assert [d["name"] for d in K.devices(store, OWNER, now=2000.0)["devices"]] == ["NP-LAPTOP"]
+    K.revoke(store, OWNER)
+    again = K.Store(tmp_path / "desk_link.db", legacy=legacy)      # перезапуск сервера: отзыв не воскресает
+    with pytest.raises(HTTPException) as e:
+        K.token_uid(again, token, ALLOW, now=2001.0)
+    assert e.value.status_code == 401
+    missing = K.Store(tmp_path / "fresh.db", legacy=tmp_path / "absent.db")
+    assert K.devices(missing, OWNER)["devices"] == []
+
+
+def test_plain_notes_route_for_older_nicholas_builds(app, monkeypatch):
+    client, signed, _db, _cleaned = app
+    assert K.native_route("POST", "/api/desk/notes") and not K.native_route("GET", "/api/desk/notes")
+    assert client.post("/api/desk/notes", json={"text": "x"}).status_code == 401
+    assert client.post("/api/desk/notes", headers=signed, json={"text": "x"}).status_code == 401
+    bearer = pair_over_http(client, signed)
+    r = client.post("/api/desk/notes", headers=bearer, json={"text": "  заметка со старой сборки  "}).json()
+    assert r["ok"] and r["id"]
+    notes = json.loads(Path(D._NOTES_PATH).read_text(encoding="utf-8"))
+    assert [(n["text"], n["user_id"]) for n in notes] == [("заметка со старой сборки", OWNER)]
+    assert client.post("/api/desk/notes", headers=bearer, json={"text": "  "}).status_code == 422
+    assert client.post("/api/desk/notes", headers=bearer, json={"text": "я" * 20001}).status_code == 413

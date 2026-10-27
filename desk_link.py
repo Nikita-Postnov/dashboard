@@ -37,7 +37,9 @@ PARSE_LIMIT = (30, 600)    # AI parses per user per 10 minutes
 SAVE_LIMIT = (60, 600)
 _DONE = re.compile(r"/api/desk/reminders/[1-9][0-9]{0,17}/done")
 _NATIVE = {("POST", "/api/desk/pair"), ("GET", "/api/desk/reminders"), ("POST", "/api/desk/disconnect"),
-           ("POST", "/api/desk/quick/parse"), ("POST", "/api/desk/quick/save"), ("GET", "/api/desk/weather")}
+           ("POST", "/api/desk/quick/parse"), ("POST", "/api/desk/quick/save"), ("GET", "/api/desk/weather"),
+           ("POST", "/api/desk/notes")}
+LEGACY_NOTE_LEN = 20000    # POST /api/desk/notes — для Николаса старой сборки
 # What the desktop cannot save itself becomes a note that keeps the meaning.
 _AS_NOTE = {"todo": "Задача: ", "shop": "Купить: ", "expense": "Расход: "}
 _SCHEMA = """
@@ -48,6 +50,7 @@ CREATE TABLE IF NOT EXISTS desk_devices (
  name TEXT NOT NULL, created REAL NOT NULL, expires REAL NOT NULL,
  last_seen REAL NOT NULL DEFAULT 0, revoked INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS desk_devices_uid ON desk_devices(uid, revoked);
+CREATE TABLE IF NOT EXISTS desk_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
 
@@ -71,10 +74,13 @@ _LOCKS: dict[str, threading.Lock] = {}
 
 
 class Store:
-    """desk_link.db next to the MiniApp databases; one lock per file for BEGIN IMMEDIATE."""
+    """desk_link.db next to the MiniApp databases; one lock per file for BEGIN IMMEDIATE.
+    legacy — nicholas_desktop.db of the earlier server-only build (desk_reminders): its computers are
+    imported once with the same token hashes, so an already paired Nicholas keeps working."""
 
-    def __init__(self, path):
+    def __init__(self, path, legacy=None):
         self.path = Path(path)
+        self.legacy = Path(legacy) if legacy else None
         self._lock = _LOCKS.setdefault(str(self.path), threading.Lock())
 
     def _connect(self):
@@ -89,11 +95,31 @@ class Store:
             c.executescript(_SCHEMA)
             c.execute("BEGIN IMMEDIATE")
             try:
+                self._import_legacy(c)
                 yield c
             except BaseException:
                 c.execute("ROLLBACK")
                 raise
             c.execute("COMMIT")
+
+
+    def _import_legacy(self, c):
+        if self.legacy is None or c.execute("SELECT 1 FROM desk_meta WHERE key='legacy_import'").fetchone():
+            return
+        rows = []
+        if self.legacy.is_file():
+            try:
+                with closing(sqlite3.connect(f"file:{self.legacy}?mode=ro", uri=True, timeout=5)) as old:
+                    rows = old.execute("SELECT uid, digest, name, created FROM devices").fetchall()
+            except sqlite3.Error:
+                return                                   # retry on the next transaction
+        now = time.time()
+        for uid, token_hash, name, created in rows:
+            if type(uid) is int and isinstance(token_hash, str) and re.fullmatch(r"[0-9a-f]{64}", token_hash):
+                c.execute("INSERT OR IGNORE INTO desk_devices(uid,token_hash,name,created,expires,last_seen) "
+                          "VALUES(?,?,?,?,?,?)", (uid, token_hash, clean_name(name),
+                                                  float(created or now), now + TOKEN_TTL, float(created or now)))
+        c.execute("INSERT INTO desk_meta VALUES('legacy_import', ?)", (str(len(rows)),))
 
 
 def issue(store, uid, now=None):
@@ -346,6 +372,22 @@ def install(app, store, reminders_db, get_uid, allowed, mark_done, quick=None, w
     if quick is None:
         return
     parse_rate, save_rate, once = _Rate(PARSE_LIMIT), _Rate(SAVE_LIMIT), _Once()
+
+    @app.post("/api/desk/notes")
+    async def desk_note(request: Request, body: dict | None = None):
+        """A plain note — what the earlier server-only build accepted; kept for older Nicholas builds."""
+        uid = await asyncio.to_thread(token_uid, store(), bearer(request), allowed)
+        text = (body or {}).get("text")
+        if not isinstance(text, str) or not text.strip():
+            raise HTTPException(422, "Текст заметки обязателен")
+        if len(text) > LEGACY_NOTE_LEN:
+            raise HTTPException(413, "Слишком длинная заметка")
+        save_rate.check(uid)
+        result = await quick["note"](text.strip(), SimpleNamespace(state=SimpleNamespace(uid=uid)))
+        out = {"ok": bool(result.get("ok")), "id": result.get("id")}
+        if not out["ok"]:
+            out["error"] = str(result.get("error") or "Не удалось сохранить")[:200]
+        return out
 
     @app.post("/api/desk/quick/parse")
     async def desk_quick_parse(request: Request, body: dict | None = None):
