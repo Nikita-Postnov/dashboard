@@ -40,7 +40,7 @@ _TODO_DONE = re.compile(r"/api/desk/todos/[1-9][0-9]{0,17}/done")
 _NATIVE = {("POST", "/api/desk/pair"), ("GET", "/api/desk/reminders"), ("POST", "/api/desk/disconnect"),
            ("POST", "/api/desk/quick/parse"), ("POST", "/api/desk/quick/save"), ("GET", "/api/desk/weather"),
            ("POST", "/api/desk/notes"), ("GET", "/api/desk/todos"), ("POST", "/api/desk/todos"),
-           ("POST", "/api/desk/chat")}
+           ("POST", "/api/desk/chat"), ("POST", "/api/desk/voice")}
 LEGACY_NOTE_LEN = 20000    # POST /api/desk/notes — для Николаса старой сборки
 # What the desktop cannot save itself becomes a note that keeps the meaning.
 _AS_NOTE = {"todo": "Задача: ", "shop": "Купить: ", "expense": "Расход: "}
