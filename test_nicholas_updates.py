@@ -11,7 +11,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.testclient import TestClient
 import desk_link
 import nicholas_updates as updates
 
@@ -89,12 +90,14 @@ class NicholasUpdateTests(unittest.TestCase):
             self.assertEqual(calls[0][1], "Bearer TEST_PRIVATE_TOKEN")
             self.assertNotIn("TEST_PRIVATE_TOKEN", json.dumps(result))
 
-    def test_release_endpoint_rejects_non_owner_devices(self):
+    def test_release_endpoint_requires_authenticated_owner_via_real_http(self):
         tree = ast.parse(Path(__file__).with_name("dashboard.py").read_text(encoding="utf-8"))
         endpoint = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef)
                         and n.name == "desk_nicholas_update")
+        app = FastAPI()
         ctx = {
-            "app": SimpleNamespace(get=lambda _path: lambda fn: fn),
+            "app": app,
+            "Request": Request,
             "asyncio": asyncio,
             "desk_link": desk_link,
             "Path": Path,
@@ -104,14 +107,20 @@ class NicholasUpdateTests(unittest.TestCase):
             "nicholas_updates": SimpleNamespace(fetch_nicholas_release=lambda: {"ok": True}),
         }
         exec(compile(ast.Module(body=[endpoint], type_ignores=[]), "<endpoint>", "exec"), ctx)
-        request = SimpleNamespace(headers={"Authorization": "Bearer paired-token"})
+        client = TestClient(app)
         with patch.object(desk_link, "Store", return_value=object()):
+            with patch.object(desk_link, "token_uid", side_effect=HTTPException(401, "No token")):
+                no_token = client.get("/api/desk/nicholas/update")
+                self.assertEqual(no_token.status_code, 401, no_token.text)
             with patch.object(desk_link, "token_uid", return_value=123):
-                with self.assertRaises(HTTPException) as blocked:
-                    asyncio.run(ctx["desk_nicholas_update"](request))
-                self.assertEqual(blocked.exception.status_code, 403)
+                non_owner = client.get("/api/desk/nicholas/update",
+                                       headers={"Authorization": "Bearer paired-token"})
+                self.assertEqual(non_owner.status_code, 403, non_owner.text)
             with patch.object(desk_link, "token_uid", return_value=507121583):
-                self.assertEqual(asyncio.run(ctx["desk_nicholas_update"](request)), {"ok": True})
+                owner = client.get("/api/desk/nicholas/update",
+                                    headers={"Authorization": "Bearer paired-token"})
+                self.assertEqual(owner.status_code, 200, owner.text)
+                self.assertEqual(owner.json(), {"ok": True})
 
     def test_token_file_requires_private_permissions(self):
         if os.name == "nt":
