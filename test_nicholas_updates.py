@@ -94,6 +94,7 @@ class NicholasUpdateTests(unittest.TestCase):
         endpoint = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef)
                         and n.name == "desk_nicholas_update")
         ctx = {
+            "app": SimpleNamespace(get=lambda _path: lambda fn: fn),
             "asyncio": asyncio,
             "desk_link": desk_link,
             "Path": Path,
