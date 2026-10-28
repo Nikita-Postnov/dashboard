@@ -100,6 +100,18 @@ def test_explicit_time_still_requires_separate_client_confirmation():
         assert "reminder_proposal" not in chat(client, "напомни об этом завтра", None).json()
 
 
+def test_spoken_wake_prefix_does_not_break_task_followup():
+    client = app_for(tasks())
+    with patch.object(desk_link, "token_uid", side_effect=auth):
+        listing = chat(client, "Николас, покажи мои задачи").json()
+        detail = chat(client, "Николас, расскажи подробнее про вторую задачу",
+                      listing["focus"]).json()
+        assert detail["focus"]["selected"] == 12
+        reminder = chat(client, "Николас, напомни об этом завтра в 9 утра",
+                        detail["focus"]).json()
+        assert reminder["reminder_proposal"]["task_id"] == 12
+
+
 def test_stale_modified_and_foreign_focus_is_rejected():
     rows = tasks()
     for focus in (
