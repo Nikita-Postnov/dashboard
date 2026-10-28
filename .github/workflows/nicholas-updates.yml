@@ -21,7 +21,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install Python dependencies
-        run: python -m pip install fastapi httpx pytest
+        run: python -m pip install fastapi httpx pytest python-multipart
       - name: Compile server modules
         run: python -m py_compile nicholas_updates.py desk_link.py desk_companion.py dashboard.py
       - name: Test release proxy and desktop auth routing
