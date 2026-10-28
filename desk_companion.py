@@ -304,6 +304,7 @@ def task_followup(question, tasks, raw_focus, now=None):
     if now.tzinfo is None:
         now = now.replace(tzinfo=ZoneInfo("Europe/Moscow"))
     phrase = " ".join(question.strip().casefold().replace("ё", "е").split())
+    phrase = re.sub(r"^николас\b\s*[,!:;.—-]*\s*", "", phrase)
     focus = _task_focus(raw_focus, tasks)
     by_id = {row["id"]: row for row in tasks if isinstance(row, dict) and
              type(row.get("id")) is int and row["id"] > 0}
