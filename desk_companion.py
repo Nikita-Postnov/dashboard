@@ -704,13 +704,20 @@ def install(app, store, allowed, tasks, toggle_done, create, ai,
                     raise HTTPException(503, f"Некорректные данные раздела {name}")
                 datasets[name] = source
         counts = {section: len(rows) for section, rows in datasets.items() if isinstance(rows, list)}
+        followup = task_followup(text, datasets["tasks"], body.get("focus"))
+        if followup is not None:
+            followup["sources"] = counts
+            return followup
         if isinstance(datasets.get("reminders"), list):
             precise = reminders_for_date(text, datasets["reminders"])
             if precise is not None:
                 return {"ok": True, "content": precise, "model": "npcore-records", "sources": counts}
         if tasks_list_query(text):
-            return {"ok": True, "content": tasks_summary(datasets["tasks"]),
-                    "model": "npcore-records", "sources": counts}
+            summary = _tasks_response(_task_order(datasets["tasks"]),
+                                      heading="Активные задачи",
+                                      now=datetime.now(ZoneInfo("Europe/Moscow")))
+            summary["sources"] = counts
+            return summary
         context, counts = build_context(text, datasets)
         prefix += context
         messages = [{"role": "user", "content": prefix}, *clean,
