@@ -33,6 +33,17 @@ def ask(client, phrase, history=None, auth="paired"):
     )
 
 
+def test_native_gateway_allows_device_token_but_not_broader_paths():
+    assert desk_link.native_route("POST", "/api/desk/windows/interpret")
+    for method, path in (
+        ("GET", "/api/desk/windows/interpret"),
+        ("POST", "/api/desk/windows/interpret/"),
+        ("POST", "/api/desk/windows/other"),
+        ("POST", "/api/desk/windows/interpret/unsafe"),
+    ):
+        assert not desk_link.native_route(method, path)
+
+
 def test_authentication_precedes_ai_and_no_server_side_execution():
     calls = []
     client = make_client(lambda uid, messages: calls.append(uid) or
