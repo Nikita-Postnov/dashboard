@@ -43,7 +43,7 @@ test('normal date years and unsupported fields remain unchanged', () => {
 test('global placeholder contrast respects MiniApp theme; spelling history remove stays attached', () => {
   assert.match(html, /html#npcore-miniapp body input::placeholder/);
   assert.match(html, /html#npcore-miniapp body textarea::placeholder/);
-  assert.match(html, /color:\s*var\(--text\)\s*!important/);
+  assert.match(html, /color:\s*inherit\s*!important/);
   assert.match(html, /#spell-list \.sp-hist-entry > button\.sp-hist-x/);
   assert.match(html, /flex:\s*0 0 28px\s*!important/);
 });
