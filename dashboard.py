@@ -17,6 +17,7 @@ import json_storage
 import task_fields
 import browser_watch
 import desk_link
+import nicholas_updates
 log = logging.getLogger("dashboard")
 
 from fastapi import FastAPI
@@ -8984,6 +8985,23 @@ async def _desk_quick_reminder(text, at_ts, request):
 # Николас (Nicholas.py) на компьютере: свой отзываемый ключ, ближайшие напоминания и «Готово»,
 # быстрые заметки и напоминания с рабочего стола (тот же разбор и те же обработчики, что у MiniApp),
 # погода дома (тот же кэш, что у виджета) — чтобы одевался по погоде.
+#НП: Обновление Николаса доступно только владельцу и только по ключу привязанного ПК.
+@app.get("/api/desk/nicholas/update")
+async def desk_nicholas_update(request):
+    from fastapi import HTTPException as _HTTPException
+    value = request.headers.get("Authorization", "")
+    token = value[7:] if value.startswith("Bearer ") else ""
+    uid = await asyncio.to_thread(
+        desk_link.token_uid,
+        desk_link.Store(Path(_NOTES_PATH).parent / "desk_link.db",
+                        legacy=Path(_NOTES_PATH).parent / "nicholas_desktop.db"),
+        token, _gate_uid_ok,
+    )
+    if uid != _ADMIN_USER_ID:
+        raise _HTTPException(status_code=403, detail="Обновления Николаса доступны только владельцу")
+    return await asyncio.to_thread(nicholas_updates.fetch_nicholas_release)
+
+
 desk_link.install(app, lambda: desk_link.Store(Path(_NOTES_PATH).parent / "desk_link.db",
                                                legacy=Path(_NOTES_PATH).parent / "nicholas_desktop.db"),
                   lambda: DB_PATH, _watch_uid, _gate_uid_ok, api_reminder_done,
