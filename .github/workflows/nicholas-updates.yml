@@ -5,6 +5,7 @@ on:
     branches:
       - feature/nicholas-update-via-npcore-20261028
       - fix/nicholas-update-request-422-20261028
+      - fix/nicholas-updates-over-existing-ssh-20261028
   pull_request:
     branches: [master]
   workflow_dispatch:
