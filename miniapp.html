@@ -20410,9 +20410,16 @@ window.loadDev = async function _devLazy () {
 <script id="npcore-year-normalizer-20261028">
 /* NPCORE_TWO_DIGIT_YEAR_20261028: 26 in a native year segment means 2026, not year 0026. */
 (function () {
-  function normalizeDateYear(target) {
-    if (!target || target.tagName !== 'INPUT' || !/^(?:date|datetime-local|month|week)$/.test(target.type)) return;
-    var value = target.value;
+  function normalizeDateYear(target, completed) {
+    if (!target || target.tagName !== 'INPUT') return;
+    var value = target.value || '';
+    if (target.type === 'number' && /(?:^|[-_])year(?:$|[-_])/.test(target.id || '')) {
+      if (completed && /^\d{1,2}$/.test(value)) {
+        target.value = String(2000 + Number(value));
+      }
+      return;
+    }
+    if (!/^(?:date|datetime-local|month|week)$/.test(target.type)) return;
     var match = /^(\d{4})(?=-(?:\d{2}|W\d{2}))(.*)$/.exec(value);
     if (!match) return;
     var year = Number(match[1]);
@@ -20421,8 +20428,9 @@ window.loadDev = async function _devLazy () {
     target.value = corrected;
     if (target.value !== corrected) target.value = value;
   }
-  document.addEventListener('input', function (event) { normalizeDateYear(event.target); }, true);
-  document.addEventListener('change', function (event) { normalizeDateYear(event.target); }, true);
+  document.addEventListener('input', function (event) { normalizeDateYear(event.target, false); }, true);
+  document.addEventListener('change', function (event) { normalizeDateYear(event.target, true); }, true);
+  document.addEventListener('blur', function (event) { normalizeDateYear(event.target, true); }, true);
 })();
 </script>
 </body>
