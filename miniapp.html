@@ -1444,6 +1444,11 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
 .attach-gallery-nav {display:flex;align-items:center;gap:8px;justify-content:center;margin-top:10px;flex-wrap:wrap;flex:0 0 auto;}
 .attach-gallery-nav [data-gallery-counter] {min-width:56px;text-align:center;color:var(--text);font-size:14px;}
 .sp-hist-entry {display:inline-flex;gap:4px;align-items:center;}
+.sp-hist-entry > button:first-child {color:var(--text);background:var(--secondary);border:1px solid var(--overlay);border-radius:8px;padding:7px 9px;min-height:36px;font:inherit;font-size:14px;cursor:pointer;}
+.sp-hist-entry .sp-hist-x {color:#ed2537;border:1px solid var(--overlay);border-radius:8px;min-width:32px;min-height:36px;background:var(--secondary);opacity:1;}
+#sp-in {background:#fff;color:#111;border:1px solid #536272;border-radius:8px;}
+#sp-in::placeholder {color:#202020;opacity:1;}
+#npcore-miniapp input::placeholder, #npcore-miniapp textarea::placeholder {color:inherit;opacity:.9;}
 
 
 .sh-shop-entry {margin-bottom:10px;border:1px solid var(--border);border-radius:14px;overflow:hidden;background:var(--card)}
@@ -20346,6 +20351,22 @@ window.loadDev = async function _devLazy () {
 
     field.dispatchEvent(new Event('input', { bubbles: true }));
   });
+})();
+</script>
+
+<script>
+// Normalize a user-entered two-digit year represented by native HTML date inputs as 00YY.
+(function () {
+  function normalizeShortYear(event) {
+    var field = event.target;
+    if (!field || !/^(date|datetime-local|month)$/.test(field.type || '')) return;
+    var value = field.value || '';
+    var parts = /^(00\d{2})(-\d{2}(?:-\d{2})?(?:T\d{2}:\d{2}(?::\d{2})?)?)$/.exec(value);
+    if (!parts) return;
+    field.value = String(2000 + Number(parts[1])) + parts[2];
+  }
+  document.addEventListener('change', normalizeShortYear, true);
+  document.addEventListener('blur', normalizeShortYear, true);
 })();
 </script>
 </body>
