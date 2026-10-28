@@ -20,7 +20,7 @@ import desk_link
 import nicholas_updates
 log = logging.getLogger("dashboard")
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 
 app = FastAPI()
@@ -8987,7 +8987,7 @@ async def _desk_quick_reminder(text, at_ts, request):
 # погода дома (тот же кэш, что у виджета) — чтобы одевался по погоде.
 #НП: Обновление Николаса доступно только владельцу и только по ключу привязанного ПК.
 @app.get("/api/desk/nicholas/update")
-async def desk_nicholas_update(request):
+async def desk_nicholas_update(request: Request):
     from fastapi import HTTPException as _HTTPException
     value = request.headers.get("Authorization", "")
     token = value[7:] if value.startswith("Bearer ") else ""
