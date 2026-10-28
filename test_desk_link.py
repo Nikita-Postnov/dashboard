@@ -176,6 +176,7 @@ def test_native_routes_need_the_desk_token_and_signed_routes_need_launch_data(ap
 
 def test_native_route_matcher_is_exact():
     assert K.native_route("GET", "/api/desk/reminders") and K.native_route("POST", "/api/desk/reminders/12/done")
+    assert K.native_route("POST", "/api/desk/windows/interpret")
     for method, path in [("POST", "/api/desk/reminders"), ("GET", "/api/desk/reminders/12/done"),
                          ("POST", "/api/desk/reminders/0/done"), ("POST", "/api/desk/reminders/1/done/x"),
                          ("GET", "/api/desk/status"), ("POST", "/api/desk/code"), ("GET", "/api/desk/pair")]:
