@@ -26,13 +26,16 @@ jobs:
         run: python -m py_compile nicholas_updates.py desk_link.py desk_companion.py dashboard.py
       - name: Test release proxy and desktop auth routing
         run: python -m unittest -v test_nicholas_updates.py
+      - name: Test existing scoped read-only chat context
+        run: python -m unittest -v test_companion_context.py
       - name: Test scoped desktop voice and contextual Windows intents
         run: |
           python - <<'PY'
           import inspect
           import test_desk_windows_intelligence
           import test_companion_voice
-          for module in (test_desk_windows_intelligence, test_companion_voice):
+          import test_desk_task_followups
+          for module in (test_desk_windows_intelligence, test_companion_voice, test_desk_task_followups):
               for name, test in inspect.getmembers(module, inspect.isfunction):
                   if name.startswith("test_") and test.__module__ == module.__name__:
                       test()
