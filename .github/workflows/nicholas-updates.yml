@@ -32,7 +32,8 @@ jobs:
           import inspect
           import test_desk_windows_intelligence
           import test_companion_voice
-          for module in (test_desk_windows_intelligence, test_companion_voice):
+          import test_desk_task_followups
+          for module in (test_desk_windows_intelligence, test_companion_voice, test_desk_task_followups):
               for name, test in inspect.getmembers(module, inspect.isfunction):
                   if name.startswith("test_") and test.__module__ == module.__name__:
                       test()
