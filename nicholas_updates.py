@@ -1,23 +1,19 @@
-"""Выдача актуального Nicholas.py владельцу через защищённый десктопный API NPCore."""
+"""Выдача актуального Nicholas.py через уже настроенный SSH-доступ NPCore к GitHub."""
 from __future__ import annotations
 
 import base64
 import hashlib
-import json
-import os
 from pathlib import Path
+import os
+import subprocess
+import tempfile
 import threading
 import time
-import urllib.error
-import urllib.request
 
 from fastapi import HTTPException
 
-GITHUB_CONTENTS_URL = (
-    "https://api.github.com/repos/Nikita-Postnov/Nicholas/contents/Nicholas.py?ref=main"
-)
-TOKEN_FILE = Path("/root/.config/npcore/nicholas_github_token")
-MAX_RESPONSE_BYTES = 2_000_000
+#НП: Адрес репозитория и ветка фиксированы на сервере, клиент не выбирает источник.
+NICHOLAS_SSH_REPO = "git@github.com:Nikita-Postnov/Nicholas.git"
 MAX_SOURCE_BYTES = 1_250_000
 _CACHE_SECONDS = 90
 _lock = threading.Lock()
@@ -25,46 +21,68 @@ _cached_at = 0.0
 _cached = None
 
 
-def _read_server_token() -> str:
-    file = Path(os.environ.get("NPCORE_NICHOLAS_GITHUB_TOKEN_FILE") or TOKEN_FILE)
-    try:
-        if not file.is_file():
-            raise OSError("token not found")
-        if os.name != "nt" and (file.stat().st_mode & 0o077):
-            raise OSError("token file permissions must be 0600")
-        token = file.read_text(encoding="utf-8").strip()
-        if not token or any(c.isspace() for c in token):
-            raise ValueError("invalid token")
-        return token
-    except (OSError, ValueError):
-        raise HTTPException(status_code=503, detail="Источник обновлений Nicholas ещё не настроен на сервере")
-
-
 def _git_blob_sha(content: bytes) -> str:
     return hashlib.sha1(b"blob " + str(len(content)).encode("ascii") + b"\0" + content).hexdigest()
 
 
-def _parse_release(raw: bytes) -> dict:
+def _release_from_source(source: bytes) -> dict:
     try:
-        info = json.loads(raw.decode("utf-8"))
-        encoded = info["content"]
-        if info.get("encoding") != "base64" or not isinstance(encoded, str):
-            raise ValueError("unexpected encoding")
-        source = base64.b64decode(encoded, validate=False)
         if not 100_000 <= len(source) <= MAX_SOURCE_BYTES:
-            raise ValueError("source size out of range")
-        if _git_blob_sha(source) != info["sha"]:
-            raise ValueError("blob digest mismatch")
+            raise ValueError("Unexpected source size")
         decoded = source.decode("utf-8-sig")
         if ('APP_NAME = "Nicholas"' not in decoded or
                 "class NicholasApp(QObject):" not in decoded or
                 'if __name__ == "__main__":' not in decoded):
-            raise ValueError("unexpected Python file")
+            raise ValueError("Unexpected Python module")
         compile(decoded, "Nicholas.py", "exec")
-        return {"ok": True, "encoding": "base64", "sha": info["sha"],
-                "content": base64.b64encode(source).decode("ascii")}
-    except (ValueError, KeyError, TypeError, SyntaxError, UnicodeError):
-        raise HTTPException(status_code=502, detail="GitHub вернул некорректный Nicholas.py")
+        return {
+            "ok": True,
+            "encoding": "base64",
+            "sha": _git_blob_sha(source),
+            "content": base64.b64encode(source).decode("ascii"),
+        }
+    except (ValueError, SyntaxError, UnicodeError) as exc:
+        raise HTTPException(status_code=502, detail="GitHub вернул некорректный Nicholas.py") from exc
+
+
+def _fetch_release_via_ssh() -> dict:
+    #НП: Используется только существующий SSH-ключ VPS; токенов, gh и CLI на клиенте нет.
+    environment = os.environ.copy()
+    environment["GIT_TERMINAL_PROMPT"] = "0"
+    environment["GIT_SSH_COMMAND"] = (
+        "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8"
+    )
+    with tempfile.TemporaryDirectory(prefix="npcore-nicholas-update-") as temp:
+        checkout = Path(temp) / "repo"
+        command = [
+            "git", "-c", "core.hooksPath=/dev/null",
+            "clone", "--quiet", "--depth", "1", "--single-branch", "--no-tags",
+            "--branch", "main", NICHOLAS_SSH_REPO, str(checkout),
+        ]
+        try:
+            result = subprocess.run(
+                command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                timeout=40, env=environment, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise HTTPException(
+                status_code=503, detail="Не удалось подключиться к приватному Nicholas по SSH"
+            ) from exc
+        if result.returncode != 0:
+            raise HTTPException(
+                status_code=503, detail="Нет доступа VPS к приватному Nicholas по SSH"
+            )
+        target = checkout / "Nicholas.py"
+        try:
+            if target.is_symlink() or not target.is_file():
+                raise ValueError("Invalid Nicholas.py")
+            with target.open("rb") as f:
+                source = f.read(MAX_SOURCE_BYTES + 1)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(
+                status_code=502, detail="Не удалось прочитать Nicholas.py из GitHub"
+            ) from exc
+        return _release_from_source(source)
 
 
 def fetch_nicholas_release() -> dict:
@@ -72,28 +90,7 @@ def fetch_nicholas_release() -> dict:
     with _lock:
         if _cached is not None and time.monotonic() - _cached_at < _CACHE_SECONDS:
             return _cached
-        token = _read_server_token()
-        request = urllib.request.Request(
-            GITHUB_CONTENTS_URL,
-            headers={
-                "Authorization": "Bearer " + token,
-                "Accept": "application/vnd.github+json",
-                "User-Agent": "NPCore-Nicholas-Updater",
-                "X-GitHub-Api-Version": "2022-11-28",
-            },
-            method="GET",
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=20) as response:
-                payload = response.read(MAX_RESPONSE_BYTES + 1)
-            if len(payload) > MAX_RESPONSE_BYTES:
-                raise HTTPException(status_code=502, detail="Слишком большой ответ GitHub")
-        except urllib.error.HTTPError as exc:
-            if exc.code in (401, 403, 404):
-                raise HTTPException(status_code=503, detail="Доступ сервера к приватному Nicholas не настроен") from exc
-            raise HTTPException(status_code=502, detail="Ошибка загрузки Nicholas из GitHub") from exc
-        except (OSError, TimeoutError, urllib.error.URLError) as exc:
-            raise HTTPException(status_code=502, detail="GitHub временно недоступен") from exc
-        _cached = _parse_release(payload)
+        release = _fetch_release_via_ssh()
+        _cached = release
         _cached_at = time.monotonic()
-        return _cached
+        return release
