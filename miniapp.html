@@ -11922,7 +11922,7 @@ function showTab(tab, focusId) {
   return recordLoad;
 }
 
-var _translatorState = { languages: [], maxLength: 8000, sequence: 0, busy: false, result: null, configPromise: null, settingsLoaded: false, settingsValue: null };
+var _translatorState = { languages: [], maxLength: 8000, sequence: 0, busy: false, result: null, configPromise: null, imageBusy: false, settingsLoaded: false, settingsValue: null };
 
 function _translatorElement(name) { return document.getElementById('translator-' + name); }
 
@@ -11987,7 +11987,9 @@ function _translatorUpdate() {
   var count = Array.from(_translatorElement('input').value).length;
   _translatorElement('count').textContent = count + ' / ' + _translatorState.maxLength;
   _translatorElement('count').classList.toggle('error', count > _translatorState.maxLength);
-  _translatorElement('go').disabled = _translatorState.busy || !count || count > _translatorState.maxLength;
+  _translatorElement('go').disabled = _translatorState.busy || _translatorState.imageBusy || !count || count > _translatorState.maxLength;
+  var imageButton = _translatorElement('image-button');
+  if (imageButton) imageButton.disabled = _translatorState.busy || _translatorState.imageBusy;
   _translatorElement('go').textContent = _translatorState.busy ? 'Перевожу…' : 'Перевести';
   _translatorElement('copy').disabled = !_translatorFresh();
 }
@@ -11995,6 +11997,7 @@ function _translatorUpdate() {
 function translatorChanged() {
   _translatorState.sequence++;
   _translatorState.busy = false;
+  _translatorState.imageBusy = false;
   _translatorStatus(_translatorState.result && !_translatorFresh() ? 'Текст или язык изменён — нажать «Перевести» заново.' : '');
   _translatorUpdate();
   _translatorSaveLanguages();
@@ -12016,6 +12019,8 @@ async function loadTranslator() {
       'onkeydown="if ((event.ctrlKey || event.metaKey) && event.key === \'Enter\') { event.preventDefault(); translatorTranslate(); }"></textarea>' +
       '<div id="translator-count" class="translator-meta"></div><div class="translator-actions">' +
       '<button type="button" id="translator-go" class="primary" onclick="translatorTranslate()">Перевести</button>' +
+      '<button type="button" id="translator-image-button" onclick="document.getElementById(\'translator-image\').click()">📷 Перевести с картинки</button>' +
+      '<input type="file" id="translator-image" accept="image/jpeg,image/png,image/webp" style="display:none" onchange="translatorImageSelected(this)">' +
       '<button type="button" onclick="translatorClear()">Очистить</button></div></div>' +
       '<div id="translator-status" role="status" aria-live="polite"></div>' +
       '<div class="translator-card"><label for="translator-output">Перевод</label>' +
@@ -12057,6 +12062,45 @@ async function loadTranslator() {
     } finally { _translatorState.configPromise = null; }
   })();
   return _translatorState.configPromise;
+}
+
+async function translatorImageSelected(control) {
+  var file = control && control.files && control.files[0];
+  if (control) control.value = '';
+  if (!file) return;
+  if (_translatorState.busy || _translatorState.imageBusy) { _translatorStatus('Дождись завершения предыдущего перевода', true); return; }
+  if (!/^(image\/jpeg|image\/png|image\/webp)$/.test(file.type)) { _translatorStatus('Выбери изображение JPG, PNG или WebP', true); return; }
+  if (!file.size || file.size > 8 * 1024 * 1024) { _translatorStatus('Изображение должно быть не больше 8 МБ', true); return; }
+  if (!_translatorLanguage('from') || !_translatorLanguage('to') || _translatorLanguage('to') === 'auto') {
+    _translatorStatus('Сначала выбери язык перевода', true); return;
+  }
+  var seq = ++_translatorState.sequence;
+  _translatorState.imageBusy = true;
+  _translatorState.result = null;
+  _translatorElement('output').value = '';
+  _translatorElement('detected').textContent = '';
+  _translatorStatus('Распознаю текст с картинки…');
+  _translatorUpdate();
+  try {
+    var payload = new FormData();
+    payload.append('image', file, file.name || 'photo.jpg');
+    var response = await fetch('/api/translator/image', { method: 'POST', body: payload, cache: 'no-store' });
+    var data;
+    try { data = await response.json(); }
+    catch (failure) { throw new Error('Не удалось прочитать ответ распознавания'); }
+    if (seq !== _translatorState.sequence) return;
+    if (!response.ok || !data || !data.ok) throw new Error(data && data.error || 'Не удалось распознать текст');
+    if (typeof data.text !== 'string' || !data.text.trim()) throw new Error('На картинке нет читаемого текста');
+    _translatorElement('input').value = data.text;
+    _translatorState.imageBusy = false;
+    translatorChanged();
+    await translatorTranslate();
+  } catch (failure) {
+    if (seq === _translatorState.sequence)
+      _translatorStatus(failure.message || 'Не удалось распознать изображение', true);
+  } finally {
+    if (seq === _translatorState.sequence) { _translatorState.imageBusy = false; _translatorUpdate(); }
+  }
 }
 
 async function translatorTranslate() {
@@ -15173,7 +15217,7 @@ function _appBusy() {
   if (window.NPReceipts?.isBusy()) return true;
   if (_appUpdateInFlight() || _appHasDrafts()) return true;
   var translationInput = document.getElementById('translator-input');
-  if (translationInput && (translationInput.value.trim() || _translatorState.busy)) return true;
+  if (translationInput && (translationInput.value.trim() || _translatorState.busy || _translatorState.imageBusy)) return true;
   if (typeof _vaultKey !== 'undefined' && _vaultKey) return true;              // сейф разблокирован
   var a = document.activeElement;
   if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable)) return true;
