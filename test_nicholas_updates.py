@@ -1,9 +1,12 @@
 """Проверка выдачи обновлений Николаса через сервер без публикации секретов."""
+import ast
+import asyncio
 import base64
 import hashlib
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -85,6 +88,30 @@ class NicholasUpdateTests(unittest.TestCase):
             self.assertEqual(calls[0][0], updates.GITHUB_CONTENTS_URL)
             self.assertEqual(calls[0][1], "Bearer TEST_PRIVATE_TOKEN")
             self.assertNotIn("TEST_PRIVATE_TOKEN", json.dumps(result))
+
+    def test_release_endpoint_rejects_non_owner_devices(self):
+        tree = ast.parse(Path(__file__).with_name("dashboard.py").read_text(encoding="utf-8"))
+        endpoint = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef)
+                        and n.name == "desk_nicholas_update")
+        ctx = {
+            "asyncio": asyncio,
+            "desk_link": desk_link,
+            "Path": Path,
+            "_NOTES_PATH": "/tmp/npcore-test/notes.json",
+            "_gate_uid_ok": lambda uid: True,
+            "_ADMIN_USER_ID": 507121583,
+            "nicholas_updates": SimpleNamespace(fetch_nicholas_release=lambda: {"ok": True}),
+        }
+        exec(compile(ast.Module(body=[endpoint], type_ignores=[]), "<endpoint>", "exec"), ctx)
+        request = SimpleNamespace(headers={"Authorization": "Bearer paired-token"})
+        with patch.object(desk_link, "Store", return_value=object()), \\
+             patch.object(desk_link, "token_uid", return_value=123):
+            with self.assertRaises(HTTPException) as blocked:
+                asyncio.run(ctx["desk_nicholas_update"](request))
+            self.assertEqual(blocked.exception.status_code, 403)
+        with patch.object(desk_link, "Store", return_value=object()), \\
+             patch.object(desk_link, "token_uid", return_value=507121583):
+            self.assertEqual(asyncio.run(ctx["desk_nicholas_update"](request)), {"ok": True})
 
     def test_token_file_requires_private_permissions(self):
         if os.name == "nt":
