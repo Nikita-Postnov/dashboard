@@ -1476,6 +1476,34 @@ async def api_translator(body: dict):
                             headers={"Cache-Control": "no-store"})
 
 
+def _translator_image_call(raw: bytes, mime: str) -> str:
+    from translator_image import recognize_image
+    return recognize_image(raw, mime, _GROQ_KEY_PATH, _groq_proxy_url())
+
+
+@app.post("/api/translator/image")
+async def api_translator_image(request: Request):
+    from fastapi.responses import JSONResponse
+    from starlette.datastructures import UploadFile as MultipartFile
+    from translator import TranslationError
+    from translator_image import MAX_IMAGE_BYTES
+    try:
+        async with request.form(max_files=1, max_fields=0, max_part_size=1024) as form:
+            selected = form.getlist("image")
+            if len(selected) != 1 or not isinstance(selected[0], MultipartFile):
+                raise TranslationError("Выбери одно изображение JPG, PNG или WebP")
+            upload = selected[0]
+            raw = await upload.read(MAX_IMAGE_BYTES + 1)
+            mime = upload.content_type or ""
+        if not raw or len(raw) > MAX_IMAGE_BYTES:
+            raise TranslationError("Изображение должно быть не больше 8 МБ")
+        text = await asyncio.to_thread(_translator_image_call, raw, mime)
+        return JSONResponse({"ok": True, "text": text}, headers={"Cache-Control": "no-store"})
+    except TranslationError as failure:
+        return JSONResponse({"ok": False, "error": str(failure)}, status_code=failure.status,
+                            headers={"Cache-Control": "no-store"})
+
+
 _GPT_MODELS_CACHE = {"ts": 0.0, "items": []}
 
 

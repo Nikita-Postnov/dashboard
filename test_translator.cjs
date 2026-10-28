@@ -441,3 +441,68 @@ test('automatic app reload is blocked by draft even when panel is hidden or sour
   assert.equal(state.runtime._appBusy(), true);
 });
 
+
+
+test('photo button and file picker exist; OCR invokes existing translation endpoint automatically', async () => {
+  assert.match(html, /id="translator-image-button"/);
+  assert.match(html, /id="translator-image" accept="image\/jpeg,image\/png,image\/webp"/);
+  const state = fixture();
+  await state.initialize();
+  state.runtime.FormData = class {
+    constructor() { this.parts = []; }
+    append(...args) { this.parts.push(args); }
+  };
+  const photo = { name: 'test.png', type: 'image/png', size: 1024 };
+  const picker = { files: [photo], value: 'photo.png' };
+  const task = state.runtime.translatorImageSelected(picker);
+  assert.equal(picker.value, '');
+  assert.equal(state.pending[1].url, '/api/translator/image');
+  assert.equal(state.pending[1].options.method, 'POST');
+  assert.equal(state.pending[1].options.body.parts[0][0], 'image');
+  assert.equal(state.pending[1].options.body.parts[0][1], photo);
+  assert.equal(state.runtime._translatorState.imageBusy, true);
+  state.respond(1, { ok: true, text: 'Bonjour' });
+  await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+  assert.equal(state.pending[2].url, '/api/translator');
+  assert.equal(JSON.parse(state.pending[2].options.body).text, 'Bonjour');
+  state.respond(2, { ok: true, text: 'Привет', detected_language: 'French' });
+  await task;
+  assert.equal(state.field('output').value, 'Привет');
+  assert.equal(state.runtime._translatorState.imageBusy, false);
+});
+
+test('user edit while photo recognition is running rejects the stale result', async () => {
+  const state = fixture(); await state.initialize();
+  state.runtime.FormData = class { append() {} };
+  const task = state.runtime.translatorImageSelected({ files: [{ name: 'x.jpg', type: 'image/jpeg', size: 50 }], value: 'x.jpg' });
+  state.field('input').value = 'Мой новый текст';
+  state.runtime.translatorChanged();
+  state.respond(1, { ok: true, text: 'Устаревший текст' });
+  await task;
+  assert.equal(state.field('input').value, 'Мой новый текст');
+  assert.equal(state.pending.length, 2);
+});
+
+test('client refuses unsupported, empty or oversized photo before any upload', async () => {
+  const state = fixture(); await state.initialize();
+  for (const file of [
+    { name: 'bad.svg', type: 'image/svg+xml', size: 100 },
+    { name: 'empty.jpg', type: 'image/jpeg', size: 0 },
+    { name: 'large.png', type: 'image/png', size: 9 * 1024 * 1024 }
+  ]) {
+    await state.runtime.translatorImageSelected({ files: [file], value: file.name });
+    assert.equal(state.pending.length, 1);
+    assert.equal(state.field('status').classList.contains('error'), true);
+  }
+});
+
+test('translator image request keeps auto-reload blocked until completion', async () => {
+  const state = fixture(); await state.initialize();
+  state.runtime.FormData = class { append() {} };
+  const task = state.runtime.translatorImageSelected({ files: [{ name: 'x.png', type: 'image/png', size: 10 }], value: 'x.png' });
+  assert.equal(state.runtime._appBusy(), true);
+  state.respond(1, { ok: false, error: 'Не удалось прочитать изображение' }, 422);
+  await task;
+  assert.equal(state.runtime._translatorState.imageBusy, false);
+  assert.match(state.field('status').textContent, /Не удалось прочитать/);
+});
