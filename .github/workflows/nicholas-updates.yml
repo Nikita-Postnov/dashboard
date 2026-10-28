@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/nicholas-update-via-npcore-20261028
+      - fix/nicholas-update-request-422-20261028
   pull_request:
     branches: [master]
   workflow_dispatch:
@@ -19,7 +20,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install Python dependencies
-        run: python -m pip install fastapi
+        run: python -m pip install fastapi httpx
       - name: Compile server modules
         run: python -m py_compile nicholas_updates.py desk_link.py dashboard.py
       - name: Test release proxy and desktop auth routing
