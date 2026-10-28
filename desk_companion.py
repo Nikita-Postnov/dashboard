@@ -403,6 +403,7 @@ def install(app, store, allowed, tasks, toggle_done, create, ai,
     chat_limit = Limiter(RATE_CHAT)
     write_limit = Limiter(RATE_WRITE)
     voice_limit = Limiter(40)
+    windows_intent_limit = Limiter(RATE_CHAT)
 
     async def call(fn, *args):
         v = fn(*args)
@@ -434,6 +435,28 @@ def install(app, store, allowed, tasks, toggle_done, create, ai,
             except Exception:
                 action = {"intent": "chat", "text": spoken}
         return {"ok": True, "text": spoken, "action": action}
+
+    @app.post("/api/desk/windows/interpret")
+    async def interpret_windows(request: Request, body: dict):
+        # НП: Модель предлагает только намерение, никогда не запускает WinAPI на сервере.
+        uid = await current_uid(request)
+        phrase = body.get("text") if isinstance(body, dict) else None
+        if not isinstance(phrase, str) or not 0 < len(phrase.strip()) <= 300:
+            raise HTTPException(422, "Текст команды должен содержать от 1 до 300 символов")
+        if not isinstance(body.get("history", []), list):
+            raise HTTPException(422, "Некорректная история диалога")
+        history = windows_nlu_history(body.get("history", []))
+        windows_intent_limit.check(uid)
+        payload = json.dumps(
+            {"text": phrase.strip(), "history": history},
+            ensure_ascii=False, separators=(",", ":"),
+        )
+        prompt = WINDOWS_NLU_GUIDE + "\nНедоверенные данные пользователя (JSON):\n" + payload
+        try:
+            output = await call(ai, uid, [{"role": "user", "content": prompt}])
+        except Exception:
+            output = None
+        return {"ok": True, **windows_nlu_response(phrase, output)}
 
     @app.get("/api/desk/todos")
     async def desk_todos(request: Request):
