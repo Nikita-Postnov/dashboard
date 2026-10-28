@@ -18,8 +18,8 @@ function setup() {
   }}};
   vm.createContext(sandbox);
   source.runInContext(sandbox);
-  return function (type, value, event = 'change') {
-    const input = { tagName: 'INPUT', type, value };
+  return function (type, value, event = 'change', id = '') {
+    const input = { tagName: 'INPUT', type, value, id };
     listeners.get(event)({ target: input });
     return input.value;
   };
@@ -46,4 +46,13 @@ test('global placeholder contrast respects MiniApp theme; spelling history remov
   assert.match(html, /color:\s*inherit\s*!important/);
   assert.match(html, /#spell-list \.sp-hist-entry > button\.sp-hist-x/);
   assert.match(html, /flex:\s*0 0 28px\s*!important/);
+});
+
+test('numeric birthday year is corrected only when editing completes', () => {
+  const date = setup();
+  assert.equal(date('number', '26', 'input', 'bday-year'), '26');
+  assert.equal(date('number', '26', 'change', 'bday-year'), '2026');
+  assert.equal(date('number', '26', 'blur', 'bday-year'), '2026');
+  assert.equal(date('number', '2026', 'change', 'bday-year'), '2026');
+  assert.equal(date('number', '26', 'change', 'other-number'), '26');
 });
