@@ -2294,6 +2294,58 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 }
 </style>
 <!-- WORKSPACE-ASSETS:c312942dcb53779b658955802824cb6fbe085d49195363f2193f780c79aaeedf -->
+<style id="npcore-contrast-and-spell-20261028">
+/* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
+html#npcore-miniapp body input::placeholder,
+html#npcore-miniapp body textarea::placeholder {
+  color: var(--text) !important;
+  opacity: .92 !important;
+}
+/* Spelling history: keep each suggestion and its remove action inside one compact chip. */
+html#npcore-miniapp body #spell-list .sp-hist-entry {
+  display: inline-flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  gap: 2px !important;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--secondary);
+  padding: 2px;
+}
+html#npcore-miniapp body #spell-list .sp-hist-entry > button:not(.sp-hist-x) {
+  display: inline-flex !important;
+  align-items: center !important;
+  flex: 0 1 auto !important;
+  min-width: 0;
+  min-height: 36px;
+  max-width: 100%;
+  padding: 5px 8px !important;
+  background: transparent !important;
+  color: var(--text) !important;
+  font-size: 13px !important;
+  border-radius: 6px !important;
+}
+html#npcore-miniapp body #spell-list .sp-hist-entry > button.sp-hist-x {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex: 0 0 28px !important;
+  width: 28px !important;
+  min-width: 28px !important;
+  max-width: 28px !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  max-height: 32px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  background: transparent !important;
+  color: var(--np-danger-text) !important;
+  font-size: 15px !important;
+  line-height: 1 !important;
+}
+html#npcore-miniapp body #sp-in::placeholder { color:#202020 !important; opacity:1 !important; }
+</style>
 </head>
 <body>
 
@@ -20354,19 +20406,23 @@ window.loadDev = async function _devLazy () {
 })();
 </script>
 
-<script>
-// Normalize a user-entered two-digit year represented by native HTML date inputs as 00YY.
+
+<script id="npcore-year-normalizer-20261028">
+/* NPCORE_TWO_DIGIT_YEAR_20261028: 26 in a native year segment means 2026, not year 0026. */
 (function () {
-  function normalizeShortYear(event) {
-    var field = event.target;
-    if (!field || !/^(date|datetime-local|month)$/.test(field.type || '')) return;
-    var value = field.value || '';
-    var parts = /^(00\d{2})(-\d{2}(?:-\d{2})?(?:T\d{2}:\d{2}(?::\d{2})?)?)$/.exec(value);
-    if (!parts) return;
-    field.value = String(2000 + Number(parts[1])) + parts[2];
+  function normalizeDateYear(target) {
+    if (!target || target.tagName !== 'INPUT' || !/^(?:date|datetime-local|month|week)$/.test(target.type)) return;
+    var value = target.value;
+    var match = /^(\d{4})(?=-(?:\d{2}|W\d{2}))(.*)$/.exec(value);
+    if (!match) return;
+    var year = Number(match[1]);
+    if (!Number.isInteger(year) || year < 1 || year > 99) return;
+    var corrected = String(2000 + year) + match[2];
+    target.value = corrected;
+    if (target.value !== corrected) target.value = value;
   }
-  document.addEventListener('change', normalizeShortYear, true);
-  document.addEventListener('blur', normalizeShortYear, true);
+  document.addEventListener('input', function (event) { normalizeDateYear(event.target); }, true);
+  document.addEventListener('change', function (event) { normalizeDateYear(event.target); }, true);
 })();
 </script>
 </body>
