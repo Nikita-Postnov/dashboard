@@ -197,6 +197,187 @@ def tasks_summary(tasks, max_items=80):
         result.append(f"Показаны первые {max_items} из {len(open_rows)} активных задач. Уточни список или тему.")
     return "\n".join(result)
 
+# НП: Контекст задач — только краткоживущие ссылки на записи, проверяемые заново на сервере.
+TASK_FOCUS_LIMIT = 80
+_TASK_ORDINALS = {"перв": 1, "втор": 2, "трет": 3, "треть": 3, "четверт": 4, "пят": 5,
+                  "шест": 6, "седьм": 7, "восьм": 8, "девят": 9, "десят": 10}
+_TIME_HOURS = {"ноль": 0, "час": 1, "часа": 1, "один": 1, "два": 2,
+               "три": 3, "четыре": 4, "пять": 5, "шесть": 6,
+               "семь": 7, "восемь": 8, "девять": 9, "десять": 10,
+               "одиннадцать": 11, "двенадцать": 12}
+
+
+def _task_order(rows):
+    valid = [row for row in rows if isinstance(row, dict) and
+             type(row.get("id")) is int and row["id"] > 0 and not row.get("done")]
+    return sorted(valid, key=lambda row: (
+        row.get("deadline_at") is None, row.get("deadline_at") or 0, row["id"]))
+
+
+def _task_focus(raw, tasks):
+    ids = {x["id"] for x in tasks if isinstance(x, dict) and type(x.get("id")) is int}
+    if not isinstance(raw, dict) or raw.get("kind") != "tasks":
+        return None
+    claimed = raw.get("ids")
+    if not isinstance(claimed, list) or len(claimed) > TASK_FOCUS_LIMIT:
+        return None
+    ordered = []
+    for rid in claimed:
+        if type(rid) is not int or rid not in ids or rid in ordered:
+            return None
+        ordered.append(rid)
+    selected = raw.get("selected")
+    if selected is not None and (type(selected) is not int or selected not in ordered):
+        return None
+    day = raw.get("pending_day")
+    if day is not None:
+        if selected is None or not isinstance(day, str) or not re.fullmatch(r"20\d{2}-\d{2}-\d{2}", day):
+            return None
+        try:
+            parsed = date.fromisoformat(day)
+            today = datetime.now(ZoneInfo("Europe/Moscow")).date()
+            if not today <= parsed <= today + timedelta(days=366):
+                return None
+        except ValueError:
+            return None
+    return {"kind": "tasks", "ids": ordered, "selected": selected,
+            **({"pending_day": day} if day else {})}
+
+
+def _tasks_response(rows, *, heading, now, max_items=TASK_FOCUS_LIMIT):
+    selected = rows[:max_items]
+    lines = [heading + f": {len(rows)}."]
+    for index, row in enumerate(selected, 1):
+        line = " ".join(str(row.get("text") or "").split())[:400]
+        deadline = row.get("deadline_at")
+        suffix = ""
+        if type(deadline) is int and deadline > 0:
+            when = datetime.fromtimestamp(deadline, ZoneInfo("Europe/Moscow"))
+            suffix = " · срок " + when.strftime("%d.%m.%Y %H:%M МСК")
+        lines.append(f"{index}. {line} [задача №{row['id']}, список «{row.get('list') or 'default'}»]{suffix}")
+    if len(rows) > max_items:
+        lines.append(f"Показаны первые {max_items} из {len(rows)}.")
+    if not rows:
+        lines.append("Подходящих задач нет.")
+    return {"ok": True, "content": "\n".join(lines), "model": "npcore-records",
+            "focus": {"kind": "tasks", "ids": [row["id"] for row in selected], "selected": None}}
+
+
+def _ordinal_task(question):
+    q = question.casefold().replace("ё", "е")
+    match = re.search(r"\b(?:(\d{1,2})|([а-я]+))\s+(?:задач\w*|пункт\w*|дел\w*)\b", q)
+    if not match:
+        return None
+    if match.group(1):
+        return int(match.group(1))
+    for stem, index in _TASK_ORDINALS.items():
+        if match.group(2).startswith(stem):
+            return index
+    return None
+
+
+def _parse_clock(question):
+    q = question.casefold().replace("ё", "е").strip(" .,!?:")
+    match = re.fullmatch(r"(?:в|на)\s+(\d{1,2})(?::([0-5]\d))?\s*(утра|дня|вечера|ночи)?", q)
+    if not match:
+        match = re.fullmatch(
+            r"(?:в|на)\s+(" + "|".join(_TIME_HOURS) + r")\s*(утра|дня|вечера|ночи)?", q)
+        if not match:
+            return None
+        hour, minute, period = _TIME_HOURS[match.group(1)], 0, match.group(2)
+    else:
+        hour, minute, period = int(match.group(1)), int(match.group(2) or 0), match.group(3)
+    if period == "утра" and hour == 12:
+        hour = 0
+    elif period in ("дня", "вечера") and hour < 12:
+        hour += 12
+    elif period == "ночи" and hour == 12:
+        hour = 0
+    if hour > 23:
+        return None
+    return hour, minute
+
+
+def task_followup(question, tasks, raw_focus, now=None):
+    """Deterministic read-only reference resolution, optionally returns a reminder proposal."""
+    now = now or datetime.now(ZoneInfo("Europe/Moscow"))
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=ZoneInfo("Europe/Moscow"))
+    phrase = " ".join(question.strip().casefold().replace("ё", "е").split())
+    focus = _task_focus(raw_focus, tasks)
+    by_id = {row["id"]: row for row in tasks if isinstance(row, dict) and
+             type(row.get("id")) is int and row["id"] > 0}
+    if re.search(r"\bпросроченн\w*\b", phrase) and (
+            focus is not None or re.search(r"\b(?:задач\w*|дел\w*)\b", phrase)):
+        overdue = [row for row in _task_order(tasks) if type(row.get("deadline_at")) is int
+                   and 0 < row["deadline_at"] < int(now.timestamp())]
+        return _tasks_response(overdue, heading="Просроченные активные задачи",
+                               now=now)
+    ordinal = _ordinal_task(phrase)
+    if ordinal is not None and re.search(r"\b(?:подробн\w*|расскажи|покажи|что\s+с)\b", phrase):
+        if not focus or not focus["ids"] or not 1 <= ordinal <= len(focus["ids"]):
+            return {"ok": True, "content": "Не могу определить номер задачи из предыдущего списка. Покажи список задач снова.",
+                    "model": "npcore-records"}
+        rid = focus["ids"][ordinal - 1]
+        row = by_id[rid]
+        detail = " ".join(str(row.get("text") or "").split())[:500]
+        due = row.get("deadline_at")
+        due_label = (datetime.fromtimestamp(due, ZoneInfo("Europe/Moscow")).strftime("%d.%m.%Y %H:%M МСК")
+                     if type(due) is int and due > 0 else "не указан")
+        selected = {**focus, "selected": rid}
+        selected.pop("pending_day", None)
+        return {"ok": True, "content": f"Задача №{rid}: {detail}\nСписок: {row.get('list') or 'default'}.\n"
+                f"Статус: {'выполнена' if row.get('done') else 'активна'}.\nСрок: {due_label}.",
+                "model": "npcore-records", "focus": selected}
+    is_reminder = bool(re.fullmatch(
+        r"напомни(?:\s+мне)?\s+(?:об\s+этом|про\s+это|об\s+этой\s+задаче)"
+        r"(?:\s+завтра(?:\s+в\s+\d{1,2}(?::[0-5]\d)?(?:\s+(?:утра|дня|вечера|ночи))?)?)?",
+        phrase))
+    is_clock = bool(focus and focus.get("pending_day") and _parse_clock(phrase))
+    if not (is_reminder or is_clock):
+        return None
+    if not focus or focus.get("selected") is None:
+        return {"ok": True, "model": "npcore-records",
+                "content": "Не могу однозначно определить, о какой задаче речь. Сначала выбери её из списка."}
+    rid = focus["selected"]
+    task = by_id[rid]
+    if task.get("done"):
+        return {"ok": True, "model": "npcore-records",
+                "content": "Эта задача уже завершена. Выбери актуальную задачу."}
+    match = re.search(r"\bзавтра\b", phrase)
+    if is_reminder and not match:
+        return {"ok": True, "model": "npcore-records",
+                "content": "Уточни дату напоминания, например «напомни об этом завтра»." ,
+                "focus": focus}
+    day = (now.date() + timedelta(days=1)) if match else date.fromisoformat(focus["pending_day"])
+    clock = None
+    if match:
+        trail = phrase[match.end():].strip()
+        if trail:
+            clock = _parse_clock(trail)
+            if clock is None:
+                return {"ok": True, "model": "npcore-records",
+                        "content": "Не понял время. Укажи, например: «в 9 утра».",
+                        "focus": {**focus, "pending_day": day.isoformat()}}
+    else:
+        clock = _parse_clock(phrase)
+    if clock is None:
+        return {"ok": True, "model": "npcore-records",
+                "content": f"На какое время {day.strftime('%d.%m.%Y')} (МСК) напомнить о задаче №{rid}? Например: «в 9 утра».",
+                "focus": {**focus, "pending_day": day.isoformat()}}
+    due = datetime.combine(day, __import__("datetime").time(*clock), tzinfo=ZoneInfo("Europe/Moscow"))
+    ts = int(due.timestamp())
+    if ts <= int(now.timestamp()):
+        return {"ok": True, "model": "npcore-records",
+                "content": "Это время уже прошло. Укажи другое время.",
+                "focus": {**focus, "pending_day": day.isoformat()}}
+    content = " ".join(str(task.get("text") or "").split())[:300]
+    return {"ok": True, "model": "npcore-records",
+            "content": f"Подготовил напоминание по задаче №{rid} на {due.strftime('%d.%m.%Y %H:%M МСК')}. Подтверди создание.",
+            "focus": {**focus, "pending_day": day.isoformat()},
+            "reminder_proposal": {"task_id": rid, "text": content, "at_ts": ts}}
+
+
 def reminder_day_query(question, today=None):
     """Parse a date only for queries about reminders. All dates use Moscow time."""
     q = question.casefold()
