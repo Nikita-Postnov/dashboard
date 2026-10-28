@@ -1444,6 +1444,11 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
 .attach-gallery-nav {display:flex;align-items:center;gap:8px;justify-content:center;margin-top:10px;flex-wrap:wrap;flex:0 0 auto;}
 .attach-gallery-nav [data-gallery-counter] {min-width:56px;text-align:center;color:var(--text);font-size:14px;}
 .sp-hist-entry {display:inline-flex;gap:4px;align-items:center;}
+.sp-hist-entry > button:first-child {color:var(--text);background:var(--secondary);border:1px solid var(--overlay);border-radius:8px;padding:7px 9px;min-height:36px;font:inherit;font-size:14px;cursor:pointer;}
+.sp-hist-entry .sp-hist-x {color:#ed2537;border:1px solid var(--overlay);border-radius:8px;min-width:32px;min-height:36px;background:var(--secondary);opacity:1;}
+#sp-in {background:#fff;color:#111;border:1px solid #536272;border-radius:8px;}
+#sp-in::placeholder {color:#202020;opacity:1;}
+#npcore-miniapp input::placeholder, #npcore-miniapp textarea::placeholder {color:inherit;opacity:.9;}
 
 
 .sh-shop-entry {margin-bottom:10px;border:1px solid var(--border);border-radius:14px;overflow:hidden;background:var(--card)}
@@ -2289,6 +2294,58 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 }
 </style>
 <!-- WORKSPACE-ASSETS:c312942dcb53779b658955802824cb6fbe085d49195363f2193f780c79aaeedf -->
+<style id="npcore-contrast-and-spell-20261028">
+/* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
+html#npcore-miniapp body input::placeholder,
+html#npcore-miniapp body textarea::placeholder {
+  color: inherit !important;
+  opacity: .95 !important;
+}
+/* Spelling history: keep each suggestion and its remove action inside one compact chip. */
+html#npcore-miniapp body #spell-list .sp-hist-entry {
+  display: inline-flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  gap: 2px !important;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--secondary);
+  padding: 2px;
+}
+html#npcore-miniapp body #spell-list .sp-hist-entry > button:not(.sp-hist-x) {
+  display: inline-flex !important;
+  align-items: center !important;
+  flex: 0 1 auto !important;
+  min-width: 0;
+  min-height: 36px;
+  max-width: 100%;
+  padding: 5px 8px !important;
+  background: transparent !important;
+  color: var(--text) !important;
+  font-size: 13px !important;
+  border-radius: 6px !important;
+}
+html#npcore-miniapp body #spell-list .sp-hist-entry > button.sp-hist-x {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex: 0 0 28px !important;
+  width: 28px !important;
+  min-width: 28px !important;
+  max-width: 28px !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  max-height: 32px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  background: transparent !important;
+  color: var(--np-danger-text) !important;
+  font-size: 15px !important;
+  line-height: 1 !important;
+}
+html#npcore-miniapp body #sp-in::placeholder { color:#202020 !important; opacity:1 !important; }
+</style>
 </head>
 <body>
 
@@ -20346,6 +20403,26 @@ window.loadDev = async function _devLazy () {
 
     field.dispatchEvent(new Event('input', { bubbles: true }));
   });
+})();
+</script>
+
+
+<script id="npcore-year-normalizer-20261028">
+/* NPCORE_TWO_DIGIT_YEAR_20261028: 26 in a native year segment means 2026, not year 0026. */
+(function () {
+  function normalizeDateYear(target) {
+    if (!target || target.tagName !== 'INPUT' || !/^(?:date|datetime-local|month|week)$/.test(target.type)) return;
+    var value = target.value;
+    var match = /^(\d{4})(?=-(?:\d{2}|W\d{2}))(.*)$/.exec(value);
+    if (!match) return;
+    var year = Number(match[1]);
+    if (!Number.isInteger(year) || year < 1 || year > 99) return;
+    var corrected = String(2000 + year) + match[2];
+    target.value = corrected;
+    if (target.value !== corrected) target.value = value;
+  }
+  document.addEventListener('input', function (event) { normalizeDateYear(event.target); }, true);
+  document.addEventListener('change', function (event) { normalizeDateYear(event.target); }, true);
 })();
 </script>
 </body>

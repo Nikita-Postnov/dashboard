@@ -1,0 +1,49 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const test = require('node:test');
+const html = fs.readFileSync(path.join(__dirname, 'miniapp.html'), 'utf8');
+const opening = '<script id="npcore-year-normalizer-20261028">';
+const start = html.indexOf(opening);
+assert.ok(start !== -1, 'global date normalizer is included');
+const end = html.indexOf('</script>', start);
+const script = html.slice(start + opening.length, end);
+const source = new vm.Script(script);
+function setup() {
+  const listeners = new Map();
+  const sandbox = {document: {addEventListener(name, handler, capture) {
+    assert.equal(capture, true);
+    listeners.set(name, handler);
+  }}};
+  vm.createContext(sandbox);
+  source.runInContext(sandbox);
+  return function (type, value, event = 'change') {
+    const input = { tagName: 'INPUT', type, value };
+    listeners.get(event)({ target: input });
+    return input.value;
+  };
+}
+test('two-digit years in native date inputs normalize before onchange handlers', () => {
+  const date = setup();
+  assert.equal(date('date', '0026-10-28'), '2026-10-28');
+  assert.equal(date('datetime-local', '0026-10-28T13:45'), '2026-10-28T13:45');
+  assert.equal(date('month', '0026-10'), '2026-10');
+  assert.equal(date('week', '0026-W44'), '2026-W44');
+});
+test('normal date years and unsupported fields remain unchanged', () => {
+  const date = setup();
+  assert.equal(date('date', '2026-10-28'), '2026-10-28');
+  assert.equal(date('date', '1926-10-28'), '1926-10-28');
+  assert.equal(date('text', '0026-10-28'), '0026-10-28');
+  assert.equal(date('date', '0000-10-28'), '0000-10-28');
+  assert.equal(date('date', ''), '');
+  assert.equal(date('date', '0012-01-01', 'input'), '2012-01-01');
+});
+test('global placeholder contrast respects MiniApp theme; spelling history remove stays attached', () => {
+  assert.match(html, /html#npcore-miniapp body input::placeholder/);
+  assert.match(html, /html#npcore-miniapp body textarea::placeholder/);
+  assert.match(html, /color:\s*inherit\s*!important/);
+  assert.match(html, /#spell-list \.sp-hist-entry > button\.sp-hist-x/);
+  assert.match(html, /flex:\s*0 0 28px\s*!important/);
+});
