@@ -462,7 +462,10 @@ test('photo button and file picker exist; OCR invokes existing translation endpo
   assert.equal(state.pending[1].options.body.parts[0][1], photo);
   assert.equal(state.runtime._translatorState.imageBusy, true);
   state.respond(1, { ok: true, text: 'Bonjour' });
-  await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+  for (let attempt = 0; attempt < 10 && state.pending.length < 3; attempt++) {
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.equal(state.pending.length, 3, 'OCR should trigger translation after recognition');
   assert.equal(state.pending[2].url, '/api/translator');
   assert.equal(JSON.parse(state.pending[2].options.body).text, 'Bonjour');
   state.respond(2, { ok: true, text: 'Привет', detected_language: 'French' });
