@@ -21,10 +21,20 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install Python dependencies
-        run: python -m pip install fastapi httpx pytest python-multipart
+        run: python -m pip install fastapi httpx python-multipart
       - name: Compile server modules
         run: python -m py_compile nicholas_updates.py desk_link.py desk_companion.py dashboard.py
       - name: Test release proxy and desktop auth routing
         run: python -m unittest -v test_nicholas_updates.py
       - name: Test scoped desktop voice and contextual Windows intents
-        run: python -m pytest -q test_desk_windows_intelligence.py test_companion_voice.py
+        run: |
+          python - <<'PY'
+          import inspect
+          import test_desk_windows_intelligence
+          import test_companion_voice
+          for module in (test_desk_windows_intelligence, test_companion_voice):
+              for name, test in inspect.getmembers(module, inspect.isfunction):
+                  if name.startswith("test_") and test.__module__ == module.__name__:
+                      test()
+                      print(module.__name__, name, "OK")
+          PY
