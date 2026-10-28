@@ -174,8 +174,22 @@ def test_native_routes_need_the_desk_token_and_signed_routes_need_launch_data(ap
     assert client.get("/api/desk/reminders", headers=bearer).status_code == 401
 
 
+def test_windows_intelligence_route_uses_desktop_token_not_telegram_launch(app):
+    client, signed, _db, _cleaned = app
+    path = "/api/desk/windows/interpret"
+    request = {"text": "", "history": []}
+    unauthenticated = client.post(path, json=request)
+    assert unauthenticated.status_code == 401
+    assert unauthenticated.headers.get("X-NPCore-Auth") != "reopen"
+    assert client.post(path, headers=signed, json=request).status_code == 401
+    bearer = pair_over_http(client, signed)
+    assert client.post(path, headers=bearer, json=request).status_code == 422
+    assert client.get(path, headers=bearer).status_code == 403
+
+
 def test_native_route_matcher_is_exact():
     assert K.native_route("GET", "/api/desk/reminders") and K.native_route("POST", "/api/desk/reminders/12/done")
+    assert K.native_route("POST", "/api/desk/windows/interpret")
     for method, path in [("POST", "/api/desk/reminders"), ("GET", "/api/desk/reminders/12/done"),
                          ("POST", "/api/desk/reminders/0/done"), ("POST", "/api/desk/reminders/1/done/x"),
                          ("GET", "/api/desk/status"), ("POST", "/api/desk/code"), ("GET", "/api/desk/pair")]:
