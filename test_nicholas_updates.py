@@ -104,14 +104,13 @@ class NicholasUpdateTests(unittest.TestCase):
         }
         exec(compile(ast.Module(body=[endpoint], type_ignores=[]), "<endpoint>", "exec"), ctx)
         request = SimpleNamespace(headers={"Authorization": "Bearer paired-token"})
-        with patch.object(desk_link, "Store", return_value=object()), \\
-             patch.object(desk_link, "token_uid", return_value=123):
-            with self.assertRaises(HTTPException) as blocked:
-                asyncio.run(ctx["desk_nicholas_update"](request))
-            self.assertEqual(blocked.exception.status_code, 403)
-        with patch.object(desk_link, "Store", return_value=object()), \\
-             patch.object(desk_link, "token_uid", return_value=507121583):
-            self.assertEqual(asyncio.run(ctx["desk_nicholas_update"](request)), {"ok": True})
+        with patch.object(desk_link, "Store", return_value=object()):
+            with patch.object(desk_link, "token_uid", return_value=123):
+                with self.assertRaises(HTTPException) as blocked:
+                    asyncio.run(ctx["desk_nicholas_update"](request))
+                self.assertEqual(blocked.exception.status_code, 403)
+            with patch.object(desk_link, "token_uid", return_value=507121583):
+                self.assertEqual(asyncio.run(ctx["desk_nicholas_update"](request)), {"ok": True})
 
     def test_token_file_requires_private_permissions(self):
         if os.name == "nt":
