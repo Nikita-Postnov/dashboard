@@ -44,6 +44,7 @@ test('global placeholder contrast respects MiniApp theme; spelling history remov
   assert.match(html, /html#npcore-miniapp body input::placeholder/);
   assert.match(html, /html#npcore-miniapp body textarea::placeholder/);
   assert.match(html, /color:\s*var\(--text\)\s*!important/);
+  assert.match(html, /#spell-list \.sp-form textarea/);
   assert.match(html, /#spell-list \.sp-hist-entry > button\.sp-hist-x/);
   assert.match(html, /flex:\s*0 0 28px\s*!important/);
 });
