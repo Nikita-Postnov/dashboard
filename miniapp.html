@@ -2296,6 +2296,17 @@ html#npcore-miniapp body textarea::placeholder {
   color: var(--text) !important;
   opacity: .92 !important;
 }
+/* Ensure spelling input matches the dark/light MiniApp palette instead of a white native textarea. */
+html#npcore-miniapp body #spell-list .sp-form textarea {
+  background: var(--input-bg) !important;
+  color: var(--text) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 9px;
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.4;
+  padding: 10px 12px;
+}
 /* Spelling history: keep each suggestion and its remove action inside one compact chip. */
 html#npcore-miniapp body #spell-list .sp-hist-entry {
   display: inline-flex !important;
