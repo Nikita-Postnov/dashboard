@@ -12,7 +12,7 @@
       root.AudioContext || root.webkitAudioContext;
     if (!AudioContextClass || !stream || !recorder) return function () {};
 
-    var context, source, analyser, interval;
+    var context, source, analyser, mutedOutput, interval;
     var setIntervalFn = options.setInterval || root.setInterval.bind(root);
     var clearIntervalFn = options.clearInterval || root.clearInterval.bind(root);
     var now = options.now || function () { return root.performance.now(); };
@@ -22,13 +22,19 @@
       source = context.createMediaStreamSource(stream);
       analyser = context.createAnalyser();
       analyser.fftSize = 2048;
+      mutedOutput = context.createGain();
+      mutedOutput.gain.value = 0;
       source.connect(analyser);
+      analyser.connect(mutedOutput);
+      mutedOutput.connect(context.destination);
       if (context.state === 'suspended') {
         var resumed = context.resume();
         if (resumed && typeof resumed.catch === 'function') resumed.catch(function () {});
       }
     } catch (_) {
       try { if (source) source.disconnect(); } catch (_) {}
+      try { if (analyser) analyser.disconnect(); } catch (_) {}
+      try { if (mutedOutput) mutedOutput.disconnect(); } catch (_) {}
       try { if (context) context.close(); } catch (_) {}
       return function () {};
     }
@@ -46,6 +52,8 @@
       ended = true;
       if (interval != null) clearIntervalFn(interval);
       try { source.disconnect(); } catch (_) {}
+      try { analyser.disconnect(); } catch (_) {}
+      try { mutedOutput.disconnect(); } catch (_) {}
       try {
         var closed = context.close();
         if (closed && typeof closed.catch === 'function') closed.catch(function () {});
