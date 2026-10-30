@@ -3,6 +3,7 @@ name: Quick voice silence
 on:
   push:
     branches:
+      - master
       - feature/quick-voice-silence-20261030
     paths:
       - miniapp.html
