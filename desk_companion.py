@@ -470,7 +470,10 @@ def checked_audio(body):
 WINDOWS_NLU_ACTIONS = frozenset((
     "shutdown", "restart", "lock", "sleep", "volume_up", "volume_down",
     "volume_toggle", "calculator", "notepad", "explorer", "taskmgr",
-    "desktop", "settings",
+    "desktop", "settings", "window_minimize", "window_close",
+    "window_maximize", "window_restore", "focus_browser", "focus_code",
+    "focus_calculator", "focus_notepad", "focus_explorer", "focus_taskmgr",
+    "media_play_pause", "media_next", "media_previous",
 ))
 WINDOWS_NLU_DISRUPTIVE = frozenset(("shutdown", "restart", "lock", "sleep"))
 WINDOWS_NLU_TARGETS = {
@@ -481,11 +484,22 @@ WINDOWS_NLU_TARGETS = {
 }
 WINDOWS_NLU_GUIDE = (
     "Определи намерение пользователя для локального помощника Windows. "
-    "Верни только JSON без Markdown: "
-    "{\"intent\":\"windows\",\"action\":\"calculator\"} или {\"intent\":\"chat\"}. "
+    "Верни только JSON без Markdown. Формат ответа: "
+    "{\"intent\":\"windows\",\"action\":\"calculator\"}, {\"intent\":\"chat\"} "
+    "или {\"intent\":\"clarify\",\"question\":\"Которое окно свернуть?\"}. "
     "Разрешены только action: shutdown, restart, lock, sleep, volume_up, "
-    "volume_down, volume_toggle, calculator, notepad, explorer, taskmgr, desktop, settings. "
-    "Учитывай перефразирование, вежливость и контекст беседы. "
+    "volume_down, volume_toggle, calculator, notepad, explorer, taskmgr, desktop, settings, "
+    "window_minimize, window_close, window_maximize, window_restore, "
+    "focus_browser, focus_code, focus_calculator, focus_notepad, "
+    "focus_explorer, focus_taskmgr, media_play_pause, media_next, media_previous. "
+    "Смысл фразы важнее точного совпадения слов. Учитывай перефразирование, "
+    "вежливость и контекст беседы; возможны ошибки распознавания русской речи. "
+    "«Убери текущее окно» — window_minimize; «покажи мой браузер» — focus_browser; "
+    "«следующую песню» — media_next, если это явная просьба переключить воспроизведение. "
+    "Не путай закрытие окна с выключением компьютера. "
+    "Если запрос явно предполагает действие, но из сказанного нельзя выбрать "
+    "единственное разрешённое действие, верни clarify с коротким вопросом. "
+    "Не пытайся угадать при сомнениях. "
     "Команду Windows выбирай ТОЛЬКО при явном утверждённом запросе выполнить действие сейчас. "
     "Вопросы о способах выполнения, отрицания, цитаты, условные, будущие "
     "и неоднозначные просьбы классифицируй как chat. "
@@ -525,8 +539,19 @@ def windows_nlu_response(spoken, ai_result):
         intent = json.loads(content)
     except (ValueError, TypeError):
         return fallback
-    if not isinstance(intent, dict) or intent.get("intent") != "windows":
+    if not isinstance(intent, dict):
         return fallback
+    if intent.get("intent") == "clarify":
+        question = intent.get("question")
+        if isinstance(question, str):
+            question = " ".join(question.split())[:160]
+            if 8 <= len(question) <= 160:
+                return {"intent": "clarify", "question": question}
+        return fallback
+    if intent.get("intent") != "windows":
+        return fallback
+    if intent.get("needs_clarification") is True:
+        return {"intent": "clarify", "question": "Уточни, какое действие Windows выполнить."}
     action = intent.get("action")
     if type(action) is not str or action not in WINDOWS_NLU_ACTIONS:
         return fallback
@@ -561,6 +586,19 @@ def voice_intent(spoken, ai_result):
     if not isinstance(item, dict):
         return fallback
     intent = item.get("intent")
+    if intent == "clarify" or item.get("needs_clarification") is True:
+        question = item.get("question")
+        if isinstance(question, str):
+            question = " ".join(question.split())[:160]
+            if 8 <= len(question) <= 160:
+                return {"intent": "clarify", "question": question, "text": spoken}
+        return fallback
+    phrase = " ".join(spoken.casefold().replace("ё", "е").split())
+    if intent == "task_done" and not re.search(
+        r"\b(?:заверш\w*|выполн\w*|готов\w*|отмет\w*|закр\w*|сделал\w*|сделана|сделано)\b",
+        phrase,
+    ):
+        return fallback
     if intent == "task_create":
         value = item.get("text")
         if isinstance(value, str) and 0 < len(value.strip()) <= 500:
