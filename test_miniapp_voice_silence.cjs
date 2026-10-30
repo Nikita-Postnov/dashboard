@@ -22,9 +22,14 @@ function harness() {
     createMediaStreamSource() {
       return { connect() {}, disconnect() { disconnected++; } };
     }
+    createGain() {
+      return {gain:{value:1}, connect() {}, disconnect() {}};
+    }
     createAnalyser() {
       return {
         fftSize: 0,
+        connect() {},
+        disconnect() {},
         getByteTimeDomainData(samples) {
           const value = Math.min(127, Math.round(amplitude * 128));
           samples.fill(128 + value);
