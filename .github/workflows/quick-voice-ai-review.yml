@@ -1,0 +1,40 @@
+name: Quick voice AI review
+
+on:
+  push:
+    branches:
+      - master
+      - feature/quick-voice-ai-review-20261030
+    paths:
+      - dashboard.py
+      - miniapp.html
+      - test_quick_voice_ai_review.py
+      - test_quick_voice_ai_ui.cjs
+      - .github/workflows/quick-voice-ai-review.yml
+  pull_request:
+    paths:
+      - dashboard.py
+      - miniapp.html
+      - test_quick_voice_ai_review.py
+      - test_quick_voice_ai_ui.cjs
+      - .github/workflows/quick-voice-ai-review.yml
+
+jobs:
+  voice-ai-review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check backend syntax
+        run: python -m py_compile dashboard.py
+      - name: Test AI suggestion validation
+        run: python -m unittest -v test_quick_voice_ai_review.py
+      - name: Test voice MiniApp UI
+        run: node --test test_quick_voice_ai_ui.cjs
+      - name: Check existing automatic silence capture
+        run: node --test test_miniapp_voice_silence.cjs
