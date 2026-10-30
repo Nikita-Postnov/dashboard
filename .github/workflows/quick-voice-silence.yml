@@ -1,0 +1,37 @@
+name: Quick voice silence
+
+on:
+  push:
+    branches:
+      - feature/quick-voice-silence-20261030
+    paths:
+      - miniapp.html
+      - miniapp_voice_silence.js
+      - test_miniapp_voice_silence.cjs
+      - dashboard.py
+      - .github/workflows/quick-voice-silence.yml
+  pull_request:
+    paths:
+      - miniapp.html
+      - miniapp_voice_silence.js
+      - test_miniapp_voice_silence.cjs
+      - dashboard.py
+      - .github/workflows/quick-voice-silence.yml
+
+jobs:
+  browser-voice:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check JavaScript syntax
+        run: node --check miniapp_voice_silence.js
+      - name: Check Python syntax
+        run: python -m py_compile dashboard.py
+      - name: Verify silence auto-stop behavior
+        run: node --test test_miniapp_voice_silence.cjs
