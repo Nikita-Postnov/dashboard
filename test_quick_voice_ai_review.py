@@ -28,7 +28,9 @@ def load_quick_functions():
 class VoiceAiReviewTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.prompt, cls.clean = load_quick_functions()
+        prompt, clean = load_quick_functions()
+        cls.prompt = staticmethod(prompt)
+        cls.clean = staticmethod(clean)
         cls.now = datetime(2026, 10, 30, 14, 30, tzinfo=timezone.utc)
 
     def test_voice_prompt_mentions_transcription_uncertainty(self):
@@ -54,6 +56,15 @@ class VoiceAiReviewTests(unittest.TestCase):
         self.assertEqual(got["type"], "todo")
         self.assertEqual(got["review_reason"], "Неясно, напоминание или задача")
         self.assertEqual(got["alternatives"], ["reminder", "note"])
+
+    def test_malformed_alternatives_are_ignored_without_a_server_error(self):
+        data = {"items": [{
+            "type": "todo", "text": "Позвонить",
+            "needs_review": True,
+            "alternatives": [{"type": "reminder"}, ["note"], "reminder"],
+        }]}
+        got = self.clean(data, timezone.utc, self.now)[0]
+        self.assertEqual(got["alternatives"], ["reminder"])
 
     def test_hallucinated_types_are_not_accepted(self):
         data = {"items": [{"type": "delete_all", "text": "Удали всё", "needs_review": True}]}
