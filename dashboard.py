@@ -5464,11 +5464,11 @@ def _quick_clean(data, tz, now):
                 out["review_reason"] = reason
             possible = it.get("alternatives")
             if isinstance(possible, list):
-                out["alternatives"] = [
-                    candidate for candidate in dict.fromkeys(possible)
+                out["alternatives"] = list(dict.fromkeys(
+                    candidate for candidate in possible
                     if isinstance(candidate, str)
                     and candidate in _QUICK_TYPES and candidate != typ
-                ][:2]
+                ))[:2]
         if typ == "expense":                           # EXPENSES v1
             try:
                 amt = round(float(str(it.get("amount")).replace(",", ".").replace(" ", "")), 2)
