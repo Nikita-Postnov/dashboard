@@ -17385,6 +17385,7 @@ window._storagePreview=function(rel,name,kind){
   }
 };
 </script>
+<script src="/miniapp/voice-silence.js"></script>
 <button id="qadd-fab" title="Быстро распознать" onclick="_qaddFabClick()">✨</button>
 <div id="qadd-ov" class="modal-overlay">
   <div class="modal">
@@ -18056,8 +18057,10 @@ window.qaddMic = async function () {
     for (var i = 0; window.MediaRecorder && i < cands.length; i++) if (MediaRecorder.isTypeSupported(cands[i])) { mime = cands[i]; break; }
     var rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream), chunks = [];
     window._qaRec = rec; window._qaCancel = false;
+    var silenceCleanup = null;
     rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
     rec.onstop = async function () {
+      if (silenceCleanup) { silenceCleanup(); silenceCleanup = null; }
       try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
       btn.classList.remove('rec'); btn.textContent = '🎤';
       if (window._qaCancel || !chunks.length) return;
@@ -18079,6 +18082,12 @@ window.qaddMic = async function () {
     };
     rec.start();
     btn.classList.add('rec'); btn.textContent = '⏹';
+    if (window.NPVoiceSilence && typeof window.NPVoiceSilence.start === 'function') {
+      silenceCleanup = window.NPVoiceSilence.start(stream, rec, function () {
+        window._qaCancel = true;
+        toast('Не услышал команду. Попробуй ещё раз');
+      });
+    }
     setTimeout(function () { if (rec.state === 'recording') rec.stop(); }, 120000);
   } catch (e) {
     if (request === window._qaMicRequest) toast('Нет доступа к микрофону');
