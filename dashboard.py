@@ -5239,7 +5239,7 @@ def _quick_user_tz(uid):
     return ZoneInfo("Europe/Moscow")
 
 
-def _quick_prompt(text, now):
+def _quick_prompt(text, now, voice=False):
     return (
         "Разложи запись пользователя по разделам личного органайзера. Сейчас " + now.strftime("%Y-%m-%d %H:%M")
         + " (" + _WD_RU[now.weekday()] + ").\n"
@@ -5252,6 +5252,12 @@ def _quick_prompt(text, now):
         + ", ".join(c[0] + " (" + c[2] + ")" for c in _EXP_CATS) + "; when — дата траты «YYYY-MM-DD», если названа "
         "(«вчера» → вчерашняя дата), иначе null. Текст — на что потрачено, без суммы;\n"
         "- note — мысль, идея, факт, ссылка, всё остальное.\n"
+        "При неоднозначности выбирай наиболее вероятный раздел по смыслу, а не по первому глаголу.\n"
+        "«Купить молоко завтра» — shop, а «Напомни завтра купить молоко» — reminder.\n"
+        "«Потратил 500 на такси» — expense, а «Нужно 500 на такси» — todo или note.\n"
+        "Не придумывай суммы, время, участников или записи, не упомянутые пользователем.\n"
+        "Если намерение действительно неоднозначно, верни needs_review=true, короткую review_reason "
+        "и alternatives — до двух других вероятных типов. Не ставь флаг на очевидные команды.\n"
         "Слова «запиши», «запишу», «записать», «добавь», «создай» сами по себе "
         "НЕ задают тип записи. Определяй тип по смыслу: "
         "«запиши встречу через 2 недели в 15:00» — reminder; "
@@ -5270,8 +5276,13 @@ def _quick_prompt(text, now):
         "без слов «напомни», «купить», «задача», с большой буквы. Для reminder поле when — «YYYY-MM-DD HH:MM» "
         "в будущем; дата без времени → 09:00; «через 2 часа» считай от текущего времени. Для остальных when = null.\n"
         "Ответ — только JSON: {\"items\": [{\"type\": \"reminder|todo|note|shop|expense\", \"text\": \"…\", \"when\": \"…\"|null, "
-        "\"amount\": число|null, \"category\": \"…\"|null}]}\n\n"
-        "Запись: " + text
+        "\"amount\": число|null, \"category\": \"…\"|null, \"needs_review\": false, "
+        "\"review_reason\": \"…\"|null, \"alternatives\": []}]}\n\n"
+        + ("Это текст ГОЛОСОВОЙ команды, распознанной автоматически. В ней могут быть ошибки слухового "
+           "распознавания, особенно в датах, числах и именах. Не выдумывай исправления и не меняй "
+           "неоднозначные цифры наугад. При существенной неопределённости отметь needs_review и "
+           "предложи выбор типов без автоматического сохранения.\n" if voice else "")
+        + "Запись: " + text
     )
 
 
@@ -5446,6 +5457,18 @@ def _quick_clean(data, tz, now):
         if typ not in _QUICK_TYPES or not txt:
             continue
         out = {"type": typ, "text": txt, "when": None, "at_ts": None}
+        if it.get("needs_review") is True:
+            out["needs_review"] = True
+            reason = " ".join(str(it.get("review_reason") or "").split())[:180]
+            if reason:
+                out["review_reason"] = reason
+            possible = it.get("alternatives")
+            if isinstance(possible, list):
+                out["alternatives"] = list(dict.fromkeys(
+                    candidate for candidate in possible
+                    if isinstance(candidate, str)
+                    and candidate in _QUICK_TYPES and candidate != typ
+                ))[:2]
         if typ == "expense":                           # EXPENSES v1
             try:
                 amt = round(float(str(it.get("amount")).replace(",", ".").replace(" ", "")), 2)
@@ -5558,10 +5581,11 @@ async def api_quick_parse(body: dict, request: Request = None):
     if not text:
         return {"ok": False, "error": "пусто"}
     text = text[:3000]
+    voice = (body or {}).get("source") == "voice"
     tz = _quick_user_tz(_req_uid(request))
     now = datetime.now(tz)
     try:
-        raw = await asyncio.to_thread(_quick_llm, _quick_prompt(text, now))
+        raw = await asyncio.to_thread(_quick_llm, _quick_prompt(text, now, voice=voice))
         items = _quick_next_saturday(
             text, _quick_merge_reminder(text, _quick_clean(_quick_json(raw), tz, now)), now
         )

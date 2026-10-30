@@ -17841,6 +17841,17 @@ function _qaRender() {
         '"' + disabled + ' oninput="_qaSet(' + i + ',\'amount\',this.value,1)"><select' + disabled + ' onchange="_qaSet(' + i + ',\'category\',this.value,1)">' +
         (typeof _expCatOpts === 'function' ? _expCatOpts(it.category || 'other') : '') + '</select></div>' : '') +
       (it.err ? '<div class="err">' + escHtml(it.err) + '</div>' : '') +
+      (it.needs_review
+        ? '<div class="qadd-note" role="status">⚠️ ИИ предлагает проверить: ' +
+          escHtml(it.review_reason || 'Команду можно понять по-разному') + '</div>' +
+          (Array.isArray(it.alternatives) ? it.alternatives.filter(function (type) {
+            return Object.prototype.hasOwnProperty.call(_QA_T, type) && type !== it.type;
+          }).map(function (type) {
+            return '<button type="button" class="qadd-alternative"' + disabled +
+              ' onclick="_qaSet(' + i + ',\'type\',\'' + type + '\')">' +
+              'Вместо этого: ' + escHtml(_QA_T[type]) + '</button>';
+          }).join('') : '')
+        : '') +
     '</div>';
   }).join('') + (window._qaNoAi ? '<div class="qadd-note">ИИ не ответил — выбрать раздел сам</div>' : '');
   var restored = focusId && document.getElementById(focusId);
@@ -17880,6 +17891,9 @@ window._qaConfirmShared = function (index, checked) {
 window._qaSet = function (i, k, v, quiet) {
   var it = _qaItems[i]; if (!it || document.getElementById('qadd-go').disabled) return;
   it[k] = v; it.err = '';
+  if (k === 'type') {
+    delete it.needs_review; delete it.review_reason; delete it.alternatives;
+  }
   if (it.shared_title !== undefined &&
       (k === 'type' || k === 'text' || k === 'shared_id')) {
     it.shared_confirmed = false;
@@ -17895,7 +17909,7 @@ window._qaSet = function (i, k, v, quiet) {
   if (k === 'type' && v === 'shared' && !_qaSharedLists) return _qaLoadShared();
 };
 window._qaDel = function (i) { if (!document.getElementById('qadd-go').disabled) { _draftReleaseFiles(_qaItems[i].files); _qaItems.splice(i, 1); _qaBusy(false); _qaRender(); } };
-window.qaddGo = async function () {
+window.qaddGo = async function (options) {
   var go = document.getElementById('qadd-go');
   if (go.disabled) return;
   if (_qaItems.length) return _qaSave();
@@ -17905,7 +17919,7 @@ window.qaddGo = async function () {
   _qaBusy(true); go.textContent = '⏳';
   try {
     var r = await fetch('/api/quick_parse', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                              body: JSON.stringify({ text: text }) });
+                                              body: JSON.stringify({ text: text, source: options && options.source === 'voice' ? 'voice' : 'text' }) });
     var d = await r.json();
     if (!d.ok) { toast(d.error || 'Не вышло'); return; }
     _qaItems = d.items || []; window._qaNoAi = !d.ai && !d.direct;
@@ -18076,7 +18090,7 @@ window.qaddMic = async function () {
         }
         var inp = document.getElementById('qadd-in');
         inp.value = (inp.value.trim() ? inp.value.trim() + ' ' : '') + d.text;
-        _qaResetParsed(); qaddGo();
+        _qaResetParsed(); qaddGo({ source: 'voice' });
       } catch (e) { window._qaVoiceError(true); }
       finally { btn.disabled = false; btn.textContent = '🎤'; }
     };
