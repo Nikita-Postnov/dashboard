@@ -7993,6 +7993,16 @@ async def miniapp_version():
     return JSONResponse({"v": v}, headers={"Cache-Control": "no-store"})
 
 
+@app.get("/miniapp/voice-silence.js")
+async def miniapp_voice_silence(request: Request):
+    return _app_html_response(
+        request,
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp_voice_silence.js"),
+        media_type="application/javascript; charset=utf-8",
+        cache="no-cache",
+    )
+
+
 @app.get("/miniapp/jsqr.js")
 async def miniapp_jsqr(request: Request):
     """QRGALLERY v1: распознавание QR с картинки из галереи (jsQR, Apache-2.0).
