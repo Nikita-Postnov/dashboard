@@ -28,8 +28,16 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install dependencies
-        run: python -m pip install fastapi==0.135.3 httpx==0.28.1 pytest==8.4.2
+        run: python -m pip install fastapi==0.135.3 httpx==0.28.1
       - name: Check Python syntax
         run: python -m py_compile dashboard.py desk_companion.py
       - name: Test Nicholas AI classifier
-        run: python -m pytest -q test_nicholas_ai_clarification.py test_desk_windows_intelligence.py
+        run: |
+          python -m unittest -v test_nicholas_ai_clarification.py
+          python - <<'PY'
+          import test_desk_windows_intelligence as tests
+          for name in sorted(dir(tests)):
+              if name.startswith("test_"):
+                  getattr(tests, name)()
+                  print(name + ": OK")
+          PY
