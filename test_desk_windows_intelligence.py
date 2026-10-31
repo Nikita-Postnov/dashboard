@@ -128,3 +128,53 @@ def test_classifier_exception_uses_safe_chat_fallback():
         response = ask(client, "Николас, открой программу")
         assert response.status_code == 200
         assert response.json() == {"ok": True, "intent": "chat"}
+
+
+def test_ai_proposes_named_app_windows_actions_without_remote_execution():
+    cases = (
+        ("Сверни хром", "window_minimize", "хром"),
+        ("Разверни Telegram", "window_maximize", "telegram"),
+        ("Восстанови окно блокнота", "window_restore", "блокнота"),
+        ("Переключись на Visual Studio Code", "window_focus", "visual studio code"),
+        ("Закрой калькулятор", "window_close", "калькулятор"),
+        ("Открой Photoshop", "program_open", "photoshop"),
+    )
+    for spoken, action, target in cases:
+        reply = {"content": json.dumps({
+            "intent": "windows_target", "action": action, "target": target
+        }, ensure_ascii=False)}
+        assert desk_companion.windows_nlu_response(spoken, reply) == {
+            "intent": "windows_target", "action": action, "target": target
+        }, spoken
+
+
+def test_named_intents_reject_hallucinated_targets_questions_and_negation():
+    cases = (
+        ("Сверни хром", "window_minimize", "powershell"),
+        ("Не сворачивай хром", "window_minimize", "хром"),
+        ("Как свернуть хром?", "window_minimize", "хром"),
+        ("Сверни хром и потом открой блокнот", "window_minimize", "хром"),
+        ("Сверни все окна", "window_minimize", "все окна"),
+        ("Открой блокнот", "shell_command", "блокнот"),
+        ("Закрой калькулятор", "window_close", "C:/Windows/System32/calc.exe"),
+        ("Сегодня я смотрел хром", "window_minimize", "хром"),
+        ("Закрой все процессы", "window_close", "все процессы"),
+    )
+    for spoken, action, target in cases:
+        reply = {"content": json.dumps({
+            "intent": "windows_target", "action": action, "target": target
+        }, ensure_ascii=False)}
+        assert desk_companion.windows_nlu_response(spoken, reply) == {"intent": "chat"}, spoken
+
+
+def test_named_windows_intent_endpoint_proposes_but_never_executes():
+    client = make_client(lambda uid, messages: {
+        "content": '{"intent":"windows_target","action":"window_minimize","target":"хром"}'
+    })
+    with patch.object(desk_link, "token_uid", side_effect=authorization):
+        reply = ask(client, "Николас, сверни хром")
+    assert reply.status_code == 200
+    assert reply.json() == {
+        "ok": True, "intent": "windows_target",
+        "action": "window_minimize", "target": "хром"
+    }
