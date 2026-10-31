@@ -8,7 +8,7 @@ import desk_companion
 import desk_link
 
 
-NOW = dt.datetime(2026, 10, 28, 13, 0, tzinfo=ZoneInfo("Europe/Moscow"))
+NOW = dt.datetime.now(ZoneInfo("Europe/Moscow"))
 
 
 def tasks():

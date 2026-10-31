@@ -475,6 +475,18 @@ WINDOWS_NLU_ACTIONS = frozenset((
     "focus_calculator", "focus_notepad", "focus_explorer", "focus_taskmgr",
     "media_play_pause", "media_next", "media_previous",
 ))
+WINDOWS_NLU_NAMED_ACTIONS = frozenset((
+    "window_minimize", "window_maximize", "window_restore",
+    "window_focus", "window_close", "program_open",
+))
+WINDOWS_NLU_NAMED_VERBS = {
+    "window_minimize": r"\b(?:сверн\w*|сворач\w*|убер\w*|спряч\w*|минимиз\w*)\b",
+    "window_maximize": r"\b(?:разверн\w*|раскро\w*|раскрой\w*)\b",
+    "window_restore": r"\b(?:восстанов\w*|верни\w*|вернут\w*)\b",
+    "window_focus": r"\b(?:покаж\w*|переключ\w*|перейд\w*|вывед\w*|подним\w*)\b",
+    "window_close": r"\b(?:закр\w*|закрыв\w*)\b",
+    "program_open": r"\b(?:откр\w*|запуст\w*|включ\w*)\b",
+}
 WINDOWS_NLU_DISRUPTIVE = frozenset(("shutdown", "restart", "lock", "sleep"))
 WINDOWS_NLU_TARGETS = {
     "shutdown": r"\b(?:пк|комп\w*|ноут\w*|виндовс|windows|систем\w*|машин\w*)\b",
@@ -487,7 +499,16 @@ WINDOWS_NLU_GUIDE = (
     "Верни только JSON без Markdown. Формат ответа: "
     "{\"intent\":\"windows\",\"action\":\"calculator\"}, {\"intent\":\"chat\"} "
     "или {\"intent\":\"clarify\",\"question\":\"Которое окно свернуть?\"}. "
-    "Разрешены только action: shutdown, restart, lock, sleep, volume_up, "
+    "Для действия с конкретным приложением используй "
+    "{\"intent\":\"windows_target\",\"action\":\"window_minimize\",\"target\":\"хром\"}. "
+    "Допустимы window_minimize, window_maximize, window_restore, window_focus, "
+    "window_close, program_open. Например: «сверни хром» — window_minimize "
+    "с target «хром»; «разверни Telegram» — window_maximize с target «Telegram»; "
+    "«открой Photoshop» — program_open с target «Photoshop». "
+    "Значение target должно дословно присутствовать в произнесённой фразе; "
+    "никаких путей, EXE, команд, скриптов, аргументов или нескольких действий. "
+    "Доступность программы и разрешения проверяет локальный клиент. "
+    "Для intent windows разрешены action: shutdown, restart, lock, sleep, volume_up, "
     "volume_down, volume_toggle, calculator, notepad, explorer, taskmgr, desktop, settings, "
     "window_minimize, window_close, window_maximize, window_restore, "
     "focus_browser, focus_code, focus_calculator, focus_notepad, "
@@ -548,6 +569,25 @@ def windows_nlu_response(spoken, ai_result):
             if 8 <= len(question) <= 160:
                 return {"intent": "clarify", "question": question}
         return fallback
+    phrase = " ".join(spoken.casefold().replace("ё", "е").split())
+    if (re.search(r"^(?:как|зачем|почему|что\s+будет|что\s+если)\b", phrase)
+            or re.search(r"\b(?:не\s+(?:выключ\w*|выруб\w*|перезагруз\w*|перезапуст\w*|блокир\w*|заблокир\w*|усып\w*|открыв\w*|запуска\w*|дела\w*|сверн\w*|сворач\w*|убир\w*|спряч\w*|закр\w*|закрыв\w*|разверн\w*)|не\s+надо|не\s+нужно|отмени|передумал)\b", phrase)
+            or re.search(r"(?:;|&&|\b(?:и\s+потом|а\s+затем)\b)", phrase)):
+        return fallback
+    if intent.get("intent") == "windows_target":
+        action, target = intent.get("action"), intent.get("target")
+        if action not in WINDOWS_NLU_NAMED_ACTIONS or not isinstance(target, str):
+            return fallback
+        normalized = " ".join(target.casefold().replace("ё", "е").split())
+        if (not 2 <= len(normalized) <= 65 or
+                normalized in ("все", "все окна", "все приложения", "активное окно",
+                               "текущее окно", "это окно") or
+                re.search(r"\b(?:все|всех|процесс\w*|служб\w*|вкладк\w*|файл\w*|папк\w*)\b", normalized) or
+                not re.fullmatch(r"[а-яa-z0-9][а-яa-z0-9 _.-]*", normalized) or
+                not re.search(r"(?<!\w)" + re.escape(normalized) + r"(?!\w)", phrase) or
+                not re.search(WINDOWS_NLU_NAMED_VERBS[action], phrase)):
+            return fallback
+        return {"intent": "windows_target", "action": action, "target": normalized}
     if intent.get("intent") != "windows":
         return fallback
     if intent.get("needs_clarification") is True:
