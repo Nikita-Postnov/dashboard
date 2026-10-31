@@ -85,6 +85,38 @@ class NicholasAiClarificationTests(unittest.TestCase):
         self.assertEqual(explicit["intent"], "clarify")
         self.assertNotIn("action", explicit)
 
+    def test_deferred_conditional_and_quoted_actions_remain_chat(self):
+        examples = (
+            ("Когда вернусь, открой калькулятор", "calculator"),
+            ("Если понадобится, закрой окно", "window_close"),
+            ("Завтра сверни окно", "window_minimize"),
+            ("Через 10 минут открой блокнот", "notepad"),
+            ("Можешь ли закрыть окно?", "window_close"),
+            ("Я сказал «закрой калькулятор»", "window_close"),
+        )
+        for spoken, action in examples:
+            with self.subTest(spoken=spoken):
+                proposal = {"content": json.dumps({"intent": "windows", "action": action})}
+                self.assertEqual(windows_nlu_response(spoken, proposal), {"intent": "chat"})
+
+    def test_named_action_must_be_current_not_future_or_quoted(self):
+        for spoken in ("Когда понадобится, закрой Telegram",
+                       "Завтра закрой Telegram",
+                       "Я сказал «закрой Telegram»"):
+            with self.subTest(spoken=spoken):
+                proposal = {"content": json.dumps({
+                    "intent": "windows_target", "action": "window_close", "target": "Telegram",
+                })}
+                self.assertEqual(windows_nlu_response(spoken, proposal), {"intent": "chat"})
+
+    def test_immediate_named_action_still_allowed(self):
+        proposal = {"content": json.dumps({
+            "intent": "windows_target", "action": "window_close", "target": "Telegram",
+        })}
+        self.assertEqual(windows_nlu_response("Закрой Telegram", proposal), {
+            "intent": "windows_target", "action": "window_close", "target": "telegram",
+        })
+
     def test_ai_cannot_invent_unapproved_action(self):
         answer = {"content": '{"intent":"windows","action":"shell_execute"}'}
         self.assertEqual(windows_nlu_response("Запусти неизвестную программу", answer), {"intent":"chat"})
