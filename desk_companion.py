@@ -574,6 +574,10 @@ def windows_nlu_response(spoken, ai_result):
             or re.search(r"\b(?:не\s+(?:выключ\w*|выруб\w*|перезагруз\w*|перезапуст\w*|блокир\w*|заблокир\w*|усып\w*|открыв\w*|запуска\w*|дела\w*|сверн\w*|сворач\w*|убир\w*|спряч\w*|закр\w*|закрыв\w*|разверн\w*)|не\s+надо|не\s+нужно|отмени|передумал)\b", phrase)
             or re.search(r"(?:;|&&|\b(?:и\s+потом|а\s+затем)\b)", phrase)):
         return fallback
+    if (re.search(r"\b(?:если|когда|после того как|позже|потом|завтра|через \d+|не сейчас|пока не)\b", phrase)
+            or re.search(r"\b(?:можешь ли|умеешь ли|ты можешь|ты умеешь|как бы|что если)\b", phrase)
+            or re.search(r"[«»\"]", phrase)):
+        return fallback
     if intent.get("intent") == "windows_target":
         action, target = intent.get("action"), intent.get("target")
         if action not in WINDOWS_NLU_NAMED_ACTIONS or not isinstance(target, str):
