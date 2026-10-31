@@ -8,12 +8,14 @@ on:
     paths:
       - dashboard.py
       - desk_companion.py
+      - test_desk_windows_intelligence.py
       - test_nicholas_ai_clarification.py
       - .github/workflows/nicholas-ai-voice.yml
   pull_request:
     paths:
       - dashboard.py
       - desk_companion.py
+      - test_desk_windows_intelligence.py
       - test_nicholas_ai_clarification.py
       - .github/workflows/nicholas-ai-voice.yml
 
@@ -30,4 +32,12 @@ jobs:
       - name: Check Python syntax
         run: python -m py_compile dashboard.py desk_companion.py
       - name: Test Nicholas AI classifier
-        run: python -m unittest -v test_nicholas_ai_clarification.py
+        run: |
+          python -m unittest -v test_nicholas_ai_clarification.py
+          python - <<'PY'
+          import test_desk_windows_intelligence as tests
+          for name in sorted(dir(tests)):
+              if name.startswith("test_"):
+                  getattr(tests, name)()
+                  print(name + ": OK")
+          PY
