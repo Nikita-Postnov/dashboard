@@ -508,7 +508,7 @@ WINDOWS_NLU_GUIDE = (
     "Значение target должно дословно присутствовать в произнесённой фразе; "
     "никаких путей, EXE, команд, скриптов, аргументов или нескольких действий. "
     "Доступность программы и разрешения проверяет локальный клиент. "
-    "Разрешены только action: shutdown, restart, lock, sleep, volume_up, "
+    "Для intent windows разрешены action: shutdown, restart, lock, sleep, volume_up, "
     "volume_down, volume_toggle, calculator, notepad, explorer, taskmgr, desktop, settings, "
     "window_minimize, window_close, window_maximize, window_restore, "
     "focus_browser, focus_code, focus_calculator, focus_notepad, "
@@ -570,9 +570,9 @@ def windows_nlu_response(spoken, ai_result):
                 return {"intent": "clarify", "question": question}
         return fallback
     phrase = " ".join(spoken.casefold().replace("ё", "е").split())
-    if (re.search(r"^(?:как|зачем|почему|что\\s+будет|что\\s+если)\\b", phrase)
-            or re.search(r"\\b(?:не\\s+(?:выключ\\w*|выруб\\w*|перезагруз\\w*|перезапуст\\w*|блокир\\w*|заблокир\\w*|усып\\w*|открыв\\w*|запуска\\w*|дела\\w*|сверн\\w*|закр\\w*|разверн\\w*)|не\\s+надо|не\\s+нужно|отмени|передумал)\\b", phrase)
-            or re.search(r"(?:;|&&|\\b(?:и\\s+потом|а\\s+затем)\\b)", phrase)):
+    if (re.search(r"^(?:как|зачем|почему|что\s+будет|что\s+если)\b", phrase)
+            or re.search(r"\b(?:не\s+(?:выключ\w*|выруб\w*|перезагруз\w*|перезапуст\w*|блокир\w*|заблокир\w*|усып\w*|открыв\w*|запуска\w*|дела\w*|сверн\w*|закр\w*|разверн\w*)|не\s+надо|не\s+нужно|отмени|передумал)\b", phrase)
+            or re.search(r"(?:;|&&|\b(?:и\s+потом|а\s+затем)\b)", phrase)):
         return fallback
     if intent.get("intent") == "windows_target":
         action, target = intent.get("action"), intent.get("target")
@@ -583,7 +583,7 @@ def windows_nlu_response(spoken, ai_result):
                 normalized in ("все", "все окна", "все приложения", "активное окно",
                                "текущее окно", "это окно") or
                 not re.fullmatch(r"[а-яa-z0-9][а-яa-z0-9 _.-]*", normalized) or
-                not re.search(r"(?<!\\w)" + re.escape(normalized) + r"(?!\\w)", phrase) or
+                not re.search(r"(?<!\w)" + re.escape(normalized) + r"(?!\w)", phrase) or
                 not re.search(WINDOWS_NLU_NAMED_VERBS[action], phrase)):
             return fallback
         return {"intent": "windows_target", "action": action, "target": normalized}
