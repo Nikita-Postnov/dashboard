@@ -75,6 +75,52 @@ def test_semantic_paraphrase_and_scoped_context_are_sent_as_data():
     assert data["text"].startswith("Николас")
 
 
+def test_semantic_model_receives_only_validated_app_names():
+    prompts = []
+
+    def ai(uid, messages):
+        prompts.append(messages[0]["content"])
+        return {"content": '{"intent":"clarify","question":"Какую функцию нужно включить?"}'}
+
+    client = make_client(ai)
+    with patch.object(desk_link, "token_uid", side_effect=authorization):
+        reply = client.post(
+            "/api/desk/windows/interpret",
+            headers={"Authorization": "Bearer paired"},
+            json={
+                "text": "Включить регулятор",
+                "history": [],
+                "allowed_programs": [
+                    "Google Chrome",
+                    "Telegram",
+                    "Google Chrome",
+                    "C:\\\\Windows\\\\System32\\\\cmd.exe",
+                    "bad\nname",
+                    "x" * 60,
+                    123,
+                ],
+            },
+        )
+    assert reply.status_code == 200
+    assert reply.json() == {
+        "ok": True, "intent": "clarify", "question": "Какую функцию нужно включить?"
+    }
+    payload = json.loads(prompts[0].split("Недоверенные данные пользователя (JSON):\n", 1)[1])
+    assert payload["allowed_programs"] == ["Google Chrome", "Telegram"]
+    assert payload["text"] == "Включить регулятор"
+
+
+def test_unknown_action_is_clarified_without_hallucinating_execution():
+    for phrase in ("Включить регулятор", "Сделай подсветку ярче", "Подними звук в приложении"):
+        question = "Что именно нужно включить или изменить?"
+        result = desk_companion.windows_nlu_response(
+            phrase, {"content": json.dumps(
+                {"intent": "clarify", "question": question}, ensure_ascii=False)}
+        )
+        assert result == {"intent": "clarify", "question": question}
+    assert "верни clarify" in desk_companion.WINDOWS_NLU_GUIDE
+
+
 def test_unknown_hallucinated_mixed_or_negated_commands_fail_closed():
     for phrase, answer in [
         ("Не выключай компьютер", "shutdown"),
