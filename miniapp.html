@@ -2293,6 +2293,13 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #npcore-miniapp body .tabs > .tab .counter {top:2px;right:2px}
 }
 </style>
+<style id="npcore-memes-infinite">
+.memes-feed-footer{padding:18px 8px 26px;text-align:center;min-height:65px;color:var(--hint);font-size:13px}
+#memes-feed-sentinel{height:1px;width:100%;pointer-events:none}
+#memes-feed-status{margin:8px auto;min-height:19px}
+#memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
+#memes-feed-retry[hidden]{display:none!important}
+</style>
 <!-- WORKSPACE-ASSETS:04f09ea0706f163fb6ef71197145490101c4c518f873431ee689299d30b3bb42 -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
@@ -2540,10 +2547,14 @@ html#npcore-miniapp body #sp-in::placeholder { color:#202020 !important; opacity
 <div class="vc-bar" id="vc-bar-note" style="display:none"><button class="vc-btn" id="vc-btn-note" onclick="toggleVoiceCreate('note')">🎤 Голос</button></div>
 <div id="notes-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <section id="memes-list" style="display:none;padding-bottom:88px;">
-  <form class="memes-toolbar" onsubmit="event.preventDefault();NPMemes.search(1)"><input id="memes-search" type="search" maxlength="160" placeholder="Какой мем найти?" aria-label="Найти мем в интернете" oninput="NPMemes.changed()"><button type="submit" class="btn-primary">Найти</button></form>
+  <form class="memes-toolbar" onsubmit="event.preventDefault();NPMemes.enter()"><input id="memes-search" type="search" maxlength="160" placeholder="Какой мем найти?" aria-label="Найти мем в интернете" oninput="NPMemes.changed()"><button type="submit" class="btn-primary">Найти</button></form>
   <div class="meme-actions"><select id="memes-kind" aria-label="Тип мемов" onchange="NPMemes.changed()"><option value="image">Картинки</option><option value="gif">GIF</option><option value="video">Видео</option></select><button type="button" id="memes-refresh" onclick="NPMemes.refresh()">🔄 Обновить</button><button type="button" onclick="NPMemes.browserSearch()">Поиск в браузере</button></div>
   <div id="memes-status" class="meta" role="status"></div><div id="memes-gallery" class="memes-gallery"></div>
-  <div class="meme-actions"><button type="button" id="memes-prev" onclick="NPMemes.search(NPMemes.page-1)" disabled>← Назад</button><span id="memes-page">Страница 1</span><button type="button" id="memes-next" onclick="NPMemes.search(NPMemes.page+1,true)" disabled>Дальше →</button></div>
+  <div id="memes-feed-footer" class="memes-feed-footer">
+    <div id="memes-feed-sentinel" aria-hidden="true"></div>
+    <div id="memes-feed-status" role="status" aria-live="polite"></div>
+    <button type="button" id="memes-feed-retry" onclick="NPMemes.retryLoad()" hidden>Повторить загрузку</button>
+  </div>
 </section>
 <div class="vc-bar" id="vc-bar-todo" style="display:none"><button class="vc-btn" id="vc-btn-todo" onclick="toggleVoiceCreate('todo')">🎤 Голос</button></div>
 <div id="todos-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
