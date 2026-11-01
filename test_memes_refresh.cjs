@@ -42,9 +42,9 @@ test('после каждого входа приходит новая стар�
    return {items:[meme(++n)]};
  });
  try{
-   await f.w.loadMemes();assert.deepEqual(f.M.items.map(x=>x.id),['1']);
+   await f.w.loadMemes();assert.deepEqual(Array.from(f.M.items,x=>x.id),['1']);
    f.M.leave();await f.w.loadMemes();
-   assert.deepEqual(f.M.items.map(x=>x.id),['2']);assert.equal(f.calls.length,2);
+   assert.deepEqual(Array.from(f.M.items,x=>x.id),['2']);assert.equal(f.calls.length,2);
  }finally{f.close();}
 });
 test('прокрутка добавляет карточки и сохраняет исходные DOM-узлы',async()=>{
@@ -54,7 +54,7 @@ test('прокрутка добавляет карточки и сохраняе
    const gallery=f.w.document.getElementById('memes-gallery'),first=gallery.querySelector('.meme-card'),observer=f.observers.at(-1);
    assert.ok(observer);assert.equal(observer.config.rootMargin,'0px 0px 600px 0px');
    observer.trigger();await settle();
-   assert.deepEqual(f.M.items.map(x=>x.id),['1','2']);
+   assert.deepEqual(Array.from(f.M.items,x=>x.id),['1','2']);
    assert.equal(gallery.querySelectorAll('.meme-card').length,2);
    assert.equal(gallery.querySelector('.meme-card'),first);
  }finally{f.close();}
@@ -68,7 +68,7 @@ test('частые события прокрутки не запускают п�
    await f.M.loadMore();await f.M.loadMore();
    assert.equal(f.calls.length,2);
    resolve({items:[meme('2')]});await settle();
-   assert.deepEqual(f.M.items.map(x=>x.id),['1','2']);
+   assert.deepEqual(Array.from(f.M.items,x=>x.id),['1','2']);
  }finally{f.close();}
 });
 test('повторы и исчерпание выдачи не приводят к дубликатам и повторным запросам',async()=>{
@@ -89,7 +89,7 @@ test('ошибка оставляет прошлую выдачу, повтор 
    assert.equal(f.w.document.getElementById('memes-feed-retry').hidden,false);
    assert.equal(f.w.document.querySelector('.meme-card'),first);
    await f.M.retryLoad();
-   assert.deepEqual(f.M.items.map(x=>x.id),['1','3']);
+   assert.deepEqual(Array.from(f.M.items,x=>x.id),['1','3']);
    assert.equal(f.w.document.getElementById('memes-feed-retry').hidden,true);
  }finally{f.close();}
 });
@@ -111,7 +111,7 @@ test('изменение поискового запроса перезапус�
    await f.w.loadMemes();
    f.w.document.getElementById('memes-search').value='кошки';
    f.M.changed();await f.M.enter();
-   assert.deepEqual(f.M.items.map(x=>x.id),['кошки']);
+   assert.deepEqual(Array.from(f.M.items,x=>x.id),['кошки']);
    assert.equal(f.calls.at(-1).body.q,'кошки');
    assert.deepEqual(f.calls.at(-1).body.seen,[]);
    assert.equal(f.w.document.querySelectorAll('.meme-card').length,1);
@@ -128,7 +128,7 @@ test('Обновить начинает новую ленту, не накапл
  let n=0;const f=setup(()=>({items:[meme(++n)]}));
  try{
    await f.w.loadMemes();await f.M.loadMore();assert.equal(f.M.items.length,2);
-   await f.M.refresh();assert.deepEqual(f.M.items.map(x=>x.id),['3']);
+   await f.M.refresh();assert.deepEqual(Array.from(f.M.items,x=>x.id),['3']);
    assert.equal(f.w.document.querySelectorAll('.meme-card').length,1);
  }finally{f.close();}
 });
