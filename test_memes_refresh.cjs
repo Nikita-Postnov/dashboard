@@ -171,3 +171,11 @@ test('смена запроса передаёт новый текст серв�
     assert.deepEqual(requests[1].seen,[]);
   }finally{f.close();}
 });
+
+
+test('после обновления MiniApp используется версионированный скрипт мемов',()=>{
+  const marker=html.match(/WORKSPACE-ASSETS:([a-f0-9]{64})/);
+  assert.ok(marker,'Нет контрольного отпечатка ресурсов');
+  assert.ok(html.includes('/miniapp/records.js?v='+marker[1].slice(0,16)),
+    'URL скрипта должен меняться вместе с отпечатком ресурсов');
+});
