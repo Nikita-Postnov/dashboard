@@ -138,7 +138,7 @@ test('смена запроса начинает новую подборку с 
     f.M.changed();
     assert.equal(f.M.seen.size,0);
     await f.w.loadMemes();
-    assert.deepEqual(queries,[['',1],['новые',1]]);
+    assert.deepEqual(queries,[['смешные мемы',1],['новые',1]]);
     assert.deepEqual(Array.from(f.M.items,x=>x.id),['11']);
   }finally{f.close();}
 });
