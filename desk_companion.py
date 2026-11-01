@@ -542,7 +542,7 @@ def windows_nlu_allowed_programs(value):
     seen = set()
     result = []
     for name in value[:30]:
-        if not isinstance(name, str):
+        if not isinstance(name, str) or any(ord(char) < 32 for char in name):
             continue
         name = " ".join(name.strip().split())
         if (not 2 <= len(name) <= 36 or
