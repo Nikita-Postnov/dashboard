@@ -95,7 +95,7 @@ def test_semantic_model_receives_only_validated_app_names():
                     "Telegram",
                     "Google Chrome",
                     "C:\\\\Windows\\\\System32\\\\cmd.exe",
-                    "bad\\nname",
+                    "bad\nname",
                     "x" * 60,
                     123,
                 ],
@@ -105,7 +105,7 @@ def test_semantic_model_receives_only_validated_app_names():
     assert reply.json() == {
         "ok": True, "intent": "clarify", "question": "Какую функцию нужно включить?"
     }
-    payload = json.loads(prompts[0].split("Недоверенные данные пользователя (JSON):\\n", 1)[1])
+    payload = json.loads(prompts[0].split("Недоверенные данные пользователя (JSON):\n", 1)[1])
     assert payload["allowed_programs"] == ["Google Chrome", "Telegram"]
     assert payload["text"] == "Включить регулятор"
 
