@@ -9023,6 +9023,7 @@ async def _desk_quick_reminder(text, at_ts, request):
 @app.get("/api/desk/nicholas/update")
 async def desk_nicholas_update(request: Request):
     from fastapi import HTTPException as _HTTPException
+    from fastapi.responses import JSONResponse as _JSONResponse
     value = request.headers.get("Authorization", "")
     token = value[7:] if value.startswith("Bearer ") else ""
     uid = await asyncio.to_thread(
@@ -9033,7 +9034,11 @@ async def desk_nicholas_update(request: Request):
     )
     if uid != _ADMIN_USER_ID:
         raise _HTTPException(status_code=403, detail="Обновления Николаса доступны только владельцу")
-    return await asyncio.to_thread(nicholas_updates.fetch_nicholas_release)
+    release = await asyncio.to_thread(nicholas_updates.fetch_nicholas_release)
+    return _JSONResponse(
+        content=release,
+        headers={"Cache-Control": "no-store, no-cache, max-age=0, must-revalidate"},
+    )
 
 
 desk_link.install(app, lambda: desk_link.Store(Path(_NOTES_PATH).parent / "desk_link.db",
