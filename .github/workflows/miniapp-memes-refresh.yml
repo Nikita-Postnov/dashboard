@@ -11,6 +11,8 @@ on:
       - test_meme_search.py
       - miniapp.html
       - test_memes_refresh.cjs
+      - test_memes_incremental.cjs
+      - test_memes_error_retention.cjs
       - package.json
       - package-lock.json
       - .github/workflows/miniapp-memes-refresh.yml
@@ -26,6 +28,8 @@ on:
       - test_meme_search.py
       - miniapp.html
       - test_memes_refresh.cjs
+      - test_memes_incremental.cjs
+      - test_memes_error_retention.cjs
       - package.json
       - package-lock.json
       - .github/workflows/miniapp-memes-refresh.yml
@@ -40,7 +44,7 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - run: node --test test_memes_refresh.cjs
+      - run: node --test test_memes_refresh.cjs test_memes_incremental.cjs test_memes_error_retention.cjs
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
