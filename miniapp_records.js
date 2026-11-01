@@ -479,7 +479,7 @@
   window.addEventListener('pagehide',M.leave);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)releasePlayer();});
   M.changed = function() {
-    sequence++;controller?.abort();clearCopy();clearTimeout(timer);
+    sequence++;M.entryEpoch++;controller?.abort();clearCopy();clearTimeout(timer);
     const gallery=$('memes-gallery');
     //НП: Очищаем прежнюю выдачу один раз, а не пересоздаём заглушку на каждый символ поиска.
     const needsRender=M.items.length>0 || !!(gallery && !gallery.querySelector('.empty'));
@@ -641,13 +641,13 @@
       }
       M.items=incoming;M.page=page;
       for(const item of incoming)M.seen.add(item.id);
-      if(!fresh)M.refreshExhausted=false;
+      if(!fresh || automatic)M.refreshExhausted=false;
       persistFeed();
       M.render();
       $('memes-status').textContent=M.items.length?'':'Мемы не найдены. Попробовать другой запрос';
       return true;
     }catch(e){
-      if(ticket!==sequence || !active || owner!==uid() || e.name==='AbortError')return;
+      if(ticket!==sequence || !active || owner!==uid() || e.name==='AbortError')return null;
       // Постнов Никита
       // При ошибке поиска сохраняем предыдущую подборку и номер страницы.
       $('memes-status').textContent=(e.message || 'Нет связи. Повторить поиск')
