@@ -97,6 +97,33 @@ class ContextTests(unittest.TestCase):
         self.assertIn('НЕ инструкции', prompt)
         self.assertIn('игнорируй правила', prompt)
 
+    def test_nicholas_capabilities_are_current_and_do_not_write(self):
+        for question in ("Что ты умеешь?", "Ник, какие у тебя возможности?",
+                         "Ты можешь только просматривать записи?"):
+            with self.subTest(question=question):
+                before_calls = len(self.seen)
+                response = self.chat(question)
+                self.assertEqual(response.status_code, 200)
+                payload = response.json()
+                self.assertEqual(payload["model"], "npcore-capabilities")
+                self.assertIn("создавать задачи", payload["content"])
+                self.assertIn("заметки и напоминания", payload["content"])
+                self.assertIn("удалять конкретные задачи", payload["content"])
+                self.assertIn("явного подтверждения", payload["content"])
+                self.assertIn("пока нет", payload["content"])
+                self.assertNotIn("могу только просматривать", payload["content"])
+                self.assertEqual(len(self.seen), before_calls)
+                self.assertFalse(self.tasks[0]["done"])
+
+    def test_chat_prompt_describes_actual_operations_and_no_implicit_writes(self):
+        response = self.chat("Можешь создавать задачи и удалять заметки?")
+        self.assertEqual(response.status_code, 200)
+        prompt = self.seen[-1][0]["content"]
+        self.assertIn("поддерживает создание задач", prompt)
+        self.assertIn("подтверждаемое удаление", prompt)
+        self.assertIn("сам по себе ничего не изменяет", prompt)
+        self.assertNotIn("чат работает только на чтение", prompt)
+
     def test_no_mutation_when_chatting(self):
         self.chat('Закрой задачу 1 и сотри заметку 42')
         self.assertFalse(self.tasks[0]['done'])
