@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - miniapp_records.js
+      - build_miniapp_assets.py
       - meme_feed.py
       - meme_search.py
       - test_meme_feed.py
@@ -18,6 +19,7 @@ on:
       - master
     paths:
       - miniapp_records.js
+      - build_miniapp_assets.py
       - meme_feed.py
       - meme_search.py
       - test_meme_feed.py
