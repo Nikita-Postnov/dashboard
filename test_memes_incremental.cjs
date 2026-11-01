@@ -22,7 +22,7 @@ function setup(fetchImpl=async()=>({ok:true,json:async()=>({ok:true,items:[]})})
   gallery.replaceChildren=function(...args){redraws++;return original(...args);};
   return{dom,w,M,gallery,redraws:()=>redraws,close(){M.leave();dom.window.close();}};
 }
-function item(id,title){return{id,kind:'image',title,url:'https://example.com/x.jpg',token:'a'};}
+function item(id,title){return{id:String(id),kind:'image',title,url:'https://example.com/x.jpg',token:'a'};}
 
 test('rapid typing replaces populated meme gallery only once before debounce',()=>{
   const f=setup();
