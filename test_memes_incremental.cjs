@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {JSDOM}=require('jsdom');
 const all=fs.readFileSync(__dirname+'/miniapp_records.js','utf8');
-const source=all.slice(all.indexOf('/* Internet memes: one online results page'));
+const source=all.slice(all.indexOf('/* Online meme gallery: infinite server-driven feed'));
 
 function setup(fetchImpl=async()=>({ok:true,json:async()=>({ok:true,items:[]})})){
   const dom=new JSDOM('<!doctype html><body>'
@@ -35,7 +35,7 @@ test('rapid typing replaces populated meme gallery only once before debounce',()
     assert.equal(f.redraws()-before,1,'only the first keystroke clears old results');
     assert.equal(f.gallery.querySelectorAll('.meme-card').length,0);
     assert.equal(f.gallery.querySelectorAll('.empty').length,1);
-    assert.equal(f.w.document.getElementById('memes-next').disabled,true);
+    assert.equal(f.M.items.length,0);
   }finally{f.close();}
 });
 
