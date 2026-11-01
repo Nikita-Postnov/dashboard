@@ -571,7 +571,7 @@
       if($('memes-status'))$('memes-status').textContent='Новых мемов больше нет. Измени поисковый запрос.';
       return;
     }
-    if(!M.items.length)return M.search(1);
+    if(!M.items.length)return M.seen.size && M.page<10 ? M.search(M.page+1,true) : M.search(1);
     if(M.page>=10) {
       M.refreshExhausted=true;
       if($('memes-refresh'))$('memes-refresh').disabled=true;
