@@ -4,6 +4,11 @@ on:
   pull_request:
     paths:
       - miniapp_records.js
+      - build_miniapp_assets.py
+      - meme_feed.py
+      - meme_search.py
+      - test_meme_feed.py
+      - test_meme_search.py
       - miniapp.html
       - test_memes_refresh.cjs
       - package.json
@@ -14,6 +19,11 @@ on:
       - master
     paths:
       - miniapp_records.js
+      - build_miniapp_assets.py
+      - meme_feed.py
+      - meme_search.py
+      - test_meme_feed.py
+      - test_meme_search.py
       - miniapp.html
       - test_memes_refresh.cjs
       - package.json
@@ -31,3 +41,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node --test test_memes_refresh.cjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v test_meme_feed.py

@@ -603,18 +603,7 @@
   // Постнов Никита
   // Загружаем следующую подборку без уже показанных мемов.
   M.refresh = function() {
-    if(M.refreshExhausted) {
-      if($('memes-status'))$('memes-status').textContent='Новых мемов больше нет. Измени поисковый запрос.';
-      return;
-    }
-    if(!M.items.length)return M.enter();
-    if(M.page>=10) {
-      M.refreshExhausted=true;
-      if($('memes-refresh'))$('memes-refresh').disabled=true;
-      if($('memes-status'))$('memes-status').textContent='Новых мемов больше нет. Измени поисковый запрос.';
-      return;
-    }
-    return M.search(M.page+1,true);
+    return M.enter();
   };
   M.search = async function(page=1,fresh=false,queryOverride=null,automatic=false) {
     if(typeof currentTab!=='undefined' && currentTab!=='memes')return null;
@@ -657,24 +646,41 @@
     finally{clearTimeout(timeout);}
   };
   // Постнов Никита
-  // На каждом входе перебираем новые страницы и варианты общего запроса.
-  // Даже если Telegram полностью пересоздаст MiniApp, уже просмотренные ID не повторятся.
+  // При открытии вкладки берём новую выдачу из серверной истории аккаунта.
   M.enter = async function() {
     restoreFeed();
-    const epoch=++M.entryEpoch, selection=settings();
-    for(let attempt=0;attempt<5;attempt++){
-      if(epoch!==M.entryEpoch || typeof currentTab!=='undefined' && currentTab!=='memes')return;
-      const cursor=M.autoCursor,page=cursor%10+1;
-      const query=selection.q || FEED_QUERIES[Math.floor(cursor/10)%FEED_QUERIES.length];
-      const found=await M.search(page,true,query,true);
-      if(epoch!==M.entryEpoch || typeof currentTab!=='undefined' && currentTab!=='memes')return;
-      if(found===null)return;
-      M.autoCursor=cursor+1;
-      persistFeed();
-      if(found===true)return;
-    }
-    M.items=[];M.render();
-    if($('memes-status'))$('memes-status').textContent='Пока не нашёл новых мемов. Нажми «Обновить» или измени запрос.';
+    const epoch=++M.entryEpoch, owner=uid(),selected=settings();
+    active=true;releasePlayer();clearCopy();clearTimeout(timer);
+    const ticket=++sequence;
+    controller?.abort();controller=new AbortController();
+    if(!$('memes-status'))return;
+    $('memes-status').textContent='Подбираю новые мемы…';
+    const timeout=setTimeout(()=>{
+      if(ticket===sequence && active){
+        controller.abort();
+        $('memes-status').textContent='Поиск отвечает долго. Повторить попытку';
+      }
+    },55000);
+    try{
+      if(navigator.onLine===false)throw Error('Для поиска мемов нужна связь');
+      const response=await fetch('/api/memes/online/feed',{
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({...selected,seen:Array.from(M.seen).slice(-FEED_HISTORY_LIMIT)}),
+        cache:'no-store',
+        signal:controller.signal
+      });
+      const data=await responseJSON(response);
+      if(ticket!==sequence || epoch!==M.entryEpoch || !active || owner!==uid())return;
+      if(!Array.isArray(data.items))throw Error('Неверный ответ сервера');
+      M.items=data.items;M.page=Number(data.page)||1;M.refreshExhausted=!!data.exhausted;
+      for(const item of M.items)M.seen.add(item.id);
+      persistFeed();M.render();
+      $('memes-status').textContent=M.items.length?'': 'Пока новых мемов нет. Попробуй позже или измени запрос.';
+    }catch(e){
+      if(ticket!==sequence || epoch!==M.entryEpoch || !active || owner!==uid() || e.name==='AbortError')return;
+      $('memes-status').textContent=e.message || 'Не удалось загрузить новые мемы';
+    }finally{clearTimeout(timeout);}
   };
   window.loadMemes = () => M.enter();
   document.addEventListener('keydown',event=>{

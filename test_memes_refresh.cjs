@@ -5,222 +5,177 @@ const fs = require('node:fs');
 const {JSDOM} = require('jsdom');
 
 const html = fs.readFileSync(__dirname+'/miniapp.html','utf8');
-const js = fs.readFileSync(__dirname+'/miniapp_records.js','utf8');
-const source = js.slice(js.indexOf('/* Internet memes: one online results page'));
+const sourceFile = fs.readFileSync(__dirname+'/miniapp_records.js','utf8');
+const source = sourceFile.slice(sourceFile.indexOf('/* Internet memes: one online results page'));
+const meme = id => ({
+  id:String(id),kind:'image',title:'Мем '+id,
+  url:'https://example.org/'+id+'.jpg',token:'test-token'
+});
 
-function setup(handler, options={}) {
-  const dom = new JSDOM('<!doctype html><body>'
-    +'<input id="memes-search"><select id="memes-kind"><option value="image">Картинки</option></select>'
+function setup(handler,options={}) {
+  const dom=new JSDOM('<!doctype html><body>'
+    +'<input id="memes-search"><select id="memes-kind"><option value="image">Картинки</option><option value="gif">GIF</option></select>'
     +'<button id="memes-refresh"></button><div id="memes-gallery"></div>'
     +'<span id="memes-count"></span><span id="memes-page"></span>'
     +'<button id="memes-prev"></button><button id="memes-next"></button>'
     +'<div id="memes-status"></div></body>',
     {url:'https://miniapp.test',runScripts:'outside-only'});
-  const w=dom.window;
+  const w=dom.window,calls=[];
   w.Telegram={WebApp:{initDataUnsafe:{user:{id:options.uid ?? 111}}}};
-  for(const [key,value] of Object.entries(options.storage || {}))w.localStorage.setItem(key,value);
-  w.fetch=async url=>({
-    ok:true,
-    json:async()=>({ok:true,items:handler(new URL(url,'https://miniapp.test').searchParams)})
-  });
+  Object.entries(options.storage||{}).forEach(([key,value])=>w.localStorage.setItem(key,value));
+  w.fetch=async (url,request={})=>{
+    const parsed=new URL(url,'https://miniapp.test');
+    const isFeed=parsed.pathname.endsWith('/feed');
+    const body=isFeed?JSON.parse(request.body||'{}'):Object.fromEntries(parsed.searchParams);
+    const info={path:parsed.pathname,body,method:request.method || 'GET',signal:request.signal};
+    calls.push(info);
+    const value=await handler(info);
+    return {ok:true,json:async()=>({ok:true,items:value.items || value,page:value.page||1,exhausted:!!value.exhausted})};
+  };
   w.eval(source);
-  return {w,M:w.NPMemes,storage:()=>Object.fromEntries(Array.from({length:w.localStorage.length},(_,i)=>w.localStorage.key(i)).map(key=>[key,w.localStorage.getItem(key)])),close:()=>{w.NPMemes.leave();w.close();}};
+  const stored=()=>Object.fromEntries(Array.from({length:w.localStorage.length},(_,i)=>w.localStorage.key(i)).map(key=>[key,w.localStorage.getItem(key)]));
+  return {w,M:w.NPMemes,calls,stored,close:()=>{w.NPMemes.leave();w.close();}};
 }
 
-const item = id=>({id:String(id),kind:'image',title:'Мем '+id,
-  url:'https://example.org/'+id+'.jpg',token:'token'});
-
-test('кнопка обновления присутствует во вкладке',()=>{
+test('вкладка содержит кнопку обновления',()=>{
   assert.match(html,/id="memes-refresh"[^>]+NPMemes\.refresh\(\)/);
 });
 
-test('обновление показывает следующий набор и пропускает повторы',async()=>{
-  const pages=[];
-  const f=setup(params=>{
-    const page=Number(params.get('page'));pages.push(page);
-    if(page===1)return[item(1),item(2)];
-    if(page===2)return[item(1),item(2)];
-    return[item(2),item(3)];
-  });
-  try {
-    await f.M.search(1);
-    assert.deepEqual(Array.from(f.M.items,x=>x.id),['1','2']);
-    await f.M.refresh();
-    assert.deepEqual(pages,[1,2,3]);
-    assert.deepEqual(Array.from(f.M.items,x=>x.id),['3']);
-    assert.equal(f.M.page,3);
-  }finally{f.close();}
-});
-
-test('при отсутствии новых результатов прежняя подборка сохраняется',async()=>{
-  const f=setup(()=>[item(1)]);
-  try {
-    await f.M.search(1);
-    await f.M.refresh();
-    assert.equal(f.M.items[0].id,'1');
-    assert.equal(f.M.refreshExhausted,true);
-    assert.equal(f.w.document.getElementById('memes-refresh').disabled,true);
-    assert.match(f.w.document.getElementById('memes-status').textContent,/Новых мемов больше нет/);
-  }finally{f.close();}
-});
-
-// Постнов Никита
-// Кнопка «Дальше» должна пропускать уже просмотренные мемы.
-
-// Постнов Никита
-// Следующая страница не должна повторять просмотренные мемы.
-test('следующая страница пропускает повторы',async()=>{
-  assert.match(
-    html,
-    /id="memes-next"[^>]+NPMemes\.search\(NPMemes\.page\+1,true\)/
-  );
-
-  const pages=[];
-  const f=setup(params=>{
-    const page=Number(params.get('page'));
-    pages.push(page);
-    if(page===1)return [item(1),item(2)];
-    if(page===2)return [item(1),item(2)];
-    return [item(2),item(3)];
-  });
-
-  try {
-    await f.M.search(1);
-    await f.M.search(f.M.page+1,true);
-
-    assert.deepEqual(pages,[1,2,3]);
-    assert.deepEqual(Array.from(f.M.items,x=>x.id),['3']);
-    assert.equal(f.M.page,3);
-  }finally{f.close();}
-});
-
-
-// Постнов Никита
-// Возврат на вкладку должен показывать новую подборку, а не первую страницу снова.
-test('каждый новый вход во вкладку автоматически получает ещё не просмотренные мемы',async()=>{
-  const pages=[];
-  const f=setup(params=>{
-    const page=Number(params.get('page'));
-    pages.push(page);
-    if(page===1)return[item(1),item(2)];
-    if(page===2)return[item(1),item(2)];
-    if(page===3)return[item(2),item(3)];
-    return[item(4)];
+test('каждый вход во вкладку использует серверную ленту вместо стартового поиска',async()=>{
+  let entry=0;
+  const f=setup(({path,method})=>{
+    assert.match(path,/\/api\/memes\/online\/feed$/);
+    assert.equal(method,'POST');
+    return {items:[meme(++entry)],page:entry};
   });
   try{
     await f.w.loadMemes();
-    assert.deepEqual(Array.from(f.M.items,x=>x.id),['1','2']);
+    assert.deepEqual(Array.from(f.M.items,x=>x.id),['1']);
     f.M.leave();
-    assert.equal(f.M.items.length,0);
-    assert.equal(f.M.seen.has('1'),true);
+    await f.w.loadMemes();
+    assert.deepEqual(Array.from(f.M.items,x=>x.id),['2']);
+    f.M.leave();
     await f.w.loadMemes();
     assert.deepEqual(Array.from(f.M.items,x=>x.id),['3']);
-    assert.deepEqual(pages,[1,2,3]);
-    f.M.leave();
-    await f.w.loadMemes();
-    assert.deepEqual(Array.from(f.M.items,x=>x.id),['4']);
-    assert.deepEqual(pages,[1,2,3,4]);
+    assert.equal(f.calls.length,3);
+    assert.equal(f.M.seen.size,3);
   }finally{f.close();}
 });
 
-// Постнов Никита
-// При изменении запроса история поиска сбрасывается без сохранения медиа на устройство.
-test('смена запроса начинает новую подборку с первой страницы',async()=>{
-  const queries=[];
-  const f=setup(params=>{
-    queries.push([params.get('q'),Number(params.get('page'))]);
-    return params.get('q')==='новые'?[item(11)]:[item(1)];
-  });
-  try {
-    await f.w.loadMemes();
-    f.M.leave();
-    f.w.document.getElementById('memes-search').value='новые';
-    f.M.changed();
-    assert.equal(f.M.seen.size,0);
-    await f.w.loadMemes();
-    assert.deepEqual(queries,[['смешные мемы',1],['новые',1]]);
-    assert.deepEqual(Array.from(f.M.items,x=>x.id),['11']);
-  }finally{f.close();}
-});
-
-// Постнов Никита
-// Не показываем уже просмотренные результаты при исчерпании доступных страниц.
-test('после десятой страницы автоматическая подборка переходит к новому поисковому варианту',async()=>{
-  const seen=[];
-  const f=setup(params=>{
-    seen.push([params.get('q'),Number(params.get('page'))]);
-    return[item(seen.length)];
-  });
+test('кнопка Обновить тоже запрашивает новую серверную подборку',async()=>{
+  let n=0;
+  const f=setup(()=>({items:[meme(++n)],page:n}));
   try{
-    for(let i=0;i<11;i++){await f.w.loadMemes();f.M.leave();}
-    assert.equal(seen.length,11);
-    assert.equal(seen[0][1],1);
-    assert.equal(seen[9][1],10);
-    assert.equal(seen[10][1],1);
-    assert.notEqual(seen[0][0],seen[10][0]);
+    await f.w.loadMemes();
+    await f.M.refresh();
+    assert.equal(n,2);
+    assert.deepEqual(Array.from(f.M.items,x=>x.id),['2']);
   }finally{f.close();}
 });
 
-
-// Постнов Никита
-// Идентификаторы просмотренных мемов и курсор переживают новое создание MiniApp.
-test('повторный запуск MiniApp не возвращает уже увиденные мемы',async()=>{
-  const pages=[];
-  const backend=params=>{
-    pages.push(Number(params.get('page')));
-    const page=Number(params.get('page'));
-    return page===1?[item(1),item(2)]:page===2?[item(1),item(2)]:[item(3)];
+test('первый вход после перезапуска отправляет предыдущую историю на сервер',async()=>{
+  let delivered=0;
+  const backend=({body})=>{
+    assert.ok(Array.isArray(body.seen));
+    if(delivered===0){
+      delivered++;
+      return {items:[meme('a'.repeat(16))],page:3};
+    }
+    assert.deepEqual(body.seen,['a'.repeat(16)]);
+    return {items:[meme('b'.repeat(16))],page:4};
   };
-  const first=setup(backend);
-  await first.w.loadMemes();
-  const storage=first.storage();
-  assert.equal(Object.keys(storage).length,1);
-  assert.doesNotMatch(JSON.stringify(storage),/https:\/\/example\.org/);
-  first.close();
-  const reopened=setup(backend,{storage});
+  const before=setup(backend);
+  await before.w.loadMemes();
+  const storage=before.stored();
+  before.close();
+  const after=setup(backend,{storage});
   try{
-    await reopened.w.loadMemes();
-    assert.deepEqual(pages,[1,2,3]);
-    assert.deepEqual(Array.from(reopened.M.items,x=>x.id),['3']);
-    assert.equal(reopened.M.autoCursor,3);
-  }finally{reopened.close();}
+    await after.w.loadMemes();
+    assert.deepEqual(Array.from(after.M.items,x=>x.id),['b'.repeat(16)]);
+    assert.equal(after.M.seen.size,2);
+    assert.doesNotMatch(JSON.stringify(after.stored()),/https:\/\/example\.org/);
+  }finally{after.close();}
 });
 
-// Постнов Никита
-// Постоянная одинаковая выдача не должна повторяться на экране после нового входа.
-test('если поисковик отдаёт те же мемы, показывается отсутствие новинок',async()=>{
-  const f=setup(()=>[item(1)]);
+test('сервер может сообщить об отсутствии новых мемов, не показывая старые',async()=>{
+  let first=true;
+  const f=setup(()=>{
+    if(first){first=false;return {items:[meme('a'.repeat(16))],page:1};}
+    return {items:[],page:1,exhausted:true};
+  });
   try{
-    await f.w.loadMemes();f.M.leave();
+    await f.w.loadMemes();
+    f.M.leave();
     await f.w.loadMemes();
     assert.equal(f.M.items.length,0);
-    assert.match(f.w.document.getElementById('memes-status').textContent,/не нашёл новых мемов/);
-    assert.equal(f.M.autoCursor,6);
+    assert.match(f.w.document.getElementById('memes-status').textContent,/новых мемов нет/i);
+    assert.equal(f.M.refreshExhausted,true);
   }finally{f.close();}
 });
 
-test('просмотренные мемы из одного аккаунта не попадают в другой',async()=>{
-  const first=setup(()=>[item(1)],{uid:111});
-  await first.w.loadMemes();
-  const storage=first.storage();first.close();
-  const second=setup(()=>[item(1)],{uid:222,storage});
+test('при прямом поиске и следующей странице фильтруются ранее показанные ID',async()=>{
+  const f=setup(info=>{
+    assert.match(info.path,/\/search$/);
+    return {items:info.body.page==='1'?[meme('1'),meme('2')]:[meme('2'),meme('3')]};
+  });
   try{
-    await second.w.loadMemes();
-    assert.deepEqual(Array.from(second.M.items,x=>x.id),['1']);
-    assert.equal(second.M.autoCursor,1);
-    assert.ok(Object.keys(second.storage()).some(key=>key.includes(':222')));
-  }finally{second.close();}
+    await f.M.search(1);
+    await f.M.search(2,true);
+    assert.deepEqual(Array.from(f.M.items,x=>x.id),['3']);
+    assert.equal(f.M.page,2);
+  }finally{f.close();}
 });
 
-test('смена пользовательского запроса очищает историю и начинает поиск заново',async()=>{
-  const urls=[];
-  const f=setup(params=>{urls.push([params.get('q'),Number(params.get('page'))]);return[item(1)];});
+test('при закрытии вкладки запоздалый ответ не отображает новые карточки',async()=>{
+  let resolve;
+  const pending=new Promise(r=>{resolve=r;});
+  const f=setup(()=>pending);
   try{
-    await f.w.loadMemes();f.M.leave();
-    f.w.document.getElementById('memes-search').value='новый запрос';
+    const loading=f.w.loadMemes();
+    f.M.leave();
+    resolve({items:[meme('a')],page:1});
+    await loading;
+    assert.equal(f.M.items.length,0);
+    assert.equal(f.w.document.getElementById('memes-gallery').children.length,0);
+  }finally{f.close();}
+});
+
+test('история мемов не переходит в другой Telegram-аккаунт',async()=>{
+  const before=setup(()=>({items:[meme('a'.repeat(16))]}),{uid:111});
+  await before.w.loadMemes();
+  const storage=before.stored();before.close();
+  const after=setup(({body})=>{
+    assert.deepEqual(body.seen,[]);
+    return {items:[meme('b'.repeat(16))]};
+  },{uid:222,storage});
+  try{
+    await after.w.loadMemes();
+    assert.equal(after.M.seen.size,1);
+    assert.equal(after.M.items[0].id,'b'.repeat(16));
+  }finally{after.close();}
+});
+
+test('смена запроса передаёт новый текст серверу и сбрасывает локальную историю',async()=>{
+  const requests=[];
+  const f=setup(({body})=>{
+    requests.push(body);
+    return {items:[meme('a'.repeat(16))]};
+  });
+  try{
+    await f.w.loadMemes();
+    f.M.leave();
+    f.w.document.getElementById('memes-search').value='кошачьи мемы';
     f.M.changed();
     await f.w.loadMemes();
-    assert.deepEqual(urls,[['смешные мемы',1],['новый запрос',1]]);
-    assert.equal(f.M.autoCursor,1);
+    assert.equal(requests[1].q,'кошачьи мемы');
+    assert.deepEqual(requests[1].seen,[]);
   }finally{f.close();}
+});
+
+
+test('после обновления MiniApp используется версионированный скрипт мемов',()=>{
+  const marker=html.match(/WORKSPACE-ASSETS:([a-f0-9]{64})/);
+  assert.ok(marker,'Нет контрольного отпечатка ресурсов');
+  assert.ok(html.includes('/miniapp/records.js?v='+marker[1].slice(0,16)),
+    'URL скрипта должен меняться вместе с отпечатком ресурсов');
 });
