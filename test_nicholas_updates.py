@@ -23,10 +23,6 @@ def sample_source():
 
 
 class NicholasUpdateTests(unittest.TestCase):
-    def setUp(self):
-        updates._cached = None
-        updates._cached_at = 0.0
-
     def test_route_is_native_get_only(self):
         self.assertTrue(desk_link.native_route("GET", "/api/desk/nicholas/update"))
         self.assertFalse(desk_link.native_route("POST", "/api/desk/nicholas/update"))
@@ -45,29 +41,33 @@ class NicholasUpdateTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             updates._release_from_source(b"x" * (updates.MAX_SOURCE_BYTES + 1))
 
-    def test_ssh_fetch_uses_fixed_repo_existing_credentials_and_cache(self):
-        source = sample_source()
+    def test_ssh_fetch_uses_fixed_repo_and_does_not_serve_stale_release(self):
+        first_source = sample_source()
+        second_source = first_source.replace(b"# filler", b"# newer ")
         calls = []
 
         def fake_run(command, **kwargs):
             calls.append((command, kwargs))
             checkout = Path(command[-1])
             checkout.mkdir()
-            (checkout / "Nicholas.py").write_bytes(source)
+            (checkout / "Nicholas.py").write_bytes(
+                first_source if len(calls) == 1 else second_source
+            )
             return SimpleNamespace(returncode=0, stderr=b"")
 
         with patch.object(subprocess, "run", side_effect=fake_run):
             first = updates.fetch_nicholas_release()
             second = updates.fetch_nicholas_release()
-        self.assertEqual(first, second)
-        self.assertEqual(len(calls), 1)
+        self.assertNotEqual(first["sha"], second["sha"])
+        self.assertEqual(len(calls), 2)
         argv, kwargs = calls[0]
         self.assertEqual(argv[-2], updates.NICHOLAS_SSH_REPO)
         self.assertEqual(argv[0], "git")
         self.assertEqual(kwargs["env"]["GIT_TERMINAL_PROMPT"], "0")
         self.assertIn("BatchMode=yes", kwargs["env"]["GIT_SSH_COMMAND"])
         self.assertIn("StrictHostKeyChecking=yes", kwargs["env"]["GIT_SSH_COMMAND"])
-        self.assertEqual(base64.b64decode(first["content"]), source)
+        self.assertEqual(base64.b64decode(first["content"]), first_source)
+        self.assertEqual(base64.b64decode(second["content"]), second_source)
         self.assertFalse(Path(argv[-1]).exists())
         self.assertNotIn("token", str(argv).lower())
 
@@ -76,7 +76,6 @@ class NicholasUpdateTests(unittest.TestCase):
             with self.assertRaises(HTTPException) as error:
                 updates.fetch_nicholas_release()
         self.assertEqual(error.exception.status_code, 503)
-        self.assertIsNone(updates._cached)
 
     def test_ssh_timeout_returns_503(self):
         with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired(cmd="git", timeout=40)):
@@ -130,6 +129,7 @@ class NicholasUpdateTests(unittest.TestCase):
                                       headers={"Authorization": "Bearer paired-token"})
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.json(), {"ok": True})
+                self.assertIn("no-store", response.headers["cache-control"])
 
 
 if __name__ == "__main__":
