@@ -64,7 +64,7 @@ test('final debounced meme query still fetches and renders fresh results',async(
     f.w.document.getElementById('memes-search').value='новый';
     f.M.changed();
     await new Promise(resolve=>setTimeout(resolve,700));
-    assert.equal(calls,1,'Состояние: '+f.w.document.getElementById('memes-status').textContent);
+    assert.equal(calls,1,'Состояние: '+JSON.stringify({status:f.w.document.getElementById('memes-status').textContent,loading:f.M.feedLoading,error:f.M.feedError,epoch:f.M.entryEpoch,items:f.M.items.length,online:f.w.navigator.onLine}));
     assert.equal(f.gallery.querySelectorAll('.meme-card').length,1);
     assert.match(f.gallery.textContent,/Новый мем/);
     assert.doesNotMatch(f.gallery.textContent,/Старый мем/);
