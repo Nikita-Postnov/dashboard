@@ -8,17 +8,13 @@ import os
 import subprocess
 import tempfile
 import threading
-import time
 
 from fastapi import HTTPException
 
 #НП: Адрес репозитория и ветка фиксированы на сервере, клиент не выбирает источник.
 NICHOLAS_SSH_REPO = "git@github.com:Nikita-Postnov/Nicholas.git"
 MAX_SOURCE_BYTES = 1_250_000
-_CACHE_SECONDS = 90
 _lock = threading.Lock()
-_cached_at = 0.0
-_cached = None
 
 
 def _git_blob_sha(content: bytes) -> str:
@@ -86,11 +82,6 @@ def _fetch_release_via_ssh() -> dict:
 
 
 def fetch_nicholas_release() -> dict:
-    global _cached_at, _cached
+    #НП: Всегда проверяем текущую main, чтобы кэш не подменял актуальную версию старой.
     with _lock:
-        if _cached is not None and time.monotonic() - _cached_at < _CACHE_SECONDS:
-            return _cached
-        release = _fetch_release_via_ssh()
-        _cached = release
-        _cached_at = time.monotonic()
-        return release
+        return _fetch_release_via_ssh()
