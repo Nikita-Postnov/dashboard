@@ -18,6 +18,10 @@ on:
       - master
     paths:
       - miniapp_records.js
+      - meme_feed.py
+      - meme_search.py
+      - test_meme_feed.py
+      - test_meme_search.py
       - miniapp.html
       - test_memes_refresh.cjs
       - package.json
