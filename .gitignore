@@ -15,3 +15,6 @@ tmp*.py
 node_modules/
 .pytest_cache/
 .ruff_cache/
+
+# Meme feed: user-scoped cursor and viewed hashes, never commit production history.
+Data/meme_feed.sqlite3*
