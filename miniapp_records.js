@@ -435,7 +435,7 @@
   // Kept only for recovering unfinished uploads made by the previous version.
   M.open = () => window.qcOpen('meme');
   M.leave = function() {
-    active=false;sequence++;clearTimeout(timer);controller?.abort();releasePlayer();clearCopy();M.items=[];M.seen.clear();M.refreshExhausted=false;M.page=1;
+    active=false;sequence++;clearTimeout(timer);controller?.abort();releasePlayer();clearCopy();M.items=[];
     $('online-meme-view')?.remove();
     $('memes-gallery')?.querySelectorAll('video').forEach(video=>{video.pause();video.removeAttribute('src');});
     $('memes-gallery')?.replaceChildren();if($('memes-count'))$('memes-count').textContent='';
@@ -571,7 +571,7 @@
       if($('memes-status'))$('memes-status').textContent='Новых мемов больше нет. Измени поисковый запрос.';
       return;
     }
-    if(!M.items.length)return M.search(1);
+    if(!M.items.length)return M.seen.size && M.page<10 ? M.search(M.page+1,true) : M.search(1);
     if(M.page>=10) {
       M.refreshExhausted=true;
       if($('memes-refresh'))$('memes-refresh').disabled=true;
@@ -615,7 +615,24 @@
     }
     finally{clearTimeout(timeout);}
   };
-  window.loadMemes = () => M.search(1);
+  // Постнов Никита
+  // При каждом входе ищем ещё не показанные в текущем сеансе мемы, сохраняя историю при смене вкладки.
+  M.enter = function() {
+    const owner = uid();
+    if(account !== owner) {
+      account=owner;M.items=[];M.seen.clear();M.refreshExhausted=false;M.page=1;
+    }
+    if(!M.seen.size)return M.search(1);
+    if(M.page>=10 || M.refreshExhausted) {
+      M.refreshExhausted=true;
+      M.items=[];
+      M.render();
+      if($('memes-status'))$('memes-status').textContent='Новых мемов больше нет. Измени поисковый запрос.';
+      return Promise.resolve();
+    }
+    return M.search(M.page+1,true);
+  };
+  window.loadMemes = () => M.enter();
   document.addEventListener('keydown',event=>{
     const view=$('online-meme-view');if(!view)return;
     if(event.key==='Escape'){view.remove();$('memes-search')?.focus();}
