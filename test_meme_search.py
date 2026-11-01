@@ -366,3 +366,38 @@ def test_invalid_certificates_are_not_retried(monkeypatch):
     with pytest.raises(M.ssl.SSLCertVerificationError):
         M.fetch_remote('https://example.org/a.png', 4)
     assert len(calls) == 1
+
+
+def test_fresh_feed_is_account_scoped_and_persists_between_requests(attachment_client, monkeypatch, tmp_path):
+    import meme_feed
+
+    client, *_ = attachment_client
+    monkeypatch.setattr(meme_feed, 'DB_PATH', tmp_path / 'feed.sqlite3')
+    monkeypatch.setattr(meme_feed.secrets, 'randbelow', lambda maximum: 0)
+    calls = []
+
+    def search(query, kind, page, proxy):
+        calls.append((query, page))
+        return [{'title': 'Мем', 'image': f'https://example.org/meme/{page}.jpg'}]
+
+    monkeypatch.setattr(M, 'search_web', search)
+    first = client.post('/api/memes/online/feed', json={'q': '', 'kind': 'image'})
+    second = client.post('/api/memes/online/feed', json={'q': '', 'kind': 'image'})
+    assert first.status_code == second.status_code == 200
+    assert first.headers['cache-control'].startswith('no-store')
+    assert first.json()['items'][0]['id'] != second.json()['items'][0]['id']
+    assert calls[:2] == [('смешные мемы', 1), ('смешные мемы', 2)]
+
+    other = client.post('/api/memes/online/feed', headers={'X-Telegram-Init-Data': 'uid:333'},
+                        json={'q': '', 'kind': 'image'})
+    assert other.status_code == 200
+    assert other.json()['items'][0]['id'] == first.json()['items'][0]['id']
+    assert (tmp_path / 'feed.sqlite3').exists()
+
+
+def test_fresh_feed_rejects_invalid_requests_and_requires_auth(attachment_client):
+    client, *_ = attachment_client
+    assert client.post('/api/memes/online/feed', json={'kind': 'bad'}).status_code == 422
+    assert client.post('/api/memes/online/feed', json={'seen': ['x'] * 2001}).status_code == 422
+    assert client.post('/api/memes/online/feed', json={'q': 'ok'}, 
+                       headers={'X-Telegram-Init-Data': 'invalid'}).status_code == 403

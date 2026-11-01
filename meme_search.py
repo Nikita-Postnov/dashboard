@@ -6,6 +6,8 @@ import hmac
 import http.client
 import ipaddress
 import json
+
+import meme_feed
 import re
 import secrets
 import socket
@@ -372,6 +374,28 @@ def media(data, as_png=False):
 def register(app, env):
     def uid(request):
         return int(request.state.uid)
+
+    @app.post('/api/memes/online/feed')
+    async def online_feed(body: dict, request: Request):
+        #НП: Сервер, а не Telegram WebView, помнит показанные мемы.
+        query = body.get('q', '')
+        kind = body.get('kind', 'image')
+        seen = body.get('seen', [])
+        if (not isinstance(query, str) or len(query) > 160
+                or kind not in ('image', 'gif', 'video')
+                or not isinstance(seen, list) or len(seen) > 2000):
+            return JSONResponse({'ok': False, 'error': 'Неверные параметры поиска'}, status_code=422, headers=NO_STORE)
+        try:
+            payload = await asyncio.to_thread(
+                meme_feed.next_batch, uid(request), query, kind, env['_groq_proxy_url'](),
+                search_web, normalize, seed_ids=seen,
+            )
+            return JSONResponse(payload, headers=NO_STORE)
+        except Exception:
+            return JSONResponse(
+                {'ok': False, 'error': 'Не удалось получить свежие мемы. Повторить поиск'},
+                status_code=503, headers=NO_STORE,
+            )
 
     @app.get('/api/memes/online/search')
     async def online_search(request: Request, q: str = Query('', max_length=160),
