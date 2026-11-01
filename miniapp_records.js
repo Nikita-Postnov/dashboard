@@ -356,13 +356,49 @@
 /* Internet memes: one online results page, no durable media or result storage. */
 (function () {
   'use strict';
-  const M = window.NPMemes = {items:[],page:1,seen:new Set(),refreshExhausted:false};
+  const M = window.NPMemes = {items:[],page:1,seen:new Set(),refreshExhausted:false,autoCursor:0,feedSignature:null,entryEpoch:0};
+  const FEED_QUERIES = ['смешные мемы','новые мемы','смешные картинки мемы','приколы и мемы','интернет мемы','забавные мемы','актуальные мемы','популярные мемы'];
+  const FEED_HISTORY_LIMIT = 2000;
   const $ = id => document?.getElementById(id);
   const uid = () => window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
   let sequence=0, account=uid(), controller, timer, active=false, player, playSequence=0, copyAsset, copying;
   const notify = message => window.toast?.(message);
   function action(label, fn) { const button=document.createElement('button');button.type='button';button.textContent=label;button.onclick=fn;return button; }
   function settings() { return {q:($('memes-search')?.value || '').trim(),kind:$('memes-kind')?.value || 'image'}; }
+  // Постнов Никита
+  // Храним только короткие идентификаторы уже увиденных мемов и курсор выдачи, не файлы, URL и текст запроса.
+  function feedFingerprint() {
+    const s=settings(), source=s.kind+'\\0'+s.q.toLocaleLowerCase(), chars=Array.from(source);
+    let h=2166136261;
+    for(const c of chars){h=Math.imul(h^c.codePointAt(0),16777619)>>>0;}
+    return h.toString(16).padStart(8,'0');
+  }
+  function feedStoreKey(owner) {
+    return owner == null || owner === '' ? null : 'npcore_meme_feed_v2:'+String(owner);
+  }
+  function persistFeed() {
+    const storageKey=feedStoreKey(uid());
+    if(!storageKey || !M.feedSignature)return;
+    const history=Array.from(M.seen).slice(-FEED_HISTORY_LIMIT);
+    if(history.length!==M.seen.size)M.seen=new Set(history);
+    try{localStorage.setItem(storageKey,JSON.stringify({version:2,signature:M.feedSignature,cursor:M.autoCursor,seen:history}));}catch(_){}
+  }
+  function restoreFeed() {
+    const owner=uid(),signature=feedFingerprint();
+    if(account===owner && M.feedSignature===signature)return;
+    account=owner;M.feedSignature=signature;M.seen=new Set();M.autoCursor=0;M.page=1;M.refreshExhausted=false;
+    const storageKey=feedStoreKey(owner);
+    if(!storageKey)return;
+    try{
+      const saved=JSON.parse(localStorage.getItem(storageKey)||'null');
+      if(!saved || saved.version!==2 || saved.signature!==signature)return;
+      if(Number.isSafeInteger(saved.cursor) && saved.cursor>=0 && saved.cursor<=1000000)M.autoCursor=saved.cursor;
+      if(Array.isArray(saved.seen))M.seen=new Set(saved.seen.filter(id=>typeof id==='string' && id.length>0 && id.length<=64).slice(-FEED_HISTORY_LIMIT));
+    }catch(_){}
+  }
+  function resetFeed() {
+    M.feedSignature=feedFingerprint();M.autoCursor=0;M.seen.clear();M.page=1;M.refreshExhausted=false;persistFeed();
+  }
   function authURL(path) {
     const url=new URL(path,location.origin),auth=window._getInitData?.() || window.Telegram?.WebApp?.initData || '';
     if(auth)url.searchParams.set('tgauth',auth);return url.pathname+url.search;
@@ -435,7 +471,7 @@
   // Kept only for recovering unfinished uploads made by the previous version.
   M.open = () => window.qcOpen('meme');
   M.leave = function() {
-    active=false;sequence++;clearTimeout(timer);controller?.abort();releasePlayer();clearCopy();M.items=[];
+    active=false;sequence++;M.entryEpoch++;clearTimeout(timer);controller?.abort();releasePlayer();clearCopy();M.items=[];
     $('online-meme-view')?.remove();
     $('memes-gallery')?.querySelectorAll('video').forEach(video=>{video.pause();video.removeAttribute('src');});
     $('memes-gallery')?.replaceChildren();if($('memes-count'))$('memes-count').textContent='';
@@ -443,11 +479,11 @@
   window.addEventListener('pagehide',M.leave);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)releasePlayer();});
   M.changed = function() {
-    sequence++;controller?.abort();clearCopy();clearTimeout(timer);
+    sequence++;M.entryEpoch++;controller?.abort();clearCopy();clearTimeout(timer);
     const gallery=$('memes-gallery');
     //НП: Очищаем прежнюю выдачу один раз, а не пересоздаём заглушку на каждый символ поиска.
     const needsRender=M.items.length>0 || !!(gallery && !gallery.querySelector('.empty'));
-    M.items=[];M.seen.clear();M.refreshExhausted=false;M.page=1;
+    M.items=[];resetFeed();
     if(needsRender)M.render();
     timer=setTimeout(()=>M.search(1),450);
   };
@@ -571,7 +607,7 @@
       if($('memes-status'))$('memes-status').textContent='Новых мемов больше нет. Измени поисковый запрос.';
       return;
     }
-    if(!M.items.length)return M.seen.size && M.page<10 ? M.search(M.page+1,true) : M.search(1);
+    if(!M.items.length)return M.enter();
     if(M.page>=10) {
       M.refreshExhausted=true;
       if($('memes-refresh'))$('memes-refresh').disabled=true;
@@ -580,10 +616,11 @@
     }
     return M.search(M.page+1,true);
   };
-  M.search = async function(page=1,fresh=false) {
-    if(typeof currentTab!=='undefined' && currentTab!=='memes')return;
+  M.search = async function(page=1,fresh=false,queryOverride=null,automatic=false) {
+    if(typeof currentTab!=='undefined' && currentTab!=='memes')return null;
+    restoreFeed();
     active=true;releasePlayer();clearCopy();const ticket=++sequence,owner=uid(),selected=settings();clearTimeout(timer);controller?.abort();controller=new AbortController();const signal=controller.signal;
-    if(account!==owner){account=owner;M.items=[];M.seen.clear();M.refreshExhausted=false;M.page=1;M.render();}
+    if(queryOverride!==null)selected.q=queryOverride;
     if(!$('memes-status'))return;$('memes-status').textContent='Ищу…';
     const timeout=setTimeout(()=>{if(ticket===sequence && active){controller.abort();$('memes-status').textContent='Поиск отвечает долго. Повторить или открыть поиск в браузере';}},35000);
     try{
@@ -595,6 +632,7 @@
       // При обновлении ищем новые результаты, переходя через страницы с повторами.
       const incoming=fresh?data.items.filter(item=>!M.seen.has(item.id)):data.items;
       if(fresh && !incoming.length) {
+        if(automatic)return false;
         if(page<10)return M.search(page+1,true);
         M.refreshExhausted=true;
         if($('memes-refresh'))$('memes-refresh').disabled=true;
@@ -603,34 +641,40 @@
       }
       M.items=incoming;M.page=page;
       for(const item of incoming)M.seen.add(item.id);
-      if(!fresh)M.refreshExhausted=false;
+      if(!fresh || automatic)M.refreshExhausted=false;
+      persistFeed();
       M.render();
       $('memes-status').textContent=M.items.length?'':'Мемы не найдены. Попробовать другой запрос';
+      return true;
     }catch(e){
-      if(ticket!==sequence || !active || owner!==uid() || e.name==='AbortError')return;
+      if(ticket!==sequence || !active || owner!==uid() || e.name==='AbortError')return null;
       // Постнов Никита
       // При ошибке поиска сохраняем предыдущую подборку и номер страницы.
       $('memes-status').textContent=(e.message || 'Нет связи. Повторить поиск')
         + (M.items.length ? ' · Предыдущие мемы сохранены.' : '');
+      return null;
     }
     finally{clearTimeout(timeout);}
   };
   // Постнов Никита
-  // При каждом входе ищем ещё не показанные в текущем сеансе мемы, сохраняя историю при смене вкладки.
-  M.enter = function() {
-    const owner = uid();
-    if(account !== owner) {
-      account=owner;M.items=[];M.seen.clear();M.refreshExhausted=false;M.page=1;
+  // На каждом входе перебираем новые страницы и варианты общего запроса.
+  // Даже если Telegram полностью пересоздаст MiniApp, уже просмотренные ID не повторятся.
+  M.enter = async function() {
+    restoreFeed();
+    const epoch=++M.entryEpoch, selection=settings();
+    for(let attempt=0;attempt<5;attempt++){
+      if(epoch!==M.entryEpoch || typeof currentTab!=='undefined' && currentTab!=='memes')return;
+      const cursor=M.autoCursor,page=cursor%10+1;
+      const query=selection.q || FEED_QUERIES[Math.floor(cursor/10)%FEED_QUERIES.length];
+      const found=await M.search(page,true,query,true);
+      if(epoch!==M.entryEpoch || typeof currentTab!=='undefined' && currentTab!=='memes')return;
+      if(found===null)return;
+      M.autoCursor=cursor+1;
+      persistFeed();
+      if(found===true)return;
     }
-    if(!M.seen.size)return M.search(1);
-    if(M.page>=10 || M.refreshExhausted) {
-      M.refreshExhausted=true;
-      M.items=[];
-      M.render();
-      if($('memes-status'))$('memes-status').textContent='Новых мемов больше нет. Измени поисковый запрос.';
-      return Promise.resolve();
-    }
-    return M.search(M.page+1,true);
+    M.items=[];M.render();
+    if($('memes-status'))$('memes-status').textContent='Пока не нашёл новых мемов. Нажми «Обновить» или измени запрос.';
   };
   window.loadMemes = () => M.enter();
   document.addEventListener('keydown',event=>{
