@@ -4,15 +4,16 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {JSDOM}=require('jsdom');
 const all=fs.readFileSync(__dirname+'/miniapp_records.js','utf8');
-const source=all.slice(all.indexOf('/* Internet memes: one online results page'));
+const source=all.slice(all.indexOf('/* Online meme gallery: infinite server-driven feed'));
 
 function setup(fetchImpl=async()=>({ok:true,json:async()=>({ok:true,items:[]})})){
   const dom=new JSDOM('<!doctype html><body>'
     +'<input id="memes-search"><select id="memes-kind"><option value="image">Картинки</option></select>'
     +'<div id="memes-gallery"></div><span id="memes-count"></span>'
     +'<span id="memes-page"></span><button id="memes-prev"></button><button id="memes-next"></button>'
-    +'<div id="memes-status"></div></body>',{url:'https://miniapp.test',runScripts:'outside-only'});
+    +'<div id="memes-status"></div><div id="memes-feed-footer"><div id="memes-feed-sentinel"></div><div id="memes-feed-status"></div><button id="memes-feed-retry" hidden></button></div></body>',{url:'https://miniapp.test',runScripts:'outside-only'});
   const w=dom.window;
+  w.Telegram={WebApp:{initDataUnsafe:{user:{id:111}}}};
   w.fetch=fetchImpl;
   w.eval(source);
   const M=w.NPMemes, gallery=w.document.getElementById('memes-gallery');
@@ -21,7 +22,7 @@ function setup(fetchImpl=async()=>({ok:true,json:async()=>({ok:true,items:[]})})
   gallery.replaceChildren=function(...args){redraws++;return original(...args);};
   return{dom,w,M,gallery,redraws:()=>redraws,close(){M.leave();dom.window.close();}};
 }
-function item(id,title){return{id,kind:'image',title,url:'https://example.com/x.jpg',token:'a'};}
+function item(id,title){return{id:String(id),kind:'image',title,url:'https://example.com/x.jpg',token:'a'};}
 
 test('rapid typing replaces populated meme gallery only once before debounce',()=>{
   const f=setup();
@@ -35,7 +36,7 @@ test('rapid typing replaces populated meme gallery only once before debounce',()
     assert.equal(f.redraws()-before,1,'only the first keystroke clears old results');
     assert.equal(f.gallery.querySelectorAll('.meme-card').length,0);
     assert.equal(f.gallery.querySelectorAll('.empty').length,1);
-    assert.equal(f.w.document.getElementById('memes-next').disabled,true);
+    assert.equal(f.M.items.length,0);
   }finally{f.close();}
 });
 
@@ -62,8 +63,8 @@ test('final debounced meme query still fetches and renders fresh results',async(
     f.M.items=[item(1,'Старый мем')];f.M.render();
     f.w.document.getElementById('memes-search').value='новый';
     f.M.changed();
-    await new Promise(resolve=>setTimeout(resolve,540));
-    assert.equal(calls,1);
+    await new Promise(resolve=>setTimeout(resolve,700));
+    assert.equal(calls,1,'Состояние: '+JSON.stringify({status:f.w.document.getElementById('memes-status').textContent,loading:f.M.feedLoading,error:f.M.feedError,epoch:f.M.entryEpoch,items:f.M.items.length,online:f.w.navigator.onLine}));
     assert.equal(f.gallery.querySelectorAll('.meme-card').length,1);
     assert.match(f.gallery.textContent,/Новый мем/);
     assert.doesNotMatch(f.gallery.textContent,/Старый мем/);
