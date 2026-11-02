@@ -15,7 +15,7 @@ function fixture(record={id:17,text:"Аня &quot;завтра\" O'Connor <tag>"
     const type=id==='rem-text'?'textarea':id==='rem-geo-enabled'?'input':id==='rem-geo-radius'||id==='rem-datetime'||id==='rem-datetime2'?'input':id==='modal-save'?'button':'div';
     return '<'+type+' id="'+id+'"'+(id==='rem-geo-enabled'?' type="checkbox"':'')+'></'+type+'>';
   }).join('');
-  const dom=new JSDOM('<!doctype html><html><body><div id="modal-overlay"><div>'+controls+'</div></div><button id="edit" onclick="openEditModal(17)">Изменить</button></body></html>',{url:'https://miniapp.test',runScripts:'outside-only'});
+  const dom=new JSDOM('<!doctype html><html><body><div id="modal-overlay"><div>'+controls+'</div></div><button id="edit" onclick="openEditModal(17)">Изменить</button></body></html>',{url:'https://miniapp.test',runScripts:'dangerously'});
   const w=dom.window,requests=[],toasts=[];
   w._remsCache=[record];w.NPRecords={clearReminderLink(){}};w.NPWorkspace={formOpened(){}};
   w._stHide=()=>{};w._kbReset=()=>{};w._focusField=()=>{};
