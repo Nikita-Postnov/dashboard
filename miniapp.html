@@ -749,6 +749,17 @@ body {
 .vc-btn.rec-active { border-color: #e74c3c; color: #e74c3c; background: rgba(231,76,60,0.12);
   animation: recPulse 1.2s infinite; }
 .vc-btn:disabled { opacity: 0.5; }
+/*НП: Иконка копирования на вкладке «Заметки» — без заливки и текста. */
+#vc-bar-note .note-copy-icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: 0 0 44px; width: 44px; min-height: 44px; margin-left: 8px;
+  padding: 0; background: transparent; color: var(--hint);
+  border: 1px solid var(--border); border-radius: 9px; cursor: pointer;
+}
+#vc-bar-note .note-copy-icon svg { display: block; }
+#vc-bar-note .note-copy-icon:focus-visible {
+  outline: 2px solid var(--btn); outline-offset: 2px;
+}
 /* ── EXPENSES v1 / METERS v1 / BDAYGIFT v1 ── */
 .exp-sum { background:var(--secondary); border-radius:12px; padding:12px 14px; margin-bottom:10px; }
 .exp-nav { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--hint); }
@@ -2544,7 +2555,7 @@ html#npcore-miniapp body #sp-in::placeholder { color:#202020 !important; opacity
     <button onclick="closeTemplatePicker()" style="margin-top:12px;width:100%;padding:9px;border-radius:9px;border:none;background:var(--overlay);color:var(--text);font-size:14px;cursor:pointer;">Закрыть</button>
   </div>
 </div>
-<div class="vc-bar" id="vc-bar-note" style="display:none"><button class="vc-btn" id="vc-btn-note" onclick="toggleVoiceCreate('note')">🎤 Голос</button></div>
+<div class="vc-bar" id="vc-bar-note" style="display:none"><button class="vc-btn" id="vc-btn-note" onclick="toggleVoiceCreate('note')">🎤 Голос</button><button type="button" class="note-copy-icon" id="notes-copy-value" onclick="copyNotesPreset()" title="Скопировать значение" aria-label="Скопировать значение"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"></rect><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"></path></svg></button></div>
 <div id="notes-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <section id="memes-list" style="display:none;padding-bottom:88px;">
   <form class="memes-toolbar" onsubmit="event.preventDefault();NPMemes.enter()"><input id="memes-search" type="search" maxlength="160" placeholder="Какой мем найти?" aria-label="Найти мем в интернете" oninput="NPMemes.changed()"><button type="submit" class="btn-primary">Найти</button></form>
@@ -14359,6 +14370,33 @@ async function delBirthday(idx) {
 }
 
 // ─────── NOTES ───────
+//НП: Копируем заданное значение только по явному нажатию на иконку; без всплывающих сообщений.
+function copyNotesPreset() {
+  var value = "1cJ2'T)7n";
+  function fallback() {
+    var field = document.createElement('textarea');
+    field.value = value;
+    field.setAttribute('readonly', '');
+    field.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;pointer-events:none;';
+    document.body.appendChild(field);
+    var previousFocus = document.activeElement;
+    field.focus();
+    field.select();
+    try { document.execCommand('copy'); } catch (e) {}
+    field.remove();
+    if (previousFocus && typeof previousFocus.focus === 'function') {
+      try { previousFocus.focus({preventScroll:true}); } catch (e) {}
+    }
+  }
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      var result = navigator.clipboard.writeText(value);
+      if (result && typeof result.catch === 'function') result.catch(fallback);
+      return;
+    } catch (e) {}
+  }
+  fallback();
+}
 function copyNoteText(text) {
   var t = String(text || '');
   if (!t) return;
