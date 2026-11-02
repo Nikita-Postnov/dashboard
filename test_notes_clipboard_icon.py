@@ -19,6 +19,7 @@ class NotesClipboardIconTests(unittest.TestCase):
         match = re.search(r'<button[^>]*id="notes-copy-value"[^>]*>(.*?)</button>', HTML, re.S)
         self.assertIsNotNone(match)
         self.assertRegex(match.group(0), r'aria-label="Скопировать значение"')
+        self.assertNotIn('title=', match.group(0))
         self.assertRegex(match.group(1), r'^<svg\b.*</svg>$')
         self.assertNotIn('🎤', match.group(1))
 
