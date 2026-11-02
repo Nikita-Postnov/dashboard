@@ -13410,16 +13410,14 @@ async function loadReminders() {
         <div class="actions">
           ${pauseBtn}
           ${skipBtn}
-          <button class="icon-btn" title="Изменить" onclick='openEditModal(${JSON.stringify({
-            id: r.id, text: r.text, datetime_local: r.datetime_local,
-          }).replace(/'/g, "&#39;")})'>${_icon('edit')}</button>
+          <button class="icon-btn" title="Изменить" onclick="openEditModal(${Number(r.id)})">${_icon('edit')}</button>
           <button class="icon-btn" title="Пометить как шаблон" onclick="toggleRemTemplate(${r.id})" style="${_isTpl ? 'filter:none;opacity:1;text-shadow:0 0 6px rgba(255,200,0,.5);' : 'filter:grayscale(1);opacity:.5;'}">\u2b50</button>
           <button class="icon-btn" title="Дублировать" onclick='dupReminder(${JSON.stringify(r.text).replace(/'/g, "&#39;")})'>⧉</button>
           <button class="icon-btn" title="Копировать" onclick="copyNoteText(this.dataset.t)" data-t="${escHtml(r.text)}">⎘</button>
           <button class="icon-btn" title="Перенести" onclick="convertRecord('reminder',${r.id})">${_icon('convert')}</button>
           <button class="icon-btn del" title="Удалить" onclick="delRem(${r.id})">${_icon('trash')}</button>
         </div>
-        <div class="text" style="cursor:pointer" onclick='openEditModal(${JSON.stringify({id: r.id, text: r.text, datetime_local: r.datetime_local}).replace(/'/g, "&#39;")})'>${escHtml(r.text)}</div>
+        <div class="text" style="cursor:pointer" onclick="openEditModal(${Number(r.id)})">${escHtml(r.text)}</div>
         <button class="record-link-btn" onclick="NPRecords.open('reminder',${r.id})">🔗 Связанные записи</button>
         ${_noteAttachPreview(r, '/api/reminders')}
         <div class="meta">
@@ -13577,23 +13575,68 @@ function openCreateModal() {
   if (_d2) _d2.value = '';
   var _ab = document.getElementById('rem-add-time-btn');
   if (_ab) _ab.textContent = '➕ Добавить ещё время';
+  //НП: Новое напоминание не наследует геопривязку предыдущего.
+  const cb=document.getElementById('rem-geo-enabled');
+  if (cb) cb.checked=false;
+  const fields=document.getElementById('rem-geo-fields');
+  if (fields) fields.style.display='none';
+  const coords=document.getElementById('rem-geo-coords');
+  if (coords) coords.value='';
+  const name=document.getElementById('rem-geo-name');
+  if (name) name.value='';
+  const radius=document.getElementById('rem-geo-radius');
+  if (radius) radius.value='200';
   document.getElementById('modal-overlay').classList.add('show'); window.NPWorkspace?.formOpened("modal-overlay");
   _kbReset();
   _focusField('rem-text');
 }
 
 function openEditModal(r) {
+  //НП: Не передаём текст напоминания в HTML-обработчик: специальные символы не должны ломать редактирование.
+  if (typeof r !== 'object' || r === null) {
+    r = (window._remsCache || []).find(item => String(item.id) === String(r));
+  }
+  if (!r || !Number.isSafeInteger(Number(r.id))) {
+    toast('Не удалось открыть напоминание. Обнови список и повтори.');
+    return;
+  }
   window.NPRecords?.clearReminderLink();
-  editingRemId = r.id;
+  editingRemId = Number(r.id);
   document.getElementById('modal-title').textContent = 'Изменить';
   if (window._stHide) window._stHide();
   document.getElementById('rem-text').value = r.text;
-  document.getElementById('rem-datetime').value = r.datetime_local;
+  document.getElementById('rem-datetime').value = r.datetime_local || '';
   _updateRemDow();
   _syncCalFromInput();
+  //НП: Убираем второе время от предыдущего открытого напоминания.
+  const second=document.getElementById('rem-time2-box');
+  if (second) second.style.display='none';
+  const secondTime=document.getElementById('rem-datetime2');
+  if (secondTime) secondTime.value='';
+  const secondButton=document.getElementById('rem-add-time-btn');
+  if (secondButton) secondButton.textContent='➕ Добавить ещё время';
+  //НП: Восстанавливаем геопривязку, чтобы её не стереть при сохранении.
+  const enabled=document.getElementById('rem-geo-enabled');
+  const coords=document.getElementById('rem-geo-coords');
+  const radius=document.getElementById('rem-geo-radius');
+  const name=document.getElementById('rem-geo-name');
+  const fields=document.getElementById('rem-geo-fields');
+  const hasGeo=r.geo_lat!=null && r.geo_lon!=null;
+  if (enabled) enabled.checked=hasGeo;
+  if (coords) coords.value=hasGeo?r.geo_lat+', '+r.geo_lon:'';
+  if (radius) radius.value=String(r.geo_radius_m || 200);
+  if (name) name.value=r.geo_place_name || '';
+  if (fields) fields.style.display=hasGeo?'block':'none';
   // Секция вложений — только при редактировании существующего напоминания.
   var _rasec = document.getElementById('rem-attach-sec');
-  if (_rasec) { _rasec.style.display = ''; remRenderAttach(); }
+  if (_rasec) {
+    _rasec.style.display='';
+    try { remRenderAttach(); } catch (error) {
+      const list=document.getElementById('rem-attach-list');
+      if (list) list.textContent='Вложения временно недоступны';
+      console.warn('reminder attachments:',error);
+    }
+  }
   document.getElementById('modal-overlay').classList.add('show'); window.NPWorkspace?.formOpened("modal-overlay");
   _kbReset();
   _focusField('rem-text');
@@ -13825,6 +13868,9 @@ async function saveReminder() {
     toast('Заполнить текст и время');
     return;
   }
+  const saveButton=document.getElementById('modal-save');
+  if (saveButton?.disabled) return;
+  if (saveButton) saveButton.disabled=true;
   try {
     let res;
     if (editingRemId) {
@@ -13878,7 +13924,11 @@ async function saveReminder() {
       })()),
       });
     }
-    const j = await res.json();
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok || j.ok === false || (!j.ok && !j.id)) {
+      toast('Не удалось сохранить: ' + (j.error || j.detail || 'ошибка сервера (' + res.status + ')'));
+      return;
+    }
     if (j.ok || j.id) {
       var _created2 = false;
       var _box2 = document.getElementById('rem-time2-box');
@@ -13907,7 +13957,9 @@ async function saveReminder() {
       toast('Ошибка: ' + (j.error || 'unknown'));
     }
   } catch (e) {
-    toast('Ошибка сети');
+    toast('Не удалось сохранить: ' + (e.message || 'ошибка сети'));
+  } finally {
+    if (saveButton) saveButton.disabled=false;
   }
 }
 
