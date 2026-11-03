@@ -8315,6 +8315,7 @@ def _rem_row_to_dict(row) -> dict:
         "datetime_iso": dt_local.isoformat(),
         "next_run_utc_ts": next_ts,
         "status": status,
+        "pause_until_utc_ts": (int(row["pause_until_utc_ts"]) if "pause_until_utc_ts" in row.keys() and row["pause_until_utc_ts"] is not None else None),
         "next_runs": _nr,
         "enabled": enabled,
         "interval_seconds": row["interval_seconds"],
@@ -9207,19 +9208,44 @@ desk_record_commands.install(
 
 @app.post("/api/reminders/{rid}/pause")
 async def api_reminders_pause(rid: int, request: Request = None):
+    """Бессрочная пауза или пауза до указанного московского времени."""
     _uid = getattr(request.state, "uid", ADMIN_USER_ID_FOR_REMINDERS) if request is not None else ADMIN_USER_ID_FOR_REMINDERS
+    payload = {}
+    if request is not None:
+        try:
+            raw = await request.body()
+            if raw:
+                payload = _json.loads(raw)
+                if not isinstance(payload, dict):
+                    return {"ok": False, "error": "Неверный формат запроса"}
+        except (ValueError, UnicodeError):
+            return {"ok": False, "error": "Некорректный JSON"}
+    pause_until = None
+    if payload.get("until") is not None:
+        value = payload["until"]
+        if not isinstance(value, str):
+            return {"ok": False, "error": "Укажите дату и время"}
+        try:
+            pause_until = _rem_local_to_utc_ts(value)
+            normalized = _rem_dt.fromtimestamp(
+                pause_until, _rem_tz(__import__("datetime").timedelta(hours=3))
+            ).strftime("%Y-%m-%dT%H:%M")
+            if normalized != value.replace(" ", "T") or pause_until <= int(time.time()):
+                return {"ok": False, "error": "Выберите будущую дату и время"}
+        except (ValueError, OverflowError):
+            return {"ok": False, "error": "Некорректная дата или время"}
     conn = sqlite3.connect(DB_PATH)
     try:
         cur = conn.execute(
-            "UPDATE reminders SET enabled = ? "
-            "WHERE id = ? AND user_id = ? AND enabled = ?",
-            (ENABLED_PAUSED, rid, _uid, ENABLED_ACTIVE),
+            "UPDATE reminders SET enabled = ?, pause_until_utc_ts = ? "
+            "WHERE id = ? AND user_id = ? AND enabled IN (?, ?)",
+            (ENABLED_PAUSED, pause_until, rid, _uid, ENABLED_ACTIVE, ENABLED_PAUSED),
         )
         conn.commit()
         affected = cur.rowcount
     finally:
         conn.close()
-    return {"ok": affected > 0}
+    return {"ok": affected > 0, "pause_until_utc_ts": pause_until}
 
 
 @app.post("/api/reminders/{rid}/resume")
@@ -9237,7 +9263,7 @@ async def api_reminders_resume(rid: int, request: Request = None):
         now_ts = int(time.time())
         new_ts = max(int(row[0]), now_ts + 60)
         cur = conn.execute(
-            "UPDATE reminders SET enabled = ?, next_run_utc_ts = ? "
+            "UPDATE reminders SET enabled = ?, next_run_utc_ts = ?, pause_until_utc_ts = NULL "
             "WHERE id = ? AND user_id = ? AND enabled = ?",
             (ENABLED_ACTIVE, new_ts, rid, _uid, ENABLED_PAUSED),
         )
