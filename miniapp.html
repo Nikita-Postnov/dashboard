@@ -13401,9 +13401,10 @@ async function loadReminders() {
         hour: '2-digit', minute: '2-digit',
       });
       const _isTpl = !!r.tpl;
+      const pauseExpiry = r.pause_until_utc_ts ? new Date(r.pause_until_utc_ts * 1000).toLocaleString('ru-RU', {timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}) : '';
       const statusLabel = _isTpl ? 'шаблон'
         : r.status === 'active' ? 'активно'
-        : r.status === 'paused' ? 'на паузе' : '';
+        : r.status === 'paused' ? ('на паузе' + (pauseExpiry ? ' до ' + pauseExpiry : ' бессрочно')) : '';
       // У шаблона кнопки паузы/возобновления нет: он всегда «спит».
       const pauseBtn = _isTpl ? ''
         : r.status === 'active'
@@ -13420,6 +13421,7 @@ async function loadReminders() {
       return `<div class="card ${(r.status === 'paused' && !_isTpl) ? 'paused' : ''}" id="rem-${r.id}">
         <div class="actions">
           ${pauseBtn}
+          ${_isTpl ? '' : `<button class="icon-btn" title="Пауза до даты и времени" onclick="openRemPauseUntil(${r.id})">📅</button>`}
           ${skipBtn}
           <button class="icon-btn" title="Изменить" onclick="openEditModal(${Number(r.id)})">${_icon('edit')}</button>
           <button class="icon-btn" title="Пометить как шаблон" onclick="toggleRemTemplate(${r.id})" style="${_isTpl ? 'filter:none;opacity:1;text-shadow:0 0 6px rgba(255,200,0,.5);' : 'filter:grayscale(1);opacity:.5;'}">\u2b50</button>
@@ -14018,9 +14020,75 @@ function useRemTemplate(text) {
   if (typeof dupReminder === 'function') dupReminder(text);
 }
 async function pauseRem(id) {
-  await fetch(`/api/reminders/${id}/pause`, { method: 'POST' });
-  toast('⏸ Пауза');
-  loadReminders();
+  try {
+    const response = await fetch('/api/reminders/' + id + '/pause', { method: 'POST' });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || 'Не удалось приостановить напоминание');
+    toast('⏸ Пауза бессрочно');
+    await loadReminders();
+  } catch (error) {
+    toast(error.message || 'Ошибка постановки на паузу');
+  }
+}
+
+function _remMoscowDateTime(date) {
+  return new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }).format(date).replace(' ', 'T');
+}
+
+function openRemPauseUntil(id) {
+  const rem = (window._remsCache || []).find(r => Number(r.id) === Number(id));
+  if (!rem || rem.tpl) return;
+  document.getElementById('rem-pause-until-overlay')?.remove();
+  const overlay = document.createElement('div');
+  overlay.id = 'rem-pause-until-overlay';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.65);display:flex;align-items:center;justify-content:center;padding:18px;';
+  const form = document.createElement('form');
+  form.style.cssText = 'background:var(--card-bg,var(--bg,#222));color:var(--text,#fff);border:1px solid var(--border,rgba(160,160,160,.3));border-radius:14px;padding:18px;max-width:390px;width:100%;box-shadow:0 12px 42px rgba(0,0,0,.45);';
+  form.innerHTML = '<div style="font-size:18px;font-weight:650;margin-bottom:12px;">⏸ Пауза до даты</div>' +
+    '<label for="rem-pause-until-date" style="display:block;margin-bottom:8px;">Дата и время (Москва)</label>' +
+    '<input id="rem-pause-until-date" type="datetime-local" required style="width:100%;box-sizing:border-box;padding:10px;border-radius:8px;margin-bottom:8px;">' +
+    '<div style="font-size:12px;opacity:.7;margin-bottom:16px;">После указанного времени напоминание возобновится автоматически.</div>' +
+    '<div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">' +
+    '<button type="button" data-action="cancel" style="padding:9px 14px;">Отмена</button>' +
+    '<button type="submit" data-action="save" style="padding:9px 14px;">Приостановить</button></div>';
+  overlay.appendChild(form);
+  document.body.appendChild(overlay);
+  const input = form.querySelector('#rem-pause-until-date');
+  const minDate = _remMoscowDateTime(new Date(Date.now() + 60000));
+  input.min = minDate;
+  input.value = rem.pause_until_utc_ts && rem.pause_until_utc_ts * 1000 > Date.now()
+    ? _remMoscowDateTime(new Date(rem.pause_until_utc_ts * 1000))
+    : _remMoscowDateTime(new Date(Date.now() + 3600000));
+  const close = () => overlay.remove();
+  form.querySelector('[data-action="cancel"]').addEventListener('click', close);
+  overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!input.value || input.value <= _remMoscowDateTime(new Date())) {
+      toast('Выберите будущую дату и время'); return;
+    }
+    const save = form.querySelector('[data-action="save"]');
+    save.disabled = true;
+    try {
+      const response = await fetch('/api/reminders/' + id + '/pause', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ until: input.value }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || 'Не удалось сохранить паузу');
+      close();
+      toast('⏸ Пауза до ' + input.value.replace('T', ' ') + ' (МСК)');
+      await loadReminders();
+    } catch (error) {
+      toast(error.message || 'Ошибка сохранения паузы');
+    } finally {
+      save.disabled = false;
+    }
+  });
 }
 
 async function skipRem(id) {
@@ -14033,9 +14101,15 @@ async function skipRem(id) {
   } catch(e) { alert('Сбой: '+e); }
 }
 async function resumeRem(id) {
-  await fetch(`/api/reminders/${id}/resume`, { method: 'POST' });
-  toast('▶️ Возобновлено');
-  loadReminders();
+  try {
+    const response = await fetch('/api/reminders/' + id + '/resume', { method: 'POST' });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || 'Не удалось возобновить напоминание');
+    toast('▶️ Возобновлено');
+    await loadReminders();
+  } catch (error) {
+    toast(error.message || 'Ошибка возобновления');
+  }
 }
 
 // Постнов Никита
