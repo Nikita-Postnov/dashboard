@@ -1,0 +1,24 @@
+name: Vault copy value checks
+
+on:
+  pull_request:
+    paths:
+      - "miniapp.html"
+      - "test_vault_copy_value.cjs"
+      - ".github/workflows/vault-copy.yml"
+  push:
+    paths:
+      - "miniapp.html"
+      - "test_vault_copy_value.cjs"
+      - ".github/workflows/vault-copy.yml"
+
+jobs:
+  vault-copy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify vault password copy values
+        run: node --test test_vault_copy_value.cjs
