@@ -1,0 +1,81 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+
+const html = fs.readFileSync(path.join(__dirname, 'miniapp.html'), 'utf8');
+const splitStart = html.indexOf('function _vfSplit(val)');
+const vaultStart = html.indexOf('async function vaultShow(id)');
+assert.notEqual(splitStart, -1);
+assert.notEqual(vaultStart, -1);
+const splitSource = html.slice(splitStart, html.indexOf('function _vfRow(', splitStart));
+const vaultSource = html.slice(vaultStart, html.indexOf('// ── Форма записи', vaultStart));
+
+function fixture(value) {
+  const box = { innerHTML: '' };
+  const context = {
+    document: { getElementById(id) { return id === 'vb-7' ? box : null; } },
+    _vaultItems: [{ id: 7, nonce: 'fixture', blob: 'fixture' }],
+    _vaultKey: { unlocked: true },
+    _b64ToBytes() { return new Uint8Array(0); },
+    _vaultDecrypt: async () => value,
+    _totp: { parse() { return null; } },
+    _totpTick() { },
+    escHtml: (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;').replace(/>/g, '&gt;'),
+    toast() { },
+  };
+  vm.createContext(context);
+  vm.runInContext(splitSource + '\n' + vaultSource, context);
+  return { context, box };
+}
+
+function buttonValues(markup) {
+  return [...markup.matchAll(/data-v="([^"]*)"/g)]
+    .map((match) => match[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+}
+
+test('additional account copies password only, without the field label', async () => {
+  const secret = 'Example-S3cret!456';
+  const { context, box } = fixture(
+    'primary@example.test | main-password | Логин: secondary@example.test | Пароль: ' + secret,
+  );
+  await context.vaultShow(7);
+  const values = buttonValues(box.innerHTML);
+  assert.deepEqual(values.slice(0, 4), [
+    'primary@example.test', 'main-password', 'secondary@example.test', secret,
+  ]);
+  assert.equal(values.includes('Пароль: ' + secret), false);
+  assert.match(box.innerHTML, /Пароль/);
+});
+
+test('named custom fields copy their values, unnamed fields are unchanged', async () => {
+  const { context, box } = fixture(
+    'login | password | Восстановление: recovery-code | https://service.test/path | Token: a:b:c',
+  );
+  await context.vaultShow(7);
+  const values = buttonValues(box.innerHTML);
+  assert.deepEqual(values.slice(2, 5), [
+    'recovery-code', 'https://service.test/path', 'a:b:c',
+  ]);
+  assert.equal(values[values.length - 1],
+    'login | password | Восстановление: recovery-code | https://service.test/path | Token: a:b:c');
+});
+
+test('empty named fields never create copy buttons', async () => {
+  const { context, box } = fixture('login | password | Пароль: ');
+  await context.vaultShow(7);
+  const values = buttonValues(box.innerHTML);
+  assert.equal(values.length, 3); // login, password, Всё
+  assert.equal(values[0], 'login');
+  assert.equal(values[1], 'password');
+});
+
+test('escaped symbols are preserved when selecting the copied value', async () => {
+  const secret = 'a&b"c';
+  const { context, box } = fixture('login | password | Пароль: ' + secret);
+  await context.vaultShow(7);
+  const values = buttonValues(box.innerHTML);
+  assert.equal(values[2], secret);
+});
