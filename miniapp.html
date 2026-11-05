@@ -9418,7 +9418,7 @@ async function vaultShow(id) {
       if (v.length === 0) return;
       var pair = _vfSplit(v);
       var value = pair.k ? pair.v : v;
-      if (!value.length) return;
+      if (!value.length || /^(?:Пароль|Логин):$/.test(v)) return;
       var lbl = v.length > 8 ? v.slice(0, 8) + '…' : v;
       _btns += _btn(lbl, value);
     });
