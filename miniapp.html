@@ -9412,12 +9412,15 @@ async function vaultShow(id) {
     } else {
       _btns += _btn(_lbl(_parts[0]), _parts[0]);
     }
-    // Кнопки для произвольных полей: показываем начало значения,
-    // чтобы отличать их друг от друга.
-    _parts.slice(2).forEach(function (v, i) {
+    // У дополнительных полей подпись используется только для отображения.
+    // При копировании передаём значение без «Пароль: », «Логин: » и т. п.
+    _parts.slice(2).forEach(function (v) {
       if (v.length === 0) return;
+      var pair = _vfSplit(v);
+      var value = pair.k ? pair.v : v;
+      if (!value.length) return;
       var lbl = v.length > 8 ? v.slice(0, 8) + '…' : v;
-      _btns += _btn(lbl, v);
+      _btns += _btn(lbl, value);
     });
     if (_parts.join('').trim()) _btns += _btn('Всё', _parts.join(' | '));
     box.innerHTML = '<div class="vault-body">' + escHtml(text) + '</div>'
