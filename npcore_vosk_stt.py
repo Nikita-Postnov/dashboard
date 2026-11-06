@@ -88,9 +88,6 @@ def transcribe(raw, filename):
 
 
 def _worker(audio_path):
-    from vosk import KaldiRecognizer, Model, SetLogLevel
-
-    SetLogLevel(-1)
     decoded = subprocess.run(
         [
             "/usr/bin/ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
@@ -109,6 +106,9 @@ def _worker(audio_path):
         return _error("local_audio")
     if len(pcm) < 16000:
         return _error("local_empty")
+    from vosk import KaldiRecognizer, Model, SetLogLevel
+
+    SetLogLevel(-1)
     model = Model(str(MODEL))
     recognizer = KaldiRecognizer(model, 16000)
     phrases = []
