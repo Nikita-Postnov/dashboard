@@ -2679,6 +2679,20 @@ def _whisper_transcribe_diagnostic(raw: bytes, filename: str) -> dict:
     result = _groq_whisper_transcribe_diagnostic(raw, filename)
     if result.get("ok") or result.get("code") in {"audio", "empty", "speech"}:
         return result
+    if os.environ.get("NPCORE_VOSK_STT_ENABLED") == "1":
+        try:
+            from npcore_vosk_stt import transcribe as vosk_transcribe
+            local = vosk_transcribe(raw, filename)
+        except Exception as exc:
+            log.warning("voice_stt: vosk unexpected %s", type(exc).__name__)
+            local = {"ok": False, "code": "local_unavailable",
+                     "error": "Локальное распознавание временно недоступно"}
+        if local.get("ok") or local.get("code") in {"local_audio", "local_empty", "local_busy"}:
+            return local
+        log.warning("voice_stt: vosk fallback code=%s",
+                    str(local.get("code") or "unknown")[:32])
+        if os.environ.get("NPCORE_OPENROUTER_STT_ENABLED") != "1":
+            return local
     if os.environ.get("NPCORE_OPENROUTER_STT_ENABLED") != "1":
         log.debug("voice_stt: OpenRouter audio disabled; retaining Groq error")
         return result
