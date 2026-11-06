@@ -18,7 +18,7 @@ test('Неудачное распознавание не заполняет по
   const guard = mic.indexOf("if (!d.ok || typeof d.text !== 'string' || !d.text.trim())");
   const input = mic.indexOf("document.getElementById('qadd-in')");
   assert.ok(guard >= 0 && guard < input);
-  assert.match(mic.slice(guard, input), /_qaVoiceError\(true\)/);
+  assert.match(mic.slice(guard, input), /_qaVoiceError\(true,\s*d\.error/);
   assert.match(mic.slice(guard, input), /return;/);
 });
 
