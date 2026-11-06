@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const html = fs.readFileSync('miniapp.html', 'utf8');
-const start = html.indexOf('window._qaVoiceError = function (visible) {');
+const start = html.indexOf('window._qaVoiceError = function (visible, message) {');
 const end = html.indexOf('\n</script>', start);
 assert.ok(start >= 0 && end > start);
 const source = html.slice(start, end);
