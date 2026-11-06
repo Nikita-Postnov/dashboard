@@ -133,6 +133,31 @@ def test_openrouter_voice_result_keeps_existing_intent():
 
 
 
+def test_local_vosk_failure_is_reported_without_private_details():
+    with patch.object(desk_link, 'token_uid', return_value=17):
+        client = client_for(
+            lambda uid, audio: {'ok': False, 'code': 'local_timeout',
+                                'error': 'private worker details'},
+        )
+        response = client.post('/api/desk/voice', json=pcm())
+        assert response.status_code == 503
+        assert 'Vosk' in response.json()['detail']
+        assert 'private' not in response.text
+
+
+def test_local_vosk_result_preserves_voice_intent():
+    with patch.object(desk_link, 'token_uid', return_value=17):
+        client = client_for(
+            lambda uid, audio: {'ok': True, 'text': 'Создай задачу проверить отчёт',
+                                'provider': 'vosk'},
+            lambda uid, phrase: {'content': '{"intent":"task_create","text":"Проверить отчёт"}'},
+        )
+        response = client.post('/api/desk/voice', json=pcm())
+        assert response.status_code == 200
+        assert response.json()['text'] == 'Создай задачу проверить отчёт'
+        assert response.json()['action']['intent'] == 'task_create'
+
+
 def test_ai_failure_falls_back_to_read_only_chat():
     with patch.object(desk_link,'token_uid',return_value=17):
         client=client_for(lambda uid,audio:'Напомни позвонить',lambda uid,txt: {'content':'Ошибка AI'})
