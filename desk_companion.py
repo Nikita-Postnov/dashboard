@@ -774,6 +774,12 @@ def install(app, store, allowed, tasks, toggle_done, create, ai,
                     "or_provider": "OpenRouter временно недоступен",
                     "or_internal": "Резервное распознавание OpenRouter недоступно",
                     "or_empty": "OpenRouter не распознал речь",
+                    "local_missing": "Локальный Vosk не настроен на сервере",
+                    "local_unavailable": "Локальное распознавание Vosk недоступно",
+                    "local_timeout": "Локальное распознавание Vosk превысило время ожидания",
+                    "local_busy": "Локальный Vosk обрабатывает другое сообщение",
+                    "local_audio": "Локальный Vosk не принял аудиозапись",
+                    "local_empty": "Локальный Vosk не распознал речь",
                 }
                 raise HTTPException(
                     429 if code == "rate_limit" else 503,
