@@ -67,6 +67,45 @@ def test_transcription_failure_fails_explicitly():
         assert r.status_code==503
 
 
+def test_voice_diagnostic_proxy_failure_is_explained():
+    with patch.object(desk_link, 'token_uid', return_value=17):
+        client = client_for(
+            lambda uid, audio: {'ok': False, 'code': 'proxy',
+                                'error': 'secret internal proxy url'},
+        )
+        response = client.post('/api/desk/voice', json=pcm())
+        assert response.status_code == 503
+        assert 'VPN-прокси NPCore' in response.json()['detail']
+        assert 'secret' not in response.text
+
+
+def test_voice_diagnostic_success_keeps_existing_intent():
+    with patch.object(desk_link, 'token_uid', return_value=17):
+        client = client_for(
+            lambda uid, audio: {'ok': True, 'text': 'Создай задачу проверить отчет'},
+            lambda uid, phrase: {'content': '{"intent":"task_create","text":"Проверить отчет"}'},
+        )
+        response = client.post('/api/desk/voice', json=pcm())
+        assert response.status_code == 200
+        assert response.json()['action']['intent'] == 'task_create'
+        assert response.json()['text'] == 'Создай задачу проверить отчет'
+
+
+def test_voice_diagnostic_rate_limit_is_429():
+    with patch.object(desk_link, 'token_uid', return_value=17):
+        client = client_for(lambda uid, audio: {'ok': False, 'code': 'rate_limit'})
+        response = client.post('/api/desk/voice', json=pcm())
+        assert response.status_code == 429
+        assert 'Groq' in response.json()['detail']
+
+
+def test_voice_diagnostic_empty_stays_error():
+    with patch.object(desk_link, 'token_uid', return_value=17):
+        client = client_for(lambda uid, audio: {'ok': True, 'text': '   '})
+        response = client.post('/api/desk/voice', json=pcm())
+        assert response.status_code == 503
+
+
 def test_ai_failure_falls_back_to_read_only_chat():
     with patch.object(desk_link,'token_uid',return_value=17):
         client=client_for(lambda uid,audio:'Напомни позвонить',lambda uid,txt: {'content':'Ошибка AI'})

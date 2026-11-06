@@ -9155,7 +9155,7 @@ async def _desk_shared_context(uid):
 
 
 async def _desk_voice_transcribe(uid, wav):
-    return await asyncio.to_thread(_whisper_transcribe, wav, "nicholas.wav")
+    return await asyncio.to_thread(_whisper_transcribe_diagnostic, wav, "nicholas.wav")
 
 async def _desk_voice_interpret(uid, phrase):
     guide = (

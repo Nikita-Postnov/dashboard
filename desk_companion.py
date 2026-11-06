@@ -749,6 +749,27 @@ def install(app, store, allowed, tasks, toggle_done, create, ai,
             spoken = await call(transcribe, uid, raw)
         except Exception as error:
             raise HTTPException(503, "Сервис распознавания речи недоступен") from error
+        if isinstance(spoken, dict):
+            if spoken.get("ok") is not True:
+                code = str(spoken.get("code") or "")
+                causes = {
+                    "key": "Распознавание речи не настроено на сервере NPCore",
+                    "proxy": "VPN-прокси NPCore недоступен: проверь AdGuard VPN",
+                    "connection": "NPCore не может подключиться к сервису распознавания",
+                    "timeout": "Сервис распознавания не ответил вовремя",
+                    "network": "Сбой подключения NPCore к распознаванию речи",
+                    "auth": "Groq отклонил API-ключ распознавания",
+                    "rate_limit": "Groq ограничил частоту запросов распознавания",
+                    "audio": "Groq отклонил формат или содержимое аудиозаписи",
+                    "provider": "Сервис распознавания Groq временно недоступен",
+                    "empty": "Whisper не распознал речь. Попробуй произнести фразу ещё раз",
+                    "speech": "Whisper не смог разобрать речь",
+                }
+                raise HTTPException(
+                    429 if code == "rate_limit" else 503,
+                    causes.get(code, "Не удалось распознать речь через NPCore"),
+                )
+            spoken = spoken.get("text")
         if not isinstance(spoken, str) or not spoken.strip():
             raise HTTPException(503, "Не удалось распознать речь. Можно ввести текст вручную")
         spoken = spoken.strip()[:MAX_INPUT]
