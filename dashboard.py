@@ -2550,28 +2550,64 @@ def _fix_audio_duration(raw: bytes, ext: str = "webm") -> tuple[bytes, str, str]
     return raw, ext, "audio/webm"
 
 
-def _whisper_transcribe(raw: bytes, filename: str) -> str:
-    """Транскрибирует аудио через Groq Whisper (httpx + SOCKS-прокси)."""
+def _whisper_transcribe_diagnostic(raw: bytes, filename: str) -> dict:
+    """Результат распознавания и безопасная категория ошибки без публикации ключа или записи."""
     import httpx
     try:
         key = open(_GROQ_KEY_PATH, encoding="utf-8").read().strip()
-    except Exception:
-        return ""
-    proxy = _groq_proxy_url()
+    except (OSError, UnicodeError):
+        log.warning("quick_voice: whisper key unavailable")
+        return {"ok": False, "error": "Сервис распознавания не настроен на сервере", "code": "key"}
+    if not key:
+        log.warning("quick_voice: whisper key empty")
+        return {"ok": False, "error": "Ключ распознавания на сервере пуст", "code": "key"}
     try:
-        with httpx.Client(proxy=proxy, timeout=90) as c:
-            r = c.post(
+        with httpx.Client(proxy=_groq_proxy_url(), timeout=60, trust_env=False) as client:
+            response = client.post(
                 "https://api.groq.com/openai/v1/audio/transcriptions",
                 headers={"Authorization": f"Bearer {key}"},
                 files={"file": (filename, raw, "application/octet-stream")},
                 data={"model": "whisper-large-v3", "language": "ru",
                       "response_format": "text"},
             )
-        if r.status_code == 200:
-            return (r.text or "").strip()
-        return ""
-    except Exception:
-        return ""
+    except httpx.ProxyError:
+        log.warning("quick_voice: proxy error")
+        return {"ok": False, "error": "Не работает VPN-прокси сервера NPCore", "code": "proxy"}
+    except httpx.ConnectError:
+        log.warning("quick_voice: connection error")
+        return {"ok": False, "error": "Сервер NPCore не может связаться с распознаванием", "code": "connection"}
+    except httpx.TimeoutException:
+        log.warning("quick_voice: transcription timeout")
+        return {"ok": False, "error": "Сервис распознавания не ответил вовремя", "code": "timeout"}
+    except (httpx.HTTPError, OSError) as exc:
+        log.warning("quick_voice: request error %s", type(exc).__name__)
+        return {"ok": False, "error": "Сбой соединения с сервисом распознавания", "code": "network"}
+    except Exception as exc:
+        log.warning("quick_voice: unexpected error %s", type(exc).__name__)
+        return {"ok": False, "error": "Ошибка обработки аудиозаписи", "code": "internal"}
+    status = response.status_code
+    if status != 200:
+        log.warning("quick_voice: provider http_status=%s", status)
+        if status in (401, 403):
+            message, code = "Сервис распознавания отклонил ключ NPCore", "auth"
+        elif status == 429:
+            message, code = "Превышен лимит запросов распознавания. Повтори позже", "rate_limit"
+        elif status in (400, 413, 422):
+            message, code = "Сервис не принял аудиозапись. Попробуй записать ещё раз", "audio"
+        elif status >= 500:
+            message, code = "Сервис распознавания временно недоступен", "provider"
+        else:
+            message, code = "Сервис распознавания вернул ошибку", "provider"
+        return {"ok": False, "error": message, "code": code}
+    text = (response.text or "").strip()
+    if not text:
+        return {"ok": False, "error": "Сервис не распознал речь. Повтори фразу", "code": "empty"}
+    return {"ok": True, "text": text}
+
+
+def _whisper_transcribe(raw: bytes, filename: str) -> str:
+    """Обратная совместимость с голосовыми вложениями заметок."""
+    return str(_whisper_transcribe_diagnostic(raw, filename).get("text") or "")
 
 
 @app.post("/api/notes/{note_id}/voice")
@@ -5653,9 +5689,12 @@ async def api_quick_voice(file: UploadFile = File(...)):
         return {"ok": False, "error": "слишком длинная запись"}
     src_ext = (_safe_filename(file.filename or "voice.webm").rsplit(".", 1)[-1] or "webm").lower()
     audio, ext, _m = await asyncio.to_thread(_fix_audio_duration, raw, src_ext)
-    text = await asyncio.to_thread(_whisper_transcribe, audio, "voice." + ext)
+    result = await asyncio.to_thread(_whisper_transcribe_diagnostic, audio, "voice." + ext)
+    if not result.get("ok"):
+        return result
+    text = str(result.get("text") or "")
     if not _quick_voice_valid_text(text):
-        return {"ok": False, "error": "не разобрал речь"}
+        return {"ok": False, "error": "Не удалось разобрать речь. Повтори фразу", "code": "speech"}
     return {"ok": True, "text": text}
 
 

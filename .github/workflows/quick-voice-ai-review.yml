@@ -10,6 +10,9 @@ on:
       - miniapp.html
       - test_quick_voice_ai_review.py
       - test_quick_voice_ai_ui.cjs
+      - test_quick_voice_diagnostics.py
+      - test_quick_voice_failure.cjs
+      - test_quick_voice_behavior.cjs
       - .github/workflows/quick-voice-ai-review.yml
   pull_request:
     paths:
@@ -17,6 +20,9 @@ on:
       - miniapp.html
       - test_quick_voice_ai_review.py
       - test_quick_voice_ai_ui.cjs
+      - test_quick_voice_diagnostics.py
+      - test_quick_voice_failure.cjs
+      - test_quick_voice_behavior.cjs
       - .github/workflows/quick-voice-ai-review.yml
 
 jobs:
@@ -34,6 +40,10 @@ jobs:
         run: python -m py_compile dashboard.py
       - name: Test AI suggestion validation
         run: python -m unittest -v test_quick_voice_ai_review.py
+      - name: Test speech recognition diagnostics
+        run: python -m unittest -v test_quick_voice_diagnostics.py test_quick_voice_failure.py
+      - name: Test voice error messages
+        run: node --test test_quick_voice_failure.cjs test_quick_voice_behavior.cjs
       - name: Test voice MiniApp UI
         run: node --test test_quick_voice_ai_ui.cjs
       - name: Check existing automatic silence capture
