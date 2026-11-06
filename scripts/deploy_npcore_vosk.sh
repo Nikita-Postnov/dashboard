@@ -76,13 +76,11 @@ git -C "$repo" merge --ff-only "$new"
 modified=1
 
 echo "=== ПОВТОРНАЯ ПРОВЕРКА ==="
-(
-    cd "$repo"
-    /usr/bin/python3 -m py_compile dashboard.py desk_companion.py npcore_vosk_stt.py
-    /usr/bin/python3 -m unittest -q \
-        test_quick_voice_diagnostics test_openrouter_voice_fallback test_npcore_vosk_stt
-    /usr/bin/python3 -m pytest -q test_companion_voice.py
-)
+cd "$repo"
+/usr/bin/python3 -m py_compile dashboard.py desk_companion.py npcore_vosk_stt.py
+/usr/bin/python3 -m unittest -q \
+    test_quick_voice_diagnostics test_openrouter_voice_fallback test_npcore_vosk_stt
+/usr/bin/python3 -m pytest -q test_companion_voice.py
 
 echo "=== ВКЛЮЧЕНИЕ VOSK ==="
 mkdir -p /etc/systemd/system/dashboard.service.d
