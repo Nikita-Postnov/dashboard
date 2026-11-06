@@ -2674,8 +2674,13 @@ def _openrouter_voice_transcribe(raw: bytes, filename: str) -> dict:
 
 
 def _whisper_transcribe_diagnostic(raw: bytes, filename: str) -> dict:
+    import os
+
     result = _groq_whisper_transcribe_diagnostic(raw, filename)
     if result.get("ok") or result.get("code") in {"audio", "empty", "speech"}:
+        return result
+    if os.environ.get("NPCORE_OPENROUTER_STT_ENABLED") != "1":
+        log.debug("voice_stt: OpenRouter audio disabled; retaining Groq error")
         return result
     fallback = _openrouter_voice_transcribe(raw, filename)
     if fallback.get("ok"):
