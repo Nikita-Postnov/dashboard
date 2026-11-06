@@ -82,6 +82,7 @@ async function scenario(answer, initial = '') {
   return {
     text: element('qadd-in').value,
     warning: element('qadd-voice-error').style.display,
+    message: element('qadd-voice-error').textContent,
     parses,
     requests
   };
@@ -114,4 +115,18 @@ test('Успешное распознавание продолжает рабо�
   assert.equal(r.text, 'Купить молоко');
   assert.equal(r.warning, 'none');
   assert.equal(r.parses, 1);
+});
+
+test('Серверная ошибка Whisper показывается понятным текстом на ПК и телефоне', async () => {
+  const r = await scenario({ok: false, error: 'Не работает VPN-прокси сервера NPCore'});
+  assert.equal(r.warning, '');
+  assert.equal(r.message, 'Не работает VPN-прокси сервера NPCore');
+  assert.equal(r.text, '');
+  assert.equal(r.parses, 0);
+});
+
+test('Неизвестная ошибка не выводит бессмысленную надпись', async () => {
+  const r = await scenario({ok: false});
+  assert.match(r.message, /Не удалось распознать речь/);
+  assert.equal(r.parses, 0);
 });

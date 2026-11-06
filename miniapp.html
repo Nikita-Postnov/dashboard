@@ -17602,7 +17602,7 @@ window._storagePreview=function(rel,name,kind){
     </button>
   </div>
 </details>
-    <div id="qadd-voice-error" role="status" aria-live="polite" style="display:none;margin-bottom:8px;font-weight:600;">Ты мне?</div>
+    <div id="qadd-voice-error" role="status" aria-live="polite" style="display:none;margin-bottom:8px;font-weight:600;">Не удалось распознать речь</div>
     <textarea id="qadd-in" placeholder="Что записать?" spellcheck="true" lang="ru" oninput="_qaVoiceError(false);_qaResetParsed()"></textarea>
     <div class="qadd-row">
       <button class="qadd-mic" id="qadd-mic" onclick="qaddMic()" title="Голосом">🎤</button>
@@ -18227,9 +18227,11 @@ async function _qaSave() {
   }
   _qaRender();
 }
-window._qaVoiceError = function (visible) {
+window._qaVoiceError = function (visible, message) {
   var el = document.getElementById('qadd-voice-error');
-  if (el) el.style.display = visible ? '' : 'none';
+  if (!el) return;
+  el.textContent = visible ? String(message || 'Не удалось распознать речь. Попробуй ещё раз').slice(0, 180) : '';
+  el.style.display = visible ? '' : 'none';
 };
 window.qaddMic = async function () {
   window._qaVoiceError(false);
@@ -18261,15 +18263,20 @@ window.qaddMic = async function () {
       var ext = mt.indexOf('ogg') >= 0 ? 'ogg' : mt.indexOf('mp4') >= 0 ? 'm4a' : 'webm';
       try {
         var fd = new FormData(); fd.append('file', new Blob(chunks, { type: mt }), 'voice.' + ext);
-        var d = await (await fetch('/api/quick_voice', { method: 'POST', body: fd })).json();
+        var response = await fetch('/api/quick_voice', { method: 'POST', body: fd });
+        var d = await response.json().catch(function () { return {}; });
+        if (response.ok === false) {
+          window._qaVoiceError(true, d.error || 'Сервер распознавания вернул ошибку ' + response.status);
+          return;
+        }
         if (!d.ok || typeof d.text !== 'string' || !d.text.trim()) {
-          window._qaVoiceError(true);
+          window._qaVoiceError(true, d.error || 'Не удалось распознать речь. Попробуй ещё раз');
           return;
         }
         var inp = document.getElementById('qadd-in');
         inp.value = (inp.value.trim() ? inp.value.trim() + ' ' : '') + d.text;
         _qaResetParsed(); qaddGo({ source: 'voice' });
-      } catch (e) { window._qaVoiceError(true); }
+      } catch (e) { window._qaVoiceError(true, 'Нет связи с сервером распознавания. Проверь соединение'); }
       finally { btn.disabled = false; btn.textContent = '🎤'; }
     };
     rec.start();

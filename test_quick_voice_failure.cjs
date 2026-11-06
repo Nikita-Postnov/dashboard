@@ -11,7 +11,7 @@ test('Предупреждение расположено над полем вв
   const input = html.indexOf('id="qadd-in"');
   assert.ok(status >= 0 && status < input);
   assert.match(html, /role="status" aria-live="polite"/);
-  assert.match(html, /Ты мне\?/);
+  assert.match(html, /Не удалось распознать речь/);
 });
 
 test('Неудачное распознавание не заполняет поле и не запускает разбор', () => {
