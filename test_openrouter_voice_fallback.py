@@ -140,6 +140,19 @@ class OpenRouterVoiceFallbackTests(unittest.TestCase):
         })
         self.assertEqual(wrapper(b"audio", "voice.wav")["text"], "Сработал Groq")
 
+    def test_paid_openrouter_audio_is_disabled_by_default(self):
+        wrapper = load_function("_whisper_transcribe_diagnostic", {
+            "_groq_whisper_transcribe_diagnostic":
+                lambda *_args: {"ok": False, "code": "auth", "error": "Groq denied"},
+            "_openrouter_voice_transcribe":
+                lambda *_args: self.fail("OpenRouter audio must be explicitly enabled"),
+            "log": logging.getLogger("test_openrouter_voice"),
+        })
+        with patch.dict("os.environ", {"NPCORE_OPENROUTER_STT_ENABLED": "0"}):
+            result = wrapper(b"audio", "voice.wav")
+        self.assertEqual(result["code"], "auth")
+        self.assertEqual(result["error"], "Groq denied")
+
     def test_blocked_groq_falls_back_to_openrouter(self):
         requests = []
         def alternate(*args):
@@ -151,7 +164,8 @@ class OpenRouterVoiceFallbackTests(unittest.TestCase):
             "_openrouter_voice_transcribe": alternate,
             "log": logging.getLogger("test_openrouter_voice"),
         })
-        answer = wrapper(b"audio", "nicholas.wav")
+        with patch.dict("os.environ", {"NPCORE_OPENROUTER_STT_ENABLED": "1"}):
+            answer = wrapper(b"audio", "nicholas.wav")
         self.assertEqual(answer["text"], "Результат OpenRouter")
         self.assertEqual(requests, [(b"audio", "nicholas.wav")])
 
@@ -174,7 +188,8 @@ class OpenRouterVoiceFallbackTests(unittest.TestCase):
                                 "error": "Недостаточно средств"},
             "log": logging.getLogger("test_openrouter_voice"),
         })
-        self.assertEqual(wrapper(b"audio", "voice.wav")["code"], "or_credits")
+        with patch.dict("os.environ", {"NPCORE_OPENROUTER_STT_ENABLED": "1"}):
+            self.assertEqual(wrapper(b"audio", "voice.wav")["code"], "or_credits")
 
 
 if __name__ == "__main__":
