@@ -11,6 +11,9 @@ on:
       - test_quick_voice_ai_review.py
       - test_quick_voice_ai_ui.cjs
       - test_quick_voice_diagnostics.py
+      - test_openrouter_voice_fallback.py
+      - test_npcore_vosk_stt.py
+      - npcore_vosk_stt.py
       - test_quick_voice_failure.cjs
       - test_quick_voice_behavior.cjs
       - .github/workflows/quick-voice-ai-review.yml
@@ -21,6 +24,9 @@ on:
       - test_quick_voice_ai_review.py
       - test_quick_voice_ai_ui.cjs
       - test_quick_voice_diagnostics.py
+      - test_openrouter_voice_fallback.py
+      - test_npcore_vosk_stt.py
+      - npcore_vosk_stt.py
       - test_quick_voice_failure.cjs
       - test_quick_voice_behavior.cjs
       - .github/workflows/quick-voice-ai-review.yml
@@ -41,7 +47,7 @@ jobs:
       - name: Test AI suggestion validation
         run: python -m unittest -v test_quick_voice_ai_review.py
       - name: Test speech recognition diagnostics
-        run: python -m unittest -v test_quick_voice_diagnostics.py
+        run: python -m unittest -v test_quick_voice_diagnostics.py test_openrouter_voice_fallback.py test_npcore_vosk_stt.py
       - name: Test voice error messages
         run: node --test test_quick_voice_failure.cjs test_quick_voice_behavior.cjs
       - name: Test voice MiniApp UI

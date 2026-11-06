@@ -81,7 +81,7 @@ class VoiceDiagnosticTests(unittest.TestCase):
             "_groq_proxy_url": lambda: "socks5://127.0.0.1:1081",
             "log": logging.getLogger("test_quick_voice"),
         }
-        fn = load_function("_whisper_transcribe_diagnostic", env)
+        fn = load_function("_groq_whisper_transcribe_diagnostic", env)
         real_open = builtins.open
 
         def fake_open(path, *args, **kwargs):
