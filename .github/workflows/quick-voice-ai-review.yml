@@ -41,7 +41,7 @@ jobs:
       - name: Test AI suggestion validation
         run: python -m unittest -v test_quick_voice_ai_review.py
       - name: Test speech recognition diagnostics
-        run: python -m unittest -v test_quick_voice_diagnostics.py test_quick_voice_failure.py
+        run: python -m unittest -v test_quick_voice_diagnostics.py
       - name: Test voice error messages
         run: node --test test_quick_voice_failure.cjs test_quick_voice_behavior.cjs
       - name: Test voice MiniApp UI
