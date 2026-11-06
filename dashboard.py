@@ -1578,7 +1578,7 @@ def _gpt_chat_openrouter(messages: list) -> str:
 # ── GROQFALLBACK v1: Groq не ответил (403 — Groq не пускает IP VPN, 429, 5xx, обрыв) → тот же запрос в OpenRouter ──
 # Одним местом для всех текстовых запросов к Groq (их ~10: конспекты, правописание, ✨, подарки, слова, GPT-чат…):
 # перехватываем httpx на отправке. Ответ OpenRouter в том же формате OpenAI, вызывающий код ничего не замечает.
-# Распознавание речи (audio/transcriptions) так не спасти — у OpenRouter его нет.
+# Для распознавания речи используется отдельный OpenRouter STT fallback.
 _OR_URL = "https://openrouter.ai/api/v1/chat/completions"
 _OR_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
 _OR_KEY_PATH = "/root/.config/npcore/openrouter.key"
@@ -2550,7 +2550,7 @@ def _fix_audio_duration(raw: bytes, ext: str = "webm") -> tuple[bytes, str, str]
     return raw, ext, "audio/webm"
 
 
-def _whisper_transcribe_diagnostic(raw: bytes, filename: str) -> dict:
+def _groq_whisper_transcribe_diagnostic(raw: bytes, filename: str) -> dict:
     """Результат распознавания и безопасная категория ошибки без публикации ключа или записи."""
     import httpx
     try:
@@ -2603,6 +2603,87 @@ def _whisper_transcribe_diagnostic(raw: bytes, filename: str) -> dict:
     if not text:
         return {"ok": False, "error": "Сервис не распознал речь. Повтори фразу", "code": "empty"}
     return {"ok": True, "text": text}
+
+
+def _openrouter_voice_transcribe(raw: bytes, filename: str) -> dict:
+    import base64
+    import httpx
+
+    try:
+        key = open(_OR_KEY_PATH, encoding="utf-8").read().strip()
+    except (OSError, UnicodeError):
+        return {"ok": False, "code": "or_key",
+                "error": "Резервное распознавание OpenRouter не настроено"}
+    if not key:
+        return {"ok": False, "code": "or_key",
+                "error": "Ключ OpenRouter для распознавания пуст"}
+    proxy = _groq_proxy_url()
+    if not proxy:
+        return {"ok": False, "code": "or_proxy",
+                "error": "SOCKS5-прокси для OpenRouter не настроен"}
+    extension = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    if extension not in {"wav", "webm", "ogg", "mp3", "mp4", "m4a", "flac", "aac"}:
+        return {"ok": False, "code": "or_audio",
+                "error": "Резервное распознавание не поддерживает этот формат аудио"}
+    try:
+        with httpx.Client(proxy=proxy, timeout=55, trust_env=False) as client:
+            response = client.post(
+                "https://openrouter.ai/api/v1/audio/transcriptions",
+                headers={"Authorization": f"Bearer {key}"},
+                json={"model": "openai/whisper-large-v3",
+                      "language": "ru",
+                      "input_audio": {"data": base64.b64encode(raw).decode("ascii"),
+                                      "format": extension}},
+            )
+    except httpx.TimeoutException:
+        return {"ok": False, "code": "or_timeout",
+                "error": "OpenRouter не ответил вовремя"}
+    except (httpx.TransportError, OSError):
+        return {"ok": False, "code": "or_proxy",
+                "error": "Не удалось связаться с OpenRouter через VPN"}
+    except Exception as exc:
+        log.warning("voice_stt: openrouter exception %s", type(exc).__name__)
+        return {"ok": False, "code": "or_internal",
+                "error": "Резервное распознавание недоступно"}
+    status = response.status_code
+    if status != 200:
+        log.warning("voice_stt: openrouter http_status=%s", status)
+        if status == 402:
+            return {"ok": False, "code": "or_credits",
+                    "error": "Недостаточно средств OpenRouter для распознавания"}
+        if status in (401, 403):
+            return {"ok": False, "code": "or_auth",
+                    "error": "OpenRouter отклонил ключ или доступ через VPN"}
+        if status == 429:
+            return {"ok": False, "code": "or_rate_limit",
+                    "error": "Лимит распознавания OpenRouter исчерпан"}
+        if status in (400, 413, 415, 422):
+            return {"ok": False, "code": "or_audio",
+                    "error": "OpenRouter не принял аудиофайл"}
+        return {"ok": False, "code": "or_provider",
+                "error": "OpenRouter временно не смог распознать речь"}
+    try:
+        payload = response.json()
+        text = payload.get("text") if isinstance(payload, dict) else None
+    except (ValueError, TypeError):
+        text = None
+    if not isinstance(text, str) or not text.strip():
+        return {"ok": False, "code": "or_empty",
+                "error": "OpenRouter не смог разобрать речь"}
+    return {"ok": True, "text": text.strip(), "provider": "openrouter"}
+
+
+def _whisper_transcribe_diagnostic(raw: bytes, filename: str) -> dict:
+    result = _groq_whisper_transcribe_diagnostic(raw, filename)
+    if result.get("ok") or result.get("code") in {"audio", "empty", "speech"}:
+        return result
+    fallback = _openrouter_voice_transcribe(raw, filename)
+    if fallback.get("ok"):
+        log.info("voice_stt: openrouter fallback succeeded after groq failure")
+        return fallback
+    log.warning("voice_stt: groq failed, openrouter fallback code=%s",
+                str(fallback.get("code") or "unknown")[:32])
+    return fallback
 
 
 def _whisper_transcribe(raw: bytes, filename: str) -> str:
