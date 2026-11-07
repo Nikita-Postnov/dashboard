@@ -1,57 +1,60 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+umask 077
+
 repo=/root/dashboard
 branch=audit/all-records-crud-20261107
-now=$(date +%Y%m%d-%H%M%S)
-workspace=$(mktemp -d /tmp/npcore-records-audit.XXXXXX)
-report_dir=/root/npcore-backups/records-audit-$now
+stamp=$(date +%Y%m%d-%H%M%S)
+report=/root/npcore-backups/records-audit-$stamp
+unit=npcore-records-audit-$stamp
 
-cleanup() {
-    if [[ -d "$workspace/code" ]]; then
-        git -C "$repo" worktree remove --force "$workspace/code" >/dev/null 2>&1 || true
-    fi
-    rmdir "$workspace" >/dev/null 2>&1 || true
-}
-trap cleanup EXIT
-
-if [[ ! -d "$repo/.git" ]]; then
-    echo "ОШИБКА: не найден репозиторий NPCore"
+if [[ "$(id -u)" != "0" ]]; then
+    echo "ОШИБКА: запускать от root"
     exit 2
 fi
 
-echo "=== ПОДГОТОВКА ИЗОЛИРОВАННОЙ КОПИИ ==="
-git -C "$repo" fetch --no-tags origin "$branch"
-git -C "$repo" worktree add --detach "$workspace/code" FETCH_HEAD
-mkdir -p -m 700 "$report_dir"
-
-echo "=== АУДИТ СОЗДАНИЯ И РЕДАКТИРОВАНИЯ ==="
-echo "Рабочие данные NPCore защищены от записи в тестовом процессе."
-
-set +e
-systemd-run --quiet --wait --pipe --collect \
-    --unit="npcore-records-audit-$now" \
-    -p "MemoryMax=800M" \
-    -p "CPUQuota=75%" \
-    -p "RuntimeMaxSec=450s" \
-    -p "ProtectSystem=strict" \
-    -p "ReadWritePaths=/tmp $report_dir" \
-    --setenv="NPCORE_RECORDS_AUDIT_REPORT=$report_dir/result.json" \
-    --setenv="PYTHONDONTWRITEBYTECODE=1" \
-    /usr/bin/python3 "$workspace/code/scripts/audit_all_records.py" --run
-result=$?
-set -e
-
-echo "=== ИТОГ ==="
-echo "Код тестового процесса: $result"
-echo "JSON-отчёт: $report_dir/result.json"
-echo "Текущий коммит production: $(git -C "$repo" rev-parse --short HEAD)"
-echo "Сервисы:"
-systemctl is-active dashboard united_bot ssh || true
-
-if [[ "$result" -ne 0 ]]; then
-    echo "АУДИТ С ОШИБКАМИ. Production не изменялся."
-    exit "$result"
+if [[ ! -d "$repo/.git" ]] || ! systemctl is-active --quiet dashboard; then
+    echo "ОШИБКА: NPCore недоступен. Аудит не запущен."
+    exit 2
 fi
 
-echo "АУДИТ ЗАВЕРШЁН. Production не изменялся."
+if pgrep -af '[/]usr/bin/python3 .*audit_records_worker.py' >/dev/null; then
+    echo "ОШИБКА: предыдущий аудит ещё выполняется. Второй запуск отменён."
+    exit 2
+fi
+
+echo "=== ЗАГРУЗКА ТЕСТОВОЙ ВЕТКИ БЕЗ ИЗМЕНЕНИЯ MASTER ==="
+git -C "$repo" fetch --no-tags origin "$branch"
+sha=$(git -C "$repo" rev-parse FETCH_HEAD)
+git -C "$repo" cat-file -e "$sha^{commit}"
+
+mkdir -p -m 700 "$report"
+git -C "$repo" show "$sha:scripts/audit_records_worker.py" > "$report/worker.py"
+/usr/bin/python3 -m py_compile "$report/worker.py"
+printf 'Ветка: %s\nКоммит: %s\nОсновной NPCore: %s\n' \
+    "$branch" "$sha" "$(git -C "$repo" rev-parse HEAD)" > "$report/source.txt"
+
+echo "=== ЗАПУСК НЕЗАВИСИМО ОТ SSH ==="
+systemd-run --quiet --no-block --collect \
+    --unit="$unit" \
+    -p "MemoryMax=700M" \
+    -p "CPUQuota=40%" \
+    -p "RuntimeMaxSec=1350s" \
+    -p "ProtectSystem=strict" \
+    -p "ReadWritePaths=/tmp $report" \
+    -p "PrivateTmp=yes" \
+    -p "PrivateNetwork=yes" \
+    -p "NoNewPrivileges=yes" \
+    -p "Nice=10" \
+    -p "UMask=0077" \
+    /usr/bin/python3 "$report/worker.py" \
+        --repo "$repo" --sha "$sha" --report "$report"
+
+echo "АУДИТ ЗАПУЩЕН: $unit"
+echo "ОТЧЁТ: $report/status.json"
+echo "ЖУРНАЛ: journalctl -u $unit --no-pager -n 40"
+echo "Проверить состояние без повторного запуска:"
+echo "systemctl show $unit -p ActiveState -p SubState -p Result --no-pager"
+echo "СЛУЖБЫ NPCORE:"
+systemctl is-active dashboard united_bot ssh
