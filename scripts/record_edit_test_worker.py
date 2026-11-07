@@ -11,6 +11,34 @@ from datetime import datetime
 from pathlib import Path
 
 
+REGRESSION_GROUPS = (
+    ("01_core", (
+        "test_routes.py", "test_quick_notes.py", "test_record_management.py",
+        "test_record_features.py", "test_workspace_api.py", "test_storage_safety.py",
+    )),
+    ("02_personal", (
+        "test_shop.py", "test_shop_edit.py", "test_subs_api.py",
+        "test_money.py", "test_birthdays.py", "test_countdown_totp.py",
+    )),
+    ("03_shared", (
+        "test_shared_api.py", "test_shared_groups.py", "test_shared_quantity.py",
+        "test_shared_reminders_api.py", "test_shared_templates.py", "test_shared_images.py",
+    )),
+    ("04_contacts", (
+        "test_colleagues.py", "test_colleague_duplicates.py", "test_colleague_drafts.py",
+        "test_colleague_import.py", "test_colleague_reconcile.py", "test_watch_api.py",
+    )),
+    ("05_frontend", (
+        "test_checklist_isolation.py", "test_quick_draft.py", "test_update_drafts.py",
+        "test_personal_preferences.py", "test_recur_edit.py",
+        "test_reminder_pause_until_api.py",
+    )),
+    ("06_other", (
+        "test_words_api.py", "test_receipt_expenses.py", "test_isolation_audit.py",
+        "test_attachments.py", "test_convert.py", "test_widget_push.py",
+    )),
+)
+
 def save(path, data):
     temporary = path.with_suffix(".partial")
     temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -91,7 +119,7 @@ def main():
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         env["TMPDIR"] = str(base / "tmp")
         env["NODE_PATH"] = "/root/npcore-audit-deps/node_modules"
-        env["PYTHONPATH"] = str(code)
+        env["PYTHONPATH"] = str(code) + os.pathsep + "/root/npcore-audit-deps/pydeps"
 
         status["state"] = "компиляция Python"
         save(status_path, status)
@@ -128,14 +156,44 @@ def main():
         status["groups"].append(node)
         save(status_path, status)
 
-        status["state"] = ("завершён успешно" if api["returncode"] == 0
-                           and api["failed"] == 0 and api["errors"] == 0
-                           and api["skipped"] == 0 and node["returncode"] == 0
-                           else "завершён с ошибками")
+        status["state"] = "полная регрессия NPCore"
+        save(status_path, status)
+        regression = []
+        for name, modules in REGRESSION_GROUPS:
+            status["state"] = "полная регрессия " + name
+            save(status_path, status)
+            xml = report / (name + ".xml")
+            result = run(
+                name,
+                [sys.executable, "-m", "pytest", "-q", "--tb=short",
+                 "-p", "no:cacheprovider", "--disable-warnings",
+                 "--junitxml", str(xml), *modules],
+                code, report, env, 240,
+            )
+            result.update(collect(xml))
+            regression.append(result)
+            status["groups"].append(result)
+            save(status_path, status)
+            print(name, "пройдено", result["passed"], "ошибки",
+                  result["failed"] + result["errors"], "пропуски",
+                  result["skipped"], "код", result["returncode"], flush=True)
+
+        all_cases = [api, *regression]
+        all_ok = (
+            node["returncode"] == 0
+            and all(result["returncode"] == 0 and
+                    result["failed"] == 0 and result["errors"] == 0 and
+                    result["skipped"] == 0 and
+                    (result["passed"] > 0) for result in all_cases)
+        )
+        status["state"] = "завершён успешно" if all_ok else "завершён с ошибками"
         status["ended"] = datetime.now().astimezone().isoformat()
+        status["regression_passed"] = sum(x["passed"] for x in regression)
+        status["regression_failed"] = sum(x["failed"] + x["errors"] for x in regression)
+        status["regression_skipped"] = sum(x["skipped"] for x in regression)
         save(status_path, status)
         print(status["state"], flush=True)
-        return 0 if status["state"] == "завершён успешно" else 1
+        return 0 if all_ok else 1
 
 
 if __name__ == "__main__":
