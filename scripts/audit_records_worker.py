@@ -155,6 +155,8 @@ def main():
     parser.add_argument("--repo", required=True)
     parser.add_argument("--sha", required=True)
     parser.add_argument("--report", required=True)
+    parser.add_argument("--only", default="all",
+                        choices=["all", *(name for name, _ in SUITES)])
     args = parser.parse_args()
     repo = Path(args.repo).resolve()
     report = Path(args.report).resolve()
@@ -217,7 +219,11 @@ def main():
             state["status"] = "ошибка проверки API"
             persist(state_file, state)
             return 2
-        for name, modules in SUITES:
+        selected = [(name, modules) for name, modules in SUITES
+                    if args.only in ("all", name)]
+        state["expected_groups"] = len(selected)
+        persist(state_file, state)
+        for name, modules in selected:
             state["status"] = "проверка " + name
             persist(state_file, state)
             result = test_suite(directory, report, name, list(modules))
