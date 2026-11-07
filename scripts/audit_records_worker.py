@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import json
 import os
 import signal
@@ -62,6 +63,13 @@ SUITES = (
     )),
 )
 
+MISSING_SUITE = ("07_missing", (
+    "test_shared_groups.py::test_shared_groups_frontend",
+    "test_shared_templates.py::test_templates_and_reconciliation_frontend",
+    "test_colleague_drafts.py::test_colleague_drafts_and_shared_item_order",
+    "test_isolation_audit.py::test_no_undefined_names",
+))
+
 
 def persist(path, payload):
     temporary = path.with_suffix(".new")
@@ -105,7 +113,7 @@ def parse_xml(path):
     return result
 
 
-def test_suite(directory, output, name, modules):
+def test_suite(directory, output, name, modules, extras):
     log = output / (name + ".log")
     xml = output / (name + ".xml")
     command = [
@@ -117,6 +125,7 @@ def test_suite(directory, output, name, modules):
     env = os.environ.copy()
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["TMPDIR"] = str(directory.parent / "tmp")
+    env.update(extras)
     start = time.monotonic()
     with log.open("wb") as stream:
         process = subprocess.Popen(
@@ -145,7 +154,8 @@ def test_suite(directory, output, name, modules):
         "log": str(log),
         "junit": str(xml),
         "ok": code == 0 and not timed_out and
-              tests["failed"] == 0 and tests["errors"] == 0 and xml.is_file(),
+              tests["failed"] == 0 and tests["errors"] == 0 and
+              tests["skipped"] == 0 and xml.is_file(),
     })
     return tests
 
@@ -156,7 +166,7 @@ def main():
     parser.add_argument("--sha", required=True)
     parser.add_argument("--report", required=True)
     parser.add_argument("--only", default="all",
-                        choices=["all", *(name for name, _ in SUITES)])
+                        choices=["all", *(name for name, _ in SUITES), MISSING_SUITE[0]])
     args = parser.parse_args()
     repo = Path(args.repo).resolve()
     report = Path(args.report).resolve()
@@ -219,14 +229,32 @@ def main():
             state["status"] = "ошибка проверки API"
             persist(state_file, state)
             return 2
-        selected = [(name, modules) for name, modules in SUITES
-                    if args.only in ("all", name)]
+        extras = {}
+        deps = Path("/root/npcore-audit-deps")
+        marker = deps / "ready.json"
+        if marker.is_file():
+            try:
+                info = json.loads(marker.read_text(encoding="utf-8"))
+                locked = hashlib.sha256((directory / "package-lock.json").read_bytes()).hexdigest()
+                if info.get("lock_sha256") == locked and (deps / "node_modules/jsdom").is_dir() and (deps / "node_modules/fake-indexeddb").is_dir() and (deps / "pydeps/pyflakes").is_dir():
+                    extras["NODE_PATH"] = str(deps / "node_modules")
+                    extras["PYTHONPATH"] = str(deps / "pydeps") + os.pathsep + os.environ.get("PYTHONPATH", "")
+                    state["dependencies"] = "подготовлены и проверены по package-lock.json"
+                else:
+                    state["dependencies"] = "отсутствуют или версия package-lock.json не совпадает"
+            except (OSError, ValueError) as error:
+                state["dependencies"] = "ошибка чтения зависимостей: " + type(error).__name__
+        else:
+            state["dependencies"] = "не подготовлены"
+        selected = ([MISSING_SUITE] if args.only == MISSING_SUITE[0]
+                    else [(name, modules) for name, modules in SUITES
+                          if args.only in ("all", name)])
         state["expected_groups"] = len(selected)
         persist(state_file, state)
         for name, modules in selected:
             state["status"] = "проверка " + name
             persist(state_file, state)
-            result = test_suite(directory, report, name, list(modules))
+            result = test_suite(directory, report, name, list(modules), extras)
             state["groups"].append(result)
             persist(state_file, state)
             print(
@@ -237,7 +265,8 @@ def main():
                 flush=True,
             )
     groups = state["groups"]
-    state["status"] = "завершён с ошибками" if any(not g["ok"] for g in groups) else "завершён успешно"
+    state["status"] = ("завершён с ошибками или пропусками"
+                       if any(not g["ok"] for g in groups) else "завершён успешно")
     state["ended_at"] = datetime.now().astimezone().isoformat()
     state["passed"] = sum(group["passed"] for group in groups)
     state["failed"] = sum(group["failed"] for group in groups)
