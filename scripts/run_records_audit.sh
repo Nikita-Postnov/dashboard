@@ -8,6 +8,16 @@ branch=audit/all-records-crud-20261107
 stamp=$(date +%Y%m%d-%H%M%S)
 report=/root/npcore-backups/records-audit-$stamp
 unit=npcore-records-audit-$stamp
+only=${1:-all}
+
+case "$only" in
+    all|01_core|02_personal|03_shared|04_contacts|05_frontend|06_other) ;;
+    *) echo "ОШИБКА: неизвестная группа"; exit 2 ;;
+esac
+if [[ "$#" -gt 1 ]]; then
+    echo "ОШИБКА: укажите не более одной группы"
+    exit 2
+fi
 
 if [[ "$(id -u)" != "0" ]]; then
     echo "ОШИБКА: запускать от root"
@@ -49,7 +59,7 @@ systemd-run --quiet --no-block --collect \
     -p "Nice=10" \
     -p "UMask=0077" \
     /usr/bin/python3 "$report/worker.py" \
-        --repo "$repo" --sha "$sha" --report "$report"
+        --repo "$repo" --sha "$sha" --report "$report" --only "$only"
 
 echo "АУДИТ ЗАПУЩЕН: $unit"
 echo "ОТЧЁТ: $report/status.json"
