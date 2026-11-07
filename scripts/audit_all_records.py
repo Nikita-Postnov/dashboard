@@ -218,6 +218,11 @@ def main():
         print(report["test_output_tail"])
     print("ОТЧЁТ:", report_path)
     missing = [entry["name"] for entry in report["records"] if not entry["has_create_route"]]
+    limited = [entry["name"] for entry in report["records"] if not entry["has_edit_route"]]
+    print("РАЗДЕЛОВ В РЕЕСТРЕ:", len(report["records"]))
+    print("РАЗДЕЛОВ С ОГРАНИЧЕНИЯМИ РЕДАКТИРОВАНИЯ:", len(limited))
+    if limited:
+        print("ПОЛНЫЙ CRUD НЕ ПОДТВЕРЖДЁН:", "; ".join(limited))
     if missing:
         print("ОШИБКА: не найдены маршруты создания:", ", ".join(missing))
     if run and report["pytest_returncode"] != 0:
