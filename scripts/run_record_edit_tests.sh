@@ -17,8 +17,12 @@ if [[ ! -d "$repo/.git" ]] || ! systemctl is-active --quiet dashboard; then
     echo "ОШИБКА: NPCore недоступен. Тесты не запущены."
     exit 2
 fi
-if [[ ! -d /root/npcore-audit-deps/node_modules/jsdom ]]; then
-    echo "ОШИБКА: отсутствуют изолированные зависимости Node.js"
+if [[ ! -d /root/npcore-audit-deps/node_modules/jsdom ]] || [[ ! -d /root/npcore-audit-deps/pydeps/pyflakes ]]; then
+    echo "ОШИБКА: отсутствуют изолированные зависимости Node.js или pyflakes"
+    exit 2
+fi
+if pgrep -af '[r]ecord_edit_test_worker.py' >/dev/null; then
+    echo "ОШИБКА: предыдущая регрессионная проверка ещё выполняется"
     exit 2
 fi
 
@@ -38,7 +42,7 @@ systemd-run --quiet --no-block --collect \
     --unit="$unit" \
     -p "MemoryMax=700M" \
     -p "CPUQuota=40%" \
-    -p "RuntimeMaxSec=950s" \
+    -p "RuntimeMaxSec=1800s" \
     -p "ProtectSystem=strict" \
     -p "ReadWritePaths=/tmp $report" \
     -p "PrivateTmp=yes" \
