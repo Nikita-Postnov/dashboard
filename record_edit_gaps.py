@@ -3,6 +3,7 @@
 #НП: Новые обработчики сохраняют существующие JSON-форматы без миграции.
 """
 import math
+from pathlib import Path
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -24,6 +25,13 @@ def clean_name(value, maximum=120):
 
 
 def register(app, env):
+    @app.get("/miniapp/record-edit.js")
+    async def record_edit_script(request: Request):
+        return env["_app_html_response"](
+            request, str(Path(__file__).with_name("miniapp_record_edit.js")),
+            media_type="application/javascript; charset=utf-8", cache="no-cache",
+        )
+
     @app.patch("/api/time/{eid}")
     async def update_time_entry(eid: int, body: dict, request: Request):
         if eid < 1 or not isinstance(body, dict):
