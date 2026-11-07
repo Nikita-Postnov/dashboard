@@ -28,6 +28,11 @@ if [[ ! -d "$repo/.git" ]] || ! systemctl is-active --quiet dashboard; then
     echo "ОШИБКА: NPCore недоступен. Аудит не запущен."
     exit 2
 fi
+if [[ "$only" == "07_missing" && ! -s /root/npcore-audit-deps/ready.json ]]; then
+    echo "ОШИБКА: тестовые зависимости ещё не подготовлены"
+    echo "Сначала запустить scripts/prepare_records_audit_deps.sh"
+    exit 2
+fi
 
 if pgrep -af '[/]usr/bin/python3 .*audit_records_worker.py' >/dev/null; then
     echo "ОШИБКА: предыдущий аудит ещё выполняется. Второй запуск отменён."
