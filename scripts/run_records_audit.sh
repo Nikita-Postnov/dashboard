@@ -11,7 +11,7 @@ unit=npcore-records-audit-$stamp
 only=${1:-all}
 
 case "$only" in
-    all|01_core|02_personal|03_shared|04_contacts|05_frontend|06_other) ;;
+    all|01_core|02_personal|03_shared|04_contacts|05_frontend|06_other|07_missing) ;;
     *) echo "ОШИБКА: неизвестная группа"; exit 2 ;;
 esac
 if [[ "$#" -gt 1 ]]; then
