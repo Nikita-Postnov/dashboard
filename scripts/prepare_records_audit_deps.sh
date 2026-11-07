@@ -32,15 +32,16 @@ echo "=== ПРОВЕРКА ФИКСИРОВАННОГО PACKAGE-LOCK ==="
 git -C "$repo" fetch --no-tags origin "$branch"
 sha=$(git -C "$repo" rev-parse FETCH_HEAD)
 if [[ -e "$target" ]]; then
-    if [[ -f "$target/ready.json" ]] && /usr/bin/python3 - "$repo/package-lock.json" "$target/ready.json" <<'PY'
+    if [[ -f "$target/ready.json" && -d "$target/node_modules/jsdom" && -d "$target/node_modules/fake-indexeddb" && -d "$target/pydeps/pyflakes" ]] && /usr/bin/python3 - "$target/ready.json" "$sha" "$repo" <<'PY'
 import hashlib
 import json
 import pathlib
+import subprocess
 import sys
-lock, ready = map(pathlib.Path, sys.argv[1:])
+ready, ref, repo = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 result = json.loads(ready.read_text(encoding="utf-8"))
-sys.exit(0 if lock.is_file() and result.get("lock_sha256") ==
-         hashlib.sha256(lock.read_bytes()).hexdigest() else 1)
+locked = subprocess.check_output(["git", "-C", repo, "show", ref + ":package-lock.json"])
+sys.exit(0 if result.get("lock_sha256") == hashlib.sha256(locked).hexdigest() else 1)
 PY
     then
         echo "Зависимости уже подготовлены: $target"
