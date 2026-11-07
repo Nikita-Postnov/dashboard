@@ -1,0 +1,125 @@
+// #НП: Регрессионные проверки редакторов MiniApp в настоящем DOM без сервера.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const {JSDOM} = require('jsdom');
+
+const script = fs.readFileSync(path.join(__dirname, 'miniapp_record_edit.js'), 'utf8');
+const flush = async () => {
+  for (let i = 0; i < 16; i++) await new Promise(resolve => setImmediate(resolve));
+};
+
+function setup() {
+  const dom = new JSDOM('<!doctype html><body>' +
+    '<section id="tm-box"><div class="tm-item"><span>00:01:40</span>' +
+    '<span>Работа</span><button class="tm-x" onclick="tmDel(7)">×</button></div></section>' +
+    '<section id="map-saved"><div>Мои места</div><div id="saved-content"></div></section>' +
+    '</body>', {runScripts:'outside-only',url:'https://test.local/'});
+  const {window} = dom;
+  const requests = [];
+  let fail = null;
+  let timeReload = 0, mapReload = 0;
+  let place = {name:'Дом',lat:55.7,lon:37.5,label:'Основной адрес'};
+  window._tmState = {items:[{id:7,label:'Работа',sec:100,end:200}],today_total:100};
+  window._tmPaint = () => {timeReload++;};
+  window._tmLoad = async () => {timeReload++;};
+  window._placesLoad = async () => {
+    mapReload++;
+    const content = window.document.getElementById('saved-content');
+    content.replaceChildren();
+    const row = window.document.createElement('div');
+    const name = window.document.createElement('span');
+    name.textContent = place.name;
+    const actions = window.document.createElement('div');
+    const remove = window.document.createElement('button');
+    remove.textContent = 'Удалить';
+    actions.appendChild(remove);
+    row.append(name,actions);
+    content.appendChild(row);
+  };
+  window.fetch = async (url,options={}) => {
+    const method = options.method || 'GET';
+    const body = options.body ? JSON.parse(options.body) : null;
+    requests.push({url,method,body});
+    if (method==='GET' && url==='/api/map/places')
+      return {ok:true,status:200,json:async()=>({items:[{...place}]})};
+    if (fail && method==='PATCH')
+      return {ok:false,status:409,json:async()=>({ok:false,error:fail})};
+    if (method==='PATCH' && url==='/api/map/places/%D0%94%D0%BE%D0%BC')
+      place = {...place,...body};
+    return {ok:true,status:200,json:async()=>({ok:true})};
+  };
+  window.toast = () => {};
+  window.eval(script);
+  return {
+    window, requests,
+    get timeReload() { return timeReload; },
+    get mapReload() { return mapReload; },
+    get place() { return place; },
+    failWith: value => { fail=value; },
+    close: () => dom.window.close()
+  };
+}
+
+test('секундомер: кнопка изменения отправляет безопасный PATCH и обновляет список',async () => {
+  const fixture=setup();
+  try {
+    const {window,requests}=fixture;
+    const edit=window.document.querySelector('[data-np-edit-time="7"]');
+    assert.ok(edit, 'Кнопка изменения должна быть в карточке');
+    edit.click();
+    const dialog=window.document.querySelector('#np-record-edit-overlay [role=dialog]');
+    assert.ok(dialog);
+    assert.equal(dialog.querySelector('[name=label]').value,'Работа');
+    dialog.querySelector('[name=label]').value='Новая работа';
+    dialog.querySelector('[name=sec]').value='80';
+    dialog.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+    await flush();
+    const request=requests.find(x=>x.url==='/api/time/7');
+    assert.equal(request.method,'PATCH');
+    assert.deepEqual(request.body,{label:'Новая работа',sec:80,expected_label:'Работа',expected_sec:100});
+    assert.ok(fixture.timeReload>=1);
+    assert.equal(window.document.getElementById('np-record-edit-overlay'),null);
+  }finally {fixture.close();}
+});
+
+test('место: сохранение нового имени не удаляет координаты и сохраняет исходную версию',async () => {
+  const fixture=setup();
+  try {
+    const {window,requests}=fixture;
+    await window._placesLoad();
+    const edit=window.document.querySelector('[data-np-edit-place="Дом"]');
+    assert.ok(edit,'Должна присутствовать кнопка изменения места');
+    edit.click();
+    await flush();
+    const dialog=window.document.querySelector('#np-record-edit-overlay [role=dialog]');
+    assert.ok(dialog);
+    dialog.querySelector('[name=name]').value='Квартира';
+    dialog.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+    await flush();
+    const request=requests.find(x=>x.method==='PATCH');
+    assert.equal(request.url,'/api/map/places/%D0%94%D0%BE%D0%BC');
+    assert.equal(request.body.name,'Квартира');
+    assert.deepEqual(request.body.expected,{name:'Дом',lat:55.7,lon:37.5,label:'Основной адрес'});
+    assert.equal(fixture.mapReload,2);
+    assert.equal(window.document.getElementById('np-record-edit-overlay'),null);
+  }finally {fixture.close();}
+});
+
+test('конфликт изменения оставляет черновик и показывает причину',async () => {
+  const fixture=setup();
+  try {
+    const {window}=fixture;
+    fixture.failWith('Данные изменились на другом устройстве');
+    window.document.querySelector('[data-np-edit-time="7"]').click();
+    const overlay=window.document.getElementById('np-record-edit-overlay');
+    const field=overlay.querySelector('[name=label]');
+    field.value='Мой несохранённый текст';
+    overlay.querySelector('form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+    await flush();
+    assert.ok(window.document.getElementById('np-record-edit-overlay'));
+    assert.equal(field.value,'Мой несохранённый текст');
+    assert.match(overlay.querySelector('[role=alert]').textContent,/Данные изменились/);
+  }finally {fixture.close();}
+});
