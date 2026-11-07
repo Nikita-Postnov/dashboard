@@ -265,8 +265,8 @@ def test_ocr_cannot_follow_symlink_outside_attachment_directory(records, tmp_pat
 def test_recurring_reminder_keeps_exact_source_and_rejects_reused_identity(records):
     client, _, todos, _, database, _ = records
     with sqlite3.connect(database) as conn:
-        conn.execute('ALTER TABLE reminders ADD COLUMN interval_seconds INTEGER')
-        conn.execute('ALTER TABLE reminders ADD COLUMN weekday_time_hhmm TEXT')
+        columns = {row[1] for row in conn.execute('PRAGMA table_info(reminders)')}
+        assert {'interval_seconds', 'weekday_time_hhmm'} <= columns
     key = client.post('/api/records/todo/1/prepare-link').json()['key']
     body = {'text': 'Вернуться к задаче', 'kind': 'weekdays', 'hhmm': '09:00',
         'link_to': {'type': 'todo', 'id': 1, 'key': key}}
