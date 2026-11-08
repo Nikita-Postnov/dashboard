@@ -8997,11 +8997,14 @@ async def api_reminders_patch(rid: int, body: _RemPatchBody, request: Request = 
         params.append(body.expected_next_run_utc_ts)
     conn = sqlite3.connect(DB_PATH)
     try:
+        _tagged = (_rem_audit.tag(conn, rid, "edit", "dashboard", _uid)
+                   if body.datetime is not None else False)
         cur = conn.execute(
             f"UPDATE reminders SET {', '.join(sets)} "
             f"WHERE id = ? AND user_id = ?{condition}",
             tuple(params),
         )
+        _rem_audit.clear(conn, rid, _tagged)
         conn.commit()
         affected = cur.rowcount
     finally:
