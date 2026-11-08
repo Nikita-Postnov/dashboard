@@ -126,7 +126,9 @@ def main():
         syntax = run("syntax", [sys.executable, "-c",
                      "import ast, pathlib; "
                      "[ast.parse(pathlib.Path(p).read_text(encoding='utf-8'),p) "
-                     "for p in ('dashboard.py','record_edit_gaps.py','test_record_edit_gaps.py')]"],
+                     "for p in ('dashboard.py','record_edit_gaps.py','test_record_edit_gaps.py',"
+                     "'attachment_replace.py','test_attachment_replace.py',"
+                     "'shared_images.py','test_shared_images.py')]"],
                      code, report, env, 45)
         status["groups"].append(syntax)
         save(status_path, status)
@@ -141,8 +143,8 @@ def main():
         api = run("api", [sys.executable, "-m", "pytest", "-q", "--tb=short",
                           "-p", "no:cacheprovider", "--disable-warnings",
                           "--junitxml", str(xml),
-                          "test_record_edit_gaps.py", "test_routes.py",
-                          "test_money.py", "test_shop_edit.py",
+                          "test_record_edit_gaps.py", "test_attachment_replace.py",
+                          "test_routes.py", "test_money.py", "test_shop_edit.py",
                           "test_workspace_api.py"],
                   code, report, env, 240)
         api.update(collect(xml))
@@ -151,7 +153,8 @@ def main():
 
         status["state"] = "MiniApp JavaScript"
         save(status_path, status)
-        node = run("miniapp", ["/usr/bin/env", "node", "--test", "test_record_edit_ui.cjs"],
+        node = run("miniapp", ["/usr/bin/env", "node", "--test",
+                   "test_record_edit_ui.cjs", "test_shared_images.cjs"],
                    code, report, env, 90)
         status["groups"].append(node)
         save(status_path, status)
