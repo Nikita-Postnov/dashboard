@@ -14095,9 +14095,15 @@ window.openRemAudit = async function openRemAudit(id) {
   const state = value => ({0:'выключено',1:'активно',2:'пауза'})[value] || String(value);
   const labels = {
     done:'Готово', skip:'Пропустить', pause:'Пауза', resume:'Возобновить',
-    delete:'Удалить', edit:'Изменение времени',
+    snooze:'Отложить', delete:'Удалить', edit:'Изменение времени',
     automatic_reschedule:'Автоматическое перепланирование',
     disable:'Отключение', unclassified_change:'Неопознанное изменение'
+  };
+  const sourceLabels = {
+    dashboard:'NPCore (приложение или Николас)',
+    telegram_bot:'Telegram-бот',
+    telegram_delivery:'Доставка Telegram',
+    unattributed:'Не установлен'
   };
   try {
     const response = await fetch('/api/reminders/' + rid + '/audit?limit=50', {cache:'no-store'});
@@ -14126,7 +14132,7 @@ window.openRemAudit = async function openRemAudit(id) {
         (item.old_pause_until_utc_ts !== item.new_pause_until_utc_ts
           ? '\nПауза до: ' + format(item.old_pause_until_utc_ts) +
             ' → ' + format(item.new_pause_until_utc_ts) : '') +
-        '\nИсточник: ' + (item.source || 'не определён') +
+        '\nИсточник: ' + (sourceLabels[item.source] || 'Не определён') +
         (item.actor_user_id != null ? ' · пользователь #' + item.actor_user_id : '');
       details.style.whiteSpace = 'pre-line';
       el.appendChild(details);
