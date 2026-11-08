@@ -444,6 +444,15 @@ body {
 }
 .rem-card-help-copy { flex:1; min-width:0; font-size:12px; line-height:1.4; color:var(--hint); }
 .rem-card-help-copy strong { display:block; color:var(--text); font-size:13px; font-weight:600; margin-bottom:2px; }
+.rem-card-help-mini-actions {
+  display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin-top:7px;
+}
+.rem-card-help-mini-action {
+  display:inline-flex; justify-content:center; align-items:center;
+  box-sizing:border-box; padding:3px 7px; min-height:24px; border-radius:6px;
+  border:1px solid var(--overlay-strong); background:var(--secondary);
+  color:var(--text); font-size:11px; font-weight:600; white-space:nowrap;
+}
 .rem-card-help-note { margin-top:10px; color:var(--hint); font-size:12px; line-height:1.5; }
 .rem-toolbar {
   display: flex; align-items: center; gap: 8px;
@@ -13298,7 +13307,7 @@ function _remCardButtonsHelpHtml() {
     [_icon('convert'), 'Перенести', 'Преобразовать напоминание в заметку или задачу.'],
     [_icon('trash'), 'Удалить', 'Удалить напоминание с возможностью отмены действия.'],
     ['🔗', 'Связанные записи', 'Открыть связанные с напоминанием заметки и другие записи.'],
-    ['+1ч / +3ч / Завтра', 'Быстро отложить', 'Изменить срок разового напоминания на 1 или 3 часа либо на завтра в 09:00 МСК.']
+    [_icon('clock'), 'Быстро отложить', 'Изменить срок разового напоминания на 1 или 3 часа либо на завтра в 09:00 МСК.', ['+1ч', '+3ч', 'Завтра']]
   ];
   return '<details id="rem-card-buttons-help" class="rem-settings-details">' +
     '<summary>❔ Справка по кнопкам напоминаний</summary>' +
@@ -13307,7 +13316,12 @@ function _remCardButtonsHelpHtml() {
       return '<div class="rem-card-help-item">' +
         '<span class="rem-card-help-symbol" aria-hidden="true">' + entry[0] + '</span>' +
         '<div class="rem-card-help-copy"><strong>' + entry[1] + '</strong>' +
-        '<span>' + entry[2] + '</span></div></div>';
+        '<span>' + entry[2] + '</span>' +
+        (entry[3] ? '<div class="rem-card-help-mini-actions">' +
+          entry[3].map(function(label) {
+            return '<span class="rem-card-help-mini-action">' + label + '</span>';
+          }).join('') + '</div>' : '') +
+        '</div></div>';
     }).join('') +
     '</div>' +
     '<div class="rem-card-help-note">Доступность кнопок зависит от типа и состояния напоминания. ' +
