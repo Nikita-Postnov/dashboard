@@ -11338,3 +11338,7 @@ shared_images.register(app, globals())
 #НП: Редактирование существующих записей без изменения форматов хранилищ.
 import record_edit_gaps
 record_edit_gaps.register(app, globals())
+
+#НП: Замена вложений с сохранением исходных записей.
+import attachment_replace
+attachment_replace.register(app, globals())
