@@ -139,7 +139,8 @@ test('имя пользователя: редактор сохраняет ис�
     const dialog=window.document.querySelector('#np-record-edit-overlay [role=dialog]');
     assert.ok(dialog);
     dialog.querySelector('[name=name]').value='Новое имя';
-    dialog.querySelector('form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+    assert.equal(dialog.tagName,'FORM');
+    dialog.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
     await flush();
     const req=requests.find(x=>x.url==='/api/users/111');
     assert.ok(req);
