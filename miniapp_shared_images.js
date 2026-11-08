@@ -70,12 +70,71 @@
     });
     box.append(node('h2','Изображение пункта'),node('p','JPG, PNG, WEBP или GIF · до 10 МБ. До четырёх изображений к пункту.'),file,error,save,close);wrap.append(box);document.body.append(wrap);
   }
+  function replaceImage(lid,iid,image){
+    if(document.getElementById('shared-image-replace-sheet'))return;
+    if(!/^[a-f0-9]{64}$/.test(image.digest||'')){
+      toast('Обнови список, чтобы заменить изображение');
+      return;
+    }
+    const wrap=node('div');
+    wrap.id='shared-image-replace-sheet';
+    wrap.className='workspace-sheet';
+    const box=node('div');
+    box.className='workspace-sheet-box';
+    box.setAttribute('role','dialog');
+    box.setAttribute('aria-modal','true');
+    box.setAttribute('aria-label','Заменить изображение');
+    const file=node('input');
+    file.type='file';
+    file.accept='image/jpeg,image/png,image/webp,image/gif';
+    file.setAttribute('aria-label','Выбрать новое изображение');
+    const error=node('p');
+    error.setAttribute('role','status');
+    let busy=false;
+    const close=button('Отмена',()=>{if(!busy)wrap.remove();});
+    const save=button('Заменить',async()=>{
+      if(busy)return;
+      const chosen=file.files?.[0];
+      if(!chosen||!chosen.size||chosen.size>10*1024*1024){
+        error.textContent='Выбери изображение до 10 МБ';return;
+      }
+      const body=new FormData();
+      body.append('file',chosen);
+      busy=true;save.disabled=close.disabled=file.disabled=true;
+      error.textContent='Сохраняю новое изображение…';
+      try{
+        await json(path(lid,iid,image.id),{
+          method:'PUT',
+          headers:{'X-NPCore-Image-Expected-Digest':image.digest},
+          body
+        });
+        const key=lid+':'+image.id;
+        if(urls.has(key)){URL.revokeObjectURL(urls.get(key));urls.delete(key);}
+        wrap.remove();
+        await refreshShared(lid);
+      }catch(failure){
+        error.textContent=failure.message+
+          (failure.status===409?' Обнови список перед повторной попыткой.':'');
+      }finally{
+        busy=false;save.disabled=close.disabled=file.disabled=false;
+      }
+    });
+    box.append(node('h2','Заменить изображение'),
+      node('p','Исходный пункт останется на месте. JPG, PNG, WEBP или GIF до 10 МБ.'),
+      file,error,save,close);
+    wrap.append(box);
+    document.body.append(wrap);
+  }
   async function hydrate(box,detail,ticket){
     const panels=new Map();box.querySelectorAll('[data-sh-image-item]').forEach(row=>{const iid=Number(row.dataset.shImageItem),host=row.closest('.sh-shop-entry,.sh-task-entry');if(!host)return;const panel=node('div');panel.className='sh-images';const add=button('📷 Фото',()=>upload(detail.id,iid,panel._images?.length||0));add.className='sh-photo-add';panel.append(add);host.append(panel);panels.set(String(iid),{panel,add});});
     if(!panels.size)return;
     try{const data=await json('/api/shared/'+detail.id+'/images');if(ticket!==sequence||!box.isConnected)return;
       for(const[iid,{panel,add}]of panels){const images=data.items[iid]||[];panel._images=images;add.textContent=images.length?'📷 '+images.length+' фото':'📷 Фото';add.disabled=images.length>=4;
         for(let index=0;index<images.length;index++){const image=images[index],group=node('div');group.className='sh-image-cell';const preview=button('',()=>open(detail.id,iid,images,index,preview));preview.className='sh-image-preview';preview.setAttribute('aria-label','Открыть изображение '+image.name);const img=node('img');img.alt=image.name;img.loading='lazy';preview.append(img);group.append(preview);
+          const replace=button('↻',()=>replaceImage(detail.id,iid,image));
+          replace.className='icon-btn';
+          replace.setAttribute('aria-label','Заменить изображение '+image.name);
+          group.append(replace);
           const remove=button('×',async()=>{if(!confirm('Удалить изображение «'+image.name+'»?'))return;remove.disabled=true;try{await json(path(detail.id,iid,image.id),{method:'DELETE'});await refreshShared(detail.id);}catch(error){toast(error.message);remove.disabled=false;}});remove.className='icon-btn del';remove.setAttribute('aria-label','Удалить изображение '+image.name);group.append(remove);panel.append(group);
           const key=detail.id+':'+image.id;try{const url=urls.get(key)||await bytes(path(detail.id,iid,image.id)+'?thumb=true');if(ticket!==sequence){if(!urls.has(key))URL.revokeObjectURL(url);continue;}urls.set(key,url);img.src=url;}catch(error){preview.textContent='Фото недоступно';preview.disabled=true;}
         }
