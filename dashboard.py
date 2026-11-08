@@ -9034,15 +9034,21 @@ async def api_reminder_skip(rid: int, request: Request = None):
         if not ok:
             return {"ok": False, "error": res}
         cur = conn.execute(
-            "UPDATE reminders SET next_run_utc_ts = ?, enabled = ? WHERE id = ? AND user_id = ?",
-            (int(res), ENABLED_ACTIVE, rid, _uid),
+            "UPDATE reminders SET next_run_utc_ts = ?, enabled = ? "
+            "WHERE id = ? AND user_id = ? AND next_run_utc_ts = ?",
+            (int(res), ENABLED_ACTIVE, rid, _uid, int(cur_ts)),
         )
         conn.commit()
         affected = cur.rowcount
     finally:
         conn.close()
     if not affected:
-        return {"ok": False, "error": "not updated"}
+        return {"ok": False, "error": "not updated or changed concurrently"}
+    import logging as _rem_logging
+    _rem_logging.getLogger("dashboard").info(
+        "rem skip | id=%s user_id=%s kind=%s prev=%s next=%s",
+        rid, _uid, kind, cur_ts, res,
+    )
     return {"ok": True, "next_run": int(res)}
 
 
