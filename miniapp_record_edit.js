@@ -166,6 +166,24 @@
     });
   }
 
+  async function openUser(id) {
+    var response = await fetch('/api/users', {cache:'no-store'});
+    if (!response.ok) throw Error('Не удалось загрузить пользователей');
+    var data = await response.json();
+    if (!data || !Array.isArray(data.items)) throw Error('Неверный ответ сервера');
+    var item = data.items.find(function (row) { return row.id === id; });
+    if (!item) throw Error('Пользователь не найден');
+    formModal('Изменить имя пользователя', [
+      {name:'name', title:'Имя', value:item.name || '', maxLength:120}
+    ], async function (values) {
+      if (!values.name.trim()) throw Error('Имя не должно быть пустым');
+      await send('/api/users/' + id, {
+        name:values.name, expected_name:item.name || ''
+      });
+      if (typeof window.loadUsers === 'function') await window.loadUsers();
+    });
+  }
+
   function enhancePlaces() {
     var box = document.getElementById('map-saved');
     if (!box || box.children.length < 2) return;
@@ -204,7 +222,7 @@
     };
   }
 
-  window.NPRecordEdits = { enhanceTime: enhanceTime, enhancePlaces: enhancePlaces, openTime: openTime, openPlace: openPlace };
+  window.NPRecordEdits = { enhanceTime: enhanceTime, enhancePlaces: enhancePlaces, openTime: openTime, openPlace: openPlace, openUser: openUser };
   enhanceTime();
   enhancePlaces();
 })();
