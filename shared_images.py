@@ -80,8 +80,8 @@ def register(app,env):
         def read(s,db):
             s._require(db,lid,uid)
             items={}
-            for row in db.execute('SELECT id,item_id,name FROM shared_item_images WHERE list_id=? ORDER BY created,id',(lid,)):
-                items.setdefault(str(row['item_id']),[]).append({'id':row['id'],'name':row['name']})
+            for row in db.execute('SELECT id,item_id,name,digest FROM shared_item_images WHERE list_id=? ORDER BY created,id',(lid,)):
+                items.setdefault(str(row['item_id']),[]).append({'id':row['id'],'name':row['name'],'digest':row['digest']})
             return {'ok':True,'items':items}
         return await run(read)
 
@@ -112,6 +112,52 @@ def register(app,env):
             s._bump(db,lid)
             s._event(db,lid,uid,'edit','📷 '+name)
             return {'ok':True,'id':token}
+        return await run(save)
+
+    @app.put('/api/shared/{lid}/items/{iid}/images/{aid}')
+    async def replace(lid:int,iid:int,aid:str,request:Request):
+        #НП: Замена файла с сохранением id изображения и атомарным обновлением SQLite.
+        uid=env['_shared_uid'](request)
+        expected=request.headers.get('X-NPCore-Image-Expected-Digest','')
+        if not re.fullmatch('[a-f0-9]{64}',expected):
+            raise HTTPException(422,'Обновить изображения перед заменой')
+        await run(lambda s,db:access(s,db,lid,iid,uid))
+        async with request.form(max_files=1,max_fields=0) as form:
+            file=form.get('file')
+            if file is None or not hasattr(file,'read'):
+                raise HTTPException(422,'Выбрать изображение')
+            raw=await file.read(MAX_BYTES+1)
+            name=str(file.filename or 'Изображение').replace('\\','/').split('/')[-1][:150]
+        if not raw or len(raw)>MAX_BYTES:
+            raise HTTPException(413,'Изображение до 10 МБ')
+        digest=hashlib.sha256(raw).hexdigest()
+        try:
+            full,thumb,mime=await asyncio.to_thread(encode,raw)
+        except ValueError as error:
+            raise HTTPException(422,str(error)) from None
+        def save(s,db):
+            db.execute('BEGIN IMMEDIATE')
+            access(s,db,lid,iid,uid)
+            row=db.execute(
+                'SELECT digest,name FROM shared_item_images WHERE id=? AND list_id=? AND item_id=?',
+                (aid,lid,iid)
+            ).fetchone()
+            if not row:
+                raise HTTPException(404,'Изображение не найдено')
+            if row['digest']==digest and row['name']==name:
+                return {'ok':True,'id':aid,'digest':digest,'unchanged':True}
+            if row['digest']!=expected:
+                raise HTTPException(409,'Изображение изменилось на другом устройстве')
+            db.execute(
+                'UPDATE shared_item_images SET name=?,mime=?,digest=?,data=?,thumbnail=? '
+                'WHERE id=? AND list_id=? AND item_id=?',
+                (name,mime,digest,full,thumb,aid,lid,iid)
+            )
+            db.execute('UPDATE shared_items SET version=version+1,updated_at=? WHERE id=?',
+                       (int(time.time()),iid))
+            s._bump(db,lid)
+            s._event(db,lid,uid,'edit','📷 Изображение заменено')
+            return {'ok':True,'id':aid,'digest':digest}
         return await run(save)
 
     @app.get('/api/shared/{lid}/items/{iid}/images/{aid}')

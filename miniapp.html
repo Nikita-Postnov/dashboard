@@ -2311,7 +2311,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:921c1add4d886ef7b6beaedb2a2701767caf9b43c7677b0c072e15e090f0b380 -->
+<!-- WORKSPACE-ASSETS:c4c1f9fc50485f21b0f8963cea57b1ae2f4577192792852ba0e2ebb779641b4b -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -9711,7 +9711,8 @@ async function loadUsers() {
           var nm = u.name ? (escHtml(u.name) + ' \u00b7 ') : '';
           var delBtn = u.role === 'owner' ? ''
             : '<button class="icon-btn del" onclick="delUser(' + u.id + ')">' + _icon('trash') + '</button>';
-          return '<div class="sys-row"><span>' + nm + u.id + ' \u00b7 ' + roleLbl + ' \u00b7 ' + statLbl + '</span>' + delBtn + '</div>';
+          var editBtn = '<button class="sys-btn" type="button" onclick="NPRecordEdits.openUser(' + u.id + ').catch(function(e){toast(e.message)})" aria-label="Изменить имя пользователя">Изменить</button>';
+          return '<div class="sys-row"><span>' + nm + u.id + ' \u00b7 ' + roleLbl + ' \u00b7 ' + statLbl + '</span>' + editBtn + delBtn + '</div>';
         }).join('')
       : '<div class="sys-row" style="opacity:.6">\u041d\u0435\u0442</div>';
     h += '<div class="sys-row" style="gap:6px;flex-wrap:wrap;">'
@@ -20641,6 +20642,7 @@ window.loadDev = async function _devLazy () {
   document.addEventListener('blur', function (event) { normalizeDateYear(event.target, true); }, true);
 })();
 </script>
+<script src="/miniapp/record-edit.js" defer></script>
 </body>
 </html>
 
