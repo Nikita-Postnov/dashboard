@@ -20484,6 +20484,15 @@ window.loadDev = async function _devLazy () {
     }
     return !!el;
   }
+  // НП: Кнопка, скрытая из-за занятой области, должна возвращаться после прокрутки.
+  function controlVisible(el) {
+    if (!el) return false;
+    if (el.dataset.npFloatingOccluded !== '1') return visible(el);
+    el.style.visibility = '';
+    var ready = visible(el);
+    el.style.visibility = 'hidden';
+    return ready;
+  }
   function layout() {
     frame = 0;
     if(!window.document || !window.document.body)return;
@@ -20495,14 +20504,14 @@ window.loadDev = async function _devLazy () {
     var selection = document.getElementById('sel-bar'), undo = document.getElementById('undo-bar');
     if (undo) undo.style.bottom = undo.classList.contains('show') ? (selection && selection.classList.contains('show') ? height - selection.getBoundingClientRect().top + gap : bottom) + 'px' : '';
     ['sel-bar','undo-bar'].forEach(function(id) { var el=document.getElementById(id);if(el && el.classList.contains('show')) obstacles.push(el.getBoundingClientRect()); });
-    // НП: Не перекрывать любые видимые раскрывающиеся заголовки, включая переносимый блок уведомлений.
-    document.querySelectorAll('details.rem-settings-details > summary, #reminders-list .rem-toolbar').forEach(function(el) {
+    // НП: Защищаем всю область раскрытого раздела, включая поля и кнопки внутри.
+    document.querySelectorAll('details[open], details.rem-settings-details > summary, #reminders-list .rem-toolbar').forEach(function(el) {
       if (!visible(el)) return;
       var rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0 && rect.bottom > top && rect.top < height - bottom) obstacles.push(rect);
     });
     ids.forEach(function(id) {
-      var el=document.getElementById(id);if(!visible(el))return;
+      var el=document.getElementById(id);if(!controlVisible(el))return;
       var r=el.getBoundingClientRect(), w=r.width || el.offsetWidth || 48, h=r.height || el.offsetHeight || 48;
       if(el.classList.contains('dragging')) { obstacles.push(r);return; }
       if(id==='qadd-fab' && !wanted) wanted={x:r.left,y:r.top};
@@ -20513,7 +20522,16 @@ window.loadDev = async function _devLazy () {
       for(var cy=height-h-bottom;cy>=top;cy-=h+gap) {candidates.push({x:width-w-14,y:cy},{x:8,y:cy});}
       candidates=candidates.filter(function(c) {return c.x>=8 && c.x+w<=width-8 && c.y>=top && c.y+h<=height-bottom;}).sort(function(a,b){return Math.abs(a.x-x)+Math.abs(a.y-y)-Math.abs(b.x-x)-Math.abs(b.y-y);});
       var chosen=candidates.find(function(c){var box={left:c.x,right:c.x+w,top:c.y,bottom:c.y+h};return !obstacles.some(function(o){return overlap(box,o);});});
-      if(!chosen)return;
+      if (!chosen) {
+        // НП: Если безопасного места нет, временно скрываем кнопку вместо перекрытия меню.
+        el.dataset.npFloatingOccluded='1';
+        el.style.visibility='hidden';
+        return;
+      }
+      if (el.dataset.npFloatingOccluded === '1') {
+        delete el.dataset.npFloatingOccluded;
+        el.style.visibility='';
+      }
       el.style.left=chosen.x+'px';el.style.top=chosen.y+'px';el.style.right='auto';el.style.bottom='auto';
       obstacles.push({left:chosen.x,right:chosen.x+w,top:chosen.y,bottom:chosen.y+h});
     });
