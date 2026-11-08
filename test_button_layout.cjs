@@ -550,3 +550,76 @@ test('opening or closing a collapsible section schedules floating collision chec
   assert.equal(f.scheduled(),before+1,'details toggle should request one layout frame');
  }finally{f.d.window.close();}
 });
+
+
+function notCoveredByExpanded(button,expanded){
+ if(button.style.visibility==='hidden') return true;
+ return separated(button.getBoundingClientRect(),expanded.getBoundingClientRect());
+}
+
+test('expanded Today shared list protects its complete content, not only its summary',()=>{
+ const f=fixture(390,844);
+ try{
+  const doc=f.w.document;
+  const today=doc.createElement('section');
+  today.id='workspace-today';
+  const details=doc.createElement('details');
+  details.id='shared-widget';details.className='rem-settings-details';details.open=true;
+  const summary=doc.createElement('summary');summary.textContent='Общий список';
+  summary.getBoundingClientRect=()=>({left:12,right:378,top:610,bottom:650,width:366,height:40});
+  details.appendChild(summary);
+  const button=doc.createElement('button');button.textContent='Открыть';
+  details.appendChild(button);
+  details.getBoundingClientRect=()=>({left:12,right:378,top:610,bottom:810,width:366,height:200});
+  today.appendChild(details);doc.body.appendChild(today);
+  const quick=doc.getElementById('qadd-fab');
+  quick.style.left='14px';quick.style.top='736px';
+  const create=doc.getElementById('fab');
+  create.style.left='330px';create.style.top='736px';
+  f.flush();
+  for(const id of ['qadd-fab','fab','scroll-top']){
+   assert.ok(notCoveredByExpanded(doc.getElementById(id),details),id+' covers expanded Today list');
+  }
+ }finally{f.d.window.close();}
+});
+
+test('when an expanded section fills the viewport, floating controls hide and later reappear',()=>{
+ const f=fixture(390,844);
+ try{
+  const doc=f.w.document;
+  const details=doc.createElement('details');
+  details.className='rem-settings-details';details.open=true;
+  details.getBoundingClientRect=()=>({left:0,right:390,top:0,bottom:844,width:390,height:844});
+  doc.body.appendChild(details);
+  f.flush();
+  for(const id of ['qadd-fab','fab','scroll-top']){
+   const el=doc.getElementById(id);
+   assert.equal(el.style.visibility,'hidden',id+' must hide when there is no safe place');
+   assert.equal(el.dataset.npFloatingOccluded,'1');
+  }
+  details.open=false;
+  f.w.document.dispatchEvent(new f.w.Event('toggle'));
+  f.flush();
+  for(const id of ['qadd-fab','fab','scroll-top']){
+   const el=doc.getElementById(id);
+   assert.notEqual(el.style.visibility,'hidden',id+' must return once the expanded panel closes');
+   assert.equal(el.dataset.npFloatingOccluded,undefined);
+  }
+  check(f);
+ }finally{f.d.window.close();}
+});
+
+test('expanded sections hidden by their parent do not obstruct the active page',()=>{
+ const f=fixture(390,844);
+ try{
+  const doc=f.w.document,q=doc.getElementById('qadd-fab');
+  q.style.left='14px';q.style.top='736px';
+  const parent=doc.createElement('div');parent.style.display='none';
+  const details=doc.createElement('details');details.open=true;
+  details.getBoundingClientRect=()=>({left:0,right:390,top:0,bottom:844,width:390,height:844});
+  parent.appendChild(details);doc.body.appendChild(parent);
+  f.flush();
+  assert.equal(q.style.visibility,'');
+  assert.equal(parseFloat(q.style.top),736);
+ }finally{f.d.window.close();}
+});
