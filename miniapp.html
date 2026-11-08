@@ -9711,7 +9711,8 @@ async function loadUsers() {
           var nm = u.name ? (escHtml(u.name) + ' \u00b7 ') : '';
           var delBtn = u.role === 'owner' ? ''
             : '<button class="icon-btn del" onclick="delUser(' + u.id + ')">' + _icon('trash') + '</button>';
-          return '<div class="sys-row"><span>' + nm + u.id + ' \u00b7 ' + roleLbl + ' \u00b7 ' + statLbl + '</span>' + delBtn + '</div>';
+          var editBtn = '<button class="sys-btn" type="button" onclick="NPRecordEdits.openUser(' + u.id + ').catch(function(e){toast(e.message)})" aria-label="Изменить имя пользователя">Изменить</button>';
+          return '<div class="sys-row"><span>' + nm + u.id + ' \u00b7 ' + roleLbl + ' \u00b7 ' + statLbl + '</span>' + editBtn + delBtn + '</div>';
         }).join('')
       : '<div class="sys-row" style="opacity:.6">\u041d\u0435\u0442</div>';
     h += '<div class="sys-row" style="gap:6px;flex-wrap:wrap;">'
