@@ -123,3 +123,69 @@ test('конфликт изменения оставляет черновик и
     assert.match(overlay.querySelector('[role=alert]').textContent,/Данные изменились/);
   }finally {fixture.close();}
 });
+
+
+test('имя пользователя: редактор сохраняет исходную версию и не изменяет ID', async()=>{
+  const fixture=setup();
+  try{
+    const {window,requests}=fixture;
+    const previous=window.fetch;
+    window.fetch=async(url,options)=>url==='/api/users'
+      ? {ok:true,status:200,json:async()=>({items:[{id:111,name:'Старое имя',role:'owner'}]})}
+      : previous(url,options);
+    let reloads=0;
+    window.loadUsers=async()=>{reloads++;};
+    await window.NPRecordEdits.openUser(111);
+    const dialog=window.document.querySelector('#np-record-edit-overlay [role=dialog]');
+    assert.ok(dialog);
+    dialog.querySelector('[name=name]').value='Новое имя';
+    dialog.querySelector('form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+    await flush();
+    const req=requests.find(x=>x.url==='/api/users/111');
+    assert.ok(req);
+    assert.equal(req.method,'PATCH');
+    assert.deepEqual(req.body,{name:'Новое имя',expected_name:'Старое имя'});
+    assert.equal(reloads,1);
+  }finally{fixture.close();}
+});
+
+test('вложение: замена передаёт русское имя через multipart и не удаляет запись',async()=>{
+  const dom=new JSDOM('<!doctype html><body><div id="qc-attach-list"></div></body>',
+    {runScripts:'outside-only',url:'https://test.local'});
+  try{
+    const w=dom.window;
+    let calls=[],redraw=0;
+    const record={attachments:[{id:'abc123abc123',name:'старый файл.txt',size:3}]};
+    w._qcAttachTarget=()=>({id:9,base:'/api/notes',rec:record});
+    w.renderAttachList=()=>{
+      redraw++;
+      w.document.getElementById('qc-attach-list').innerHTML=
+        '<div class="attach-row"><span>старый файл</span><button class="attach-del">×</button></div>';
+    };
+    w.fetch=async(url,options={})=>{
+      calls.push({url,options});
+      return {ok:true,status:200,json:async()=>({ok:true,attachment:{
+        id:'def456def456',name:'новый.txt',size:8,mime:'text/plain'
+      }})};
+    };
+    w.eval(script);
+    w.renderAttachList();
+    const edit=w.document.querySelector('[data-np-replace-attachment]');
+    assert.ok(edit);
+    edit.click();
+    const overlay=w.document.getElementById('np-attachment-replace');
+    assert.ok(overlay);
+    const input=overlay.querySelector('input[type=file]');
+    Object.defineProperty(input,'files',{value:[new w.File(['new file'],'новый.txt',{type:'text/plain'})]});
+    [...overlay.querySelectorAll('button')].find(x=>x.textContent==='Заменить').click();
+    await flush();
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].url,'/api/notes/9/attach/abc123abc123/replace');
+    assert.equal(calls[0].options.method,'POST');
+    assert.equal(calls[0].options.body.get('expected_name'),'старый файл.txt');
+    assert.equal(calls[0].options.body.get('expected_size'),'3');
+    assert.equal(record.attachments.length,1);
+    assert.equal(record.attachments[0].id,'def456def456');
+    assert.ok(redraw>=2);
+  }finally{dom.window.close();}
+});
