@@ -189,3 +189,48 @@ test('вложение: замена передаёт русское имя че
     assert.ok(redraw>=2);
   }finally{dom.window.close();}
 });
+
+
+test('архивные заказы: список, изменение позиции и повторное открытие', async()=>{
+  const dom=new JSDOM('<!doctype html><body><div id="system-list"></div></body>',
+    {runScripts:'outside-only',url:'https://test.local'});
+  try{
+    const w=dom.window;
+    const requests=[];
+    let value='Бетон М200';
+    w.confirm=()=>true;
+    w.toast=()=>{};
+    w.loadSystem=async()=>{w.document.getElementById('system-list').replaceChildren();};
+    w.fetch=async(url,options={})=>{
+      requests.push({url,options});
+      if(url==='/api/orders')
+        return {ok:true,status:200,json:async()=>[
+          {name:'Заказчик',items:[{t:value,d:true}]}
+        ]};
+      if(url==='/api/orders/edit'&&options.method==='POST')
+        value=JSON.parse(options.body).text;
+      return {ok:true,status:200,json:async()=>({ok:true})};
+    };
+    w.eval(script);
+    await w.loadSystem();
+    const details=w.document.getElementById('np-legacy-orders');
+    assert.ok(details,'Раздел архивных заказов должен присутствовать');
+    details.open=true;
+    details.dispatchEvent(new w.Event('toggle'));
+    await flush();
+    const section=w.document.getElementById('np-legacy-orders-body');
+    assert.match(section.textContent,/Бетон М200/);
+    const edit=[...section.querySelectorAll('button')].find(b=>b.textContent==='Изменить');
+    edit.click();
+    const overlay=w.document.getElementById('np-record-edit-overlay');
+    overlay.querySelector('[name=text]').value='Бетон М300';
+    overlay.querySelector('form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+    await flush();
+    const changed=requests.find(r=>r.url==='/api/orders/edit');
+    assert.ok(changed);
+    assert.deepEqual(JSON.parse(changed.options.body),{
+      name:'Заказчик',idx:0,text:'Бетон М300',expected_text:'Бетон М200'
+    });
+    assert.match(section.textContent,/Бетон М300/);
+  }finally{dom.window.close();}
+});
