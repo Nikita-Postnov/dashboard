@@ -8378,6 +8378,14 @@ from datetime import datetime as _rem_dt, timezone as _rem_tz
 from pydantic import BaseModel as _RemBaseModel
 from typing import Optional as _RemOptional
 
+import reminder_schedule_audit as _rem_audit
+
+@app.on_event("startup")
+def _install_reminder_schedule_audit():
+    #НП: Общая SQLite-схема фиксирует изменения и из Dashboard, и из Telegram.
+    with sqlite3.connect(DB_PATH, timeout=15) as _audit_db:
+        _rem_audit.install(_audit_db)
+
 ADMIN_USER_ID_FOR_REMINDERS = 507121583
 ADMIN_CHAT_ID_FOR_REMINDERS = -1003710661511  # топик группы «Напоминания»
 ADMIN_THREAD_ID_FOR_REMINDERS = 837
@@ -8768,6 +8776,22 @@ async def api_template_toggle(body: dict):
     return {"ok": True, "tpl": state}
 
 
+@app.get("/api/reminders/{rid}/audit")
+async def api_reminder_audit(rid: int, request: Request, limit: int = 50):
+    """НП: Только владелец напоминания видит историю изменения его расписания."""
+    uid = getattr(request.state, "uid", ADMIN_USER_ID_FOR_REMINDERS)
+    with sqlite3.connect(DB_PATH, timeout=5) as conn:
+        exists = conn.execute(
+            "SELECT 1 FROM reminders WHERE id=? AND user_id=?",
+            (rid, uid),
+        ).fetchone()
+        if exists is None:
+            return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
+        items = _rem_audit.list_for_user(conn, rid, uid, limit)
+    return JSONResponse({"ok": True, "items": items},
+                        headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/reminders")
 async def api_reminders_list(request: Request = None):
     """List reminders (active + paused) for the current user."""
@@ -9033,11 +9057,13 @@ async def api_reminder_skip(rid: int, request: Request = None):
         ok, res = _compute_skip_ts(kind, wt, interval, cur_ts)
         if not ok:
             return {"ok": False, "error": res}
+        _tagged = _rem_audit.tag(conn, rid, "skip", "dashboard", _uid)
         cur = conn.execute(
             "UPDATE reminders SET next_run_utc_ts = ?, enabled = ? "
             "WHERE id = ? AND user_id = ? AND next_run_utc_ts = ?",
             (int(res), ENABLED_ACTIVE, rid, _uid, int(cur_ts)),
         )
+        _rem_audit.clear(conn, rid, _tagged)
         conn.commit()
         affected = cur.rowcount
     finally:
@@ -9131,6 +9157,7 @@ async def api_reminder_done(rid: int, request: Request = None):
         kind, wt, interval, cur_ts = row[0], row[1], row[2], row[3]
         now_ts = int(_t.time())
         if str(kind) == "once":
+            _tagged = _rem_audit.tag(conn, rid, "done", "dashboard", _uid)
             cur = conn.execute(
                 "UPDATE reminders SET enabled = ?, escalate_count = 0 "
                 "WHERE id = ? AND user_id = ? AND next_run_utc_ts = ?",
@@ -9150,12 +9177,14 @@ async def api_reminder_done(rid: int, request: Request = None):
                 if not ok:
                     return {"ok": False, "error": res}
                 nxt = int(res)
+            _tagged = _rem_audit.tag(conn, rid, "done", "dashboard", _uid)
             cur = conn.execute(
                 "UPDATE reminders SET next_run_utc_ts = ?, enabled = ?, "
                 "escalate_count = 0 WHERE id = ? AND user_id = ? "
                 "AND next_run_utc_ts = ?",
                 (int(nxt), ENABLED_ACTIVE, rid, _uid, int(cur_ts)),
             )
+        _rem_audit.clear(conn, rid, _tagged)
         conn.commit()
         affected = cur.rowcount
     finally:
@@ -9402,11 +9431,13 @@ async def api_reminders_pause(rid: int, request: Request = None):
             return {"ok": False, "error": "Некорректная дата или время"}
     conn = sqlite3.connect(DB_PATH)
     try:
+        _tagged = _rem_audit.tag(conn, rid, "pause", "dashboard", _uid)
         cur = conn.execute(
             "UPDATE reminders SET enabled = ?, pause_until_utc_ts = ? "
             "WHERE id = ? AND user_id = ? AND enabled IN (?, ?)",
             (ENABLED_PAUSED, pause_until, rid, _uid, ENABLED_ACTIVE, ENABLED_PAUSED),
         )
+        _rem_audit.clear(conn, rid, _tagged)
         conn.commit()
         affected = cur.rowcount
     finally:
@@ -9428,11 +9459,13 @@ async def api_reminders_resume(rid: int, request: Request = None):
             return {"ok": False, "error": "not found"}
         now_ts = int(time.time())
         new_ts = max(int(row[0]), now_ts + 60)
+        _tagged = _rem_audit.tag(conn, rid, "resume", "dashboard", _uid)
         cur = conn.execute(
             "UPDATE reminders SET enabled = ?, next_run_utc_ts = ?, pause_until_utc_ts = NULL "
             "WHERE id = ? AND user_id = ? AND enabled = ?",
             (ENABLED_ACTIVE, new_ts, rid, _uid, ENABLED_PAUSED),
         )
+        _rem_audit.clear(conn, rid, _tagged)
         conn.commit()
         affected = cur.rowcount
     finally:
@@ -9451,12 +9484,14 @@ async def api_reminders_delete(rid: int, request: Request = None):
             "SELECT text, enabled FROM reminders WHERE id = ? AND user_id = ?",
             (rid, _uid),
         ).fetchone()
+        _tagged = _rem_audit.tag(conn, rid, "delete", "dashboard", _uid)
         cur = conn.execute(
             "UPDATE reminders SET enabled = ?, escalate_count = 0 "
             "WHERE id = ? AND user_id = ? AND enabled IN (?, ?)",
             (ENABLED_DISABLED, rid, _uid,
              ENABLED_ACTIVE, ENABLED_PAUSED),
         )
+        _rem_audit.clear(conn, rid, _tagged)
         conn.commit()
         affected = cur.rowcount
     finally:
