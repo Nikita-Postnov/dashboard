@@ -24,7 +24,7 @@ test('справка находится в отдельном раскрываю
 
 test('в справке перечислены все действия реальной карточки и их значки', () => {
   const help = buildHelp();
-  for (const iconName of ['pause','play','skip','edit','convert','trash']) {
+  for (const iconName of ['pause','play','skip','edit','convert','trash','clock']) {
     assert.match(help, new RegExp('data-icon="' + iconName + '"'));
   }
   for (const label of [
@@ -34,10 +34,25 @@ test('в справке перечислены все действия реал�
   ]) {
     assert.ok(help.includes(label), 'Нет пояснения: ' + label);
   }
-  for (const symbol of ['📅','🕘','⭐','⧉','⎘','🔗','+1ч / +3ч / Завтра']) {
+  for (const symbol of ['📅','🕘','⭐','⧉','⎘','🔗']) {
     assert.ok(help.includes(symbol), 'Нет значка: ' + symbol);
   }
   assert.equal((help.match(/class="rem-card-help-item"/g)||[]).length, 13);
+});
+
+test('быстрое откладывание не переполняет квадратный значок', () => {
+  const help = buildHelp();
+  const fast = help.match(/<div class="rem-card-help-item">[\s\S]*?Быстро отложить[\s\S]*?<\/div><\/div>/);
+  assert.ok(fast, 'Карточка быстрого откладывания отсутствует');
+  assert.match(fast[0], /<svg data-icon="clock"><\/svg>/);
+  assert.doesNotMatch(help, /<span class="rem-card-help-symbol"[^>]*>\+1ч/);
+  assert.equal((help.match(/class="rem-card-help-mini-action"/g) || []).length, 3);
+  for (const caption of ['+1ч', '+3ч', 'Завтра']) {
+    assert.ok(help.includes('<span class="rem-card-help-mini-action">' + caption + '</span>'));
+  }
+  assert.match(html, /\.rem-card-help-mini-actions\s*\{[^}]*flex-wrap:wrap;/);
+  assert.match(html, /\.rem-card-help-mini-action\s*\{[^}]*white-space:nowrap;/);
+  assert.match(html, /\.rem-card-help-copy\s*\{[^}]*min-width:0;/);
 });
 
 test('описание отличает паузу, пропуск, шаблон и откладывание разового', () => {
