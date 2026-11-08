@@ -13466,6 +13466,7 @@ async function loadReminders() {
           ${pauseBtn}
           ${_isTpl ? '' : `<button class="icon-btn" title="Пауза до даты и времени" onclick="openRemPauseUntil(${r.id})">📅</button>`}
           ${skipBtn}
+          <button class="icon-btn" title="История изменений расписания" aria-label="История расписания" onclick="openRemAudit(${Number(r.id)})">🕘</button>
           <button class="icon-btn" title="Изменить" onclick="openEditModal(${Number(r.id)})">${_icon('edit')}</button>
           <button class="icon-btn" title="Пометить как шаблон" onclick="toggleRemTemplate(${r.id})" style="${_isTpl ? 'filter:none;opacity:1;text-shadow:0 0 6px rgba(255,200,0,.5);' : 'filter:grayscale(1);opacity:.5;'}">\u2b50</button>
           <button class="icon-btn" title="Дублировать" onclick='dupReminder(${JSON.stringify(r.text).replace(/'/g, "&#39;")})'>⧉</button>
@@ -14062,6 +14063,80 @@ function useRemTemplate(text) {
   if (typeof closeTemplatePicker === 'function') closeTemplatePicker();
   if (typeof dupReminder === 'function') dupReminder(text);
 }
+// НП: Журнал можно открыть из каждой карточки. Данные пользователя — только textContent.
+window.openRemAudit = async function openRemAudit(id) {
+  const rid = Number(id);
+  if (!Number.isSafeInteger(rid) || rid <= 0) return;
+  document.getElementById('rem-audit-overlay')?.remove();
+  const overlay = document.createElement('div');
+  overlay.id = 'rem-audit-overlay';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.67);display:flex;align-items:center;justify-content:center;padding:15px;box-sizing:border-box;';
+  const dialog = document.createElement('section');
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'true');
+  dialog.setAttribute('aria-label', 'История расписания');
+  dialog.style.cssText = 'background:var(--card-bg,var(--bg,#222));color:var(--text,#fff);border:1px solid var(--border,rgba(160,160,160,.3));border-radius:14px;padding:16px;width:min(100%,500px);max-height:85vh;overflow:auto;box-sizing:border-box;';
+  dialog.innerHTML = '<div style="display:flex;align-items:center;gap:8px;justify-content:space-between;">' +
+    '<strong>🕘 История расписания</strong>' +
+    '<button type="button" data-close aria-label="Закрыть историю" style="min-width:40px;min-height:40px;">✕</button></div>' +
+    '<p style="font-size:12px;opacity:.7;margin:6px 0 12px;">Напоминание #' + rid +
+    '. Записи появляются с момента включения журнала; старые события не восстанавливаются.</p>' +
+    '<div data-entries role="status" aria-live="polite">Загрузка…</div>';
+  overlay.appendChild(dialog);
+  document.body.appendChild(overlay);
+  const close = () => overlay.remove();
+  dialog.querySelector('[data-close]').addEventListener('click', close);
+  overlay.addEventListener('click', event => { if (event.target === overlay) close(); });
+  const entries = dialog.querySelector('[data-entries]');
+  const format = value => value == null ? '—' : new Date(Number(value) * 1000).toLocaleString('ru-RU', {
+    timeZone:'Europe/Moscow', day:'2-digit', month:'2-digit', year:'numeric',
+    hour:'2-digit', minute:'2-digit', second:'2-digit'
+  }) + ' МСК';
+  const state = value => ({0:'выключено',1:'активно',2:'пауза'})[value] || String(value);
+  const labels = {
+    done:'Готово', skip:'Пропустить', pause:'Пауза', resume:'Возобновить',
+    delete:'Удалить', edit:'Изменение времени',
+    automatic_reschedule:'Автоматическое перепланирование',
+    disable:'Отключение', unclassified_change:'Неопознанное изменение'
+  };
+  try {
+    const response = await fetch('/api/reminders/' + rid + '/audit?limit=50', {cache:'no-store'});
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const data = await response.json();
+    if (!data.ok || !Array.isArray(data.items)) throw new Error('Некорректный ответ');
+    if (!overlay.isConnected) return;
+    entries.replaceChildren();
+    if (!data.items.length) {
+      entries.textContent = 'Изменений расписания пока нет.';
+      return;
+    }
+    for (const item of data.items) {
+      const el = document.createElement('div');
+      el.style.cssText = 'padding:10px 0;border-bottom:1px solid var(--border,rgba(160,160,160,.25));font-size:13px;overflow-wrap:anywhere;';
+      const head = document.createElement('strong');
+      head.textContent = (labels[item.action] || item.action || 'Изменение') +
+        ' · ' + format(item.changed_at_utc_ts);
+      el.appendChild(head);
+      const details = document.createElement('div');
+      details.style.cssText = 'margin-top:5px;line-height:1.6;';
+      details.textContent = 'Было: ' + format(item.old_next_run_utc_ts) +
+        ' (' + state(item.old_enabled) + ')' +
+        ' → Стало: ' + format(item.new_next_run_utc_ts) +
+        ' (' + state(item.new_enabled) + ')' +
+        (item.old_pause_until_utc_ts !== item.new_pause_until_utc_ts
+          ? '\nПауза до: ' + format(item.old_pause_until_utc_ts) +
+            ' → ' + format(item.new_pause_until_utc_ts) : '') +
+        '\nИсточник: ' + (item.source || 'не определён') +
+        (item.actor_user_id != null ? ' · пользователь #' + item.actor_user_id : '');
+      details.style.whiteSpace = 'pre-line';
+      el.appendChild(details);
+      entries.appendChild(el);
+    }
+  } catch (error) {
+    if (overlay.isConnected) entries.textContent = 'Не удалось загрузить историю: ' + (error.message || 'ошибка сети');
+  }
+};
+
 async function pauseRem(id) {
   try {
     const response = await fetch('/api/reminders/' + id + '/pause', { method: 'POST' });
