@@ -67,3 +67,56 @@ def test_images_on_both_shared_tasks_and_purchases(widget):
         assert snapshot.status_code == 200
         preview = next(row for row in snapshot.json()['items'] if row['id'] == iid)['image_preview']
         assert Image.open(io.BytesIO(base64.b64decode(preview))).width <= 160
+
+
+def test_replace_shared_image_preserves_identity_and_updates_preview(widget):
+    client,core,lid,other=widget
+    iid=core.list_detail(lid,111)['items'][0]['id']
+    original=picture()
+    assert upload(client,lid,iid,raw=original).status_code==200
+    url=f"/api/shared/{lid}/items/{iid}/images/"+'a'*32
+    listing=client.get(f"/api/shared/{lid}/images",headers=tg()).json()
+    expected=listing["items"][str(iid)][0]["digest"]
+    assert len(expected)==64
+    out=io.BytesIO()
+    Image.new('RGB',(35,25),'blue').save(out,'JPEG')
+    updated=out.getvalue()
+    before=core.list_rev(lid,111)
+    response=client.put(url,headers={**tg(),'X-NPCore-Image-Expected-Digest':expected},
+                        files={'file':('новое.jpg',updated,'image/jpeg')})
+    assert response.status_code==200 and response.json()['ok']
+    assert response.json()['id']=='a'*32
+    assert core.list_rev(lid,111)>before
+    assert client.get(url,headers=tg()).content==updated
+    after=client.get(f"/api/shared/{lid}/images",headers=tg()).json()["items"][str(iid)]
+    assert len(after)==1 and after[0]['id']=='a'*32
+    assert after[0]['name']=='новое.jpg'
+    assert after[0]['digest']!=expected
+    preview=client.get(url+'?thumb=true',headers=tg())
+    assert preview.status_code==200
+    assert Image.open(io.BytesIO(preview.content)).width<=160
+    assert client.put(url,headers={**tg(),'X-NPCore-Image-Expected-Digest':expected},
+                      files={'file':('новое.jpg',updated,'image/jpeg')}).json().get('unchanged')
+
+
+def test_replace_shared_image_checks_version_permissions_and_bad_file(widget):
+    client,core,lid,other=widget
+    iid=core.list_detail(lid,111)['items'][0]['id']
+    assert upload(client,lid,iid).status_code==200
+    url=f"/api/shared/{lid}/items/{iid}/images/"+'a'*32
+    expected=client.get(f"/api/shared/{lid}/images",headers=tg()).json()['items'][str(iid)][0]['digest']
+    raw=client.get(url,headers=tg()).content
+    changed=io.BytesIO()
+    Image.new('RGB',(30,20),'green').save(changed,'PNG')
+    next_file=changed.getvalue()
+    for headers, body, status in [
+        (tg(), next_file, 422),
+        ({**tg(),'X-NPCore-Image-Expected-Digest':'f'*64}, next_file, 409),
+        ({**tg(333),'X-NPCore-Image-Expected-Digest':expected}, next_file, 403),
+        ({**tg(),'X-NPCore-Image-Expected-Digest':expected}, b'invalid', 422),
+    ]:
+        result=client.put(url,headers=headers,files={'file':('new.png',body,'image/png')})
+        assert result.status_code==status
+    assert client.get(url,headers=tg()).content==raw
+    assert client.get(f"/api/shared/{lid}/items/{iid}/images/"+'f'*32,
+                      headers=tg()).status_code==404
