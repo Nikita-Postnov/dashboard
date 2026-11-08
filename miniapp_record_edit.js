@@ -231,15 +231,13 @@
       }
       var payload=new FormData();
       payload.append('file',chosen);
+      payload.append('expected_name',attachment.name);
+      payload.append('expected_size',String(attachment.size));
       busy=true;save.disabled=cancel.disabled=file.disabled=true;
       message.textContent='Сохраняю новый файл…';
       try{
         var response=await fetch(base+'/'+id+'/attach/'+encodeURIComponent(attachment.id)+'/replace',{
           method:'POST',
-          headers:{
-            'X-NPCore-Attachment-Expected-Name':attachment.name,
-            'X-NPCore-Attachment-Expected-Size':String(attachment.size)
-          },
           body:payload
         });
         var data=await response.json();
