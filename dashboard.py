@@ -8380,10 +8380,22 @@ from typing import Optional as _RemOptional
 
 import reminder_schedule_audit as _rem_audit
 
+_REM_AUDIT_PRODUCTION_DB_PATH = DB_PATH
+
 @app.on_event("startup")
 def _install_reminder_schedule_audit():
-    #НП: Общая SQLite-схема фиксирует изменения и из Dashboard, и из Telegram.
+    #НП: Только основной файл обязан содержать таблицы напоминаний.
+    #НП: Тестовые и вспомогательные SQLite могут хранить другие объекты.
     with sqlite3.connect(DB_PATH, timeout=15) as _audit_db:
+        if DB_PATH != _REM_AUDIT_PRODUCTION_DB_PATH:
+            _tables = {
+                row[0] for row in _audit_db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            if not {"reminders", "reminder_delivery_attempts"}.issubset(_tables):
+                return
+        #НП: Для настоящей БД несовместимая схема — критическая ошибка запуска.
         _rem_audit.install(_audit_db)
 
 ADMIN_USER_ID_FOR_REMINDERS = 507121583
