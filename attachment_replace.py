@@ -34,7 +34,9 @@ def old_attachment(atts, aid, expected_name, expected_size):
 def validate_size(atts, aid, new_size):
     total = new_size
     for item in atts:
-        if isinstance(item, dict) and item.get("id") != aid:
+        if not isinstance(item, dict):
+            raise ValueError("Описание вложений повреждено")
+        if item.get("id") != aid:
             size = item.get("size")
             if type(size) is not int or size < 0:
                 raise ValueError("Некорректный размер вложения")
