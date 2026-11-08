@@ -37,7 +37,9 @@ def reminder_done_api(tmp_path):
         skip_calls.append((kind, int(current)))
         return True, int(current) + 604800
 
+    import reminder_schedule_audit as _audit
     scope = {
+        "_rem_audit": _audit,
         "app": SimpleNamespace(post=lambda *args, **kwargs: (lambda fn: fn)),
         "sqlite3": sqlite3,
         "DB_PATH": str(db_path),

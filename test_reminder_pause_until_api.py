@@ -36,7 +36,9 @@ def pause_api(tmp_path):
             "INSERT INTO reminders VALUES (43, 20, 1, ?, NULL)",
             (int(time.time()) + 120,),
         )
+    import reminder_schedule_audit as _audit
     scope = {
+        "_rem_audit": _audit,
         "app": SimpleNamespace(post=lambda *args, **kwargs: (lambda f: f)),
         "sqlite3": sqlite3,
         "DB_PATH": str(db_path),
