@@ -204,6 +204,105 @@
     });
   }
 
+  function attachmentEditor(base,id,attachment,record,refresh) {
+    if(document.getElementById('np-attachment-replace'))return;
+    var wrap=document.createElement('div');
+    wrap.id='np-attachment-replace';
+    wrap.style.cssText='position:fixed;inset:0;z-index:10050;background:#000a;display:flex;align-items:center;justify-content:center;padding:16px';
+    var panel=document.createElement('div');
+    panel.setAttribute('role','dialog');
+    panel.setAttribute('aria-label','Заменить вложение');
+    panel.style.cssText='background:var(--card,#252525);color:var(--text,#fff);padding:18px;border-radius:12px;max-width:440px;width:100%;display:flex;flex-direction:column;gap:12px';
+    var title=document.createElement('strong');
+    title.textContent='Заменить вложение «'+(attachment.name||'файл')+'»';
+    var file=document.createElement('input');
+    file.type='file';
+    file.setAttribute('aria-label','Новый файл');
+    var message=document.createElement('div');
+    message.setAttribute('role','alert');
+    var actions=document.createElement('div');
+    actions.style.cssText='display:flex;gap:8px;justify-content:flex-end';
+    var cancel=button('Отмена',function(){if(!busy)wrap.remove();});
+    var save=button('Заменить',async function(){
+      if(busy)return;
+      var chosen=file.files&&file.files[0];
+      if(!chosen||!chosen.size||chosen.size>20*1024*1024){
+        message.textContent='Выбери непустой файл до 20 МБ';return;
+      }
+      var payload=new FormData();
+      payload.append('file',chosen);
+      busy=true;save.disabled=cancel.disabled=file.disabled=true;
+      message.textContent='Сохраняю новый файл…';
+      try{
+        var response=await fetch(base+'/'+id+'/attach/'+encodeURIComponent(attachment.id)+'/replace',{
+          method:'POST',
+          headers:{
+            'X-NPCore-Attachment-Expected-Name':attachment.name,
+            'X-NPCore-Attachment-Expected-Size':String(attachment.size)
+          },
+          body:payload
+        });
+        var data=await response.json();
+        if(!response.ok||!data.ok||!data.attachment)
+          throw Error(data.error||data.detail||'Не удалось заменить файл');
+        record.attachments=record.attachments.map(function(a){
+          return a.id===attachment.id?data.attachment:a;
+        });
+        wrap.remove();
+        refresh();
+      }catch(error){
+        message.textContent=error.message+' Если соединение прервалось, обнови запись перед повторной заменой.';
+      }finally{
+        busy=false;save.disabled=cancel.disabled=file.disabled=false;
+      }
+    });
+    var busy=false;
+    actions.append(cancel,save);
+    panel.append(title,file,message,actions);
+    wrap.append(panel);
+    document.body.append(wrap);
+  }
+
+  function enhanceAttachments(host,base,id,record,refresh){
+    if(!host||!record||!Array.isArray(record.attachments)||!id)return;
+    var rows=host.querySelectorAll('.attach-row');
+    rows.forEach(function(row,index){
+      var item=record.attachments[index];
+      var remove=row.querySelector('.attach-del');
+      if(!item||!remove||row.querySelector('[data-np-replace-attachment]'))return;
+      var edit=button('Заменить',function(){
+        attachmentEditor(base,id,item,record,refresh);
+      });
+      edit.className='attach-replace';
+      edit.setAttribute('data-np-replace-attachment',String(item.id));
+      edit.setAttribute('aria-label','Заменить вложение '+String(item.name||''));
+      row.insertBefore(edit,remove);
+    });
+  }
+
+  if(typeof window.renderAttachList==='function'&&typeof window._qcAttachTarget==='function'){
+    var originalAttachList=window.renderAttachList;
+    window.renderAttachList=function(){
+      var result=originalAttachList.apply(this,arguments);
+      var target=window._qcAttachTarget();
+      enhanceAttachments(document.getElementById('qc-attach-list'),
+        target.base,target.id,target.rec,function(){window.renderAttachList();});
+      return result;
+    };
+  }
+
+  if(typeof window.remRenderAttach==='function'&&typeof window._remCur==='function'){
+    var originalReminderList=window.remRenderAttach;
+    window.remRenderAttach=function(){
+      var result=originalReminderList.apply(this,arguments);
+      var reminder=window._remCur();
+      enhanceAttachments(document.getElementById('rem-attach-list'),
+        '/api/reminders',reminder&&reminder.id,reminder,
+        function(){window.remRenderAttach();});
+      return result;
+    };
+  }
+
   if (typeof window._tmPaint === 'function') {
     var paint = window._tmPaint;
     window._tmPaint = function () {
