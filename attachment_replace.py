@@ -5,7 +5,7 @@ from pathlib import Path
 import sqlite3
 import re
 
-from fastapi import File, HTTPException, Request, UploadFile
+from fastapi import File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 
 import quick_notes
@@ -150,16 +150,14 @@ def replace_reminder(rid, aid, fileinfo, expected_name, expected_size, env):
 def register(app, env):
     @app.post("/api/{kind}/{rid}/attach/{aid}/replace")
     async def replace(kind: str, rid: int, aid: str, request: Request,
-                      file: UploadFile = File(...)):
+                      file: UploadFile = File(...),
+                      expected_name: str = Form(...),
+                      expected_size: int = Form(...)):
+        #НП: Юникодное имя передаём в multipart, а не в HTTP-заголовке.
         if kind not in ("notes", "todos", "reminders") or rid < 1:
             raise HTTPException(404, "Неизвестная запись")
         if not re.fullmatch(r"[a-zA-Z0-9_-]{8,64}", aid):
             return failure(422, "Неверный идентификатор вложения")
-        expected_name = request.headers.get("X-NPCore-Attachment-Expected-Name")
-        raw_size = request.headers.get("X-NPCore-Attachment-Expected-Size")
-        if expected_name is None or raw_size is None or not raw_size.isdecimal():
-            return failure(422, "Обнови вложения перед заменой")
-        expected_size = int(raw_size)
         if expected_size < 0 or expected_size > record_attachments.MAX_BYTES:
             return failure(422, "Неверный размер существующего файла")
         data = await file.read(record_attachments.MAX_BYTES + 1)
