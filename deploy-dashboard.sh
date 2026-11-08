@@ -63,8 +63,17 @@ if [ -z "$rollback" ]; then
 fi
 git rev-parse --verify "${rollback}^{commit}" >/dev/null
 if ! git merge-base --is-ancestor "$rollback" "$target"; then
-  echo "ERR: last working commit $rollback is not an ancestor of $target" >&2
-  exit 2
+  if [ -n "$installed" ] && [ -n "$fallback" ] && [ "$fallback" != "$target" ] \
+      && git rev-parse --verify "${fallback}^{commit}" >/dev/null 2>&1 \
+      && git merge-base --is-ancestor "$fallback" "$target"; then
+    echo "WARN: installed marker $installed is from a divergent history."
+    echo "WARN: using explicit last-working commit $fallback for rollback."
+    rollback="$fallback"
+  else
+    echo "ERR: last working commit $rollback is not an ancestor of $target" >&2
+    echo "ERR: supply a distinct known-good ancestor explicitly for rollback" >&2
+    exit 2
+  fi
 fi
 
 node --test test_shared_images.cjs test_button_layout.cjs test_android_widget.cjs
