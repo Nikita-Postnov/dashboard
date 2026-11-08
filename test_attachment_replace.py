@@ -10,13 +10,13 @@ from test_creation_attachments import attachment_client, create
 
 def replace(client, kind, rid, att, content=b"новый файл", name="новое.txt", **headers):
     values = {
-        "X-NPCore-Attachment-Expected-Name": att["name"],
-        "X-NPCore-Attachment-Expected-Size": str(att["size"]),
+        "expected_name": att["name"],
+        "expected_size": str(att["size"]),
     }
     values.update(headers)
     return client.post(
         f"/api/{kind}/{rid}/attach/{att['id']}/replace",
-        headers=values,
+        data=values,
         files={"file": (name, content, "text/plain")},
     )
 
@@ -71,7 +71,7 @@ def test_replace_attachment_rejects_stale_or_foreign_user(attachment_client, kin
     att = original["attachments"][0]
     before = set(path for path in directory.rglob("*") if path.is_file())
     stale = replace(client, api, rid, att,
-                    **{"X-NPCore-Attachment-Expected-Size": str(att["size"] + 1)})
+                    **{"expected_size": str(att["size"] + 1)})
     assert stale.status_code == 409
     client.headers["X-Telegram-Init-Data"] = "uid:333"
     foreign = replace(client, api, rid, att)
