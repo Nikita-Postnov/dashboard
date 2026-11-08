@@ -486,3 +486,67 @@ test('floating buttons do not cover visible help headings',()=>{
    assert.ok(separated(q.getBoundingClientRect(),heading.getBoundingClientRect()),'FAB overlaps help header');
  }finally{f.d.window.close();}
 });
+
+test('floating buttons never cover the notification accordion on reminders or birthdays',()=>{
+ for(const page of ['reminders','birthdays']){
+  const f=fixture(390,844);
+  try{
+   const doc=f.w.document;
+   const reminderList=doc.createElement('div');
+   reminderList.id='reminders-list';
+   if(page==='birthdays')reminderList.style.display='none';
+   doc.body.appendChild(reminderList);
+   const accordion=doc.createElement('details');
+   accordion.id='notify-time-box';
+   accordion.className='rem-settings-details';
+   const heading=doc.createElement('summary');
+   heading.textContent='Настройки уведомлений';
+   heading.getBoundingClientRect=()=>({left:12,right:378,top:704,bottom:790,width:366,height:86});
+   accordion.appendChild(heading);
+   doc.body.appendChild(accordion);
+   const quick=doc.getElementById('qadd-fab');
+   quick.style.left='14px';quick.style.top='736px';
+   const add=doc.getElementById('fab');
+   add.style.left='330px';add.style.top='736px';
+   f.flush();
+   for(const id of ['qadd-fab','fab','scroll-top']){
+    const button=doc.getElementById(id);
+    assert.ok(separated(button.getBoundingClientRect(),heading.getBoundingClientRect()),id+' overlaps notification accordion on '+page);
+   }
+   check(f);
+  }finally{f.d.window.close();}
+ }
+});
+
+test('invisible accordion ancestors do not displace the saved floating position',()=>{
+ const f=fixture(390,844);
+ try{
+  const doc=f.w.document,q=doc.getElementById('qadd-fab');
+  q.style.left='14px';q.style.top='736px';
+  const container=doc.createElement('div');
+  container.style.display='none';
+  const accordion=doc.createElement('details');
+  accordion.className='rem-settings-details';
+  const heading=doc.createElement('summary');
+  heading.getBoundingClientRect=()=>({left:12,right:378,top:704,bottom:790,width:366,height:86});
+  accordion.appendChild(heading);
+  container.appendChild(accordion);
+  doc.body.appendChild(container);
+  f.flush();
+  assert.equal(parseFloat(q.style.left),14);
+  assert.equal(parseFloat(q.style.top),736,'hidden settings must not move quick FAB');
+ }finally{f.d.window.close();}
+});
+
+test('opening or closing a collapsible section schedules floating collision checks',()=>{
+ const f=fixture(390,844);
+ try{
+  f.flush();
+  const before=f.scheduled();
+  const accordion=f.w.document.createElement('details');
+  accordion.className='rem-settings-details';
+  f.w.document.body.appendChild(accordion);
+  accordion.dispatchEvent(new f.w.Event('toggle'));
+  assert.equal(f.scheduled(),before+1,'details toggle should request one layout frame');
+ }finally{f.d.window.close();}
+});

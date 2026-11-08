@@ -20476,7 +20476,14 @@ window.loadDev = async function _devLazy () {
   var app = window.Telegram && window.Telegram.WebApp;
   var wanted = null;
   function overlap(a,b) { return a.left < b.right + gap && a.right + gap > b.left && a.top < b.bottom + gap && a.bottom + gap > b.top; }
-  function visible(el) { return el && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden'; }
+  // НП: Учитываем и скрытые родительские вкладки, а не только сам заголовок.
+  function visible(el) {
+    for (var node = el; node && node.nodeType === 1; node = node.parentElement) {
+      var style = getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return false;
+    }
+    return !!el;
+  }
   function layout() {
     frame = 0;
     if(!window.document || !window.document.body)return;
@@ -20488,14 +20495,12 @@ window.loadDev = async function _devLazy () {
     var selection = document.getElementById('sel-bar'), undo = document.getElementById('undo-bar');
     if (undo) undo.style.bottom = undo.classList.contains('show') ? (selection && selection.classList.contains('show') ? height - selection.getBoundingClientRect().top + gap : bottom) + 'px' : '';
     ['sel-bar','undo-bar'].forEach(function(id) { var el=document.getElementById(id);if(el && el.classList.contains('show')) obstacles.push(el.getBoundingClientRect()); });
-    // НП: Не закрывать плавающими кнопками заголовки справки, шаблонов и сортировку напоминаний.
-    var reminders = document.getElementById('reminders-list');
-    if (visible(reminders)) {
-      document.querySelectorAll('#reminders-list .rem-toolbar, #reminders-list > .rem-settings-details > summary, #esc-settings .rem-settings-details > summary').forEach(function(el) {
-        var rect = el.getBoundingClientRect();
-        if (rect.width > 0 && rect.height > 0 && rect.bottom > top && rect.top < height - bottom) obstacles.push(rect);
-      });
-    }
+    // НП: Не перекрывать любые видимые раскрывающиеся заголовки, включая переносимый блок уведомлений.
+    document.querySelectorAll('details.rem-settings-details > summary, #reminders-list .rem-toolbar').forEach(function(el) {
+      if (!visible(el)) return;
+      var rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0 && rect.bottom > top && rect.top < height - bottom) obstacles.push(rect);
+    });
     ids.forEach(function(id) {
       var el=document.getElementById(id);if(!visible(el))return;
       var r=el.getBoundingClientRect(), w=r.width || el.offsetWidth || 48, h=r.height || el.offsetHeight || 48;
@@ -20517,6 +20522,8 @@ window.loadDev = async function _devLazy () {
   window._layoutFloatingControls=schedule;
   window.addEventListener('resize',function(){wanted=null;schedule();});
   window.addEventListener('scroll',schedule,{passive:true});
+  // НП: Пересчитываем положение после раскрытия и сворачивания секций.
+  document.addEventListener('toggle',schedule,true);
   // A normal mouse move does not change fixed button geometry.
   // Recalculate during a floating-button drag, but never on idle pointer traffic.
   document.addEventListener('pointermove',function(){
