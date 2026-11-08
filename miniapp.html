@@ -425,25 +425,27 @@ body {
 
 /* НП: Справка использует те же значки, что на карточке, но не содержит действий. */
 .rem-card-help-grid {
-  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));
-  gap:8px; margin-top:12px;
+  display:flex; flex-wrap:wrap; align-items:stretch;
+  gap:8px; margin-top:10px;
 }
 .rem-card-help-item {
-  display:flex; align-items:flex-start; gap:10px; padding:9px;
+  display:flex; align-items:flex-start; flex:1 1 250px;
+  min-width:min(100%,250px); box-sizing:border-box;
+  gap:8px; padding:8px;
   background:var(--bg); border:1px solid var(--overlay); border-radius:9px;
-  min-width:0;
 }
 .rem-card-help-symbol {
-  display:inline-flex; align-items:center; justify-content:center; flex:0 0 38px;
-  width:38px; height:38px; border-radius:8px;
+  display:inline-flex; align-items:center; justify-content:center; flex:0 0 34px;
+  width:34px; height:34px; border-radius:8px;
   border:1px solid var(--overlay-strong); color:var(--text); font-size:18px;
 }
 .rem-card-help-symbol svg {
-  width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:2;
+  width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:2;
   stroke-linecap:round; stroke-linejoin:round;
 }
-.rem-card-help-copy { flex:1; min-width:0; font-size:12px; line-height:1.4; color:var(--hint); }
+.rem-card-help-copy { flex:1; min-width:0; font-size:12px; line-height:1.35; color:var(--text); }
 .rem-card-help-copy strong { display:block; color:var(--text); font-size:13px; font-weight:600; margin-bottom:2px; }
+.rem-card-help-copy > span { display:block; opacity:.82; }
 .rem-card-help-mini-actions {
   display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin-top:7px;
 }
@@ -453,7 +455,7 @@ body {
   border:1px solid var(--overlay-strong); background:var(--secondary);
   color:var(--text); font-size:11px; font-weight:600; white-space:nowrap;
 }
-.rem-card-help-note { margin-top:10px; color:var(--hint); font-size:12px; line-height:1.5; }
+.rem-card-help-note { margin-top:9px; color:var(--text); opacity:.78; font-size:12px; line-height:1.4; }
 .rem-toolbar {
   display: flex; align-items: center; gap: 8px;
   margin-bottom: 10px; font-size: 13px; color: var(--hint);
@@ -20486,6 +20488,14 @@ window.loadDev = async function _devLazy () {
     var selection = document.getElementById('sel-bar'), undo = document.getElementById('undo-bar');
     if (undo) undo.style.bottom = undo.classList.contains('show') ? (selection && selection.classList.contains('show') ? height - selection.getBoundingClientRect().top + gap : bottom) + 'px' : '';
     ['sel-bar','undo-bar'].forEach(function(id) { var el=document.getElementById(id);if(el && el.classList.contains('show')) obstacles.push(el.getBoundingClientRect()); });
+    // НП: Не закрывать плавающими кнопками заголовки справки, шаблонов и сортировку напоминаний.
+    var reminders = document.getElementById('reminders-list');
+    if (visible(reminders)) {
+      document.querySelectorAll('#reminders-list .rem-toolbar, #reminders-list > .rem-settings-details > summary, #esc-settings .rem-settings-details > summary').forEach(function(el) {
+        var rect = el.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0 && rect.bottom > top && rect.top < height - bottom) obstacles.push(rect);
+      });
+    }
     ids.forEach(function(id) {
       var el=document.getElementById(id);if(!visible(el))return;
       var r=el.getBoundingClientRect(), w=r.width || el.offsetWidth || 48, h=r.height || el.offsetHeight || 48;

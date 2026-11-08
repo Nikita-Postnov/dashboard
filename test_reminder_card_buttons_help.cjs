@@ -67,8 +67,25 @@ test('описание отличает паузу, пропуск, шаблон
 test('справка не содержит интерактивных действий и безопасна при обновлении списка', () => {
   const help = buildHelp();
   assert.doesNotMatch(help, /<button\b|onclick=|onchange=|oninput=|<script\b|href=/i);
-  assert.match(html, /\.rem-card-help-grid\s*\{\s*display:grid/);
-  assert.match(html, /grid-template-columns:repeat\(auto-fit,minmax\(min\(100%,250px\),1fr\)\)/);
+  assert.match(html, /\.rem-card-help-grid\s*\{\s*display:flex;\s*flex-wrap:wrap;/);
+  assert.match(html, /\.rem-card-help-item\s*\{[^}]*flex:1 1 250px;/);
   // Раздел создаётся один раз в родительском блоке, который не перерисовывается списком.
   assert.match(html, /if \(!host\)[\s\S]*?host\.innerHTML =[\s\S]*?_remCardButtonsHelpHtml\(\)/);
+});
+
+test('справка компактна, а неполная последняя строка растягивается по ширине', () => {
+  const help = buildHelp();
+  assert.equal((help.match(/class="rem-card-help-item"/g) || []).length, 13);
+  assert.match(html, /\.rem-card-help-grid\s*\{[^}]*align-items:stretch;/);
+  assert.match(html, /\.rem-card-help-item\s*\{[^}]*min-width:min\(100%,250px\)/);
+  assert.match(html, /\.rem-card-help-item\s*\{[^}]*padding:8px;/);
+  assert.match(html, /\.rem-card-help-symbol\s*\{[^}]*width:34px; height:34px;/);
+  assert.match(help, /<\/div><div class="rem-card-help-note">/);
+});
+
+test('подписи справки стали контрастнее, а заголовки сохранили цвет', () => {
+  assert.match(html, /\.rem-card-help-copy\s*\{[^}]*color:var\(--text\);/);
+  assert.match(html, /\.rem-card-help-copy > span\s*\{[^}]*opacity:\.82;/);
+  assert.match(html, /\.rem-card-help-copy strong\s*\{[^}]*color:var\(--text\);/);
+  assert.match(html, /\.rem-card-help-note\s*\{[^}]*color:var\(--text\); opacity:\.78;/);
 });
