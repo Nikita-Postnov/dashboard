@@ -97,3 +97,39 @@ def test_refuses_untracked_first_deploy_and_bad_sha(deploy_case):
     assert run(target).returncode == 2
     assert run("master", previous).returncode == 2
     assert not state.exists() and not calls.exists()
+
+
+def _unrelated_history_marker(state):
+    """Create a valid commit SHA which has no common ancestor with master."""
+    workdir = state.parent / "dashboard"
+    tree = subprocess.check_output(
+        ["git", "rev-parse", "HEAD^{tree}"], cwd=workdir, text=True
+    ).strip()
+    marker = subprocess.check_output(
+        ["git", "commit-tree", tree, "-m", "unrelated installed history"],
+        cwd=workdir, text=True,
+    ).strip()
+    state.write_text(marker + "\n")
+    return marker
+
+
+def test_divergent_stored_marker_can_use_explicit_known_good_fallback(deploy_case):
+    run, previous, target, state, calls = deploy_case
+    stale_marker = _unrelated_history_marker(state)
+    assert stale_marker != previous
+
+    result = run(target, previous)
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert "divergent history" in result.stdout
+    assert "using explicit last-working commit" in result.stdout
+    assert calls.read_text().splitlines() == ["dashboard:" + previous]
+    assert state.read_text().strip() == target
+
+
+def test_divergent_stored_marker_rejects_missing_or_unsafe_fallback(deploy_case):
+    run, previous, target, state, calls = deploy_case
+    _unrelated_history_marker(state)
+
+    assert run(target).returncode == 2
+    assert run(target, target).returncode == 2
+    assert not calls.exists()
