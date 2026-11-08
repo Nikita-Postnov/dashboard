@@ -9127,15 +9127,18 @@ async def api_reminder_done(rid: int, request: Request = None):
         if str(kind) == "once":
             cur = conn.execute(
                 "UPDATE reminders SET enabled = ?, escalate_count = 0 "
-                "WHERE id = ? AND user_id = ?",
-                (ENABLED_DISABLED, rid, _uid),
+                "WHERE id = ? AND user_id = ? AND next_run_utc_ts = ?",
+                (ENABLED_DISABLED, rid, _uid, int(cur_ts)),
             )
             nxt = None
         else:
             if str(kind) == "every" and interval:
-                # next_run у interval-напоминаний может быть заглушкой
-                # на 10 лет вперёд, поэтому считаем от сейчас.
+                #НП: Интервальные напоминания подтверждаются от текущего времени.
                 nxt = now_ts + int(interval)
+            elif str(kind) in _SKIP_CALENDAR_KINDS and int(cur_ts) > now_ts:
+                #НП: Поллер уже перенёс следующее срабатывание при доставке.
+                #НП: «Готово» не должно пропускать ещё один календарный цикл.
+                nxt = int(cur_ts)
             else:
                 ok, res = _compute_skip_ts(kind, wt, interval, cur_ts)
                 if not ok:
@@ -9143,15 +9146,21 @@ async def api_reminder_done(rid: int, request: Request = None):
                 nxt = int(res)
             cur = conn.execute(
                 "UPDATE reminders SET next_run_utc_ts = ?, enabled = ?, "
-                "escalate_count = 0 WHERE id = ? AND user_id = ?",
-                (int(nxt), ENABLED_ACTIVE, rid, _uid),
+                "escalate_count = 0 WHERE id = ? AND user_id = ? "
+                "AND next_run_utc_ts = ?",
+                (int(nxt), ENABLED_ACTIVE, rid, _uid, int(cur_ts)),
             )
         conn.commit()
         affected = cur.rowcount
     finally:
         conn.close()
     if not affected:
-        return {"ok": False, "error": "not updated"}
+        return {"ok": False, "error": "not updated or changed concurrently"}
+    import logging as _rem_logging
+    _rem_logging.getLogger("dashboard").info(
+        "rem done | id=%s user_id=%s kind=%s prev=%s next=%s",
+        rid, _uid, kind, cur_ts, nxt,
+    )
     removed = await asyncio.to_thread(_tg_cleanup_rem_msgs, rid)
     return {"ok": True, "next_run": nxt, "removed": removed}
 
