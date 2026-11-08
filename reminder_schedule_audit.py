@@ -105,7 +105,12 @@ def install(connection: sqlite3.Connection) -> None:
     }
     if not {"id", "user_id", "next_run_utc_ts", "enabled", "pause_until_utc_ts"}.issubset(columns):
         raise RuntimeError("Схема reminders не поддерживает журналирование")
-    connection.executescript(_SCHEMA)
+    try:
+        #НП: Таблицы, индекс и триггер создаются единой транзакцией.
+        connection.executescript("BEGIN IMMEDIATE;\n" + _SCHEMA + "\nCOMMIT;")
+    except BaseException:
+        connection.rollback()
+        raise
 
 
 def tag(
