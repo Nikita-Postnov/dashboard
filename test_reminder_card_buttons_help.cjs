@@ -1,0 +1,59 @@
+// НП: Справка является только описанием реальных кнопок, не меняет напоминания.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const html = fs.readFileSync(path.join(__dirname, 'miniapp.html'), 'utf8');
+const match = html.match(/function _remCardButtonsHelpHtml\(\) \{[\s\S]*?\n\}/);
+assert.ok(match, 'Не найдена функция справки карточек');
+
+const icon = name => '<svg data-icon="' + name + '"></svg>';
+const buildHelp = vm.runInNewContext('(' + match[0] + ')', {_icon: icon});
+
+test('справка находится в отдельном раскрывающемся разделе до списка', () => {
+  const help = buildHelp();
+  assert.match(help, /^<details id="rem-card-buttons-help" class="rem-settings-details">/);
+  assert.match(help, /<summary>❔ Справка по кнопкам напоминаний<\/summary>/);
+  assert.match(help, /<\/details>$/);
+  assert.match(html, /_deskBoxHtml\(\) \+\s*_remCardButtonsHelpHtml\(\)/);
+  assert.match(html, /if \(!host\) \{/);
+  assert.doesNotMatch(help, /<details[^>]*\sopen(?:\s|>|=)/);
+});
+
+test('в справке перечислены все действия реальной карточки и их значки', () => {
+  const help = buildHelp();
+  for (const iconName of ['pause','play','skip','edit','convert','trash']) {
+    assert.match(help, new RegExp('data-icon="' + iconName + '"'));
+  }
+  for (const label of [
+    'Пауза', 'Возобновить', 'Пауза до даты', 'Пропустить ближайшее',
+    'История расписания', 'Изменить', 'Шаблон', 'Дублировать',
+    'Копировать', 'Перенести', 'Удалить', 'Связанные записи', 'Быстро отложить'
+  ]) {
+    assert.ok(help.includes(label), 'Нет пояснения: ' + label);
+  }
+  for (const symbol of ['📅','🕘','⭐','⧉','⎘','🔗','+1ч / +3ч / Завтра']) {
+    assert.ok(help.includes(symbol), 'Нет значка: ' + symbol);
+  }
+  assert.equal((help.match(/class="rem-card-help-item"/g)||[]).length, 13);
+});
+
+test('описание отличает паузу, пропуск, шаблон и откладывание разового', () => {
+  const help = buildHelp();
+  assert.match(help, /бессрочно/);
+  assert.match(help, /одно ближайшее срабатывание повторяющегося/);
+  assert.match(help, /разового напоминания/);
+  assert.match(help, /Снятие отметки шаблона не возобновляет/);
+  assert.match(help, /МСК/);
+});
+
+test('справка не содержит интерактивных действий и безопасна при обновлении списка', () => {
+  const help = buildHelp();
+  assert.doesNotMatch(help, /<button\b|onclick=|onchange=|oninput=|<script\b|href=/i);
+  assert.match(html, /\.rem-card-help-grid\s*\{\s*display:grid/);
+  assert.match(html, /grid-template-columns:repeat\(auto-fit,minmax\(min\(100%,250px\),1fr\)\)/);
+  // Раздел создаётся один раз в родительском блоке, который не перерисовывается списком.
+  assert.match(html, /if \(!host\)[\s\S]*?host\.innerHTML =[\s\S]*?_remCardButtonsHelpHtml\(\)/);
+});
