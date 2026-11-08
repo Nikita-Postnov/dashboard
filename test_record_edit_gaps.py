@@ -16,6 +16,7 @@ def editor(monkeypatch, tmp_path):
         "_TIME_PATH": tmp_path / "time_entries.json",
         "_PLACES_PATH": tmp_path / "map_places.json",
         "_ORDERS_PATH": tmp_path / "orders.json",
+        "_USERS_JSON_PATH": tmp_path / "users.json",
     }
     for name, path in paths.items():
         monkeypatch.setattr(D, name, str(path))
@@ -32,6 +33,11 @@ def editor(monkeypatch, tmp_path):
         str(owner): {"Иван": [{"t": "Первый", "d": True, "extra": 1},
                               {"t": "Второй", "d": False}]},
         str(guest): {"Иван": [{"t": "Чужая позиция", "d": False}]}
+    }, ensure_ascii=False), encoding="utf-8")
+    paths["_USERS_JSON_PATH"].write_text(json.dumps({
+        str(owner): {"name": "Владелец", "role": "owner", "added_by": owner},
+        str(guest): {"name": "Гость", "role": "admin", "added_by": owner,
+                     "custom": "сохранить"}
     }, ensure_ascii=False), encoding="utf-8")
     monkeypatch.setattr(D, "_verify_init_data",
                         lambda token: int(token[4:]) if token.startswith("uid:") else None)
@@ -172,3 +178,36 @@ def test_miniapp_loads_editor_and_module_route(editor):
     response = client.get("/miniapp/record-edit.js")
     assert response.status_code == 200
     assert "enhanceTime" in response.text and "enhancePlaces" in response.text
+
+
+def test_user_rename_keeps_identity_role_and_other_metadata(editor):
+    client, paths, owner, guest = editor
+    result = client.patch(f"/api/users/{guest}", json={
+        "name": "Новый администратор", "expected_name": "Гость"
+    })
+    assert result.status_code == 200 and result.json()["ok"]
+    users = read(paths["_USERS_JSON_PATH"])
+    assert users[str(guest)] == {
+        "name": "Новый администратор", "role": "admin", "added_by": owner,
+        "custom": "сохранить"
+    }
+    assert users[str(owner)]["name"] == "Владелец"
+
+
+def test_user_rename_denies_stale_edits_and_foreign_access(editor):
+    client, paths, owner, guest = editor
+    before = paths["_USERS_JSON_PATH"].read_bytes()
+    for value, code in [
+        ({"name": "", "expected_name": "Гость"}, 422),
+        ({"name": "Новое", "expected_name": "Устарело"}, 409),
+        ({"name": "Новое"}, 422),
+    ]:
+        assert client.patch(f"/api/users/{guest}", json=value).status_code == code
+    assert client.patch("/api/users/987654321", json={
+        "name": "Новое", "expected_name": ""
+    }).status_code == 404
+    client.headers["X-Telegram-Init-Data"] = f"uid:{guest}"
+    assert client.patch(f"/api/users/{owner}", json={
+        "name": "Изменить владельца", "expected_name": "Владелец"
+    }).status_code == 403
+    assert paths["_USERS_JSON_PATH"].read_bytes() == before
