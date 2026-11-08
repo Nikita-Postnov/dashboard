@@ -301,6 +301,118 @@
     };
   }
 
+  async function legacyOrderRequest(path,data){
+    var response=await fetch(path,{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(data)
+    });
+    var result=await response.json();
+    if(!response.ok||!result||!result.ok)
+      throw Error(result && result.error || 'Не удалось сохранить заказ');
+    return result;
+  }
+
+  async function legacyOrdersLoad(){
+    var box=document.getElementById('np-legacy-orders-body');
+    if(!box)return;
+    box.replaceChildren();
+    box.textContent='Загрузка…';
+    try{
+      var response=await fetch('/api/orders',{cache:'no-store'});
+      if(!response.ok)throw Error('Не удалось прочитать заказы');
+      var groups=await response.json();
+      if(!Array.isArray(groups))throw Error('Неверный ответ сервера');
+      box.replaceChildren();
+      groups.forEach(function(group){
+        if(!group||!Array.isArray(group.items))return;
+        var heading=document.createElement('strong');
+        heading.textContent=group.name;
+        box.appendChild(heading);
+        group.items.forEach(function(item,index){
+          if(!item||typeof item.t!=='string')return;
+          var row=document.createElement('div');
+          row.className='sys-row';
+          row.style.cssText='display:flex;align-items:center;gap:8px;flex-wrap:wrap';
+          var done=document.createElement('input');
+          done.type='checkbox';done.checked=!!item.d;
+          done.setAttribute('aria-label','Выполнено');
+          done.onchange=async function(){
+            try{
+              await legacyOrderRequest('/api/orders/toggle',{name:group.name,idx:index});
+              await legacyOrdersLoad();
+            }catch(error){done.checked=!done.checked;window.toast?.(error.message);}
+          };
+          var text=document.createElement('span');
+          text.style.cssText='flex:1;min-width:100px;overflow-wrap:anywhere';
+          text.textContent=item.t;
+          var edit=button('Изменить',function(){
+            formModal('Изменить позицию заказа',[
+              {name:'text',title:'Позиция',value:item.t,maxLength:500}
+            ],async function(values){
+              await legacyOrderRequest('/api/orders/edit',{
+                name:group.name,idx:index,text:values.text,expected_text:item.t
+              });
+              await legacyOrdersLoad();
+            });
+          });
+          var del=button('Удалить',async function(){
+            if(!window.confirm('Удалить эту позицию заказа?'))return;
+            try{
+              await legacyOrderRequest('/api/orders/delete',{name:group.name,idx:index});
+              await legacyOrdersLoad();
+            }catch(error){window.toast?.(error.message);}
+          });
+          row.append(done,text,edit,del);
+          box.appendChild(row);
+        });
+      });
+      if(!groups.length){
+        var empty=document.createElement('p');
+        empty.textContent='Заказов пока нет';
+        box.appendChild(empty);
+      }
+      var add=button('Добавить позицию',function(){
+        formModal('Новая позиция заказа',[
+          {name:'name',title:'Заказчик',value:'',maxLength:200},
+          {name:'text',title:'Позиция',value:'',maxLength:500}
+        ],async function(values){
+          await legacyOrderRequest('/api/orders/add',values);
+          await legacyOrdersLoad();
+        });
+      });
+      box.appendChild(add);
+    }catch(error){
+      box.textContent='Ошибка: '+error.message;
+    }
+  }
+
+  function ensureLegacyOrders(){
+    var host=document.getElementById('system-list');
+    if(!host||document.getElementById('np-legacy-orders'))return;
+    var section=document.createElement('details');
+    section.id='np-legacy-orders';
+    section.className='sys-sec rem-settings-details';
+    var summary=document.createElement('summary');
+    summary.className='sys-hd';
+    summary.textContent='📦 Архивные заказы';
+    var body=document.createElement('div');
+    body.id='np-legacy-orders-body';
+    body.style.cssText='display:flex;flex-direction:column;gap:10px;padding:10px';
+    section.append(summary,body);
+    section.addEventListener('toggle',function(){
+      if(section.open)legacyOrdersLoad();
+    });
+    host.appendChild(section);
+  }
+  if(typeof window.loadSystem==='function'){
+    var originalLoadSystem=window.loadSystem;
+    window.loadSystem=async function(){
+      var result=await originalLoadSystem.apply(this,arguments);
+      ensureLegacyOrders();
+      return result;
+    };
+  }
+
   if (typeof window._tmPaint === 'function') {
     var paint = window._tmPaint;
     window._tmPaint = function () {
