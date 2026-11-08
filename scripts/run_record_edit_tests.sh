@@ -21,7 +21,9 @@ if [[ ! -d /root/npcore-audit-deps/node_modules/jsdom ]] || [[ ! -d /root/npcore
     echo "ОШИБКА: отсутствуют изолированные зависимости Node.js или pyflakes"
     exit 2
 fi
-if pgrep -af '[r]ecord_edit_test_worker.py' >/dev/null; then
+#НП: Исполнитель копируется в каталог отчёта как worker.py; ищем службу, не имя Python-файла.
+if systemctl list-units --type=service --state=running --no-legend 'npcore-record-edit-tests-*' \
+    | grep -q 'npcore-record-edit-tests-'; then
     echo "ОШИБКА: предыдущая регрессионная проверка ещё выполняется"
     exit 2
 fi
