@@ -8324,6 +8324,18 @@ async def api_system_selfcheck():
     return {"ok": all(c["ok"] for c in checks), "checks": checks}
 
 
+@app.get("/api/system/resources")
+async def api_system_resources():
+    """Свежие показатели ресурсов без загрузки остальных секций системы."""
+    return JSONResponse(
+        content={
+            "system": await get_system(),
+            "ts": datetime.now(MSK).strftime("%Y-%m-%d %H:%M:%S"),
+        },
+        headers={"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"},
+    )
+
+
 @app.get("/api/system")
 async def api_system():
     """Сводка состояния VPS для вкладки «Система» в Mini App."""
