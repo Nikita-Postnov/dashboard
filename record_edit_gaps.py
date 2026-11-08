@@ -104,6 +104,30 @@ def register(app, env):
         env["_write_json"](path, items)
         return {"ok": True, "item": entry}
 
+    @app.patch("/api/users/{uid}")
+    async def update_registered_user(uid: int, body: dict, request: Request):
+        #НП: Учётная запись остаётся на прежнем Telegram ID, роли и доступ не меняются.
+        if not isinstance(body, dict):
+            return error(422, "Неверный запрос")
+        name = clean_name(body.get("name"), 120)
+        if not name:
+            return error(422, "Имя должно содержать от 1 до 120 символов")
+        old_name = body.get("expected_name")
+        if not isinstance(old_name, str):
+            return error(422, "Обнови список пользователей перед редактированием")
+        registry = env["_users_read"]()
+        key = str(uid)
+        if key not in registry or not isinstance(registry[key], dict):
+            return error(404, "Пользователь не найден")
+        info = registry[key]
+        if info.get("name", "") != old_name:
+            return error(409, "Имя изменилось на другом устройстве", conflict=True)
+        if info.get("name", "") == name:
+            return {"ok": True, "id": uid, "name": name, "unchanged": True}
+        info["name"] = name
+        env["_users_write"](registry)
+        return {"ok": True, "id": uid, "name": name}
+
     @app.post("/api/orders/edit")
     async def update_order_item(body: dict, request: Request):
         if not isinstance(body, dict):
