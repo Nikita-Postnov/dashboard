@@ -454,3 +454,35 @@ test('record link and attachment OCR controls share text-button height without f
   assert.equal(link.display,'inline-flex');
  }finally{d.window.close();}
 });
+
+test('quick capture FAB does not hide reminder sort heading and ignores inactive tab',()=>{
+ const f=fixture(390,844);
+ try {
+   const doc=f.w.document,q=doc.getElementById('qadd-fab');
+   q.style.left='14px';q.style.top='700px';
+   const list=doc.createElement('div');list.id='reminders-list';
+   const bar=doc.createElement('div');bar.className='rem-toolbar';
+   bar.getBoundingClientRect=()=>({left:12,right:378,top:696,bottom:742,width:366,height:46});
+   list.appendChild(bar);doc.body.appendChild(list);
+   f.flush();
+   assert.ok(separated(q.getBoundingClientRect(),bar.getBoundingClientRect()),'quick FAB overlaps «Ближайшие»');
+   list.style.display='none';f.w.dispatchEvent(new f.w.Event('scroll'));f.flush();
+   assert.equal(parseFloat(q.style.left),14,'saved X position is preserved');
+   assert.equal(parseFloat(q.style.top),700,'hidden reminders do not move the quick FAB');
+ }finally{f.d.window.close();}
+});
+
+test('floating buttons do not cover visible help headings',()=>{
+ const f=fixture(390,844);
+ try {
+   const doc=f.w.document,q=doc.getElementById('qadd-fab');
+   q.style.left='14px';q.style.top='710px';
+   const list=doc.createElement('div');list.id='reminders-list';doc.body.appendChild(list);
+   const settings=doc.createElement('div');settings.id='esc-settings';doc.body.appendChild(settings);
+   const details=doc.createElement('details');details.className='rem-settings-details';
+   const heading=doc.createElement('summary');details.appendChild(heading);settings.appendChild(details);
+   heading.getBoundingClientRect=()=>({left:12,right:378,top:704,bottom:746,width:366,height:42});
+   f.flush();
+   assert.ok(separated(q.getBoundingClientRect(),heading.getBoundingClientRect()),'FAB overlaps help header');
+ }finally{f.d.window.close();}
+});
