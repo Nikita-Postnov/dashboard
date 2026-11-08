@@ -8,7 +8,7 @@ import pytest
 from test_creation_attachments import attachment_client, create
 
 
-def replace(client, kind, rid, att, content=b"новый файл", name="новое.txt", **headers):
+def replace(client, kind, rid, att, content="новый файл".encode("utf-8"), name="новое.txt", **headers):
     values = {
         "expected_name": att["name"],
         "expected_size": str(att["size"]),
