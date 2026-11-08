@@ -115,3 +115,28 @@ test('photo counter shows multiple attachments and blocks fifth upload',async()=
   assert.equal(f.box.querySelectorAll('.sh-image-preview').length,4);
  }finally{f.close();}
 });
+
+
+test('replacing an existing shared image keeps its id, sends expected digest and refreshes',async()=>{
+ const image={id:'a'.repeat(32),name:'старое.png',digest:'f'.repeat(64)};
+ const f=fixture([image]);
+ try{
+  f.w._shRenderList(f.box,{id:1,kind:'shop'},null);
+  await tick();
+  const button=[...f.box.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Заменить изображение старое.png');
+  assert.ok(button);
+  button.click();
+  const sheet=f.w.document.getElementById('shared-image-replace-sheet');
+  assert.ok(sheet);
+  const input=sheet.querySelector('input[type=file]');
+  Object.defineProperty(input,'files',{value:[new f.w.File(['new-binary'],'новое.png',{type:'image/png'})]});
+  [...sheet.querySelectorAll('button')].find(b=>b.textContent==='Заменить').click();
+  await tick();
+  const put=f.requests.find(r=>r.opt.method==='PUT');
+  assert.ok(put);
+  assert.equal(put.url,'/api/shared/1/items/7/images/'+image.id);
+  assert.equal(put.opt.headers['X-NPCore-Image-Expected-Digest'],image.digest);
+  assert.equal(f.refreshCount(),1);
+  assert.equal(f.w.document.getElementById('shared-image-replace-sheet'),null);
+ }finally{f.close();}
+});
