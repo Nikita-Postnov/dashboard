@@ -8545,6 +8545,62 @@ async def api_rem_settings_set(body: dict):
 
 _DIGEST_CFG_PATH = Path("/root/telegram_bot/Data/digest_config.json")
 
+def _update_json_with_lock(path, updater):
+    """Файловая блокировка общая с telegram-bot и атомарная запись конфигурации."""
+    import fcntl
+    import tempfile
+    import os
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.with_name(path.name + ".lock")
+    with open(lock_path, "a+b") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        try:
+            config = _json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(config, dict):
+                config = {}
+        except (OSError, ValueError):
+            config = {}
+        updater(config)
+        fd, tmp = tempfile.mkstemp(prefix=".config-", suffix=".tmp", dir=str(path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                _json.dump(config, stream, ensure_ascii=False)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(tmp, path)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+
+
+def _digest_patch_user(uid, changes):
+    def patch(config):
+        current = config.get(str(uid))
+        current = dict(current) if isinstance(current, dict) else {}
+        current.update(changes)
+        # НП: У новой подписки приватный chat_id совпадает с Telegram UID.
+        if current.get("enabled") and not current.get("chat_id"):
+            current["chat_id"] = int(uid)
+        config[str(uid)] = current
+    _update_json_with_lock(_DIGEST_CFG_PATH, patch)
+
+
+def _quiet_patch_user(uid, enabled, start=None, end=None, days=None):
+    def patch(config):
+        current = config.get(str(uid))
+        current = current if isinstance(current, dict) else {}
+        if not enabled:
+            config.pop(str(uid), None)
+        else:
+            config[str(uid)] = {
+                "start": start if start is not None else current.get("start", "23:00"),
+                "end": end if end is not None else current.get("end", "08:00"),
+                "days": days if days is not None else current.get("days", list(range(7))),
+            }
+    _update_json_with_lock(_QUIET_PATH, patch)
+
+
+
 
 def _notify_time_read(uid=None) -> str:
     try:
@@ -8617,21 +8673,121 @@ async def api_notify_time_set(body: dict, request: Request = None):
     except Exception:
         return {"ok": False, "error": "bad time"}
     t_norm = f"{hh:02d}:{mm:02d}"
-    try:
-        cfg = _json.loads(_DIGEST_CFG_PATH.read_text(encoding="utf-8"))
-        if not isinstance(cfg, dict):
-            cfg = {}
-    except Exception:
-        cfg = {}
-    uid = str(_uid)
-    entry = cfg.get(uid, {"enabled": True})
-    entry["time"] = t_norm
-    cfg[uid] = entry
-    fd, tmp = tempfile.mkstemp(dir=str(_DIGEST_CFG_PATH.parent), suffix=".tmp")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        _json.dump(cfg, f, ensure_ascii=False)
-    os.replace(tmp, str(_DIGEST_CFG_PATH))
+    _digest_patch_user(_uid, {"time": t_norm})
     return {"ok": True, "time": t_norm}
+
+
+# НП: Общее управление реальными настройками отправки из MiniApp.
+# НП: Данные остаются совместимыми с командами /digest_on, /digest_off, /quieton.
+@app.get("/api/notification_center")
+async def api_notification_center_get(request: Request):
+    from notification_preferences import user_preferences
+    uid = getattr(request.state, "uid", _ADMIN_USER_ID)
+    try:
+        digest = _json.loads(_DIGEST_CFG_PATH.read_text(encoding="utf-8"))
+        digest = digest if isinstance(digest, dict) else {}
+    except (OSError, ValueError):
+        digest = {}
+    row = digest.get(str(uid), {})
+    if not isinstance(row, dict):
+        row = {}
+    return {
+        "ok": True,
+        "is_owner": int(uid) == int(_ADMIN_USER_ID),
+        "digest_enabled": bool(row.get("enabled", True) and row.get("chat_id")),
+        "digest_time": _notify_time_read(uid),
+        "quiet": _quiet_read(uid),
+        "preferences": user_preferences(uid),
+    }
+
+
+@app.post("/api/notification_center")
+async def api_notification_center_set(body: dict, request: Request):
+    from notification_preferences import normalize_changes, update_preferences
+    from fastapi import HTTPException
+    uid = getattr(request.state, "uid", _ADMIN_USER_ID)
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Требуется объект настроек")
+    keys = {"digest_enabled", "digest_time", "quiet_enabled", "quiet_start",
+            "quiet_end", "quiet_days", "preferences"}
+    if set(body) - keys:
+        raise HTTPException(status_code=400, detail="Неизвестное поле настроек")
+    prefs = body.get("preferences", {})
+    try:
+        prefs = normalize_changes(prefs)
+        if "digest_enabled" in body and type(body["digest_enabled"]) is not bool:
+            raise ValueError("Неверный параметр дайджеста")
+        digest_time = body.get("digest_time")
+        if digest_time is not None:
+            if not isinstance(digest_time, str) or len(digest_time) != 5:
+                raise ValueError("Неверное время дайджеста")
+            hour, minute = map(int, digest_time.split(":"))
+            if not 0 <= hour < 24 or not 0 <= minute < 60:
+                raise ValueError("Неверное время дайджеста")
+        if "quiet_enabled" in body and type(body["quiet_enabled"]) is not bool:
+            raise ValueError("Неверный переключатель тихих часов")
+        qstart, qend = body.get("quiet_start", "23:00"), body.get("quiet_end", "08:00")
+        for value in (qstart, qend):
+            if not isinstance(value, str) or len(value) != 5:
+                raise ValueError("Неверное время тихих часов")
+            hh, mm = map(int, value.split(":"))
+            if not 0 <= hh < 24 or not 0 <= mm < 60:
+                raise ValueError("Неверное время тихих часов")
+        days = prefs.get("quiet_days", body.get("quiet_days"))
+        if days is not None:
+            days = normalize_changes({"quiet_days": days})["quiet_days"]
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    # НП: Сохраняем только изменённые поля пользователя под общей файловой блокировкой.
+    if "digest_enabled" in body or digest_time is not None:
+        digest_changes = {}
+        if "digest_enabled" in body:
+            digest_changes["enabled"] = body["digest_enabled"]
+        if digest_time is not None:
+            digest_changes["time"] = digest_time
+        _digest_patch_user(uid, digest_changes)
+
+    if "quiet_enabled" in body or "quiet_start" in body or "quiet_end" in body or days is not None:
+        quiet_state = _quiet_read(uid)
+        _quiet_patch_user(
+            uid,
+            enabled=body.get("quiet_enabled", quiet_state["enabled"]),
+            start=body.get("quiet_start"),
+            end=body.get("quiet_end"),
+            days=days,
+        )
+
+    if prefs:
+        update_preferences(uid, prefs)
+    return await api_notification_center_get(request)
+
+
+
+@app.post("/api/notification_center/test")
+async def api_notification_center_test(request: Request):
+    """Тест в личный Telegram-чат текущего авторизованного пользователя."""
+    from fastapi import HTTPException
+    uid = getattr(request.state, "uid", _ADMIN_USER_ID)
+    try:
+        async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
+            response = await client.post(
+                "http://127.0.0.1:9102/test_notification",
+                json={"uid": int(uid)},
+            )
+            data = response.json()
+    except (httpx.HTTPError, ValueError, TypeError) as exc:
+        log.warning("notification test unavailable: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Telegram-бот недоступен для проверки") from exc
+
+    if response.status_code == 200 and data.get("ok") and data.get("sent"):
+        return {"ok": True, "sent": True}
+    error = data.get("error", "") if isinstance(data, dict) else ""
+    if error == "rate_limited":
+        raise HTTPException(status_code=429, detail="Повторная проверка возможна через минуту")
+    if error == "bot_not_started":
+        raise HTTPException(status_code=409, detail="Сначала откройте личный чат с ботом и нажмите «Запустить»")
+    raise HTTPException(status_code=502, detail="Telegram не подтвердил доставку тестового сообщения")
 
 
 # ── Мониторинг входящих ЛС (userbot on/off через флаг-файл) ────────────
@@ -8719,12 +8875,16 @@ async def api_quiet_set(body: dict, request: Request = None):
             en = _norm(body.get("end", "08:00"))
         except Exception:
             return {"ok": False, "error": "bad time"}
-        d[uid] = {"start": st, "end": en}
-    fd, tmp = tempfile.mkstemp(dir=str(_QUIET_PATH.parent), suffix=".tmp")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        _json.dump(d, f, ensure_ascii=False)
-    os.replace(tmp, str(_QUIET_PATH))
-    return {"ok": True, **_quiet_read()}
+        old = d.get(uid) or {}
+        d[uid] = {"start": st, "end": en,
+                  "days": old.get("days", list(range(7)))}
+    _quiet_patch_user(
+        _uid,
+        enabled=enabled,
+        start=st if enabled else None,
+        end=en if enabled else None,
+    )
+    return {"ok": True, **_quiet_read(_uid)}
 
 
 _TEMPLATES_PATH = "/root/telegram_bot/Data/templates.json"

@@ -2605,15 +2605,114 @@ html#npcore-miniapp body #sp-in::placeholder { color:#202020 !important; opacity
 <div id="todos-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <div id="checks-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <div id="checks2-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
+<style>
+#notify-time-box .ns-grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:10px; }
+#notify-time-box .ns-panel {padding:12px;border:1px solid var(--border);border-radius:12px;margin-top:10px;min-width:0;}
+#notify-time-box .ns-panel h4 {font-size:14px;font-weight:700;color:var(--text);margin:0 0 9px;}
+#notify-time-box .ns-row {display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:9px 0;font-size:13px;color:var(--text);}
+#notify-time-box .ns-row input[type=checkbox] {width:20px;height:20px;flex:none;margin:0;accent-color:var(--link);}
+#notify-time-box .ns-row input[type=time],#notify-time-box .ns-row select {max-width:100%;min-height:42px;}
+#notify-time-box .ns-hint {color:var(--hint);font-size:12px;line-height:1.5;margin:7px 0;}
+#notify-time-box .ns-days {display:flex;gap:5px;flex-wrap:wrap;margin:8px 0;}
+#notify-time-box .ns-days label {display:inline-flex;align-items:center;gap:4px;padding:6px 7px;border:1px solid var(--border);border-radius:8px;font-size:12px;color:var(--text);}
+#notify-time-box .ns-days input {accent-color:var(--link);}
+#notify-time-box .ns-actions {display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;}
+#notify-time-box .ns-actions button {min-height:44px;flex:1 1 130px;}
+</style>
 <details id="notify-time-box" class="rem-settings-details" style="display:none;">
-  <summary >⚙️ Настройки уведомлений</summary>
+  <summary>⚙️ Настройки уведомлений</summary>
   <div style="margin-top:12px;">
-  <label for="notify-time" style="display:block;font-size:14px;margin-bottom:6px;">⏰ Время утренних уведомлений (дайджест + ДР)</label>
-  <input id="notify-time" type="time" style="width:auto;" onchange="_saveNotifyTime()">
-  <div id="notify-time-status" style="font-size:12px;opacity:0.6;margin-top:4px;min-height:14px;"></div>
-  <label for="backup-time" style="display:block;font-size:14px;margin:12px 0 6px;">💾 Время копии БД (reminders.db)</label><div id="backup-time-note" style="font-size:12px;opacity:0.55;margin-bottom:6px;">Архив tar.gz (все файлы) отправляется отдельно в 03:00</div>
-  <input id="backup-time" type="time" style="width:auto;" onchange="_saveBackupTime()">
-  <div id="backup-time-status" style="font-size:12px;opacity:0.6;margin-top:4px;min-height:14px;"></div>
+    <section class="ns-panel">
+      <h4>🌅 Утренний дайджест</h4>
+      <label class="ns-row"><input id="ns-digest-on" type="checkbox"> Отправлять ежедневную сводку</label>
+      <div class="ns-grid">
+        <label class="ns-row">По будням <input id="notify-time" type="time" aria-label="Время дайджеста по будням"></label>
+        <label class="ns-row">По выходным <input id="ns-weekend" type="time" aria-label="Время дайджеста по выходным"></label>
+      </div>
+      <p class="ns-hint">Пустое время выходных означает то же расписание, что и в будни. Время — по часовому поясу пользователя.</p>
+    </section>
+    <section class="ns-panel">
+      <h4>🎂 Дни рождения</h4>
+      <label class="ns-row"><input id="ns-birthday-on" type="checkbox"> Отправлять отдельные уведомления о днях рождения</label>
+      <label class="ns-row">Время <input id="ns-birthday-time" type="time" aria-label="Время оповещений о днях рождения"></label>
+      <p class="ns-hint">Если оставить время пустым, используется время дайджеста.</p>
+      <div class="ns-hint">Напоминать за сколько дней:</div>
+      <div id="ns-birthday-days" class="ns-days">
+        <label><input type="checkbox" value="0"> В день ДР</label>
+        <label><input type="checkbox" value="1"> 1</label>
+        <label><input type="checkbox" value="2"> 2</label>
+        <label><input type="checkbox" value="3"> 3</label>
+        <label><input type="checkbox" value="4"> 4</label>
+        <label><input type="checkbox" value="7"> 7</label>
+      </div>
+      <p class="ns-hint">За 7 дней отдельное сообщение отправляется, если указаны идеи подарков. Список дат сохраняется даже при отключённых уведомлениях.</p>
+    </section>
+    <section class="ns-panel">
+      <h4>🔔 Звук и повторные напоминания</h4>
+      <label class="ns-row"><input id="ns-reminder-sound" type="checkbox"> Звук личных напоминаний</label>
+      <label class="ns-row"><input id="ns-shared-sound" type="checkbox"> Звук уведомлений общих списков</label>
+      <label class="ns-row">Повторять просроченные каждые
+        <select id="ns-escalate" aria-label="Интервал повторных напоминаний">
+          <option value="0">Не повторять</option>
+          <option value="60">1 минуту</option>
+          <option value="300">5 минут</option>
+          <option value="600">10 минут</option>
+          <option value="900">15 минут</option>
+          <option value="1800">30 минут</option>
+          <option value="3600">1 час</option>
+          <option value="7200">2 часа</option>
+        </select>
+      </label>
+      <p class="ns-hint">Отключение звука не отменяет доставку напоминания и не изменяет его срок. Настройки звука также зависят от Telegram и Android.</p>
+    </section>
+    <section class="ns-panel">
+      <h4>👥 Уведомления общих списков</h4>
+      <label class="ns-row"><input id="ns-shared-changes" type="checkbox"> Изменения списка: добавление, редактирование, выполнение</label>
+      <label class="ns-row"><input id="ns-shared-nudges" type="checkbox"> Ручные напоминания участникам</label>
+      <label class="ns-row"><input id="ns-shared-invites" type="checkbox"> Приглашения в новые списки</label>
+      <p class="ns-hint">Отключаются только соответствующие сообщения. Содержимое списка и запланированные личные напоминания по его пунктам остаются без изменений.</p>
+    </section>
+    <section class="ns-panel" id="ns-system-panel" style="display:none;">
+      <h4>🛠️ Системные оповещения владельца</h4>
+      <label class="ns-row"><input id="ns-system-errors" type="checkbox"> Сообщать об ошибках доставки чужих напоминаний</label>
+      <label class="ns-row"><input id="ns-system-errors-sound" type="checkbox"> Звук оповещений об ошибках доставки</label>
+      <p class="ns-hint">Управляет только сообщениями этого типа. Записи об ошибках в журнале сервера сохраняются всегда.</p>
+    </section>
+    <section class="ns-panel">
+      <h4>🌙 Тихие часы</h4>
+      <label class="ns-row"><input id="ns-quiet-on" type="checkbox"> Включить режим без звука</label>
+      <div class="ns-grid">
+        <label class="ns-row">Начало <input id="ns-quiet-start" type="time"></label>
+        <label class="ns-row">Конец <input id="ns-quiet-end" type="time"></label>
+      </div>
+      <div class="ns-hint">По дням начала тихого периода:</div>
+      <div id="ns-quiet-days" class="ns-days">
+        <label><input type="checkbox" value="0"> Пн</label>
+        <label><input type="checkbox" value="1"> Вт</label>
+        <label><input type="checkbox" value="2"> Ср</label>
+        <label><input type="checkbox" value="3"> Чт</label>
+        <label><input type="checkbox" value="4"> Пт</label>
+        <label><input type="checkbox" value="5"> Сб</label>
+        <label><input type="checkbox" value="6"> Вс</label>
+      </div>
+      <label class="ns-row"><input id="ns-quiet-urgent" type="checkbox"> Повторные просроченные напоминания — со звуком даже в тихие часы</label>
+      <p class="ns-hint">Тихие часы отключают звук, но не откладывают доставку. Для интервалов через полночь учитывается день начала.</p>
+    </section>
+    <div class="ns-actions">
+      <button type="button" class="btn-primary np-action-primary" id="ns-save" onclick="saveNotificationCenter()">Сохранить настройки</button>
+      <button type="button" class="sys-btn" onclick="resetNotificationCenter()">По умолчанию</button>
+      <button type="button" class="sys-btn" id="ns-test" onclick="sendNotificationTest()">Отправить тестовое уведомление</button>
+    </div>
+    <div id="ns-status" role="status" aria-live="polite" style="font-size:13px;min-height:20px;margin-top:10px;color:var(--text);"></div>
+  </div>
+</details>
+<details id="backup-settings-box" class="rem-settings-details" style="display:none;">
+  <summary>💾 Резервное копирование — расписание</summary>
+  <div style="padding:12px;">
+    <label for="backup-time" style="display:block;font-size:14px;margin-bottom:7px;">Время копии БД (reminders.db)</label>
+    <input id="backup-time" type="time" style="width:auto;" onchange="_saveBackupTime()">
+    <p id="backup-time-note" style="font-size:12px;color:var(--hint);margin-top:6px;">Архив tar.gz (все файлы) отправляется отдельно в 03:00</p>
+    <div id="backup-time-status" role="status" style="font-size:12px;min-height:14px;"></div>
   </div>
 </details>
 <div id="colleagues-list" style="display:none;padding-bottom:88px;"></div>
@@ -12022,7 +12121,17 @@ function showTab(tab, focusId) {
     if (_ntbShow) {
       var _ntbHost = document.getElementById(tab === 'reminders' ? 'reminders-list' : 'birthdays-list');
       if (_ntbHost && _ntbHost.parentNode) _ntbHost.parentNode.insertBefore(_ntb, _ntbHost);
-      if (typeof _loadNotifyTime === 'function') _loadNotifyTime();
+      if (typeof loadNotificationCenter === 'function') loadNotificationCenter();
+    }
+  }
+  var _backupBox = document.getElementById('backup-settings-box');
+  if (_backupBox) {
+    var _backupUser = window.Telegram && Telegram.WebApp && Telegram.WebApp.initDataUnsafe && Telegram.WebApp.initDataUnsafe.user;
+    var _backupShow = (tab === 'system' && _backupUser && Number(_backupUser.id) === 507121583);
+    _backupBox.style.display = _backupShow ? '' : 'none';
+    if (_backupShow) {
+      var _systemHost = document.getElementById('system-list');
+      if (_systemHost && _systemHost.parentNode) _systemHost.parentNode.insertBefore(_backupBox, _systemHost);
       if (typeof _loadBackupTime === 'function') _loadBackupTime();
     }
   }
@@ -14348,6 +14457,178 @@ function _daysUntil(day, month) {
   const today = new Date(y, now.getMonth(), now.getDate());
   if (next < today) next = new Date(y + 1, month - 1, day);
   return Math.round((next - today) / 86400000);
+}
+
+
+function _nsCheckDays(id, data) {
+  document.querySelectorAll('#' + id + ' input[type=checkbox]').forEach(function(el) {
+    el.checked = Array.isArray(data) && data.includes(Number(el.value));
+  });
+}
+function _nsSelectedDays(id) {
+  return Array.from(document.querySelectorAll('#' + id + ' input[type=checkbox]:checked')).map(function(el) {
+    return Number(el.value);
+  });
+}
+function _nsSetStatus(message) {
+  var status = document.getElementById('ns-status');
+  if (status) status.textContent = message;
+}
+window.loadNotificationCenter = loadNotificationCenter;
+async function loadNotificationCenter() {
+  var host = document.getElementById('notify-time-box');
+  if (!host || host.style.display === 'none') return;
+  _nsSetStatus('Загрузка настроек…');
+  try {
+    var response = await Promise.all([fetch('/api/notification_center'), fetch('/api/rem_settings')]);
+    if (!response[0].ok || !response[1].ok) throw Error('Ошибка загрузки');
+    var data = await response[0].json(), rem = await response[1].json();
+    if (!data.ok || !rem.ok) throw Error('Ошибка получения настроек');
+    var p = data.preferences || {}, q = data.quiet || {};
+    document.getElementById('ns-digest-on').checked = !!data.digest_enabled;
+    document.getElementById('notify-time').value = data.digest_time || '07:30';
+    document.getElementById('ns-weekend').value = p.weekend_digest_time || '';
+    document.getElementById('ns-birthday-on').checked = !!p.birthday_enabled;
+    document.getElementById('ns-birthday-time').value = p.birthday_time || '';
+    _nsCheckDays('ns-birthday-days',p.birthday_days || []);
+    document.getElementById('ns-reminder-sound').checked = !!p.reminder_sound;
+    document.getElementById('ns-shared-sound').checked = !!p.shared_sound;
+    document.getElementById('ns-shared-changes').checked = !!p.shared_changes_enabled;
+    document.getElementById('ns-shared-nudges').checked = !!p.shared_manual_nudges_enabled;
+    document.getElementById('ns-shared-invites').checked = !!p.shared_invites_enabled;
+    var owner = window.Telegram && Telegram.WebApp &&
+      Telegram.WebApp.initDataUnsafe && Telegram.WebApp.initDataUnsafe.user;
+    var system = document.getElementById('ns-system-panel');
+    if (system) system.style.display = data.is_owner ? '' : 'none';
+    document.getElementById('ns-system-errors').checked = !!p.system_delivery_errors_enabled;
+    document.getElementById('ns-system-errors-sound').checked = !!p.system_delivery_errors_sound;
+    document.getElementById('ns-quiet-on').checked = !!q.enabled;
+    document.getElementById('ns-quiet-start').value = q.start || '23:00';
+    document.getElementById('ns-quiet-end').value = q.end || '08:00';
+    _nsCheckDays('ns-quiet-days',p.quiet_days || []);
+    document.getElementById('ns-quiet-urgent').checked = !!p.quiet_escalated_sound;
+    var escal = document.getElementById('ns-escalate');
+    var seconds = Number(rem.escalate_every);
+    if (!Array.from(escal.options).some(function(o){return Number(o.value) === seconds;})) {
+      var custom = document.createElement('option');
+      custom.value = String(seconds);custom.textContent = (seconds / 60) + ' мин. (текущее)';
+      escal.appendChild(custom);
+    }
+    escal.value = String(seconds);
+    _nsSetStatus('');
+  } catch (e) {
+    _nsSetStatus('⚠ Не удалось загрузить настройки: ' + (e.message || String(e)));
+  }
+}
+window.saveNotificationCenter = saveNotificationCenter;
+async function saveNotificationCenter() {
+  var save = document.getElementById('ns-save');
+  if (!save || save.disabled) return;
+  var birthday = _nsSelectedDays('ns-birthday-days');
+  var quietDays = _nsSelectedDays('ns-quiet-days');
+  if (!birthday.length) {_nsSetStatus('⚠ Выбери хотя бы один срок напоминания о дне рождения');return;}
+  if (document.getElementById('ns-quiet-on').checked && !quietDays.length) {_nsSetStatus('⚠ Выбери хотя бы один день для тихих часов');return;}
+  var p = {
+    birthday_enabled: document.getElementById('ns-birthday-on').checked,
+    birthday_time: document.getElementById('ns-birthday-time').value,
+    birthday_days: birthday,
+    weekend_digest_time: document.getElementById('ns-weekend').value,
+    reminder_sound: document.getElementById('ns-reminder-sound').checked,
+    shared_sound: document.getElementById('ns-shared-sound').checked,
+    shared_changes_enabled: document.getElementById('ns-shared-changes').checked,
+    shared_manual_nudges_enabled: document.getElementById('ns-shared-nudges').checked,
+    shared_invites_enabled: document.getElementById('ns-shared-invites').checked,
+    quiet_days: quietDays,
+    quiet_escalated_sound: document.getElementById('ns-quiet-urgent').checked
+  };
+  var systemPanel = document.getElementById('ns-system-panel');
+  if (systemPanel && systemPanel.style.display !== 'none') {
+    p.system_delivery_errors_enabled = document.getElementById('ns-system-errors').checked;
+    p.system_delivery_errors_sound = document.getElementById('ns-system-errors-sound').checked;
+  }
+  var body = {
+    digest_enabled: document.getElementById('ns-digest-on').checked,
+    digest_time: document.getElementById('notify-time').value,
+    quiet_enabled: document.getElementById('ns-quiet-on').checked,
+    quiet_start: document.getElementById('ns-quiet-start').value,
+    quiet_end: document.getElementById('ns-quiet-end').value,
+    preferences: p
+  };
+  save.disabled = true;
+  _nsSetStatus('Сохранение…');
+  try {
+    var resp = await fetch('/api/notification_center',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
+    });
+    var result = await resp.json();
+    if (!resp.ok || !result.ok) throw Error(result.detail || result.error || 'Ошибка сохранения');
+    var ev = Number(document.getElementById('ns-escalate').value);
+    var repeat = await fetch('/api/rem_settings',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({escalate_every:ev})
+    });
+    var repeatResult = await repeat.json();
+    if (!repeat.ok || !repeatResult.ok) throw Error('Параметры уведомлений сохранены, но настройка повторов не сохранилась');
+    _nsSetStatus('✅ Все настройки сохранены');
+    if (typeof toast === 'function') toast('✅ Настройки уведомлений сохранены');
+  } catch (e) {
+    _nsSetStatus('⚠ ' + (e.message || String(e)));
+  } finally {save.disabled = false;}
+}
+window.sendNotificationTest = sendNotificationTest;
+async function sendNotificationTest() {
+  var button = document.getElementById('ns-test');
+  if (!button || button.disabled) return;
+  button.disabled = true;
+  _nsSetStatus('Отправляем тестовое сообщение в личный Telegram-чат…');
+  try {
+    var response = await fetch('/api/notification_center/test', {
+      method: 'POST', headers: { 'Content-Type':'application/json' },
+      body: JSON.stringify({})
+    });
+    var result = await response.json();
+    if (!response.ok || !result.ok || !result.sent) {
+      throw Error(result.detail || result.error || 'Telegram не подтвердил отправку');
+    }
+    _nsSetStatus('✅ Тестовое сообщение отправлено в личный Telegram-чат');
+    if (typeof toast === 'function') toast('✅ Тест отправлен');
+  } catch (e) {
+    _nsSetStatus('⚠ ' + (e.message || String(e)));
+  } finally {
+    button.disabled = false;
+  }
+}
+
+window.resetNotificationCenter = resetNotificationCenter;
+function resetNotificationCenter() {
+  function apply() {
+    document.getElementById('ns-digest-on').checked = true;
+    document.getElementById('notify-time').value = '07:30';
+    document.getElementById('ns-weekend').value = '';
+    document.getElementById('ns-birthday-on').checked = true;
+    document.getElementById('ns-birthday-time').value = '';
+    _nsCheckDays('ns-birthday-days',[0,1,2,3,4,7]);
+    document.getElementById('ns-reminder-sound').checked = true;
+    document.getElementById('ns-shared-sound').checked = true;
+    document.getElementById('ns-shared-changes').checked = true;
+    document.getElementById('ns-shared-nudges').checked = true;
+    document.getElementById('ns-shared-invites').checked = true;
+    document.getElementById('ns-system-errors').checked = true;
+    document.getElementById('ns-system-errors-sound').checked = true;
+    document.getElementById('ns-escalate').value = '600';
+    document.getElementById('ns-quiet-on').checked = false;
+    document.getElementById('ns-quiet-start').value = '23:00';
+    document.getElementById('ns-quiet-end').value = '08:00';
+    _nsCheckDays('ns-quiet-days',[0,1,2,3,4,5,6]);
+    document.getElementById('ns-quiet-urgent').checked = false;
+    saveNotificationCenter();
+  }
+  var tg = window.Telegram && Telegram.WebApp;
+  if (tg && typeof tg.showConfirm === 'function') {
+    tg.showConfirm('Восстановить настройки уведомлений по умолчанию?',function(ok){if(ok)apply();});
+  } else if (window.confirm('Восстановить настройки уведомлений по умолчанию?')) {
+    apply();
+  }
 }
 
 window._loadNotifyTime = _loadNotifyTime;
