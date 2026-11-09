@@ -126,7 +126,11 @@ def test_categories_are_independent_and_boolean(isolated):
         P.update_preferences(100, {"shared_invites_enabled": 0})
 
 
-def test_send_test_notification_uses_only_authenticated_uid(monkeypatch, isolated):
+def test_send_test_notification_uses_only_authenticated_uid(monkeypatch, isolated, tmp_path):
+    import notification_test_auth as auth
+    token = tmp_path / "bot_token.txt"
+    token.write_text("00000000000000000000000000000000:securetest", encoding="utf-8")
+    monkeypatch.setattr(auth, "_TOKEN_PATH", token)
     calls = []
     class Response:
         status_code = 200
@@ -139,7 +143,11 @@ def test_send_test_notification_uses_only_authenticated_uid(monkeypatch, isolate
             return self
         async def __aexit__(self, *args):
             return None
-        async def post(self, url, json):
+        async def post(self, url, json, headers):
+            timestamp = int(headers["X-NPCore-Notify-Timestamp"])
+            signature = headers["X-NPCore-Notify-Signature"]
+            assert auth.verify_notification_test(200, timestamp, signature, token_path=token)
+            assert not auth.verify_notification_test(201, timestamp, signature, token_path=token)
             calls.append((url, json))
             return Response()
     monkeypatch.setattr(D.httpx, "AsyncClient", Client)
@@ -149,7 +157,11 @@ def test_send_test_notification_uses_only_authenticated_uid(monkeypatch, isolate
     assert calls == [("http://127.0.0.1:9102/test_notification", {"uid": 200})]
 
 
-def test_send_test_notification_errors_are_not_reported_as_success(monkeypatch, isolated):
+def test_send_test_notification_errors_are_not_reported_as_success(monkeypatch, isolated, tmp_path):
+    import notification_test_auth as auth
+    token = tmp_path / "bot_token.txt"
+    token.write_text("00000000000000000000000000000000:securetest", encoding="utf-8")
+    monkeypatch.setattr(auth, "_TOKEN_PATH", token)
     from fastapi import HTTPException
     class Response:
         status_code = 429
@@ -169,3 +181,14 @@ def test_send_test_notification_errors_are_not_reported_as_success(monkeypatch, 
     with pytest.raises(HTTPException) as exc:
         asyncio.run(D.api_notification_center_test(request))
     assert exc.value.status_code == 429
+
+
+
+def test_notification_auth_fails_closed_without_service_secret(isolated, monkeypatch, tmp_path):
+    import notification_test_auth as auth
+    from fastapi import HTTPException
+    monkeypatch.setattr(auth, "_TOKEN_PATH", tmp_path / "missing.txt")
+    request = SimpleNamespace(state=SimpleNamespace(uid=200))
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(D.api_notification_center_test(request))
+    assert exc.value.status_code == 503

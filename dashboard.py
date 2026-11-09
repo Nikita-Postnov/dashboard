@@ -8770,13 +8770,21 @@ async def api_notification_center_test(request: Request):
     from fastapi import HTTPException
     uid = getattr(request.state, "uid", _ADMIN_USER_ID)
     try:
+        from notification_test_auth import sign_notification_test
+        from time import time as _notification_time
+        timestamp = int(_notification_time())
+        signature = sign_notification_test(int(uid), timestamp)
         async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
             response = await client.post(
                 "http://127.0.0.1:9102/test_notification",
                 json={"uid": int(uid)},
+                headers={
+                    "X-NPCore-Notify-Timestamp": str(timestamp),
+                    "X-NPCore-Notify-Signature": signature,
+                },
             )
             data = response.json()
-    except (httpx.HTTPError, ValueError, TypeError) as exc:
+    except (httpx.HTTPError, ValueError, TypeError, OSError) as exc:
         log.warning("notification test unavailable: %s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="Telegram-бот недоступен для проверки") from exc
 
