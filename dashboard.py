@@ -8838,12 +8838,14 @@ async def api_quiet_set(body: dict, request: Request = None):
             en = _norm(body.get("end", "08:00"))
         except Exception:
             return {"ok": False, "error": "bad time"}
-        d[uid] = {"start": st, "end": en}
+        old = d.get(uid) or {}
+        d[uid] = {"start": st, "end": en,
+                  "days": old.get("days", list(range(7)))}
     fd, tmp = tempfile.mkstemp(dir=str(_QUIET_PATH.parent), suffix=".tmp")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         _json.dump(d, f, ensure_ascii=False)
     os.replace(tmp, str(_QUIET_PATH))
-    return {"ok": True, **_quiet_read()}
+    return {"ok": True, **_quiet_read(_uid)}
 
 
 _TEMPLATES_PATH = "/root/telegram_bot/Data/templates.json"
