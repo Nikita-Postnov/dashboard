@@ -2590,6 +2590,7 @@ html#npcore-miniapp body #sp-in::placeholder { color:#202020 !important; opacity
   </div>
 </div>
 <div class="vc-bar" id="vc-bar-note" style="display:none"><button class="vc-btn" id="vc-btn-note" onclick="toggleVoiceCreate('note')">🎤 Голос</button><button type="button" class="note-copy-icon" id="notes-copy-value" onclick="copyNotesPreset()" aria-label="Скопировать значение"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"></rect><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"></path></svg></button></div>
+<div id="notes-buttons-help-host" style="display:none"></div>
 <div id="notes-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <section id="memes-list" style="display:none;padding-bottom:88px;">
   <form class="memes-toolbar" onsubmit="event.preventDefault();NPMemes.enter()"><input id="memes-search" type="search" maxlength="160" placeholder="Какой мем найти?" aria-label="Найти мем в интернете" oninput="NPMemes.changed()"><button type="submit" class="btn-primary">Найти</button></form>
@@ -12136,6 +12137,13 @@ function showTab(tab, focusId) {
     }
   }
   document.getElementById('notes-filter').style.display = (tab === 'notes') ? '' : 'none';
+  var _notesHelp = document.getElementById('notes-buttons-help-host');
+  if (_notesHelp) {
+    if (tab === 'notes' && !_notesHelp.firstElementChild) {
+      _notesHelp.innerHTML = _noteCardButtonsHelpHtml();
+    }
+    _notesHelp.style.display = (tab === 'notes') ? '' : 'none';
+  }
   document.getElementById('fab').style.display =
     (tab === 'reminders' || tab === 'notes' || tab === 'todos') ? '' : 'none';
   if (typeof _qaddSync === 'function') _qaddSync(tab);
@@ -13404,6 +13412,38 @@ function _renderRemTplBtn() {
   if (_old && _old.parentNode) _old.parentNode.removeChild(_old);
 }
 // НП: Справка в раскрывающемся разделе повторяет реальные значки и порядок кнопок.
+// НП: Справка по значкам карточек заметок в том же оформлении, что и у напоминаний.
+function _noteCardButtonsHelpHtml() {
+  const entries = [
+    [_icon('pin'), 'Закрепить', 'Закрепить заметку вверху списка или снять закрепление.'],
+    ['↑ ↓', 'Переместить', 'Изменить порядок закреплённых заметок, если выбрана сортировка «Закреплённые сверху».'],
+    ['🕘', 'История изменений', 'Посмотреть историю изменений заметки.'],
+    [_icon('edit'), 'Изменить', 'Открыть редактирование заметки.'],
+    ['⧉', 'Дублировать', 'Создать копию заметки.'],
+    [_icon('bell'), 'Напомнить', 'Создать напоминание по тексту заметки.'],
+    ['⎘', 'Копировать', 'Скопировать текст заметки в буфер обмена.'],
+    [_icon('convert'), 'Перенести', 'Преобразовать заметку в другой тип записи.'],
+    [_icon('trash'), 'Удалить', 'Удалить заметку.'],
+    ['🔗', 'Связанные записи', 'Открыть связанные с заметкой записи.'],
+    ['▾', 'Показать полностью', 'Раскрыть длинную заметку. Кнопка «Свернуть» появляется над раскрытым текстом.'],
+    ['☐', 'Подзадачи', 'Отметить или снять отметку у пункта списка с чекбоксом внутри заметки.']
+  ];
+  return '<details id="notes-card-buttons-help" class="rem-settings-details">' +
+    '<summary>❔ Справка по кнопкам заметок</summary>' +
+    '<div class="rem-card-help-grid">' +
+    entries.map(function(entry) {
+      return '<div class="rem-card-help-item">' +
+        '<span class="rem-card-help-symbol" aria-hidden="true">' + entry[0] + '</span>' +
+        '<div class="rem-card-help-copy"><strong>' + entry[1] + '</strong>' +
+        '<span>' + entry[2] + '</span></div></div>';
+    }).join('') +
+    '</div>' +
+    '<div class="rem-card-help-note">Некоторые кнопки отображаются только при определённых условиях: ' +
+    'перемещение — для закреплённых заметок, раскрытие — для длинного текста, ' +
+    'чекбоксы — для заметок с подзадачами.</div>' +
+    '</details>';
+}
+
 function _remCardButtonsHelpHtml() {
   const entries = [
     [_icon('pause'), 'Пауза', 'Приостановить напоминание бессрочно.'],
