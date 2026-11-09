@@ -968,6 +968,26 @@ test('typing that begins while refresh waits for HTTP is not overwritten',async(
 test('passwords and vault fields never enter local drafts or queue',async()=>{
  const f=await fixture();try{f.w.showTab('qa');f.$('qa-list').innerHTML='<input id="secret" type="password"><input id="vault-key"><input id="visible-note">';f.type('secret','do-not-store');f.type('vault-key','also-secret');f.type('visible-note','памятка');const serialized=JSON.stringify(f.W.drafts());assert.ok(!serialized.includes('do-not-store'));assert.ok(!serialized.includes('also-secret'));assert.equal(f.W.canQueue('/api/vault/items',{}),false);assert.equal(f.W.canQueue('/api/countdowns',{id:1}),false);assert.equal(f.W.canQueue('/api/reminders',{kind:'geo'}),false);}finally{await f.close();}
 });
+test('просмотр дня рождения не создаёт черновик при автоматическом снимке',async()=>{
+  const f=await fixture();
+  try {
+    f.w.showTab('birthdays');
+    await f.w.loadBirthdays();
+    f.w.editBirthday(0);
+    await delay(15);
+    f.W.captureAll();
+    assert.equal(f.W.drafts()['bday-overlay:0'],undefined,'Просмотр без правок не создаёт черновик');
+    f.$('bday-day').value='11';
+    f.W.captureAll();
+    assert.equal(f.W.drafts()['bday-overlay:0'],undefined,'Фоновое изменение формы без события ввода не создаёт черновик');
+    f.type('bday-name','Моя правка дня рождения');
+    assert.equal(f.W.drafts()['bday-overlay:0']?.fields['bday-name'],'Моя правка дня рождения','Ввод пользователя сохраняется');
+    f.w.closeBdayModal();
+    f.W.captureAll();
+    assert.ok(f.W.drafts()['bday-overlay:0'],'Незавершённый пользовательский черновик не теряется');
+    assert.deepEqual(f.errors,[]);
+  } finally { await f.close(); }
+});
 test('birthday index zero and subscription draft reopen in their own forms',async()=>{
  const f=await fixture();try{f.w.showTab('birthdays');await f.w.loadBirthdays();f.w.editBirthday(0);await delay(15);f.type('bday-name','Моё исправление');f.W.captureAll();f.w.closeBdayModal();await f.W.openDraft('bday-overlay:0');await delay(15);assert.equal(f.$('bday-name').value,'Моё исправление');f.w.closeBdayModal();f.w.subsOpenForm();await delay(15);f.type('subs-f-name','Подписка черновик');f.W.captureAll();f.w.subsCloseForm();await f.W.openDraft('subs-overlay:new');await delay(15);assert.equal(f.$('subs-f-name').value,'Подписка черновик');}finally{await f.close();}
 });

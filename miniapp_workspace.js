@@ -206,6 +206,8 @@
     if (!id || !Object.keys(value).length) return;
     const previous = all[id];
     const hasFiles = hasDraftFiles(id), baseline = previous?.baseline || root._workspaceBaseline;
+    // НП: Автоснимок при смене вкладки/фокуса не создаёт черновик открытого ДР без ввода пользователя.
+    if (root.id === 'bday-overlay' && editContext(id) && !previous && !typed) return;
     if (!typed && root.querySelector('[data-restore-draft]')) return;
     const unchangedEdit = editContext(id) && JSON.stringify(value) === JSON.stringify(baseline);
     const emptyNew = !editContext(id) && !hasContent(root.id,id,value);
