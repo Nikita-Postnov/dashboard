@@ -5,10 +5,13 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const html = fs.readFileSync(path.join(__dirname, 'miniapp.html'), 'utf8');
+const notesStart = html.indexOf('const _VAULT_NOTE_PREFIX');
 const splitStart = html.indexOf('function _vfSplit(val)');
 const vaultStart = html.indexOf('async function vaultShow(id)');
+assert.notEqual(notesStart, -1);
 assert.notEqual(splitStart, -1);
 assert.notEqual(vaultStart, -1);
+const notesSource = html.slice(notesStart, html.indexOf('// ── Импорт паролей из файла браузера', notesStart));
 const splitSource = html.slice(splitStart, html.indexOf('function _vfRow(', splitStart));
 const vaultSource = html.slice(vaultStart, html.indexOf('// ── Форма записи', vaultStart));
 
@@ -27,7 +30,7 @@ function fixture(value) {
     toast() { },
   };
   vm.createContext(context);
-  vm.runInContext(splitSource + '\n' + vaultSource, context);
+  vm.runInContext(notesSource + '\n' + splitSource + '\n' + vaultSource, context);
   return { context, box };
 }
 
