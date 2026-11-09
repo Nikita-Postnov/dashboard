@@ -8537,6 +8537,29 @@ async function _vaultEncrypt(key, text) {
 }
 
 
+// НП: Заметка хранится только внутри зашифрованного содержимого записи.
+// НП: Старый формат «логин | пароль | поля» читается без миграции базы.
+const _VAULT_NOTE_PREFIX = 'NPCORE_ENC_NOTE_V1\n';
+function _vaultUnpackPayload(raw) {
+  const text = String(raw == null ? '' : raw);
+  if (text.startsWith(_VAULT_NOTE_PREFIX)) {
+    try {
+      const value = JSON.parse(text.slice(_VAULT_NOTE_PREFIX.length));
+      if (value && value.v === 1 && Array.isArray(value.parts)
+          && value.parts.length >= 2 && value.parts.every(x => typeof x === 'string')
+          && typeof value.note === 'string') {
+        return { parts: value.parts, note: value.note };
+      }
+    } catch (_) {}
+  }
+  return { parts: text.split('|').map(x => x.trim()), note: '' };
+}
+function _vaultPackPayload(parts, note) {
+  const text = String(note || '');
+  if (!text.trim()) return parts.join(' | ');
+  return _VAULT_NOTE_PREFIX + JSON.stringify({ v: 1, parts: parts, note: text });
+}
+
 // ── Импорт паролей из файла браузера ──────────────────────────
 // Файл читается и шифруется ЗДЕСЬ. На сервер уходит только шифротекст.
 function _detectSep(text) {
@@ -8972,12 +8995,13 @@ async function _vaultBuildSearchCache() {
   await Promise.all(_vaultItems.map(async function (it) {
     try {
       const t = await _vaultDecrypt(_vaultKey, _b64ToBytes(it.nonce), _b64ToBytes(it.blob));
-      const p = String(t).split('|').map(function (x) { return x.trim(); });
+      const item = _vaultUnpackPayload(t);
+      const p = item.parts;
       out[it.id] = p.length >= 2
-        ? { login: p[0], pass: p.slice(1).join('|').trim() }
-        : { login: '', pass: p[0] || '' };
+        ? { login: p[0], pass: p.slice(1).join('|').trim(), note: item.note }
+        : { login: '', pass: p[0] || '', note: item.note };
     } catch (e) {
-      out[it.id] = { login: '', pass: '' };
+      out[it.id] = { login: '', pass: '', note: '' };
     }
   }));
   _vaultSearchCache = out;
@@ -8992,6 +9016,7 @@ function _vaultMatch(it) {
   if (c) {
     if (c.login && c.login.toLowerCase().indexOf(q) !== -1) where.push('login');
     if (c.pass && c.pass.toLowerCase().indexOf(q) !== -1) where.push('pass');
+    if (c.note && c.note.toLowerCase().indexOf(q) !== -1) where.push('note');
   }
   return { hit: where.length > 0, where: where };
 }
@@ -9352,12 +9377,18 @@ window.vaultExportTxt = async function () {
       plain = await _vaultDecrypt(_vaultKey, _b64ToBytes(it.nonce), _b64ToBytes(it.blob));
     } catch (e) { failed++; plain = '(не удалось расшифровать)'; }
     lines.push('=== ' + (it.title || '(без названия)') + ' ===');
-    // Значение хранится как «логин | пароль | доп поля» — разворачиваем
-    // по строкам, чтобы файл читался глазами.
-    String(plain).split('|').forEach(function (part) {
+    // НП: Экспорт явно запрошен пользователем; в обычном API заметка остаётся зашифрована.
+    var decoded = _vaultUnpackPayload(plain);
+    decoded.parts.forEach(function (part) {
       var t = part.trim();
       if (t) lines.push('  ' + t);
     });
+    if (decoded.note) {
+      lines.push('  Заметка:');
+      decoded.note.replace(/\r\n?/g, '\n').split('\n').forEach(function (line) {
+        lines.push('    ' + line);
+      });
+    }
     lines.push('');
   }
   lines.push('Всего записей: ' + _exp.length
@@ -9443,7 +9474,7 @@ function renderVault(keepFocus) {
       + 'background:var(--secondary);" onclick="vaultToggleSelMode()">\u041e\u0442\u043c\u0435\u043d\u0430</button></div>';
   }
   html += '<input id="vault-q" type="search" autocomplete="off" autocorrect="off"'
-    + ' spellcheck="false" placeholder="Поиск: название, логин, пароль"'
+    + ' spellcheck="false" placeholder="Поиск: название, логин, пароль, заметка"'
     + ' value="' + escHtml(_vaultQuery) + '"'
     + ' oninput="vaultSearchInput(this.value)"'
     + ' style="width:100%;padding:9px 12px;border-radius:8px;border:1px solid var(--border);'
@@ -9468,8 +9499,9 @@ function renderVault(keepFocus) {
         + 'background:var(--border);color:#bbb;align-self:center;';
       const _badge = _m.where.indexOf('pass') !== -1
         ? '<span style="' + _bs + '">пароль</span>'
-        : (_m.where.indexOf('login') !== -1
-          ? '<span style="' + _bs + '">логин</span>' : '');
+        : (_m.where.indexOf('note') !== -1 ? '<span style="' + _bs + '">заметка</span>'
+          : (_m.where.indexOf('login') !== -1
+            ? '<span style="' + _bs + '">логин</span>' : ''));
       html += '<div class="vault-item" id="vi-' + it.id + '"'
         + ' ontouchstart="_vaultPressStart(' + it.id + ')"'
         + ' ontouchend="_vaultPressEnd()" ontouchmove="_vaultPressEnd()"'
@@ -9523,7 +9555,8 @@ async function vaultShow(id) {
   if (!it || !_vaultKey) return;
   try {
     const _raw = await _vaultDecrypt(_vaultKey, _b64ToBytes(it.nonce), _b64ToBytes(it.blob));
-    var _all = String(_raw).split('|').map(function (x) { return x.trim(); });
+    var _decoded = _vaultUnpackPayload(_raw);
+    var _all = _decoded.parts;
     var _tf = null;                                     // поле «2FA: …» — ключ на экран не выводим
     var _parts = _all.filter(function (x, i) {
       if (i >= 2 && !_tf && _vfSplit(x).k === '2FA') { _tf = _totp.parse(_vfSplit(x).v); return false; }
@@ -9561,9 +9594,13 @@ async function vaultShow(id) {
       var lbl = v.length > 8 ? v.slice(0, 8) + '…' : v;
       _btns += _btn(lbl, value);
     });
-    if (_parts.join('').trim()) _btns += _btn('Всё', _parts.join(' | '));
+    if (_decoded.note) _btns += _btn('Заметку', _decoded.note);
+    if (_parts.join('').trim() || _decoded.note) {
+      _btns += _btn('Всё', _parts.join(' | ') + (_decoded.note ? '\nЗаметка: ' + _decoded.note : ''));
+    }
     box.innerHTML = '<div class="vault-body">' + escHtml(text) + '</div>'
       + (_tf ? _totpWidget(_tf) : '')
+      + (_decoded.note ? '<div class="vault-note" style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--secondary);"><strong>Заметка</strong><div>' + escHtml(_decoded.note) + '</div></div>' : '')
       + '<div style="display:flex;flex-wrap:wrap;line-height:1;gap:4px;margin-top:6px;">'
       + _btns + '</div>';
     if (_tf) _totpTick();
@@ -9699,6 +9736,12 @@ function vaultForm(id) {
     + 'spellcheck="false" oninput="vfTotpPreview()" style="flex:1;box-sizing:border-box;">'
     + '<button class="icon-btn" style="flex:0 0 auto;padding:0 14px;" onclick="vfTotpQr()" title="QR-код 2FA">📷</button></div>'
     + '<div id="vf-totp-prev" class="vf-totp-prev"></div>'
+    + '<label for="vf-note" style="display:block;margin:10px 0 5px;font-size:13px;">Заметка</label>'
+    + '<textarea id="vf-note" rows="4" maxlength="10000" autocomplete="off" spellcheck="false"'
+    + ' placeholder="Дополнительная информация к этому паролю"'
+    + ' style="width:100%;resize:vertical;box-sizing:border-box;margin-bottom:10px;'
+    + 'border:1px solid var(--border);border-radius:8px;padding:10px;'
+    + 'background:var(--input-bg);color:var(--text);font:inherit;"></textarea>'
     + '<div id="vf-extra"></div>'
     + '<button class="icon-btn" style="width:100%;padding:9px;margin-bottom:10px;'
     + 'border-radius:8px;background:var(--secondary);cursor:pointer;" '
@@ -9714,7 +9757,10 @@ function vaultForm(id) {
   if (it) {
     _vaultDecrypt(_vaultKey, _b64ToBytes(it.nonce), _b64ToBytes(it.blob))
       .then(function (txt) {
-        const p = String(txt).split('|').map(function (x) { return x.trim(); });
+        const decoded = _vaultUnpackPayload(txt);
+        const p = decoded.parts;
+        const note = document.getElementById('vf-note');
+        if (note) note.value = decoded.note;
         const lg = document.getElementById('vf-login');
         const pw = document.getElementById('vf-pass');
         if (p.length >= 2) { lg.value = p[0]; pw.value = p[1]; }
@@ -9774,7 +9820,9 @@ async function vfSave(id) {
       extra.push(k ? (k + ': ' + v) : v);
     });
   }
-  const payload = [login.trim(), pass].concat(extra).join(' | ');
+  const note = (document.getElementById('vf-note') || {}).value || '';
+  if (note.length > 10000) { toast('Заметка слишком длинная (максимум 10 000 символов)'); return; }
+  const payload = _vaultPackPayload([login.trim(), pass].concat(extra), note);
   try {
     const enc = await _vaultEncrypt(_vaultKey, payload);
     const body = JSON.stringify({ title: title.trim(), nonce: enc.nonce, blob: enc.blob });
