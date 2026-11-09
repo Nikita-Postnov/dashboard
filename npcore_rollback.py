@@ -43,6 +43,13 @@ def validate(target, repo=REPO, deploy=DEPLOY):
         raise RuntimeError("Есть незакоммиченные или неизвестные файлы; откат запрещён")
     if run_command("git", "-C", str(repo), "merge-base", "--is-ancestor", target, current)[0] != 0:
         raise RuntimeError("Версия не является предком текущего коммита")
+    cron_rc, cron_text = run_command("crontab", "-l")
+    if cron_rc != 0:
+        raise RuntimeError("Не удалось проверить расписание cron")
+    if "/root/dashboard/archive_backup_scheduler.py" in cron_text:
+        if run_command("git", "-C", str(repo), "cat-file", "-e",
+                       target + ":archive_backup_scheduler.py")[0] != 0:
+            raise RuntimeError("Целевая версия не содержит действующий планировщик архива")
     if not (repo / "dashboard.py").is_file():
         raise RuntimeError("Не найдены файлы Dashboard")
     allowed = False
