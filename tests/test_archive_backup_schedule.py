@@ -56,6 +56,7 @@ class ArchiveScheduleTests(unittest.TestCase):
 
     def test_initial_after_due_skips_same_day(self):
         with patch.object(scheduler.subprocess, "run") as process:
+            process.return_value.returncode = 0
             self.assertEqual(self.run_at(self.at(9, 9, 0)), "not due")
             self.assertEqual(self.run_at(self.at(10, 3, 1)), "completed")
             self.assertEqual(process.call_count, 1)
