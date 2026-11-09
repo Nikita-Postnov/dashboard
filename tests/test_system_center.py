@@ -54,6 +54,7 @@ class SystemCenterTests(unittest.TestCase):
         p.write_text("\n".join(json.dumps(row) for row in points))
         data = center.disk_forecast(path=p, now=now)
         self.assertEqual(data["state"], "warning")
+        self.assertIn("90%", data["message"])
         self.assertLess(data["days_to_90"], 14)
 
     def test_overview_reflects_real_failures(self):
