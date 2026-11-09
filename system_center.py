@@ -118,9 +118,7 @@ def release_info(repo=REPO, deploy=DEPLOY):
         candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
         for path in candidates:
             val = path.read_text(encoding="utf-8").strip()
-            if HEX_SHA.fullmatch(val) and val != actual and _git(
-                    ["merge-base", "--is-ancestor", val, actual], repo) == "":
-                # Git command has no output even on failure; verify via history below.
+            if HEX_SHA.fullmatch(val) and val != actual:
                 previous = val
                 break
     except OSError:
@@ -175,7 +173,52 @@ def disk_forecast(path=METRICS, now=None):
             "rate_pct_day": round(slope, 2)}
 
 
-def recent_events(backup, releases, aiops=AIOPS_REPORTS):
+
+def service_events(hours=48):
+    """Только события управления unit; не возвращаем произвольный текст журналов."""
+    names = ("dashboard", "united_bot", "adguardvpn")
+    cmd = ["journalctl"]
+    for name in names:
+        cmd.extend(["-u", name + ".service"])
+    cmd.extend(["--since", str(hours) + " hours ago", "-n", "300", "-o", "json", "--no-pager"])
+    try:
+        result = subprocess.run(cmd, text=True, capture_output=True, timeout=6)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if result.returncode not in (0,):
+        return []
+    events = []
+    descriptions = (
+        ("Started ", "Сервис запущен", "ok"),
+        ("Stopped ", "Сервис остановлен", "warning"),
+        ("Failed ", "Ошибка сервиса", "error"),
+        ("Main process exited", "Процесс сервиса завершился", "warning"),
+    )
+    for line in result.stdout.splitlines():
+        try:
+            row = json.loads(line)
+            message = row.get("MESSAGE", "")
+            ident = row.get("SYSLOG_IDENTIFIER", "")
+            unit = row.get("_SYSTEMD_UNIT") or row.get("UNIT", "")
+            when = int(row.get("__REALTIME_TIMESTAMP", "0")) / 1_000_000
+            if ident != "systemd" or not when or not isinstance(message, str):
+                continue
+            if not any(unit == name + ".service" for name in names):
+                continue
+            matched = next((x for x in descriptions if message.startswith(x[0])), None)
+            if matched is None:
+                continue
+            events.append({
+                "time": datetime.fromtimestamp(when, tz=timezone.utc).isoformat(),
+                "kind": "service", "level": matched[2],
+                "title": matched[1] + ": " + unit.replace(".service", ""),
+            })
+        except (ValueError, TypeError, KeyError):
+            continue
+    return events[-30:]
+
+
+def recent_events(backup, releases, aiops=AIOPS_REPORTS, include_services=False):
     events = []
     for row in backup.get("history", []):
         status = row.get("status")
@@ -200,20 +243,32 @@ def recent_events(backup, releases, aiops=AIOPS_REPORTS):
             "time": row["time"], "kind": "git", "level": "info",
             "title": "Коммит: " + row["title"][:100],
         })
-    return sorted(events, key=lambda x: x["time"], reverse=True)[:25]
+    if include_services:
+        events.extend(service_events())
+    return sorted(events, key=lambda x: x["time"], reverse=True)[:40]
 
 
 def overview(services, heartbeats, backup, releases):
     by_name = {s.get("name"): s for s in services}
+    dashboard = by_name.get("dashboard", {}).get("active") is True
     bot = by_name.get("united_bot", {}).get("active") is True
     heartbeat = heartbeats.get("tg", {}).get("ok") is True
+    vpn = by_name.get("adguardvpn", {}).get("active") is True
+    cron = by_name.get("cron", {}).get("active") is True
     states = [
-        {"key": "server", "label": "Dashboard", "state": "ok",
-         "detail": "Ответ API получен"},
+        {"key": "server", "label": "Dashboard",
+         "state": "ok" if dashboard else "error",
+         "detail": "Сервис работает" if dashboard else "Сервис неактивен"},
         {"key": "bot", "label": "Telegram-бот",
          "state": "ok" if bot and heartbeat else "error",
          "detail": "Сервис и heartbeat" if bot and heartbeat
                    else "Проверить сервис и heartbeat"},
+        {"key": "vpn", "label": "AdGuard VPN",
+         "state": "ok" if vpn else "warning",
+         "detail": "Сервис активен" if vpn else "Статус сервиса требует проверки"},
+        {"key": "cron", "label": "Расписание",
+         "state": "ok" if cron else "error",
+         "detail": "cron активен" if cron else "cron неактивен"},
         {"key": "backup", "label": "Резервная копия",
          "state": backup["state"], "detail": backup["message"]},
         {"key": "version", "label": "Версия",
