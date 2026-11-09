@@ -60,7 +60,7 @@ function mock(tab, width, scrollY, docHeight = 1200) {
 }
 
 test('Внизу Системы обе кнопки сдвинуты внутрь в свободную зону', () => {
-  assert.match(html, /#system-list\s*\{\s*padding-bottom:calc\(124px/);
+  assert.match(html, /#system-list\s*\{\s*padding-bottom:calc\(48px/);
   const position = mock('system', 360, 560);
   assert.equal(position['qadd-fab'].x, 46);
   assert.equal(position['scroll-top'].x, 270);
@@ -94,4 +94,13 @@ test('Без прокрутки Системы обе кнопки остают�
   const position = mock('system', 360, 0, 640);
   assert.equal(position['qadd-fab'].x, 14);
   assert.equal(position['scroll-top'].x, 302);
+});
+
+test('Нижний зазор компактный, но кнопки не накрывают последнюю карточку', () => {
+  const bottomPadding = Number(html.match(/#system-list\s*\{\s*padding-bottom:calc\((\d+)px/)[1]);
+  const sectionMargin = 18, bodyBottom = 12;
+  const buttonHeight = 48, bottomInset = 8, buttonOffset = 12;
+  const gapToButton = bottomPadding + sectionMargin + bodyBottom -
+    (buttonHeight + bottomInset + buttonOffset);
+  assert.ok(gapToButton >= 8 && gapToButton <= 24, 'Зазор должен быть 8–24 px, получено ' + gapToButton);
 });
