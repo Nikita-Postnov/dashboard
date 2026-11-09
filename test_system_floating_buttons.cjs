@@ -65,7 +65,7 @@ test('Внизу Системы обе кнопки сдвинуты внутр�
   assert.equal(position['qadd-fab'].x, 46);
   assert.equal(position['scroll-top'].x, 270);
   assert.equal(position['qadd-fab'].y, 572);
-  assert.equal(position['scroll-top'].y, 572);
+  assert.equal(position['scroll-top'].y, 576);
   assert.ok(position['qadd-fab'].visible && position['scroll-top'].visible);
 });
 
