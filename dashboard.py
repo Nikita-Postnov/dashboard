@@ -270,7 +270,7 @@ MSK = timezone(timedelta(hours=3))
 DB_PATH = "/root/telegram_bot/Data/reminders.db"
 TG_HC = "/root/telegram_bot/Data/healthcheck.txt"
 VK_HC = "/root/vk_bot/healthcheck.txt"
-SERVICES = ["united_bot", "vk_bot", "nginx", "fail2ban", "cross_monitor"]
+SERVICES = ["dashboard", "united_bot", "vk_bot", "nginx", "fail2ban", "cross_monitor", "adguardvpn", "cron"]
 
 
 # ── Аутентификация Telegram MiniApp ──────────────────────────────────────
@@ -8336,20 +8336,77 @@ async def api_system_resources():
     )
 
 
+# НП: Контроль системы не изменяет настройки и не выполняет ремонт.
 @app.get("/api/system")
 async def api_system():
-    """Сводка состояния VPS для вкладки «Система» в Mini App."""
+    """Сводка состояния VPS, архивов и развёртываний."""
+    import system_center
     svcs = await get_services()
     sys_info = await get_system()
     hc = get_healthchecks()
     errs = await get_errors()
+    backup = await asyncio.to_thread(system_center.backup_info)
+    releases = await asyncio.to_thread(system_center.release_info)
+    forecast = await asyncio.to_thread(system_center.disk_forecast)
     return {
         "services": svcs,
         "system": sys_info,
         "healthchecks": hc,
         "errors": errs,
+        "center": {
+            "overview": system_center.overview(svcs, hc, backup, releases),
+            "backup": backup,
+            "releases": releases,
+            "disk_forecast": forecast,
+        },
         "ts": datetime.now(MSK).strftime("%Y-%m-%d %H:%M:%S"),
     }
+
+
+@app.get("/api/system/events")
+async def api_system_events():
+    """Санитизированный журнал: архивы, AI-Ops, версии, служебные события."""
+    import system_center
+    def load():
+        backup = system_center.backup_info()
+        releases = system_center.release_info()
+        return system_center.recent_events(backup, releases, include_services=True)
+    return {"ok": True, "events": await asyncio.to_thread(load)}
+
+
+@app.get("/api/system/diagnostics")
+async def api_system_diagnostics():
+    """Только чтение: никаких изменений данных и перезапусков."""
+    import system_center
+    import shutil as _shutil
+
+    def scan():
+        checks = []
+        def add(label, ok, detail):
+            checks.append({"name": label, "ok": bool(ok), "detail": str(detail)[:200]})
+        try:
+            with sqlite3.connect("file:" + DB_PATH + "?mode=ro", uri=True, timeout=3) as conn:
+                conn.execute("PRAGMA query_only = ON")
+                status = conn.execute("PRAGMA quick_check").fetchone()[0]
+            add("Целостность reminders.db", status == "ok", status)
+        except (sqlite3.Error, OSError) as exc:
+            add("Целостность reminders.db", False, type(exc).__name__)
+        backup = system_center.backup_info()
+        add("Подтверждение последнего архива", backup["state"] == "ok", backup["message"])
+        restore = system_center.verify_restore_sample()
+        add("Проверка восстановления БД", restore["ok"], restore["message"])
+        releases = system_center.release_info()
+        add("Соответствие установленной версии", releases["state"] == "ok",
+            "Git и запись развёртывания совпадают" if releases["state"] == "ok"
+            else "Версии не совпадают или не прочитаны")
+        usage = _shutil.disk_usage("/")
+        disk = round(100 * usage.used / usage.total, 1) if usage.total else 100
+        add("Свободное место", disk < 90, "Диск занят на " + str(disk) + "%")
+        return checks
+
+    checks = await asyncio.to_thread(scan)
+    return {"ok": all(x["ok"] for x in checks), "checks": checks,
+            "mode": "read_only"}
 
 
 @app.get("/", response_class=HTMLResponse)

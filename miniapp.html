@@ -9975,6 +9975,7 @@ async function _saveMonitor() {
   _loadMonitor();
 }
 async function doctorFix() {
+  if (!window.confirm('Doctor может изменить данные. Выполнить исправление? Сначала рекомендуется резервная копия.')) return;
   var box = document.getElementById("doctor-result");
   if (box) box.textContent = "🩺 Проверяю…";
   try {
@@ -10093,11 +10094,139 @@ async function refreshSystemResources() {
   }
 }
 
+// НП: Единая панель состояния. Все диагностические запросы здесь только для чтения.
+function _npCenterStatus(value) {
+  var states = {ok:['✅','Работает'],success:['✅','Успешно'],warning:['⚠️','Предупреждение'],failed:['❌','Ошибка'],error:['❌','Неисправность'],info:['ℹ️','Событие']};
+  return states[value] || ['◻️','Нет данных'];
+}
+function _npCenterDate(value) {
+  if (!value) return '—';
+  var date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString('ru-RU');
+}
+function _npCenterText(value) {return escHtml(String(value == null ? '—' : value));}
+function _npCenterLogRow(value) {
+  var mark = _npCenterStatus(value.level || value.status);
+  return '<div class="sys-row" style="display:flex;flex-wrap:wrap;gap:8px;">' +
+    '<span aria-hidden="true">' + mark[0] + '</span><span style="flex:1;min-width:160px">' +
+    _npCenterText(value.title || (value.status==='success'?'Архив доставлен':'Ошибка архива')) +
+    '</span><span class="sys-sub">' + _npCenterText(_npCenterDate(value.time || value.finished_at)) + '</span></div>';
+}
+function _renderSystemCenter(data) {
+  var overview = data.overview || {}, status = _npCenterStatus(overview.state);
+  var cells = overview.items || [];
+  var backup = data.backup || {}, version = data.releases || {}, forecast = data.disk_forecast || {};
+  var output = '<div class="sys-sec" id="system-overview">' +
+    '<div class="sys-hd">🛡 Состояние NPCore — ' + status[0] + ' ' + status[1] + '</div>' +
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;">';
+  cells.forEach(function(item) {
+    var mark = _npCenterStatus(item.state);
+    output += '<div style="border:1px solid var(--border);border-radius:10px;padding:10px;min-width:0;">' +
+      '<div style="font-size:13px;font-weight:600;">' + mark[0] + ' ' + _npCenterText(item.label) + '</div>' +
+      '<div style="font-size:12px;margin-top:4px;color:var(--hint);overflow-wrap:anywhere;">' +
+      _npCenterText(item.detail) + '</div></div>';
+  });
+  output += '</div></div>';
+  output += _systemFoldStart('system-backups', '💾 Резервные копии — результаты') +
+    '<div class="sys-row"><span class="sys-name">Последняя проверка</span><span class="sys-val">' +
+    _npCenterStatus(backup.state)[0] + ' ' + _npCenterText(backup.message || 'Нет проверенной истории') + '</span></div>';
+  var latest = backup.latest || {};
+  output += '<div class="sys-row"><span class="sys-name">Последний запуск</span><span>' +
+    _npCenterText(_npCenterDate(latest.finished_at)) + '</span></div>';
+  if (latest.size_bytes != null && latest.size_bytes > 0) {
+    output += '<div class="sys-row"><span class="sys-name">Размер / файлов</span><span>' +
+      _npCenterText((latest.size_bytes / (1024*1024)).toFixed(2) + ' МБ / ' + latest.file_count) + '</span></div>';
+  }
+  if (latest.status === 'success') {
+    output += '<div class="sys-row"><span class="sys-name">Telegram</span><span>Подтверждён, сообщение №' +
+      _npCenterText(latest.telegram_message_id) + '</span></div>';
+  }
+  if (latest.error) output += '<div class="sys-row">⚠️ ' + _npCenterText(latest.error) + '</div>';
+  if (latest.omitted && latest.omitted.length) output += '<div class="sys-row">Не включены вложения: ' +
+    _npCenterText(latest.omitted.join(', ')) + '</div>';
+  output += '<div class="sys-hd" style="font-size:13px;margin-top:8px">Последние попытки</div>' +
+    ((backup.history || []).length ? backup.history.slice(0,12).map(_npCenterLogRow).join('') :
+    '<div class="sys-row">Подтверждённых записей пока нет</div>') + '</details>';
+
+  output += _systemFoldStart('system-disk-forecast', '📈 Прогноз заполнения диска') +
+    '<div class="sys-row">' + _npCenterStatus(forecast.state)[0] + ' ' +
+      _npCenterText(forecast.message || 'Недостаточно данных для прогноза') + '</div></details>';
+
+  output += _systemFoldStart('system-safe-diagnostics', '🩺 Безопасная диагностика (только чтение)') +
+    '<div class="sys-row" style="display:flex;gap:8px;flex-wrap:wrap;">' +
+    '<button type="button" class="sys-btn" onclick="_npCenterDiagnostics()">🔍 Проверить без исправлений</button>' +
+    '<span class="sys-sub">Не изменяет данные и не перезапускает сервисы</span></div>' +
+    '<div id="system-safe-diagnostics-result" aria-live="polite"></div></details>';
+
+  output += _systemFoldStart('system-events', '📜 Журнал событий NPCore') +
+    '<div class="sys-row"><button type="button" class="sys-btn" onclick="_npCenterEvents()">↻ Загрузить события</button></div>' +
+    '<div id="system-events-result" aria-live="polite">Загрузить, чтобы увидеть последние события</div></details>';
+
+  output += _systemFoldStart('system-releases', '🔄 Версии и история обновлений') +
+    '<div class="sys-row"><span class="sys-name">Установленная версия</span><code>' +
+    _npCenterText(version.current ? version.current.slice(0,12) : '—') + '</code></div>' +
+    '<div class="sys-row"><span class="sys-name">Учёт развёртывания</span><span>' +
+    _npCenterStatus(version.state)[0] + ' ' +
+    _npCenterText(version.deployed ? version.deployed.slice(0,12) : 'Нет записи') + '</span></div>';
+  if (version.previous) output += '<div class="sys-row"><span class="sys-name">Предыдущая контрольная точка</span>' +
+    '<code>' + _npCenterText(version.previous.slice(0,12)) + '</code></div>' +
+    '<div class="sys-row"><button type="button" class="sys-btn" onclick="_npCenterCopyRollback()">' +
+    '⎘ Скопировать команду проверяемого отката</button></div>';
+  output += '<div class="sys-sub">Откат не выполняется автоматически: нужен запуск команды на VPS с проверкой.</div>';
+  output += (version.history || []).slice(0,8).map(function(x){
+    return '<div class="sys-row" style="display:block;overflow-wrap:anywhere;"><code>' +
+      _npCenterText((x.sha||'').slice(0,8)) + '</code> · ' +
+      _npCenterText(_npCenterDate(x.time)) + ' · ' + _npCenterText(x.title) + '</div>';
+  }).join('');
+  output += '</details>';
+  return output;
+}
+async function _npCenterDiagnostics() {
+  var box=document.getElementById('system-safe-diagnostics-result');
+  if(!box) return;
+  box.textContent='Проверка…';
+  try {
+    var response=await fetch('/api/system/diagnostics',{cache:'no-store'});
+    if(!response.ok) throw Error('HTTP '+response.status);
+    var data=await response.json();
+    box.innerHTML=(data.checks||[]).map(function(c){
+      return '<div class="sys-row">'+(c.ok?'✅':'❌')+' <b>'+_npCenterText(c.name)+
+        '</b> — '+_npCenterText(c.detail)+'</div>';
+    }).join('') || 'Результатов нет';
+  } catch(error) {box.textContent='Ошибка проверки: '+error.message;}
+}
+async function _npCenterEvents() {
+  var box=document.getElementById('system-events-result');
+  if(!box) return;
+  box.textContent='Загрузка…';
+  try {
+    var response=await fetch('/api/system/events',{cache:'no-store'});
+    if(!response.ok) throw Error('HTTP '+response.status);
+    var data=await response.json();
+    box.innerHTML=(data.events||[]).map(_npCenterLogRow).join('') || 'Событий пока нет';
+  } catch(error) {box.textContent='Ошибка журнала: '+error.message;}
+}
+async function _npCenterCopyRollback() {
+  var section=document.getElementById('system-releases');
+  var button=section&&section.querySelector('button');
+  var d=window._npSystemRelease || {};
+  if(!/^[0-9a-f]{40}$/.test(d.previous||'')) return;
+  var command='sudo /usr/bin/python3 /root/dashboard/npcore_rollback.py --target '+d.previous+' --check';
+  try {
+    if(!navigator.clipboard || !navigator.clipboard.writeText) throw Error('Clipboard unavailable');
+    await navigator.clipboard.writeText(command);
+    if(button) button.textContent='✅ Команда скопирована';
+  } catch(error) {
+    if(button) button.textContent='Недоступно копирование — откат выполняется через SSH';
+  }
+}
 function _renderSystem(d) {
   var svcs = d.services || [], sys = d.system || {}, hc = d.healthchecks || {}, errs = d.errors || [];
   var html = '';
+  window._npSystemRelease = (d.center || {}).releases || {};
+  html += _renderSystemCenter(d.center || {});
+  html += _systemFoldStart('system-runtime', '⚙️ Сервисы и Heartbeat');
 
-  html += '<details id="personal-tabs-section" class="sys-sec rem-settings-details" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)"><summary class="sys-hd">🗂 Мои вкладки</summary><div id="personal-tabs"></div></details>';
   // Сервисы
   html += '<div class="sys-sec"><div class="sys-hd">⚙️ Сервисы</div>';
   html += svcs.map(function (s) {
@@ -10124,12 +10253,12 @@ function _renderSystem(d) {
       '<span class="sys-name">' + (k === 'tg' ? 'Telegram' : 'VK') + '</span>' +
       '<span class="sys-val ' + (h.ok ? 'ok' : 'bad') + '">' + escHtml(age) + '</span></div>';
   });
-  html += '</div>';
+  html += '</div></details>';
 
   // Метрики обновляются без перезагрузки всей вкладки.
   html += _renderSystemResources(sys, d.ts);
   html += _systemFoldStart('system-metrics-guide', '❓ Что значат метрики')
-    + '<details class="tab-help"><summary>CPU — загрузка процессора</summary><div class="tab-help-body">Сколько процессора занято прямо сейчас, в процентах. Кратковременные всплески при задачах — норма. Постоянно высокое значение — стоит проверить, что грузит систему. Цвет: зелёный до 70%, жёлтый 70–90%, красный выше 90%.</div></details><details class="tab-help"><summary>RAM — оперативная память</summary><div class="tab-help-body">Занятая память в мегабайтах и процентах. У сервера около 2.9 ГБ. Основной едок — Telegram-бот (~650–690 МБ). Красный (выше 90%) — риск нехватки памяти.</div></details><details class="tab-help"><summary>Диск — место на диске</summary><div class="tab-help-body">Сколько занято на диске. Выше 90% (красный) — пора чистить: старые логи, бэкапы. Бэкапы и так ротируются автоматически, но ручная проверка не помешает.</div></details><details class="tab-help"><summary>Load — средняя нагрузка</summary><div class="tab-help-body">Средняя загрузка системы за последнюю минуту (очередь задач к процессору). Сервер одноядерный, поэтому: около 1.0 — процессор занят полностью, выше 1.0 — задачи ждут очереди, выше 4.0 — перегрузка (на этом пороге срабатывает алерт мониторинга).</div></details><details class="tab-help"><summary>Uptime — время работы</summary><div class="tab-help-body">Сколько сервер работает без перезагрузки. Сброс на ноль означает, что сервер недавно перезагружался.</div></details>' + '</details>';
+    + '<details class="tab-help"><summary>CPU — загрузка процессора</summary><div class="tab-help-body">Сколько процессора занято прямо сейчас, в процентах. Кратковременные всплески при задачах — норма. Постоянно высокое значение — стоит проверить, что грузит систему. Цвет: зелёный до 70%, жёлтый 70–90%, красный выше 90%.</div></details><details class="tab-help"><summary>RAM — оперативная память</summary><div class="tab-help-body">Занятая память в мегабайтах и процентах. Текущий объём оперативной памяти отображается в «Ресурсах». Длительное заполнение выше 90% увеличивает риск нехватки памяти.</div></details><details class="tab-help"><summary>Диск — место на диске</summary><div class="tab-help-body">Сколько занято на диске. Выше 90% (красный) — пора чистить: старые логи, бэкапы. Бэкапы и так ротируются автоматически, но ручная проверка не помешает.</div></details><details class="tab-help"><summary>Load — средняя нагрузка</summary><div class="tab-help-body">Средняя загрузка системы за последнюю минуту (очередь задач к процессору). Сопоставляйте Load с числом логических процессоров. Значение выше доступного числа CPU означает очередь выполняемых задач.</div></details><details class="tab-help"><summary>Uptime — время работы</summary><div class="tab-help-body">Сколько сервер работает без перезагрузки. Сброс на ноль означает, что сервер недавно перезагружался.</div></details>' + '</details>';
 
   html += _systemFoldStart('system-aiops', '🤖 AI-Ops') + '<div id="aiops-box"><div class="loading" style="padding:8px">Загрузка…</div></div></details>';
   setTimeout(function () { if (typeof _aiopsLoad === 'function') _aiopsLoad(); }, 60);
@@ -10163,9 +10292,9 @@ function _renderSystem(d) {
     + '<div class="sys-row"><span class="sys-name">Офлайн-данные</span>'
     + '<button class="sys-btn" onclick="cacheClearAll();loadSystem()">Очистить</button></div>'
     + '</details>';
-  html += _systemFoldStart('system-integrity', '🩺 Проверка целостности')
-    + '<div class="sys-row"><span class="sys-name">Doctor</span>'
-    + '<button class="sys-btn" onclick="doctorFix()">Проверить и починить</button></div>'
+  html += _systemFoldStart('system-integrity', '🛠 Исправление неполадок')
+    + '<div class="sys-row"><span class="sys-name">Doctor (может изменять данные)</span>'
+    + '<button class="sys-btn" onclick="doctorFix()">Исправить после подтверждения</button></div>'
     + '<div id="doctor-result" style="font-size:12px;white-space:pre-wrap;margin-top:8px;opacity:0.85;"></div></details>';
   if (_monitorOwner()) html += _systemFoldStart('system-monitor', '\ud83d\udce8 \u041c\u043e\u043d\u0438\u0442\u043e\u0440\u0438\u043d\u0433 \u0432\u0445\u043e\u0434\u044f\u0449\u0438\u0445 \u041b\u0421')
     + '<div class="sys-row"><span class="sys-name">\u041e\u043f\u043e\u0432\u0435\u0449\u0430\u0442\u044c \u043e \u043d\u043e\u0432\u044b\u0445 \u041b\u0421</span>'
@@ -10173,6 +10302,7 @@ function _renderSystem(d) {
     + '<div id="monitor-status" style="font-size:12px;margin-top:6px;opacity:0.75;"></div></details>';
   html += _systemFoldStart('system-metrics', '\ud83d\udcca \u041c\u0435\u0442\u0440\u0438\u043a\u0438 (24\u0447)')
     + '<div id="metrics-chart"><div class="loading" style="padding:8px">\u0417\u0430\u0433\u0440\u0443\u0437\u043a\u0430\u2026</div></div></details>';
+  html += '<details id="personal-tabs-section" class="sys-sec rem-settings-details" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)"><summary class="sys-hd">🗂 Мои вкладки</summary><div id="personal-tabs"></div></details>';
   html += _systemFoldStart('system-users', '👤 Пользователи') + '<div id="users-box"></div></details>';
   html += '<details id="system-tab-help" class="sys-sec rem-settings-details" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)"><summary class="sys-hd">📖 Справка по вкладкам</summary>' + _tabHelpHtml() + '</details>';
   html += _systemFoldStart('system-update', '↻ Обновление') + '<div class="sys-ts">Обновлено: ' + escHtml(d.ts || '') +
