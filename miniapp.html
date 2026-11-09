@@ -21006,6 +21006,7 @@ window.loadDev = async function _devLazy () {
     if (!host || !visible(host)) return false;
     var root = document.scrollingElement || document.documentElement;
     var fullHeight = Math.max(document.body.scrollHeight, root.scrollHeight);
+    if (fullHeight <= window.innerHeight + 36) return false;
     var scrolled = Math.max(window.scrollY || 0, root.scrollTop || 0);
     return fullHeight - (scrolled + window.innerHeight) <= 36;
   }
