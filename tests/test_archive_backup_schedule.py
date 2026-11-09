@@ -69,6 +69,27 @@ class ArchiveScheduleTests(unittest.TestCase):
             self.assertEqual(self.run_at(self.at(9, 17, 15)), "completed")
             self.assertEqual(process.call_count, 1)
 
+    def test_past_time_change_does_not_send_immediately(self):
+        self.config.write_text('{"archive_backup_time":"17:15"}')
+        self.run_at(self.at(9, 9, 0), prime=True)
+        self.config.write_text('{"archive_backup_time":"08:30"}')
+        with patch.object(scheduler.subprocess, "run") as process:
+            process.return_value.returncode = 0
+            self.assertEqual(self.run_at(self.at(9, 9, 1)), "not due")
+            self.assertEqual(self.run_at(self.at(10, 8, 30)), "completed")
+            self.assertEqual(process.call_count, 1)
+
+    def test_moving_time_later_preserves_completed_day(self):
+        self.config.write_text('{"archive_backup_time":"08:30"}')
+        self.run_at(self.at(9, 8, 0), prime=True)
+        with patch.object(scheduler.subprocess, "run") as process:
+            process.return_value.returncode = 0
+            self.assertEqual(self.run_at(self.at(9, 8, 30)), "completed")
+            self.config.write_text('{"archive_backup_time":"17:00"}')
+            self.assertEqual(self.run_at(self.at(9, 17, 0)), "not due")
+            self.assertEqual(self.run_at(self.at(10, 17, 0)), "completed")
+            self.assertEqual(process.call_count, 2)
+
     def test_failed_job_does_not_mark_date(self):
         self.run_at(self.at(9, 2, 0), prime=True)
         with patch.object(scheduler.subprocess, "run") as process:
