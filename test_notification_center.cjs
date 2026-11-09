@@ -14,7 +14,8 @@ test('центр уведомлений содержит все реально �
   for(const id of ['ns-digest-on','notify-time','ns-weekend','ns-birthday-on',
     'ns-birthday-time','ns-birthday-days','ns-reminder-sound','ns-shared-sound',
     'ns-escalate','ns-quiet-on','ns-quiet-start','ns-quiet-end','ns-quiet-days',
-    'ns-quiet-urgent','ns-save','ns-status']) {
+    'ns-quiet-urgent','ns-shared-changes','ns-shared-nudges','ns-shared-invites',
+    'ns-system-errors','ns-system-errors-sound','ns-test','ns-save','ns-status']) {
     assert.ok(d.querySelector('#'+id),id+' отсутствует');
   }
   assert.equal(d.querySelectorAll('#ns-birthday-days input[type=checkbox]').length,6);
@@ -48,4 +49,19 @@ test('все обычные inline scripts продолжают компилир
     if(type==='module')continue;
     assert.doesNotThrow(()=>new vm.Script(code), 'Ошибка компиляции inline JavaScript');
   }
+});
+
+
+test('системные уведомления не доступны в разделе без роли владельца',()=>{
+  const system=document.getElementById('ns-system-panel');
+  assert.ok(system);
+  assert.equal(system.style.display,'none');
+  assert.match(html,/system\.style\.display = data\.is_owner \? '' : 'none'/);
+});
+
+test('тестовое уведомление использует защищённый API и ожидает подтверждения',()=>{
+  const testBtn=document.getElementById('ns-test');
+  assert.equal(testBtn.getAttribute('onclick'),'sendNotificationTest()');
+  assert.match(html,/fetch\('\/api\/notification_center\/test'/);
+  assert.match(html,/!response\.ok \|\| !result\.ok \|\| !result\.sent/);
 });

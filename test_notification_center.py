@@ -96,3 +96,76 @@ def test_notify_save_rejects_invalid_without_writing(isolated):
     assert error.value.status_code == 400
     assert not isolated[0].exists()
     assert not isolated[2].exists()
+
+
+
+def test_concurrent_user_writes_are_preserved(isolated):
+    from concurrent.futures import ThreadPoolExecutor
+    def write(uid):
+        D._digest_patch_user(uid, {"enabled": True, "time": "10:20"})
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(write, range(100, 130)))
+    cfg = json.loads(isolated[0].read_text())
+    assert len(cfg) == 30
+    for uid in range(100, 130):
+        assert cfg[str(uid)]["chat_id"] == uid
+
+
+def test_categories_are_independent_and_boolean(isolated):
+    first = P.update_preferences(100, {
+        "shared_changes_enabled": False,
+        "shared_manual_nudges_enabled": False,
+        "shared_invites_enabled": False,
+        "system_delivery_errors_enabled": False,
+        "system_delivery_errors_sound": False,
+    })
+    assert not first["shared_changes_enabled"]
+    assert not first["system_delivery_errors_enabled"]
+    assert P.user_preferences(200)["shared_changes_enabled"]
+    with pytest.raises(ValueError):
+        P.update_preferences(100, {"shared_invites_enabled": 0})
+
+
+def test_send_test_notification_uses_only_authenticated_uid(monkeypatch, isolated):
+    calls = []
+    class Response:
+        status_code = 200
+        def json(self):
+            return {"ok": True, "sent": True}
+    class Client:
+        def __init__(self, **kwargs):
+            assert kwargs["trust_env"] is False
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return None
+        async def post(self, url, json):
+            calls.append((url, json))
+            return Response()
+    monkeypatch.setattr(D.httpx, "AsyncClient", Client)
+    request = SimpleNamespace(state=SimpleNamespace(uid=200))
+    result = asyncio.run(D.api_notification_center_test(request))
+    assert result == {"ok": True, "sent": True}
+    assert calls == [("http://127.0.0.1:9102/test_notification", {"uid": 200})]
+
+
+def test_send_test_notification_errors_are_not_reported_as_success(monkeypatch, isolated):
+    from fastapi import HTTPException
+    class Response:
+        status_code = 429
+        def json(self):
+            return {"ok": False, "error": "rate_limited"}
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        async def post(self, *args, **kwargs):
+            return Response()
+    monkeypatch.setattr(D.httpx, "AsyncClient", Client)
+    request = SimpleNamespace(state=SimpleNamespace(uid=200))
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(D.api_notification_center_test(request))
+    assert exc.value.status_code == 429
