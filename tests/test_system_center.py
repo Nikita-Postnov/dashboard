@@ -1,5 +1,6 @@
 """Изолированные проверки системного центра без доступа к работающему VPS."""
 import json
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -62,6 +63,27 @@ class SystemCenterTests(unittest.TestCase):
                                {"tg": {"ok": True}}, b, r)
         self.assertEqual(info["state"], "error")
         self.assertEqual(info["items"][2]["state"], "error")
+
+    def test_restoration_rehearsal_uses_only_temporary_copy(self):
+        backup = self.root / "backups"
+        day = backup / "2026-11-09"
+        day.mkdir(parents=True)
+        original = day / "reminders.db"
+        with sqlite3.connect(original) as conn:
+            conn.execute("CREATE TABLE reminders (id INTEGER PRIMARY KEY, text TEXT)")
+            conn.execute("INSERT INTO reminders (text) VALUES ('проверка')")
+        unchanged = original.read_bytes()
+        result = center.verify_restore_sample(backup_dir=backup)
+        self.assertTrue(result["ok"])
+        self.assertEqual(original.read_bytes(), unchanged)
+        self.assertEqual(result["date"], "2026-11-09")
+
+    def test_restore_rehearsal_rejects_broken_snapshot(self):
+        backup = self.root / "backups"
+        day = backup / "2026-11-09"
+        day.mkdir(parents=True)
+        (day / "reminders.db").write_bytes(b"not-a-db")
+        self.assertFalse(center.verify_restore_sample(backup_dir=backup)["ok"])
 
     def test_events_are_structured_and_no_raw_logs(self):
         b = {"history": [{"status": "failed", "finished_at": "2026-11-09T09:00:00+00:00",
