@@ -1026,6 +1026,8 @@ body {
 .tabs { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
 .tabs .tab.tab-drag { transform:scale(1.07); border-color:var(--btn); box-shadow:0 6px 18px rgba(0,0,0,.35); position:relative; z-index:3; }
 .tabs.tabs-dragging .tab:not(.tab-drag) { opacity:.75; }
+/* НП: У нижней границы «Системы» резервируем место для плавающих кнопок. */
+#system-list { padding-bottom:calc(124px + env(safe-area-inset-bottom)); }
 /* QUICKADD v1 */
 .qadd-exp { display:flex; gap:6px; align-items:stretch; }
 .qadd-exp input { flex:1; min-width:0; margin-bottom:0 !important; }
@@ -20997,10 +20999,21 @@ window.loadDev = async function _devLazy () {
     el.style.visibility = 'hidden';
     return ready;
   }
+  // НП: В самом низу «Системы» сдвигаем кнопки к центру и выводим ниже карточек.
+  function systemAtBottom() {
+    if (typeof currentTab === 'undefined' || currentTab !== 'system') return false;
+    var host = document.getElementById('system-list');
+    if (!host || !visible(host)) return false;
+    var root = document.scrollingElement || document.documentElement;
+    var fullHeight = Math.max(document.body.scrollHeight, root.scrollHeight);
+    var scrolled = Math.max(window.scrollY || 0, root.scrollTop || 0);
+    return fullHeight - (scrolled + window.innerHeight) <= 36;
+  }
   function layout() {
     frame = 0;
     if(!window.document || !window.document.body)return;
     var width = window.innerWidth, height = window.innerHeight;
+    var systemBottom = systemAtBottom();
     var inset = ((app && app.safeAreaInset) || {}), content = ((app && app.contentSafeAreaInset) || {});
     var top = Math.max(8, (inset.top || 0) + (content.top || 0) + 8);
     var bottom = Math.max(8, (inset.bottom || 0) + (content.bottom || 0) + 8);
@@ -21020,6 +21033,11 @@ window.loadDev = async function _devLazy () {
       if(el.classList.contains('dragging')) { obstacles.push(r);return; }
       if(id==='qadd-fab' && !wanted) wanted={x:r.left,y:r.top};
       var pref=id==='qadd-fab' ? wanted : {x:width-w-14,y:height-h-bottom-(id==='scroll-top'?64:0)};
+      if (systemBottom && (id === 'qadd-fab' || id === 'scroll-top')) {
+        var inward = Math.min(32, Math.max(0, (width - 160) / 4));
+        pref = {x:id === 'qadd-fab' ? 14 + inward : width - w - 14 - inward,
+                y:height - h - bottom - 12};
+      }
       var x=Math.max(8,Math.min(width-w-8,pref.x)), y=Math.max(top,Math.min(height-h-bottom,pref.y));
       var candidates=[{x:x,y:y}];
       obstacles.forEach(function(o) { candidates.push({x:x,y:o.top-h-gap},{x:x,y:o.bottom+gap},{x:o.left-w-gap,y:y},{x:o.right+gap,y:y}); });
