@@ -1,0 +1,24 @@
+name: NPCore system center tests
+
+on:
+  pull_request:
+    paths:
+      - 'system_center.py'
+      - 'tests/test_system_center.py'
+      - 'miniapp.html'
+      - 'test_system_center_ui.cjs'
+      - '.github/workflows/npcore-system-center.yml'
+  workflow_dispatch:
+
+jobs:
+  system-center:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Проверка системного центра
+        run: PYTHONPATH=. python -m unittest discover -s tests -p test_system_center.py -v
+      - name: Проверка безопасного интерфейса
+        run: node --test test_system_center_ui.cjs
