@@ -2712,8 +2712,11 @@ html#npcore-miniapp body #sp-in::placeholder { color:#202020 !important; opacity
   <div style="padding:12px;">
     <label for="backup-time" style="display:block;font-size:14px;margin-bottom:7px;">Время копии БД (reminders.db)</label>
     <input id="backup-time" type="time" style="width:auto;" onchange="_saveBackupTime()">
-    <p id="backup-time-note" style="font-size:12px;color:var(--hint);margin-top:6px;">Архив tar.gz (все файлы) отправляется отдельно в 03:00</p>
     <div id="backup-time-status" role="status" style="font-size:12px;min-height:14px;"></div>
+    <label for="backup-archive-time" style="display:block;font-size:14px;margin:14px 0 7px;">Время отправки архива tar.gz</label>
+    <input id="backup-archive-time" type="time" style="width:auto;" onchange="_saveArchiveBackupTime()">
+    <p id="backup-time-note" style="font-size:12px;color:var(--hint);margin-top:6px;">Архив создаётся и отправляется отдельно от копии БД. Время — московское (МСК), ежедневно.</p>
+    <div id="backup-archive-time-status" role="status" style="font-size:12px;min-height:14px;"></div>
   </div>
 </details>
 <div id="colleagues-list" style="display:none;padding-bottom:88px;"></div>
@@ -14680,7 +14683,11 @@ async function _loadBackupTime() {
     if (_bu && _bu.id && _bu.id !== 507121583) return;  // настройка «Системы» — только владельцу
     var r = await fetch("/api/sysnotify");
     var j = await r.json();
-    if (j && j.ok && j.backup_time) inp.value = j.backup_time;
+    if (j && j.ok) {
+      if (j.backup_time) inp.value = j.backup_time;
+      var archiveInp = document.getElementById("backup-archive-time");
+      if (archiveInp && j.archive_time) archiveInp.value = j.archive_time;
+    }
   } catch (e) {}
 }
 window._saveBackupTime = _saveBackupTime;
@@ -14702,6 +14709,29 @@ async function _saveBackupTime() {
       if (st) st.textContent = "\u26a0 \u041e\u0448\u0438\u0431\u043a\u0430";
     }
   } catch (e) {}
+}
+window._saveArchiveBackupTime = _saveArchiveBackupTime;
+async function _saveArchiveBackupTime() {
+  var inp = document.getElementById("backup-archive-time");
+  var st = document.getElementById("backup-archive-time-status");
+  if (!inp || !inp.value) return;
+  if (st) st.textContent = "Сохраняется…";
+  try {
+    var r = await fetch("/api/sysnotify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ archive_time: inp.value })
+    });
+    var j = await r.json();
+    if (r.ok && j && j.ok && j.archive_time === inp.value) {
+      if (st) st.textContent = "✅ Сохранено: " + j.archive_time + " (МСК)";
+      if (typeof toast === "function") toast("✅ Время архива сохранено");
+    } else {
+      if (st) st.textContent = "⚠ Не удалось сохранить время архива";
+    }
+  } catch (e) {
+    if (st) st.textContent = "⚠ Ошибка сети";
+  }
 }
 async function _loadNotifyTime() {
   var inp = document.getElementById("notify-time");
