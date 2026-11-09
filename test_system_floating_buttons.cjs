@@ -11,9 +11,8 @@ const end = html.indexOf('\n})();', start);
 assert.ok(start >= 0 && end > start, 'Алгоритм размещения должен существовать');
 const code = html.slice(start, end + 6);
 
-function mock(tab, width, scrollY) {
+function mock(tab, width, scrollY, docHeight = 1200) {
   const height = 640;
-  const docHeight = 1200;
   const callbacks = [];
   function element(id, left, top, w, h, shown = true) {
     const style = {left: left + 'px', top: top + 'px',
@@ -88,4 +87,10 @@ test('На узком экране кнопки не сталкиваются', 
   assert.equal(position['qadd-fab'].x, 24);
   assert.equal(position['scroll-top'].x, 132);
   assert.ok(position['scroll-top'].x - (position['qadd-fab'].x + 48) >= 10);
+});
+
+test('Без прокрутки Системы обе кнопки остаются на прежних местах', () => {
+  const position = mock('system', 360, 0, 640);
+  assert.equal(position['qadd-fab'].x, 14);
+  assert.equal(position['scroll-top'].x, 302);
 });
