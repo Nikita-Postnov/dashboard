@@ -8650,7 +8650,7 @@ async def api_notification_center_get(request: Request):
         row = {}
     return {
         "ok": True,
-        "digest_enabled": bool(row.get("enabled", True)),
+        "digest_enabled": bool(row.get("enabled", True) and row.get("chat_id")),
         "digest_time": _notify_time_read(uid),
         "quiet": _quiet_read(uid),
         "preferences": user_preferences(uid),
