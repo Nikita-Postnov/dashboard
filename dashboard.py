@@ -6417,9 +6417,32 @@ def _bday_gifts_clean(v):
     return out[:20]
 
 
+def _gift_valid_json(raw):
+    """Набор идей, а не схема быстрого добавления с ключом items."""
+    data = _quick_json(raw)
+    return (
+        isinstance(data, dict)
+        and isinstance(data.get("ideas"), list)
+        and any(isinstance(idea, str) and idea.strip()
+                for idea in data["ideas"])
+    )
+
+
 def _gift_llm(prompt):
-    """→ сырой ответ модели. Отдельная функция — тесты её подменяют."""
-    return _quick_llm(prompt)
+    """Генерация подарков с отдельной проверкой схемы и резервным ИИ."""
+    for label, provider in (
+        ("Groq", _quick_groq_llm),
+        ("OpenRouter", _quick_openrouter_llm),
+    ):
+        try:
+            raw = provider(prompt)
+            if not _gift_valid_json(raw):
+                raise ValueError("Нет списка идей подарков")
+            return raw
+        except Exception as error:
+            # НП: Не записываем текст запроса, ответ модели и ключи API в журнал.
+            print(f"[gift_ideas] {label}: {type(error).__name__}", flush=True)
+    raise ValueError("Генераторы идей подарков недоступны")
 
 
 @app.post("/api/birthdays/{idx}/gift_ideas")
