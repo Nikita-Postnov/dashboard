@@ -114,18 +114,28 @@ def release_info(repo=REPO, deploy=DEPLOY):
                             "title": parts[2][:130]})
     previous = ""
     try:
+        cron = subprocess.run(["crontab", "-l"], text=True,
+                              capture_output=True, timeout=3)
+        archive_cron = cron.returncode == 0 and (
+            "/root/dashboard/archive_backup_scheduler.py" in cron.stdout)
         candidates = list(deploy.glob("dashboard-before-*.sha"))
         candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        recent = {entry["sha"] for entry in commits}
         for path in candidates:
             val = path.read_text(encoding="utf-8").strip()
-            if HEX_SHA.fullmatch(val) and val != actual:
-                previous = val
-                break
-    except OSError:
+            if not HEX_SHA.fullmatch(val) or val == actual or val not in recent:
+                continue
+            if archive_cron:
+                compatible = subprocess.run(
+                    ["git", "-C", str(repo), "cat-file", "-e",
+                     val + ":archive_backup_scheduler.py"],
+                    capture_output=True, timeout=4)
+                if compatible.returncode != 0:
+                    continue
+            previous = val
+            break
+    except (OSError, subprocess.TimeoutExpired):
         pass
-    if previous and previous not in [entry["sha"] for entry in commits]:
-        # Old revisions not in the last 10 commits require explicit operator review.
-        previous = ""
     return {
         "current": actual, "deployed": recorded,
         "state": "ok" if actual and actual == recorded else "warning",
