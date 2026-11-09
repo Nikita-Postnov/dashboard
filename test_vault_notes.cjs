@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const {webcrypto} = require('node:crypto');
 
 const html = fs.readFileSync(path.join(__dirname, 'miniapp.html'), 'utf8');
 function section(start, end) {
@@ -133,4 +134,20 @@ test('Экспорт по явной команде включает замет�
   assert.match(html,/var decoded = _vaultUnpackPayload\(plain\)/);
   assert.match(html,/lines\.push\('  Заметка:'\)/);
   assert.match(html,/plain\[i\]\.text/); // при миграции исходная строка сохраняется без изменений
+});
+
+test('AES-GCM шифрует заметку и восстанавливает русский многострочный текст',async()=>{
+  const code = section('function _b64ToBytes(b64)', '// НП: Заметка хранится только внутри');
+  const c = { crypto:webcrypto, TextEncoder, TextDecoder, Uint8Array, atob, btoa };
+  vm.createContext(c);
+  vm.runInContext(code + '\n' + helpers,c);
+  const key = await webcrypto.subtle.generateKey({name:'AES-GCM',length:256},true,['encrypt','decrypt']);
+  const text = c._vaultPackPayload(['login','pass','Код: x|y'],'Строка 1\nЗаметка 2 🔐 | < >');
+  const enc = await c._vaultEncrypt(key,text);
+  assert.ok(enc.nonce && enc.blob);
+  assert.ok(!enc.blob.includes('Заметка'));
+  assert.ok(!JSON.stringify(enc).includes('Строка'));
+  const decode = await c._vaultDecrypt(key,c._b64ToBytes(enc.nonce),c._b64ToBytes(enc.blob));
+  assert.equal(decode,text);
+  assert.equal(c._vaultUnpackPayload(decode).note,'Строка 1\nЗаметка 2 🔐 | < >');
 });
