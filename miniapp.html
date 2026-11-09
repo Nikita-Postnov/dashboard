@@ -15420,10 +15420,22 @@ function _patchNotesDOM(container, html) {
 
     if (desired.id && oldCards.has(desired.id)) {
       const existing = oldCards.get(desired.id);
+      const desiredHTML = desired.outerHTML;
+      const priorHTML = existing._notesRenderedHTML || existing.outerHTML;
 
-      if (existing.outerHTML === desired.outerHTML) {
+      if (priorHTML === desiredHTML) {
         node = existing;
+      } else {
+        const expanded = existing.querySelector('.text:not(.clamped) + .txt-more') !== null ||
+          existing.querySelector('.txt-more.txt-top') !== null;
+        if (expanded) {
+          const bottom = desired.querySelector('.text.clamped + .txt-more');
+          if (bottom) _toggleClamp(bottom);
+        }
       }
+      node._notesRenderedHTML = desiredHTML;
+    } else if (desired.id && desired.classList.contains('card')) {
+      node._notesRenderedHTML = desired.outerHTML;
     }
 
     if (cursor !== node) {
