@@ -181,7 +181,7 @@ def disk_forecast(path=METRICS, now=None):
                 "disk_pct": last}
     until = (90 - last) / slope
     return {"state": "warning" if until <= 14 else "ok",
-            "message": "Прогноз достижения 90%: примерно %.0f дн." % max(0, until),
+            "message": "Прогноз достижения 90%%: примерно %.0f дн." % max(0, until),
             "disk_pct": last, "days_to_90": round(max(0, until), 1),
             "rate_pct_day": round(slope, 2)}
 
