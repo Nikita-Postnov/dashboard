@@ -4,6 +4,9 @@ from __future__ import annotations
 import json
 import math
 import re
+import sqlite3
+import shutil
+import tempfile
 import subprocess
 import time
 from collections import deque
@@ -182,6 +185,40 @@ def disk_forecast(path=METRICS, now=None):
             "disk_pct": last, "days_to_90": round(max(0, until), 1),
             "rate_pct_day": round(slope, 2)}
 
+
+
+def verify_restore_sample(backup_dir=BACKUPS):
+    """Проверка восстановления копии БД в изолированный временный каталог."""
+    try:
+        candidates = [p for p in backup_dir.iterdir()
+                      if p.is_dir() and not p.is_symlink() and
+                      re.fullmatch(r"\d{4}-\d{2}-\d{2}", p.name)]
+    except OSError:
+        return {"ok": False, "message": "Нет доступных локальных копий"}
+    for folder in sorted(candidates, reverse=True):
+        source = folder / "reminders.db"
+        if not source.is_file() or source.is_symlink():
+            continue
+        try:
+            with tempfile.TemporaryDirectory(prefix="npcore-restore-check-") as tmp:
+                dest = Path(tmp) / "reminders.db"
+                shutil.copy2(source, dest)
+                with sqlite3.connect("file:" + str(dest) + "?mode=ro", uri=True,
+                                     timeout=3) as conn:
+                    conn.execute("PRAGMA query_only = ON")
+                    if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                        raise ValueError("SQLite integrity_check failed")
+                    count = conn.execute(
+                        "SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
+                    if count <= 0:
+                        raise ValueError("В копии нет таблиц")
+                return {"ok": True, "message": "Копия БД открывается и проходит integrity_check",
+                        "date": folder.name}
+        except (OSError, sqlite3.Error, ValueError):
+            return {"ok": False,
+                    "message": "Копия БД не проходит проверку восстановления",
+                    "date": folder.name}
+    return {"ok": False, "message": "Нет подходящих локальных копий reminders.db"}
 
 
 def service_events(hours=48):
