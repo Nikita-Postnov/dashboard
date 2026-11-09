@@ -8634,6 +8634,125 @@ async def api_notify_time_set(body: dict, request: Request = None):
     return {"ok": True, "time": t_norm}
 
 
+# НП: Общее управление реальными настройками отправки из MiniApp.
+# НП: Данные остаются совместимыми с командами /digest_on, /digest_off, /quieton.
+@app.get("/api/notification_center")
+async def api_notification_center_get(request: Request):
+    from notification_preferences import user_preferences
+    uid = getattr(request.state, "uid", _ADMIN_USER_ID)
+    try:
+        digest = _json.loads(_DIGEST_CFG_PATH.read_text(encoding="utf-8"))
+        digest = digest if isinstance(digest, dict) else {}
+    except (OSError, ValueError):
+        digest = {}
+    row = digest.get(str(uid), {})
+    if not isinstance(row, dict):
+        row = {}
+    return {
+        "ok": True,
+        "digest_enabled": bool(row.get("enabled", True)),
+        "digest_time": _notify_time_read(uid),
+        "quiet": _quiet_read(uid),
+        "preferences": user_preferences(uid),
+    }
+
+
+@app.post("/api/notification_center")
+async def api_notification_center_set(body: dict, request: Request):
+    from notification_preferences import normalize_changes, update_preferences
+    from fastapi import HTTPException
+    uid = getattr(request.state, "uid", _ADMIN_USER_ID)
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Требуется объект настроек")
+    keys = {"digest_enabled", "digest_time", "quiet_enabled", "quiet_start",
+            "quiet_end", "quiet_days", "preferences"}
+    if set(body) - keys:
+        raise HTTPException(status_code=400, detail="Неизвестное поле настроек")
+    prefs = body.get("preferences", {})
+    try:
+        prefs = normalize_changes(prefs)
+        if "digest_enabled" in body and type(body["digest_enabled"]) is not bool:
+            raise ValueError("Неверный параметр дайджеста")
+        digest_time = body.get("digest_time")
+        if digest_time is not None:
+            if not isinstance(digest_time, str) or len(digest_time) != 5:
+                raise ValueError("Неверное время дайджеста")
+            hour, minute = map(int, digest_time.split(":"))
+            if not 0 <= hour < 24 or not 0 <= minute < 60:
+                raise ValueError("Неверное время дайджеста")
+        if "quiet_enabled" in body and type(body["quiet_enabled"]) is not bool:
+            raise ValueError("Неверный переключатель тихих часов")
+        qstart, qend = body.get("quiet_start", "23:00"), body.get("quiet_end", "08:00")
+        for value in (qstart, qend):
+            if not isinstance(value, str) or len(value) != 5:
+                raise ValueError("Неверное время тихих часов")
+            hh, mm = map(int, value.split(":"))
+            if not 0 <= hh < 24 or not 0 <= mm < 60:
+                raise ValueError("Неверное время тихих часов")
+        days = prefs.get("quiet_days", body.get("quiet_days"))
+        if days is not None:
+            days = normalize_changes({"quiet_days": days})["quiet_days"]
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    # НП: Поля проверяются до первого изменения; существующие chat_id и last_sent_date не сбрасываем.
+    if "digest_enabled" in body or digest_time is not None:
+        try:
+            cfg = _json.loads(_DIGEST_CFG_PATH.read_text(encoding="utf-8"))
+            if not isinstance(cfg, dict):
+                cfg = {}
+        except (ValueError, OSError):
+            cfg = {}
+        row = cfg.get(str(uid), {})
+        row = dict(row) if isinstance(row, dict) else {}
+        if "digest_enabled" in body:
+            row["enabled"] = body["digest_enabled"]
+            # НП: Для новой подписки используем личный чат, если он ещё не сохранён.
+            if body["digest_enabled"] and not row.get("chat_id"):
+                row["chat_id"] = int(uid)
+        if digest_time is not None:
+            row["time"] = digest_time
+        cfg[str(uid)] = row
+        fd, tmp = tempfile.mkstemp(dir=str(_DIGEST_CFG_PATH.parent), suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                _json.dump(cfg, stream, ensure_ascii=False)
+            os.replace(tmp, str(_DIGEST_CFG_PATH))
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+
+    if "quiet_enabled" in body or "quiet_start" in body or "quiet_end" in body or days is not None:
+        try:
+            quiet_data = _json.loads(_QUIET_PATH.read_text(encoding="utf-8"))
+            if not isinstance(quiet_data, dict):
+                quiet_data = {}
+        except (OSError, ValueError):
+            quiet_data = {}
+        current = _quiet_read(uid)
+        enabled = body.get("quiet_enabled", current["enabled"])
+        if enabled:
+            quiet_data[str(uid)] = {
+                "start": body.get("quiet_start", current["start"]),
+                "end": body.get("quiet_end", current["end"]),
+                "days": days if days is not None else quiet_data.get(str(uid), {}).get("days", list(range(7))),
+            }
+        else:
+            quiet_data.pop(str(uid), None)
+        fd, tmp = tempfile.mkstemp(dir=str(_QUIET_PATH.parent), suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                _json.dump(quiet_data, stream, ensure_ascii=False)
+            os.replace(tmp, str(_QUIET_PATH))
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+
+    if prefs:
+        update_preferences(uid, prefs)
+    return await api_notification_center_get(request)
+
+
 # ── Мониторинг входящих ЛС (userbot on/off через флаг-файл) ────────────
 _MONITOR_FLAG = Path("/root/tg_userbot/Data/monitor_disabled")
 
