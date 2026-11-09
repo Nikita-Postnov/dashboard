@@ -8625,36 +8625,72 @@ def _sysnotify_read() -> dict:
     return {}
 
 
+def _sysnotify_hhmm(value):
+    """Validate a UI time value strictly; do not silently accept invalid times."""
+    import re
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{2}:[0-9]{2}", value):
+        return None
+    hh, mm = map(int, value.split(":"))
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        return None
+    return f"{hh:02d}:{mm:02d}"
+
+
+def _sysnotify_backup_time(cfg):
+    b = cfg.get("backup") if isinstance(cfg.get("backup"), dict) else {}
+    try:
+        hh, mm = int(b.get("h", 3)), int(b.get("m", 0))
+        if not (0 <= hh < 24 and 0 <= mm < 60):
+            return "03:00"
+        return f"{hh:02d}:{mm:02d}"
+    except (ValueError, TypeError):
+        return "03:00"
+
+
+def _sysnotify_archive_time(cfg):
+    return _sysnotify_hhmm(cfg.get("archive_backup_time")) or "03:00"
+
+
 @app.get("/api/sysnotify")
 async def api_sysnotify_get(request: Request = None):
     cfg = _sysnotify_read()
-    b = cfg.get("backup") or {}
-    try:
-        h = int(b.get("h", 3)); m = int(b.get("m", 0))
-        if not (0 <= h < 24 and 0 <= m < 60):
-            h, m = 3, 0
-    except Exception:
-        h, m = 3, 0
-    return {"ok": True, "backup_time": f"{h:02d}:{m:02d}"}
+    return {
+        "ok": True,
+        "backup_time": _sysnotify_backup_time(cfg),
+        "archive_time": _sysnotify_archive_time(cfg),
+    }
 
 
 @app.post("/api/sysnotify")
 async def api_sysnotify_set(body: dict, request: Request = None):
-    t = str(body.get("backup_time", "")).strip()
-    try:
-        hh, mm = map(int, t.split(":"))
-        assert 0 <= hh <= 23 and 0 <= mm <= 59
-    except Exception:
-        return {"ok": False, "error": "bad time"}
-    cfg = _sysnotify_read()
-    b = cfg.get("backup") or {}
-    b["h"] = hh; b["m"] = mm
-    cfg["backup"] = b
-    fd, tmp = tempfile.mkstemp(dir=str(_SYSNOTIFY_CFG_PATH.parent), suffix=".tmp")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        _json.dump(cfg, f, ensure_ascii=False)
-    os.replace(tmp, str(_SYSNOTIFY_CFG_PATH))
-    return {"ok": True, "backup_time": f"{hh:02d}:{mm:02d}"}
+    updates = {}
+    for field in ("backup_time", "archive_time"):
+        if field in body:
+            parsed = _sysnotify_hhmm(body[field])
+            if parsed is None:
+                return {"ok": False, "error": "bad " + field}
+            updates[field] = parsed
+    if not updates:
+        return {"ok": False, "error": "no time supplied"}
+
+    def patch(config):
+        if "backup_time" in updates:
+            hh, mm = map(int, updates["backup_time"].split(":"))
+            backup = config.get("backup")
+            backup = dict(backup) if isinstance(backup, dict) else {}
+            backup["h"] = hh
+            backup["m"] = mm
+            config["backup"] = backup
+        if "archive_time" in updates:
+            config["archive_backup_time"] = updates["archive_time"]
+
+    _update_json_with_lock(_SYSNOTIFY_CFG_PATH, patch)
+    config = _sysnotify_read()
+    return {
+        "ok": True,
+        "backup_time": _sysnotify_backup_time(config),
+        "archive_time": _sysnotify_archive_time(config),
+    }
 
 
 @app.get("/api/notify_time")
