@@ -10273,6 +10273,7 @@ async function _npCenterCopyRollback() {
 function _renderSystem(d) {
   var svcs = d.services || [], sys = d.system || {}, hc = d.healthchecks || {}, errs = d.errors || [];
   var html = '';
+  if (_monitorOwner()) html += '<details id="personal-tabs-section" class="sys-sec rem-settings-details" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)"><summary class="sys-hd">🗂 Мои вкладки — показать и скрыть</summary><div id="personal-tabs"></div></details>';
   window._npSystemRelease = (d.center || {}).releases || {};
   html += _renderSystemCenter(d.center || {});
   html += _systemFoldStart('system-runtime', '⚙️ Сервисы и Heartbeat');
@@ -10352,7 +10353,6 @@ function _renderSystem(d) {
     + '<div id="monitor-status" style="font-size:12px;margin-top:6px;opacity:0.75;"></div></details>';
   html += _systemFoldStart('system-metrics', '\ud83d\udcca \u041c\u0435\u0442\u0440\u0438\u043a\u0438 (24\u0447)')
     + '<div id="metrics-chart"><div class="loading" style="padding:8px">\u0417\u0430\u0433\u0440\u0443\u0437\u043a\u0430\u2026</div></div></details>';
-  html += '<details id="personal-tabs-section" class="sys-sec rem-settings-details" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)"><summary class="sys-hd">🗂 Мои вкладки</summary><div id="personal-tabs"></div></details>';
   html += _systemFoldStart('system-users', '👤 Пользователи') + '<div id="users-box"></div></details>';
   html += '<details id="system-tab-help" class="sys-sec rem-settings-details" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)"><summary class="sys-hd">📖 Справка по вкладкам</summary>' + _tabHelpHtml() + '</details>';
   html += _systemFoldStart('system-update', '↻ Обновление') + '<div class="sys-ts">Обновлено: ' + escHtml(d.ts || '') +
