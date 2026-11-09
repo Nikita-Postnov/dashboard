@@ -8393,6 +8393,8 @@ async def api_system_diagnostics():
             add("Целостность reminders.db", False, type(exc).__name__)
         backup = system_center.backup_info()
         add("Подтверждение последнего архива", backup["state"] == "ok", backup["message"])
+        restore = system_center.verify_restore_sample()
+        add("Проверка восстановления БД", restore["ok"], restore["message"])
         releases = system_center.release_info()
         add("Соответствие установленной версии", releases["state"] == "ok",
             "Git и запись развёртывания совпадают" if releases["state"] == "ok"
