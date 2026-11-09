@@ -19,6 +19,7 @@ function mock(tab, width, scrollY, docHeight = 1200) {
       display: shown ? 'block' : 'none', visibility: ''};
     return {
       id, style, dataset: {}, nodeType: 1, parentElement: null,
+      classList: { contains() { return false; } },
       offsetWidth: w, offsetHeight: h,
       getBoundingClientRect() {
         const x = parseFloat(style.left), y = parseFloat(style.top);
