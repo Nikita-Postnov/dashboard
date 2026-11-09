@@ -55,11 +55,11 @@ def _read_state(path):
     return data
 
 
-def _write_state(path, date_str):
+def _write_state(path, date_str, planned_time):
     fd, temp = tempfile.mkstemp(prefix=".archive-schedule-", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fp:
-            json.dump({"last_date": date_str}, fp)
+            json.dump({"last_date": date_str, "planned_time": planned_time}, fp)
             fp.write("\n")
             fp.flush()
             os.fsync(fp.fileno())
@@ -87,13 +87,18 @@ def run(now=None, config_path=CONFIG, state_path=STATE_FILE,
 
         state = _read_state(state_path)
         if state is None:
-            # At migration, an earlier 03:00 cron may already have run today:
-            # do not send a duplicate archive immediately after installation.
+            # Avoid replaying a past 03:00 archive at migration time.
             initial_date = today if clock >= planned else ""
-            _write_state(state_path, initial_date)
-            state = {"last_date": initial_date}
+            _write_state(state_path, initial_date, planned)
+            state = {"last_date": initial_date, "planned_time": planned}
             if initial_date:
                 print("Archive schedule activated; today's past run will not be repeated")
+        elif state.get("planned_time") != planned:
+            # A new time already passed today must not trigger an immediate archive.
+            # Preserve a completed run when moving the time to later today.
+            adjusted_date = today if clock >= planned else state["last_date"]
+            _write_state(state_path, adjusted_date, planned)
+            state = {"last_date": adjusted_date, "planned_time": planned}
         if prime_only:
             return "primed"
 
@@ -110,7 +115,7 @@ def run(now=None, config_path=CONFIG, state_path=STATE_FILE,
         )
         if completed.returncode != 0:
             raise RuntimeError("backup.sh failed (exit %d)" % completed.returncode)
-        _write_state(state_path, today)
+        _write_state(state_path, today, planned)
         return "completed"
 
 
