@@ -62,7 +62,7 @@ class SystemCenterTests(unittest.TestCase):
         info = center.overview([{"name": "united_bot", "active": True}],
                                {"tg": {"ok": True}}, b, r)
         self.assertEqual(info["state"], "error")
-        self.assertEqual(info["items"][2]["state"], "error")
+        self.assertEqual(next(x for x in info["items"] if x["key"] == "backup")["state"], "error")
 
     def test_restoration_rehearsal_uses_only_temporary_copy(self):
         backup = self.root / "backups"
