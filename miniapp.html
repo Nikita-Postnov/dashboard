@@ -11221,6 +11221,70 @@ async function _placesLoad() {
         _mapAdd(lat, lon, place.name);
       };
 
+      var rename = document.createElement('button');
+      rename.type = 'button';
+      rename.textContent = 'Изменить';
+      rename.style.cssText =
+        'padding:9px 10px;border:1px solid var(--border);' +
+        'border-radius:8px;background:var(--secondary);color:var(--text)';
+      rename.onclick = function () {
+        if (row.querySelector('[data-place-rename]')) return;
+        var editor = document.createElement('div');
+        editor.setAttribute('data-place-rename', '1');
+        editor.style.cssText = 'flex:1 1 100%;display:flex;flex-wrap:wrap;gap:6px';
+        var input = document.createElement('input');
+        input.type = 'text';
+        input.maxLength = 60;
+        input.value = place.name;
+        input.setAttribute('aria-label', 'Новое название места');
+        input.style.cssText = 'flex:1 1 140px;min-width:0;padding:9px;' +
+          'border:1px solid var(--border);border-radius:8px;' +
+          'background:var(--input-bg);color:var(--text);font:inherit';
+        var save = document.createElement('button');
+        save.type = 'button';
+        save.textContent = 'Сохранить';
+        save.style.cssText = 'padding:9px;border-radius:8px;border:0;' +
+          'background:var(--btn);color:var(--btn-text)';
+        var cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.textContent = 'Отмена';
+        cancel.style.cssText = 'padding:9px;border-radius:8px;' +
+          'border:1px solid var(--border);background:var(--secondary);color:var(--text)';
+        var error = document.createElement('div');
+        error.setAttribute('role', 'alert');
+        error.style.cssText = 'flex:1 1 100%;color:#ed2537;font-size:13px';
+        var busy = false;
+        function dismiss() { if (!busy) editor.remove(); }
+        cancel.onclick = dismiss;
+        save.onclick = async function () {
+          if (busy) return;
+          var newName = input.value.trim();
+          if (!newName) { error.textContent = 'Введи новое название'; return; }
+          if (newName === place.name) { dismiss(); return; }
+          busy = true;
+          save.disabled = true;
+          cancel.disabled = true;
+          error.textContent = '';
+          try {
+            await placeRename(place.name, newName, place);
+          } catch (e) {
+            error.textContent = 'Ошибка переименования: ' +
+              (e && e.message || 'нет соединения');
+            busy = false;
+            save.disabled = false;
+            cancel.disabled = false;
+          }
+        };
+        input.addEventListener('keydown', function (event) {
+          if (event.key === 'Enter') { event.preventDefault(); save.click(); }
+          if (event.key === 'Escape') { event.preventDefault(); dismiss(); }
+        });
+        editor.append(input, save, cancel, error);
+        row.appendChild(editor);
+        input.focus();
+        input.select();
+      };
+
       var remove = document.createElement('button');
       remove.type = 'button';
       remove.textContent = 'Удалить';
@@ -11229,7 +11293,7 @@ async function _placesLoad() {
         'border-radius:8px;background:transparent;color:#ed2537';
       remove.onclick = function () { placeDel(place.name); };
 
-      actions.append(show, remove);
+      actions.append(show, rename, remove);
       row.append(name, actions);
       content.appendChild(row);
     });
@@ -11239,6 +11303,31 @@ async function _placesLoad() {
       (error && error.message || 'ошибка подключения');
   }
 }
+
+// НП: Изменяем только название, сохраняя адрес и координаты.
+window.placeRename = async function (oldName, newName, place) {
+  var response = await fetch('/api/map/places/rename', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({old_name: oldName, new_name: newName})
+  });
+  if (!response.ok) throw Error('HTTP ' + response.status);
+  var data = await response.json();
+  if (!data || !data.ok) throw Error((data && data.error) || 'Не сохранено');
+  // Изменяем подпись открытой точки только после подтверждённого сохранения.
+  if (typeof _mapPts !== 'undefined' && Array.isArray(_mapPts) && place) {
+    _mapPts.forEach(function (point) {
+      if (point.label === oldName &&
+          Number(point.lat) === Number(place.lat) &&
+          Number(point.lon) === Number(place.lon)) {
+        point.label = newName;
+      }
+    });
+    if (typeof _mapPaintPts === 'function') _mapPaintPts();
+  }
+  await _placesLoad();
+  return data;
+};
 
 // Постнов Никита
 // Удаляем только выбранное место после подтверждения.

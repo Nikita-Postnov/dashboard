@@ -10880,6 +10880,34 @@ async def api_places_add(body: dict):
     return {"ok": True}
 
 
+@app.patch("/api/map/places/rename")
+async def api_places_rename(body: dict):
+    """Переименовывает сохранённое место, сохраняя координаты и остальные поля."""
+    old_name = str((body or {}).get("old_name") or "").strip()
+    new_name = str((body or {}).get("new_name") or "").strip()
+    if not old_name or not new_name:
+        return {"ok": False, "error": "Укажи название места"}
+    if len(new_name) > 60:
+        return {"ok": False, "error": "Название длиннее 60 символов"}
+
+    items = _places_load()
+    matching = [p for p in items if isinstance(p, dict)
+                and str(p.get("name") or "").casefold() == old_name.casefold()]
+    if not matching:
+        return {"ok": False, "error": "Место уже удалено или переименовано"}
+    target = matching[0]
+    if any(p is not target and isinstance(p, dict)
+           and str(p.get("name") or "").casefold() == new_name.casefold()
+           for p in items):
+        return {"ok": False, "error": "Место с таким названием уже существует"}
+
+    if target["name"] == new_name:
+        return {"ok": True, "name": new_name, "changed": False}
+    target["name"] = new_name
+    _write_json(_per_uid_path(_PLACES_PATH), items)
+    return {"ok": True, "name": new_name, "changed": True}
+
+
 @app.delete("/api/map/places/{name}")
 async def api_places_del(name: str):
     items = _places_load()
