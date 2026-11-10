@@ -126,7 +126,7 @@ test('переименование меняет только название и
   try{
     await f.w._placesLoad();
     const edit=[...f.w.document.querySelectorAll('#map-saved button')]
-      .find(x=>x.textContent==='Изменить');
+      .find(x=>x.textContent==='Переименовать');
     assert.ok(edit,'Кнопка изменения названия видна');
     edit.click();
     const input=f.w.document.querySelector('[data-place-rename] input');
@@ -151,7 +151,7 @@ test('отмена редактирования по Escape ничего не о
   try{
     await f.w._placesLoad();
     [...f.w.document.querySelectorAll('#map-saved button')]
-      .find(x=>x.textContent==='Изменить').click();
+      .find(x=>x.textContent==='Переименовать').click();
     const input=f.w.document.querySelector('[data-place-rename] input');
     input.value='Случайная правка';
     input.dispatchEvent(new f.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
@@ -171,7 +171,7 @@ test('Enter сохраняет название, повторное имя не 
   try{
     await f.w._placesLoad();
     let edit=[...f.w.document.querySelectorAll('#map-saved button')]
-      .find(x=>x.textContent==='Изменить');
+      .find(x=>x.textContent==='Переименовать');
     edit.click();
     const input=f.w.document.querySelector('[data-place-rename] input');
     input.value='Работа';
@@ -198,7 +198,7 @@ test('пустое или занятое название показывает �
   try{
     await f.w._placesLoad();
     [...f.w.document.querySelectorAll('#map-saved button')]
-      .find(x=>x.textContent==='Изменить').click();
+      .find(x=>x.textContent==='Переименовать').click();
     const editor=f.w.document.querySelector('[data-place-rename]');
     const input=editor.querySelector('input');
     input.value='    ';

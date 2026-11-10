@@ -11129,7 +11129,15 @@ function _mapInit() {
   _map.attributionControl.setPrefix('Leaflet');
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
     { maxZoom: 19, detectRetina: true, attribution: '\u00a9 OSM' }).addTo(_map);
-  _map.on('click', function (e) { _mapAdd(e.latlng.lat, e.latlng.lng, 'Точка на карте'); });
+  _map.on('click', function (e) {
+    if (window._placePickPosition) {
+      var pick = window._placePickPosition;
+      window._placePickPosition = null;
+      pick(e.latlng.lat, e.latlng.lng);
+      return;
+    }
+    _mapAdd(e.latlng.lat, e.latlng.lng, 'Точка на карте');
+  });
   _map.on('dragstart', function () { _mapLiveFollow = false; });
   setTimeout(function () { _map.invalidateSize(); }, 200);
   if (_mapLivePosition) _mapLiveApply(_mapLivePosition);
@@ -11223,7 +11231,7 @@ async function _placesLoad() {
 
       var rename = document.createElement('button');
       rename.type = 'button';
-      rename.textContent = 'Изменить';
+      rename.textContent = 'Переименовать';
       rename.style.cssText =
         'padding:9px 10px;border:1px solid var(--border);' +
         'border-radius:8px;background:var(--secondary);color:var(--text)';
@@ -11285,6 +11293,171 @@ async function _placesLoad() {
         input.select();
       };
 
+      var editLocation = document.createElement('button');
+      editLocation.type = 'button';
+      editLocation.textContent = 'Изменить адрес';
+      editLocation.style.cssText = rename.style.cssText;
+      editLocation.onclick = function () {
+        if (row.querySelector('[data-place-location]')) return;
+        var editor = document.createElement('div');
+        editor.setAttribute('data-place-location', '1');
+        editor.style.cssText = 'flex:1 1 100%;display:flex;flex-wrap:wrap;gap:6px';
+        var address = document.createElement('input');
+        address.type = 'text';
+        address.maxLength = 300;
+        address.value = place.label || '';
+        address.placeholder = 'Адрес места';
+        address.setAttribute('aria-label', 'Адрес места');
+        address.style.cssText = 'flex:1 1 100%;min-width:0;padding:9px;' +
+          'border:1px solid var(--border);border-radius:8px;' +
+          'background:var(--input-bg);color:var(--text);font:inherit';
+        var latitude = document.createElement('input');
+        var longitude = document.createElement('input');
+        [latitude, longitude].forEach(function (input) {
+          input.type = 'number';
+          input.step = 'any';
+          input.style.cssText = address.style.cssText +
+            ';flex:1 1 100px;width:110px';
+        });
+        latitude.value = String(place.lat);
+        longitude.value = String(place.lon);
+        latitude.setAttribute('aria-label', 'Широта');
+        longitude.setAttribute('aria-label', 'Долгота');
+        latitude.placeholder = 'Широта';
+        longitude.placeholder = 'Долгота';
+        var selectPoint = document.createElement('button');
+        selectPoint.type = 'button';
+        selectPoint.textContent = 'Выбрать на карте';
+        selectPoint.style.cssText = rename.style.cssText;
+        var findAddress = document.createElement('button');
+        findAddress.type = 'button';
+        findAddress.textContent = 'Найти адрес';
+        findAddress.style.cssText = rename.style.cssText;
+        var save = document.createElement('button');
+        save.type = 'button';
+        save.textContent = 'Сохранить';
+        save.style.cssText = 'padding:9px;border-radius:8px;border:0;' +
+          'background:var(--btn);color:var(--btn-text)';
+        var cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.textContent = 'Отмена';
+        cancel.style.cssText = rename.style.cssText;
+        var message = document.createElement('div');
+        message.setAttribute('role', 'status');
+        message.style.cssText = 'flex:1 1 100%;font-size:13px';
+        var busy = false;
+        var pickHandler = null;
+        function dismiss() {
+          if (busy) return;
+          if (window._placePickPosition === pickHandler)
+            window._placePickPosition = null;
+          editor.remove();
+        }
+        cancel.onclick = dismiss;
+        selectPoint.onclick = function () {
+          if (!_map) {
+            message.textContent = 'Карта ещё загружается';
+            return;
+          }
+          if (window._placePickPosition === pickHandler) {
+            window._placePickPosition = null;
+            message.textContent = 'Выбор отменён';
+            return;
+          }
+          pickHandler = function (lat, lon) {
+            latitude.value = String(lat);
+            longitude.value = String(lon);
+            message.textContent = 'Координаты выбраны. Нажми «Сохранить».';
+          };
+          window._placePickPosition = pickHandler;
+          message.textContent = 'Нажми на нужную точку карты ниже';
+          document.getElementById('map-canvas').scrollIntoView({behavior:'smooth',block:'center'});
+        };
+        findAddress.onclick = async function () {
+          if (busy || !address.value.trim()) {
+            message.textContent = 'Введи адрес для поиска';
+            return;
+          }
+          busy = true;
+          findAddress.disabled = true;
+          message.textContent = 'Поиск адреса…';
+          try {
+            var response = await fetch('/api/map/search?q=' +
+              encodeURIComponent(address.value.trim()), {cache:'no-store'});
+            if (!response.ok) throw Error('HTTP ' + response.status);
+            var result = await response.json();
+            var matches = (result.items || []).filter(function (p) {
+              return Number.isFinite(Number(p.lat)) &&
+                Number.isFinite(Number(p.lon)) &&
+                Math.abs(Number(p.lat)) <= 90 && Math.abs(Number(p.lon)) <= 180;
+            });
+            if (!matches.length) throw Error('Адрес не найден');
+            var match = matches[0];
+            latitude.value = String(match.lat);
+            longitude.value = String(match.lon);
+            message.textContent = 'Найдена точка: ' +
+              (match.label || match.name || 'координаты определены') +
+              '. Проверь положение и нажми «Сохранить».';
+            if (_map) _map.setView([Number(match.lat), Number(match.lon)], 16);
+          } catch (e) {
+            message.textContent = 'Ошибка поиска: ' + (e.message || 'нет соединения');
+          } finally {
+            busy = false;
+            findAddress.disabled = false;
+          }
+        };
+        save.onclick = async function () {
+          if (busy) return;
+          var lat = Number(latitude.value), lon = Number(longitude.value);
+          if (!latitude.value.trim() || !longitude.value.trim() ||
+              !Number.isFinite(lat) || !Number.isFinite(lon) ||
+              Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+            message.textContent = 'Укажи корректные координаты';
+            return;
+          }
+          busy = true;
+          save.disabled = true;
+          cancel.disabled = true;
+          try {
+            var response = await fetch('/api/map/places/location', {
+              method:'PATCH',
+              headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({
+                name:place.name, label:address.value.trim(), lat:lat, lon:lon
+              })
+            });
+            if (!response.ok) throw Error('HTTP ' + response.status);
+            var data = await response.json();
+            if (!data.ok) throw Error(data.error || 'Не сохранено');
+            if (window._placePickPosition === pickHandler)
+              window._placePickPosition = null;
+            if (Array.isArray(_mapPts)) {
+              _mapPts.forEach(function (point) {
+                if (point.label === place.name &&
+                    Number(point.lat) === Number(place.lat) &&
+                    Number(point.lon) === Number(place.lon)) {
+                  point.lat = lat;
+                  point.lon = lon;
+                }
+              });
+              if (typeof _mapRedrawMk === 'function') _mapRedrawMk();
+              if (typeof _mapPaintPts === 'function') _mapPaintPts();
+            }
+            await _placesLoad();
+          } catch (e) {
+            message.textContent = 'Ошибка сохранения: ' +
+              (e.message || 'нет соединения');
+            busy = false;
+            save.disabled = false;
+            cancel.disabled = false;
+          }
+        };
+        editor.append(address, latitude, longitude, findAddress,
+          selectPoint, save, cancel, message);
+        row.appendChild(editor);
+        address.focus();
+      };
+
       var remove = document.createElement('button');
       remove.type = 'button';
       remove.textContent = 'Удалить';
@@ -11293,7 +11466,7 @@ async function _placesLoad() {
         'border-radius:8px;background:transparent;color:#ed2537';
       remove.onclick = function () { placeDel(place.name); };
 
-      actions.append(show, rename, remove);
+      actions.append(show, rename, editLocation, remove);
       row.append(name, actions);
       content.appendChild(row);
     });
