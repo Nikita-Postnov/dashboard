@@ -10908,6 +10908,39 @@ async def api_places_rename(body: dict):
     return {"ok": True, "name": new_name, "changed": True}
 
 
+@app.patch("/api/map/places/location")
+async def api_places_location(body: dict):
+    """Меняет адрес и координаты выбранного места, сохраняя его название."""
+    import math
+
+    name = str((body or {}).get("name") or "").strip()
+    label = str((body or {}).get("label") or "").strip()
+    if not name:
+        return {"ok": False, "error": "Укажи место"}
+    if len(label) > 300:
+        return {"ok": False, "error": "Адрес длиннее 300 символов"}
+    try:
+        lat = float(body["lat"])
+        lon = float(body["lon"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return {"ok": False, "error": "Некорректные координаты"}
+    if not (math.isfinite(lat) and math.isfinite(lon)
+            and -90 <= lat <= 90 and -180 <= lon <= 180):
+        return {"ok": False, "error": "Координаты вне допустимого диапазона"}
+
+    items = _places_load()
+    target = next((p for p in items if isinstance(p, dict)
+                   and str(p.get("name") or "").casefold() == name.casefold()), None)
+    if target is None:
+        return {"ok": False, "error": "Место уже удалено или переименовано"}
+    changed = (target.get("lat") != lat or target.get("lon") != lon
+               or target.get("label", "") != label)
+    if changed:
+        target.update({"lat": lat, "lon": lon, "label": label})
+        _write_json(_per_uid_path(_PLACES_PATH), items)
+    return {"ok": True, "changed": changed, "lat": lat, "lon": lon, "label": label}
+
+
 @app.delete("/api/map/places/{name}")
 async def api_places_del(name: str):
     items = _places_load()
