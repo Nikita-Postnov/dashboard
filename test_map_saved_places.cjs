@@ -214,3 +214,18 @@ test('пустое или занятое название показывает �
     assert.equal(editor.querySelector('button').disabled,false);
   }finally{f.dom.window.close();}
 });
+
+test('открытая точка меняет подпись, другая с тем же именем остаётся прежней',async()=>{
+  const f=setup(async(url,options)=>options?.method==='PATCH'
+    ? {ok:true,json:async()=>({ok:true,name:'Дом близких'})}
+    : {ok:true,json:async()=>({items:[]})});
+  try{
+    f.w.eval("var _mapPts = [{lat:55,lon:37,label:'Дом'}, {lat:56,lon:38,label:'Дом'}];"
+      + "function _mapPaintPts(){window.mapRepainted=true;}");
+    await f.w.placeRename('Дом','Дом близких',{lat:55,lon:37});
+    const points=f.w.eval('_mapPts');
+    assert.equal(points[0].label,'Дом близких');
+    assert.equal(points[1].label,'Дом');
+    assert.equal(f.w.mapRepainted,true);
+  }finally{f.dom.window.close();}
+});
