@@ -39,7 +39,12 @@
       if (!configured) {
         var previous = localStorage.getItem('shared_widget_v1:' + userId());
         var id = validId(previous);
-        if (id) { pinned = [id]; configured = true; }
+        if (id) {
+          pinned = [id];
+          // Профиль v1 переносится в v2 после проверки доступа через API.
+          // При недоступном старом списке можно выбрать первый актуальный.
+          configured = false;
+        }
       }
     } catch (_) {}
     render();
