@@ -11,12 +11,16 @@ for name in ('miniapp_workspace.js', 'miniapp_records.js', 'miniapp_devtools.js'
     value.update(name.encode())
     value.update((root / name).read_bytes())
 path = root / 'miniapp.html'
-html = re.sub(r'\n?<!-- WORKSPACE-ASSETS:[a-f0-9]+ -->', '', path.read_text())
+html = path.read_text()
 #НП: При обновлении JavaScript меняем URL скрипта, чтобы Telegram не отдавал старый файл.
 html = re.sub(r'(<script src="/miniapp/records\.js)(?:\?v=[a-f0-9]+)?(" defer></script>)',
               lambda match: match.group(1) + '?v=' + value.hexdigest()[:16] + match.group(2), html)
 presets = json.dumps(preset_catalog(), ensure_ascii=False, separators=(',', ':')).replace('<', r'\u003c').replace('>', r'\u003e').replace('&', r'\u0026')
 html = re.sub(r'// SHARED-PRESETS:START.*?// SHARED-PRESETS:END',
               lambda _: '// SHARED-PRESETS:START\n  var localPresets=' + presets + ';\n  // SHARED-PRESETS:END', html, flags=re.S)
-html = html.replace('</head>', '<!-- WORKSPACE-ASSETS:' + value.hexdigest() + ' -->\n</head>', 1)
+marker = '<!-- WORKSPACE-ASSETS:' + value.hexdigest() + ' -->'
+if re.search(r'<!-- WORKSPACE-ASSETS:[a-f0-9]+ -->', html):
+    html = re.sub(r'<!-- WORKSPACE-ASSETS:[a-f0-9]+ -->', marker, html, count=1)
+else:
+    html = html.replace('</head>', marker + '\n</head>', 1)
 path.write_text(html)
