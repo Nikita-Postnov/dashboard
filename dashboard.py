@@ -10963,6 +10963,47 @@ async def api_places_location(body: dict):
     return {"ok": True, "changed": changed, "lat": lat, "lon": lon, "label": label}
 
 
+@app.patch("/api/map/places/edit")
+async def api_places_edit(body: dict):
+    """Атомарно меняет название, адрес и координаты сохранённого места."""
+    import math
+
+    old_name = str((body or {}).get("old_name") or "").strip()
+    new_name = str((body or {}).get("new_name") or "").strip()
+    label = str((body or {}).get("label") or "").strip()
+    if not old_name or not new_name:
+        return {"ok": False, "error": "Укажи название места"}
+    if len(new_name) > 60:
+        return {"ok": False, "error": "Название длиннее 60 символов"}
+    if len(label) > 300:
+        return {"ok": False, "error": "Адрес длиннее 300 символов"}
+    try:
+        lat, lon = float(body["lat"]), float(body["lon"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return {"ok": False, "error": "Некорректные координаты"}
+    if not (math.isfinite(lat) and math.isfinite(lon)
+            and -90 <= lat <= 90 and -180 <= lon <= 180):
+        return {"ok": False, "error": "Координаты вне допустимого диапазона"}
+
+    items = _places_load()
+    target = next((p for p in items if isinstance(p, dict)
+                   and str(p.get("name") or "").casefold() == old_name.casefold()), None)
+    if target is None:
+        return {"ok": False, "error": "Место уже удалено или переименовано"}
+    if any(p is not target and isinstance(p, dict)
+           and str(p.get("name") or "").casefold() == new_name.casefold()
+           for p in items):
+        return {"ok": False, "error": "Место с таким названием уже существует"}
+
+    changed = (target.get("name") != new_name or target.get("label", "") != label
+               or target.get("lat") != lat or target.get("lon") != lon)
+    if changed:
+        target.update({"name": new_name, "label": label, "lat": lat, "lon": lon})
+        _write_json(_per_uid_path(_PLACES_PATH), items)
+    return {"ok": True, "changed": changed, "name": new_name,
+            "label": label, "lat": lat, "lon": lon}
+
+
 @app.delete("/api/map/places/{name}")
 async def api_places_del(name: str):
     items = _places_load()
