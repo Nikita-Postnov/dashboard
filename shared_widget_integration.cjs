@@ -24,9 +24,8 @@ async function api(uid, method, url, body) {
   return r.data;
 }
 const html = fs.readFileSync(path.join(__dirname, 'miniapp.html'), 'utf8');
-const start = html.indexOf('// ─────── Общий список на «Сегодня»');
-assert.ok(start >= 0);
-const source = html.slice(start, html.indexOf('// ─────── PAGEWATCH v1:', start));
+assert.match(html, /miniapp\/today-shared-widget\.js/);
+const source = fs.readFileSync(path.join(__dirname, 'miniapp_today_shared_widget.js'), 'utf8');
 //НП: Загружаем настоящий обработчик связанных напоминаний из MiniApp.
 const linkStart = html.indexOf('async function _shLinksForItem(');
 const linkEnd = html.indexOf('window.shDone = async function', linkStart);
@@ -35,12 +34,13 @@ const linkSource = html.slice(linkStart, linkEnd);
 function widget(uid) {
   const elements = new Map(), timers = [], listeners = {}, calls = [], loads = new Set();
   let now = 0;
-  for (const name of ['items', 'select', 'open', 'status']) elements.set('shared-widget-' + name, {innerHTML: '', value: '', disabled: false, textContent: ''});
+  for (const name of ['primary','title','items','select','open','remove','status','members','extra','add'])
+    elements.set('shared-widget-' + name, {innerHTML:'',value:'',disabled:false,textContent:'',hidden:false,_markup:null});
   const storage = new Map();
   const runtime = {currentTab: 'today', _shOpen: null, _shRev: -1, _shPicker: false,
     Telegram: {WebApp: {initDataUnsafe: {user: {id: uid}}}},
     document: {hidden: false, getElementById: id => elements.get(id), addEventListener(name, fn) {listeners[name] = fn;}},
-    localStorage: {getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value)},
+    localStorage: {getItem: key => storage.has(key) ? storage.get(key) : null, setItem: (key, value) => storage.set(key, value)},
     escHtml: text => String(text).replace(/[<>&"']/g, c => ({'<':'&lt;', '>':'&gt;', '&':'&amp;', '"':'&quot;', "'":'&#39;'}[c])),
     setInterval(fn, ms) {assert.equal(ms, 15000); timers.push({fn, ms, at: now + ms}); return timers.length;},
     showTab(tab) {runtime.currentTab = tab;},
