@@ -2173,6 +2173,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 <script src="/miniapp/workspace.js" defer></script>
 <script src="/miniapp/records.js?v=921c1add4d886ef7" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
+<script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
 <style>
 #npcore-miniapp body #workspace-today{display:grid!important;grid-template-columns:minmax(0,1fr);align-content:start;width:100%;max-width:100%;min-width:0;box-sizing:border-box}
@@ -2548,15 +2549,25 @@ html#npcore-miniapp body #sp-in::placeholder { color:#202020 !important; opacity
     <div id="cd-form"></div></div>
 </details>
 <details id="shared-widget" class="rem-settings-details" open style="display:none;" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)">
-  <summary>👥 Общий список</summary>
+  <summary>👥 Общие списки</summary>
   <div style="padding:10px;">
-  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
-    <button id="shared-widget-open" type="button" class="sys-btn" onclick="shWidgetOpen()">Открыть</button>
-  </div>
-  <select id="shared-widget-select" aria-label="Общий список для виджета" onchange="shWidgetSelect(this.value)" style="width:100%;margin-bottom:8px;padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--input-bg);color:var(--text);"></select>
-  <div id="shared-widget-members" style="margin-bottom:8px;font-size:13px;overflow-wrap:anywhere;" hidden></div>
-  <div id="shared-widget-items" style="max-height:240px;overflow:auto;"></div>
-  <button id="shared-widget-status" type="button" onclick="loadSharedWidget(true)" style="border:0;background:none;color:var(--hint);font-size:12px;text-align:left;padding:6px 0 0;">Загрузка…</button>
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">
+      <select id="shared-widget-select" aria-label="Выбрать общий список для добавления" onchange="shWidgetSelect(this.value)" style="flex:1;min-width:0;padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--input-bg);color:var(--text);"></select>
+      <button id="shared-widget-add" type="button" class="sys-btn np-action-primary" onclick="shWidgetAdd()" aria-label="Добавить общий список на Сегодня">+ Добавить</button>
+    </div>
+    <div id="shared-widget-primary">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
+        <strong id="shared-widget-title" style="overflow-wrap:anywhere;"></strong>
+        <div style="display:flex;gap:6px;">
+          <button id="shared-widget-open" type="button" class="sys-btn" onclick="shWidgetOpen()">Открыть</button>
+          <button id="shared-widget-remove" type="button" class="sys-btn" onclick="shWidgetRemove()" aria-label="Убрать список с Сегодня">Убрать</button>
+        </div>
+      </div>
+      <div id="shared-widget-members" style="margin-bottom:8px;font-size:13px;overflow-wrap:anywhere;" hidden></div>
+      <div id="shared-widget-items" style="max-height:240px;overflow:auto;"></div>
+    </div>
+    <div id="shared-widget-extra"></div>
+    <button id="shared-widget-status" type="button" onclick="loadSharedWidget(true)" style="border:0;background:none;color:var(--hint);font-size:12px;text-align:left;padding:6px 0 0;">Загрузка…</button>
   </div>
 </details>
 <div id="today-ocr" style="padding:12px;margin:8px 0;border:1px solid var(--border);border-radius:12px">
@@ -7569,123 +7580,7 @@ function _shStartPoll() {
   }, 15000);
 }
 
-// ─────── Общий список на «Сегодня»: обновление без перезагрузки страницы ───────
-(function () {
-  var selected = null, key = null, detail = null, sequence = 0, busy = false;
-  var timer = null, mutating = false;
-  function el(id) { return document.getElementById('shared-widget-' + id); }
-  function settingsKey() {
-    var app = window.Telegram && window.Telegram.WebApp;
-    var user = app && app.initDataUnsafe && app.initDataUnsafe.user;
-    return 'shared_widget_v1:' + (user && /^\d+$/.test(String(user.id)) ? user.id : 'local');
-  }
-  function save() { try { localStorage.setItem(key, String(selected || '')); } catch (e) {} }
-  function visible() { return currentTab === 'today' && !document.hidden; }
-  function status(text) { if (el('status')) el('status').textContent = text; }
-  function membersText(list) {
-    var names = (list.members || []).filter(function (member) { return !member.me && member.status === 'active'; }).map(function (member) { return member.name; });
-    return names.length ? names.join(', ') : 'Только я';
-  }
-  function render() {
-    var people = el('members');
-    if (people) { people.textContent = detail ? '👥 ' + membersText(detail) : ''; people.hidden = !detail; }
-    var box = el('items');
-    if (!box) return;
-    if (!detail) { box.innerHTML = ''; box._markup = null; return; }
-    var items = detail.items || [], open = items.filter(function (it) { return !it.done; });
-    var done = items.filter(function (it) { return it.done; });
-    var groupNames = Object.fromEntries((detail.groups || []).map(group=>[group.id,group.title]));
-    var markup = open.concat(done).map(function (it) {
-      return '<label class="shop-item' + (it.done ? ' done' : '') + '">' +
-        '<input type="checkbox" style="width:18px;height:18px;flex-shrink:0;accent-color:var(--btn);"' + (it.done ? ' checked' : '') + (mutating ? ' disabled' : '') +
-        ' onchange="shWidgetDone(' + Number(it.id) + ',this.checked)" aria-label="Отметить пункт">' +
-        '<span class="shop-text">' + escHtml(it.text+(detail.kind==='shop'&&(String(it.quantity||1)!=='1'||(it.unit||'шт')!=='шт')?' — '+String(it.quantity||1).replace('.',',')+' '+(it.unit||'шт'):'')) + (groupNames[it.group_id] ? '<span class="sh-by">📁 ' + escHtml(groupNames[it.group_id]) + '</span>' : '') + '</span></label>';
-    }).join('') || '<div class="empty">Список пуст</div>';
-    if (box._markup !== markup) { box.innerHTML = markup; box._markup = markup; }
-    status('Осталось: ' + open.length + ' из ' + items.length);
-  }
-  async function get(url) {
-    if(window.NPWorkspace?.readJson)return window.NPWorkspace.readJson(url);
-    var r = await fetch(url, { cache: 'no-store' });
-    var d = await r.json();
-    if (!r.ok || !d.ok) {
-      var error = new Error(d.error || 'Ошибка загрузки'); error.status = r.status;
-      error.authExpired = !!(r.headers && r.headers.get('X-NPCore-Auth') === 'reopen');
-      throw error;
-    }
-    return d;
-  }
-  window.loadSharedWidget = async function (force) {
-    if (!el('items') || !visible() || mutating || (busy && !force)) return;
-    var nextKey = settingsKey();
-    if (key !== nextKey) {
-      key = nextKey; detail = null; selected = null;
-      try { var saved = localStorage.getItem(key); if (/^[1-9]\d*$/.test(saved || '')) selected = Number(saved); } catch (e) {}
-      render();
-    }
-    if (!timer) timer = setInterval(function () { if (visible()) loadSharedWidget(false); }, 15000);
-    var request = ++sequence;
-    busy = true;
-    if (!detail) status('Загрузка…');
-    try {
-      // Обзор тоже обновляем: список могут удалить или закрыть доступ у другого участника.
-      var overview = await get('/api/shared');
-      if (request !== sequence || key !== settingsKey()) return;
-      var lists = overview.lists || [], picker = el('select');
-      if (!lists.some(function (list) { return list.id === selected; })) {
-        selected = lists.length ? lists[0].id : null; detail = null; save(); render();
-      }
-      var options = lists.map(function (list) {
-        return '<option value="' + Number(list.id) + '">' + escHtml(list.title + ' · ' + membersText(list)) + '</option>';
-      }).join('') || '<option value="">Нет общих списков</option>';
-      // Не перестраиваем открытый select при каждом тике.
-      if (picker._options !== options) { picker.innerHTML = options; picker._options = options; }
-      picker.value = selected ? String(selected) : '';
-      picker.disabled = !lists.length;
-      el('open').disabled = !selected;
-      if (!selected) { status('Создать список или принять приглашение на вкладке «Общие»'); return; }
-      var id = selected;
-      var d = await get('/api/shared/' + id + (!force && detail ? '?rev=' + detail.rev : ''));
-      if (request !== sequence || key !== settingsKey() || selected !== id) return;
-      if (!d.unchanged) detail = d;
-      else if (detail) { var currentList = lists.find(function (list) { return list.id === id; }); if (currentList) detail.members = currentList.members; }
-      render();
-    } catch (e) {
-      if (request !== sequence) return;
-      if (e.authExpired) {
-        status('Обновить вход: закрыть приложение и открыть его заново из бота');
-      } else if (e.status === 403 || e.status === 404) {
-        detail = null; selected = null; save(); render();
-        el('open').disabled = true;
-        status('Список недоступен. Обновить');
-      } else status(detail ? 'Нет связи — показаны последние данные. Обновить' : 'Не удалось загрузить. Обновить');
-    } finally { if (request === sequence) busy = false; }
-  };
-  window.shWidgetSelect = function (value) {
-    ++sequence; busy = false;
-    selected = /^[1-9]\d*$/.test(String(value)) ? Number(value) : null;
-    detail = null; save(); render(); loadSharedWidget(true);
-  };
-  window.shWidgetOpen = function () {
-    if (!selected) { showTab('shared'); return; }
-    _shOpen = selected; _shRev = -1; _shPicker = false; showTab('shared');
-  };
-  window.shWidgetDone = async function (id, done) {
-    var item=detail?.items?.find(function(it){return it.id===id;});
-    if (mutating || !item || !!item.done === !!done) return;
-    var listId = selected;
-    mutating = true; ++sequence; busy = false; render();
-    try {
-      var d = await _shPost('/api/shared/items/' + id, 'PATCH', { done: !!done });
-      if (d && _shOpen === listId) _shRev = -1;
-      //НП: Из виджета «Сегодня» предлагаем завершить разовое напоминание так же, как в «Общие».
-      if (d?.changed && done) await _shOfferLinkedReminderCompletion(item);
-    } finally {
-      mutating = false; render(); await loadSharedWidget(true);
-    }
-  };
-  document.addEventListener('visibilitychange', function () { if (visible()) loadSharedWidget(true); });
-})();
+// ─────── Общие списки на «Сегодня» теперь в miniapp_today_shared_widget.js ───────
 
 // ─────── PAGEWATCH v1: слежение за страницей/ценой ───────
 var _wtOpen = null;
