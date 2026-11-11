@@ -11328,6 +11328,12 @@ async function _placesLoad() {
             message.textContent = 'Укажи корректные координаты';
             return;
           }
+          if (nameValue === place.name &&
+              address.value.trim() === String(place.label || '').trim() &&
+              lat === Number(place.lat) && lon === Number(place.lon)) {
+            dismiss();
+            return;
+          }
           busy = true;
           save.disabled = true;
           cancel.disabled = true;
@@ -11366,6 +11372,15 @@ async function _placesLoad() {
             cancel.disabled = false;
           }
         };
+        editor.addEventListener('keydown', function (event) {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            dismiss();
+          } else if (event.key === 'Enter' && event.target === newName) {
+            event.preventDefault();
+            save.click();
+          }
+        });
         editor.append(newName, address, latitude, longitude, findAddress,
           selectPoint, save, cancel, message);
         row.appendChild(editor);
