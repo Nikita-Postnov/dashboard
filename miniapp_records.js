@@ -649,7 +649,11 @@
       M.refreshExhausted?'Новых мемов пока больше нет.':'';
     if(retry)retry.hidden=!M.feedError;
     const refresh=$('memes-refresh');
-    if(refresh)refresh.disabled=false;
+    if(refresh){
+      refresh.disabled=false;
+      refresh.textContent=M.feedLoading?'↻ Обновляю…':'🔄 Обновить';
+      refresh.setAttribute('aria-busy',M.feedLoading?'true':'false');
+    }
   }
   function unwatchFeed() {
     if(feedObserver){feedObserver.disconnect();feedObserver=null;}
@@ -715,7 +719,15 @@
     footerStatus();
   };
   //НП: «Обновить» начинает новую подборку сверху. Прокрутка запрашивает продолжение.
-  M.refresh = () => M.enter();
+  M.refresh = function() {
+    if(!active)return M.enter();
+    // НП: Сохраняем текущую ленту до успешного получения свежих мемов.
+    // Повторное нажатие отменяет предыдущий запрос и запускает новый.
+    M.entryEpoch++;sequence++;controller?.abort();unwatchFeed();clearTimeout(timer);
+    M.feedLoading=false;M.feedError=false;M.refreshExhausted=false;
+    if($('memes-status'))$('memes-status').textContent='Обновляю мемы…';
+    return M.loadMore(true);
+  };
   M.search = async function(page=1,fresh=false,queryOverride=null,automatic=false) {
     if(typeof currentTab!=='undefined' && currentTab!=='memes')return null;
     restoreFeed();
@@ -757,7 +769,7 @@
     finally{clearTimeout(timeout);}
   };
   //НП: Следующую порцию берём с сервера по истории аккаунта без замены старой ленты.
-  M.loadMore = async function() {
+  M.loadMore = async function(replace=false) {
     if(!active || M.feedLoading || M.feedError || M.refreshExhausted ||
        typeof currentTab!=='undefined' && currentTab!=='memes')return;
     unwatchFeed();
@@ -777,21 +789,27 @@
       if(ticket!==sequence || epoch!==M.entryEpoch || !active || owner!==uid() ||
          typeof currentTab!=='undefined' && currentTab!=='memes')return;
       if(!Array.isArray(data.items))throw Error('Неверный ответ сервера');
-      const ids=new Set(M.items.map(item=>item.id));
+      const ids=new Set(replace?[]:M.items.map(item=>item.id));
       const incoming=data.items.filter(item=>item && typeof item.id==='string' &&
         !ids.has(item.id) && !M.seen.has(item.id) && (ids.add(item.id),true));
-      const previous=M.items.length;
+      const previous=replace?0:M.items.length;
       for(const item of incoming)M.seen.add(item.id);
-      M.items.push(...incoming);M.page=Number(data.page)||M.page;
+      if(replace && incoming.length)M.items=incoming;
+      else if(!replace)M.items.push(...incoming);
+      M.page=Number(data.page)||M.page;
       M.refreshExhausted=!!data.exhausted || !incoming.length;
-      persistFeed();M.render(previous>0);
-      if($('memes-status'))$('memes-status').textContent=M.items.length?'':'Пока новых мемов нет. Попробуй позже или измени запрос.';
+      persistFeed();
+      if(!replace || incoming.length)M.render(!replace && previous>0);
+      if($('memes-status'))$('memes-status').textContent=
+        replace && !incoming.length?'Новых мемов пока нет. Предыдущая подборка сохранена.':
+        M.items.length?'':'Пока новых мемов нет. Попробуй позже или измени запрос.';
     }catch(error){
       if(ticket!==sequence || epoch!==M.entryEpoch || !active || owner!==uid())return;
       M.feedError=true;
-      if($('memes-status') && !M.items.length)
-        $('memes-status').textContent=error.name==='AbortError'?'Поиск отвечает долго. Повторить попытку':
-          error.message || 'Не удалось загрузить мемы';
+      if($('memes-status'))
+        $('memes-status').textContent=(error.name==='AbortError'?'Поиск отвечает долго.':
+          error.message || 'Не удалось загрузить мемы')+
+          (M.items.length?' Предыдущая подборка сохранена.':' Повторить попытку.');
     }finally{
       clearTimeout(timeout);
       if(ticket===sequence){
