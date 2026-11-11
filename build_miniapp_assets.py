@@ -7,7 +7,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parent
 value = hashlib.sha256()
-for name in ('miniapp_workspace.js', 'miniapp_records.js', 'miniapp_devtools.js', 'miniapp_qa_tools.js', 'miniapp_receipts.js','miniapp_shared_images.js','miniapp_calculator.js'):
+for name in ('miniapp_workspace.js', 'miniapp_records.js', 'miniapp_devtools.js', 'miniapp_qa_tools.js', 'miniapp_receipts.js','miniapp_shared_images.js','miniapp_calculator.js','miniapp_today_shared_widget.js'):
     value.update(name.encode())
     value.update((root / name).read_bytes())
 path = root / 'miniapp.html'
