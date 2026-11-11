@@ -8179,6 +8179,18 @@ async def miniapp_version():
     return JSONResponse({"v": v}, headers={"Cache-Control": "no-store"})
 
 
+@app.get("/miniapp/today-shared-widget.js")
+async def miniapp_today_shared_widget(request: Request):
+    """Отдельный модуль карточек общих списков для вкладки Сегодня."""
+    return _app_html_response(
+        request,
+        os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                     "miniapp_today_shared_widget.js"),
+        media_type="application/javascript; charset=utf-8",
+        cache="no-cache",
+    )
+
+
 @app.get("/miniapp/voice-silence.js")
 async def miniapp_voice_silence(request: Request):
     return _app_html_response(
