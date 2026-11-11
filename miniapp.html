@@ -2606,6 +2606,10 @@ html#npcore-miniapp body #sp-in::placeholder { color:#202020 !important; opacity
 <div id="notes-buttons-help-host" style="display:none"></div>
 <div id="notes-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <section id="memes-list" style="display:none;padding-bottom:88px;">
+  <figure id="memes-intro" style="margin:0 0 14px;overflow:hidden;border-radius:12px;border:1px solid var(--border);background:#060a09;">
+    <img src="/api/memes/intro-image" alt="То, что вы увидите, называется мемы" width="1440" height="962" loading="eager" decoding="async" style="display:block;width:100%;height:auto;object-fit:contain;" onerror="this.hidden=true;this.nextElementSibling.hidden=false">
+    <figcaption hidden style="padding:18px 12px;color:#fff;text-align:center;font-weight:800;text-transform:uppercase">То, что вы увидите, называется мемы</figcaption>
+  </figure>
   <form class="memes-toolbar" onsubmit="event.preventDefault();NPMemes.enter()"><input id="memes-search" type="search" maxlength="160" placeholder="Какой мем найти?" aria-label="Найти мем в интернете" oninput="NPMemes.changed()"><button type="submit" class="btn-primary">Найти</button></form>
   <div class="meme-actions"><select id="memes-kind" aria-label="Тип мемов" onchange="NPMemes.changed()"><option value="image">Картинки</option><option value="gif">GIF</option><option value="video">Видео</option></select><button type="button" id="memes-refresh" onclick="NPMemes.refresh()">🔄 Обновить</button><button type="button" onclick="NPMemes.browserSearch()">Поиск в браузере</button></div>
   <div id="memes-status" class="meta" role="status"></div><div id="memes-gallery" class="memes-gallery"></div>

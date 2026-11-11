@@ -10870,6 +10870,16 @@ def _places_load() -> list:
     return d if isinstance(d, list) else []
 
 
+@app.get("/api/memes/intro-image")
+async def api_memes_intro_image():
+    """Постоянная заставка вкладки мемов из локального ресурса приложения."""
+    from fastapi.responses import FileResponse
+    path = os.path.join(os.path.dirname(__file__), "assets", "memes_intro.webp")
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="Meme banner is unavailable")
+    return FileResponse(path, media_type="image/webp")
+
+
 @app.get("/api/map/places")
 async def api_places_list():
     return {"items": _places_load()}
