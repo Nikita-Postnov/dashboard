@@ -189,9 +189,11 @@ def test_public_modules_have_etags_and_gzip(workspace,name):
 def test_module_hash_is_part_of_html_version():
     root = Path(__file__).parent
     value = hashlib.sha256()
-    for name in ('miniapp_workspace.js','miniapp_records.js','miniapp_devtools.js','miniapp_qa_tools.js','miniapp_receipts.js','miniapp_shared_images.js','miniapp_calculator.js'):
+    for name in ('miniapp_workspace.js','miniapp_records.js','miniapp_devtools.js','miniapp_qa_tools.js','miniapp_receipts.js','miniapp_shared_images.js','miniapp_calculator.js','miniapp_today_shared_widget.js'):
         value.update(name.encode()); value.update((root/name).read_bytes())
-    assert 'WORKSPACE-ASSETS:'+value.hexdigest() in (root/'miniapp.html').read_text()
+    html = (root/'miniapp.html').read_text()
+    assert 'WORKSPACE-ASSETS:'+value.hexdigest() in html
+    assert '/miniapp/today-shared-widget.js' in html
 
 
 def test_regular_reminder_form_with_empty_geo_fields_is_queueable(workspace):
