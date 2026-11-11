@@ -106,9 +106,10 @@ def next_batch(user_id, query, kind, proxy, search, normalize, *,
     path = DB_PATH if db_path is None else Path(db_path)
     custom_query = query.strip()
     failed = 0
-    for _ in range(MAX_ATTEMPTS):
+    attempts = 2 if kind == 'video' else MAX_ATTEMPTS
+    for _ in range(attempts):
         cursor = _claim(path, user_id, kind, scope, custom_query, seed_ids)
-        page = cursor % 10 + 1
+        page = 1 if kind == 'video' else cursor % 10 + 1
         words = custom_query or QUERIES[(cursor // 10) % len(QUERIES)]
         try:
             rows = search(words, kind, page, proxy)
@@ -120,7 +121,7 @@ def next_batch(user_id, query, kind, proxy, search, normalize, *,
         if accepted:
             return {"ok": True, "items": accepted, "page": page, "attempts": failed + 1,
                     "exhausted": False}
-    if failed == MAX_ATTEMPTS:
+    if failed == attempts:
         raise RuntimeError("Meme search providers unavailable")
-    return {"ok": True, "items": [], "page": 1, "attempts": MAX_ATTEMPTS,
+    return {"ok": True, "items": [], "page": 1, "attempts": attempts,
             "exhausted": True}
