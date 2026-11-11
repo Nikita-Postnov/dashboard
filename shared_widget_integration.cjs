@@ -57,7 +57,7 @@ function widget(uid) {
     const promise = load(force); loads.add(promise); promise.finally(() => loads.delete(promise)); return promise;
   };
   async function settle() {while (loads.size) await Promise.all([...loads]);}
-  return {runtime, calls, el: name => elements.get('shared-widget-' + name),
+  return {runtime, calls, settle, el: name => elements.get('shared-widget-' + name),
     async advance(ms) {
       const end = now + ms;
       while (timers.some(timer => timer.at <= end)) {
@@ -75,10 +75,27 @@ function widget(uid) {
   const url = '/api/shared/' + list.id;
   await api(owner, 'POST', url + '/invite', {uid: member});
   await api(member, 'POST', url + '/respond', {accept: true});
+  const second = await api(owner, 'POST', '/api/shared', {title: 'Дополнительный список'});
+  const extraUrl = '/api/shared/' + second.id;
+  await api(owner, 'POST', extraUrl + '/invite', {uid: member});
+  await api(member, 'POST', extraUrl + '/respond', {accept: true});
   assert.equal((await request(outsider, 'GET', url)).status, 403);
   const a = widget(owner), b = widget(member);
   await a.runtime.loadSharedWidget(false); await b.runtime.loadSharedWidget(false);
   assert.match(a.el('items').innerHTML, /Список пуст/);
+  a.runtime.shWidgetSelect(String(second.id));
+  a.runtime.shWidgetAdd();
+  await a.settle();
+  assert.match(a.el('extra').innerHTML, /Дополнительный список/);
+  const addedExtra = await api(owner, 'POST', extraUrl + '/items', {text: 'Купи сахар'});
+  await a.advance(15000);
+  assert.match(a.el('extra').innerHTML, /Купи сахар/);
+  await a.runtime.shWidgetDone(addedExtra.ids[0], true, second.id);
+  assert.match(a.el('extra').innerHTML, / checked/);
+  // Удаление карточки не удаляет общий список в API.
+  a.runtime.shWidgetRemove(second.id);
+  assert.ok(!a.el('extra').innerHTML.includes('Дополнительный список'));
+  assert.equal((await api(owner, 'GET', extraUrl)).id, second.id);
   const added = await api(owner, 'POST', url + '/items', {text: 'Молоко'});
   const item = added.ids[0], initialCalls = b.calls.length;
   await b.advance(14999); assert.equal(b.calls.length, initialCalls);
@@ -104,7 +121,9 @@ function widget(uid) {
   await b.advance(15000); assert.equal(b.el('items').innerHTML, ''); assert.equal(b.el('open').disabled, true);
   assert.equal((await request(member, 'GET', url)).status, 403);
   await api(owner, 'DELETE', url);
-  await a.advance(15000); assert.equal(a.el('items').innerHTML, ''); assert.equal(a.el('select').disabled, true);
-  process.stdout.write(JSON.stringify({summary: 'PASS: two users, 15-second polling, add/check/edit/delete, hidden/resume, revoke/archive, outsider denied'}) + '\n');
+  await a.advance(15000); assert.equal(a.el('items').innerHTML, ''); assert.equal(a.el('select').disabled, false);
+  assert.match(a.el('select').innerHTML, /Дополнительный список/);
+  await api(owner, 'DELETE', extraUrl);
+  process.stdout.write(JSON.stringify({summary: 'PASS: two users, multiple pinned lists, independent tasks, safe unpin, 15-second polling, hidden/resume, revoke/archive, outsider denied'}) + '\n');
   input.close();
 })().catch(error => {console.error(error.stack); input.close(); process.exitCode = 1;});
