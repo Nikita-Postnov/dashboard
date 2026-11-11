@@ -11,7 +11,7 @@ function setup(fetchImpl=async()=>({ok:true,json:async()=>({ok:true,items:[]})})
     +'<input id="memes-search"><select id="memes-kind"><option value="image">Картинки</option></select>'
     +'<div id="memes-gallery"></div><span id="memes-count"></span>'
     +'<span id="memes-page"></span><button id="memes-prev"></button><button id="memes-next"></button>'
-    +'<div id="memes-status"></div><div id="memes-feed-footer"><div id="memes-feed-sentinel"></div><div id="memes-feed-status"></div><button id="memes-feed-retry" hidden></button></div></body>',{url:'https://miniapp.test',runScripts:'outside-only'});
+    +'<div id="memes-status"></div><div id="memes-feed-footer"><div id="memes-feed-sentinel"></div><div id="memes-feed-status"></div><button id="memes-feed-retry" hidden></button></div></body>',{url:'https://miniapp.test',runScripts:'outside-only',pretendToBeVisual:true});
   const w=dom.window;
   w.Telegram={WebApp:{initDataUnsafe:{user:{id:111}}}};
   w.fetch=fetchImpl;
@@ -136,5 +136,26 @@ test('video preview loads only when visible, without starting the player',async(
     assert.match(img.src,/poster-token/);
     assert.equal(f.gallery.querySelector('video,iframe'),null,
       'video remains click-to-play');
+  }finally{f.close();}
+});
+
+test('hidden MiniApp does not activate GIF downloads',async()=>{
+  const f=setup();
+  const observed=[];
+  f.w.IntersectionObserver=class{
+    constructor(callback,options){this.callback=callback;this.options=options;observed.push(this);}
+    observe(node){this.node=node;}
+    disconnect(){}
+    trigger(visible){this.callback([{target:this.node,isIntersecting:visible}]);}
+  };
+  try{
+    await f.M.enter();
+    f.M.items=[{id:'hidden',kind:'gif',title:'GIF',token:'hidden-gif-token',
+      preview_token:'preview',url:'https://example.com/hidden.gif'}];
+    f.M.render();
+    const img=f.gallery.querySelector('.meme-card img');
+    Object.defineProperty(f.w.document,'hidden',{configurable:true,get:()=>true});
+    observed.find(o=>o.options.rootMargin==='120px 0px 120px 0px').trigger(true);
+    assert.equal(img.getAttribute('src'),null,'hidden tab should not start download');
   }finally{f.close();}
 });
