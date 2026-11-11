@@ -2607,7 +2607,7 @@ html#npcore-miniapp body #sp-in::placeholder { color:#202020 !important; opacity
 <div id="notes-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <section id="memes-list" style="display:none;padding-bottom:88px;">
   <figure id="memes-intro" style="margin:0 0 14px;overflow:hidden;border-radius:12px;border:1px solid var(--border);background:#060a09;">
-    <img src="/static/memes_intro.webp" alt="То, что вы увидите, называется мемы" width="1440" height="962" loading="eager" decoding="async" style="display:block;width:100%;height:auto;object-fit:contain;" onerror="this.hidden=true;this.nextElementSibling.hidden=false">
+    <img src="/api/memes/intro-image" alt="То, что вы увидите, называется мемы" width="1440" height="962" loading="eager" decoding="async" style="display:block;width:100%;height:auto;object-fit:contain;" onerror="this.hidden=true;this.nextElementSibling.hidden=false">
     <figcaption hidden style="padding:18px 12px;color:#fff;text-align:center;font-weight:800;text-transform:uppercase">То, что вы увидите, называется мемы</figcaption>
   </figure>
   <form class="memes-toolbar" onsubmit="event.preventDefault();NPMemes.enter()"><input id="memes-search" type="search" maxlength="160" placeholder="Какой мем найти?" aria-label="Найти мем в интернете" oninput="NPMemes.changed()"><button type="submit" class="btn-primary">Найти</button></form>
