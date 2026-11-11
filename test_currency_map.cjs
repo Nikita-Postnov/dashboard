@@ -204,6 +204,10 @@ test('a newer server timestamp does not lower the request-order watermark', () =
 
 test('late Today response renders the current shared quote, not its old copy', async () => {
   const state = fixture();
+  // The DOM patch and timer lifecycle are covered by dedicated tests.
+  // This VM fixture only tests the shared quote, so render into its fake element.
+  state.runtime._patchTodayDOM = (container, markup) => { container.innerHTML = markup; };
+  state.runtime._tmTick = () => {};
   const todayLoading = state.runtime.loadToday();
   const refresh = state.runtime.fxLoad(true);
   state.respond(1, quote(86.25, 101));
