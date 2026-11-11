@@ -1,0 +1,41 @@
+name: Today multiple shared lists
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "miniapp.html"
+      - "miniapp_today_shared_widget.js"
+      - "dashboard.py"
+      - "test_shared_widget.cjs"
+      - "shared_widget_integration.cjs"
+      - ".github/workflows/today-multiple-shared-lists.yml"
+  pull_request:
+    branches: [master]
+    paths:
+      - "miniapp.html"
+      - "miniapp_today_shared_widget.js"
+      - "dashboard.py"
+      - "test_shared_widget.cjs"
+      - "shared_widget_integration.cjs"
+      - ".github/workflows/today-multiple-shared-lists.yml"
+
+jobs:
+  shared-lists:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate JavaScript and Python
+        run: |
+          node --check miniapp_today_shared_widget.js
+          node --check test_shared_widget.cjs
+          node --check shared_widget_integration.cjs
+          python -m py_compile dashboard.py
+      - name: Today shared widget regression tests
+        run: node --test test_shared_widget.cjs

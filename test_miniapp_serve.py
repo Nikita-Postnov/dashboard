@@ -78,3 +78,22 @@ def test_liveupdate_client():
               "🔄 Обновление — открыть", "appUpdTried", "_appUpdRestore"):
         assert s in h, s
 
+
+
+def test_today_shared_widget_asset():
+    """Модуль нескольких общих списков действительно доступен MiniApp."""
+    with TestClient(D.app) as client:
+        page = client.get("/miniapp", headers={"Accept-Encoding": "identity"})
+        assert page.status_code == 200
+        assert b'/miniapp/today-shared-widget.js' in page.content
+        response = client.get("/miniapp/today-shared-widget.js")
+        assert response.status_code == 200
+        assert "javascript" in response.headers["content-type"]
+        assert "window.loadSharedWidget" in response.text
+        assert "window.shWidgetAdd" in response.text
+        assert "window.shWidgetRemove" in response.text
+        cached = client.get(
+            "/miniapp/today-shared-widget.js",
+            headers={"If-None-Match": response.headers["etag"]},
+        )
+        assert cached.status_code == 304

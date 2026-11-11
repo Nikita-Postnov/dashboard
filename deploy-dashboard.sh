@@ -77,11 +77,13 @@ if ! git merge-base --is-ancestor "$rollback" "$target"; then
 fi
 
 node --test test_shared_images.cjs test_button_layout.cjs test_android_widget.cjs
+node --test test_shared_widget.cjs
 python3 -m pytest -q \
   test_shared_images.py \
   test_shared_api.py \
   test_ui_controls.py \
   test_deploy_dashboard.py \
+  test_miniapp_serve.py::test_today_shared_widget_asset \
   test_workspace_api.py::test_module_hash_is_part_of_html_version
 
 bash "$safe_deploy" dashboard "$rollback"
