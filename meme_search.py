@@ -376,7 +376,7 @@ def video_byte_range(value, length):
     """Return a bounded single byte range; reject multipart and malformed ranges."""
     if not value or not isinstance(value, str) or len(value) > 100:
         raise ValueError('Неверный диапазон видео')
-    match = re.fullmatch(r'bytes=(\\d*)-(\\d*)', value.strip())
+    match = re.fullmatch(r'bytes=(\d*)-(\d*)', value.strip())
     if not match or not any(match.groups()) or length <= 0:
         raise ValueError('Неверный диапазон видео')
     first, last = match.groups()
