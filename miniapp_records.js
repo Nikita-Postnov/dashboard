@@ -362,6 +362,8 @@
   const $ = id => document?.getElementById(id);
   const uid = () => window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
   let sequence=0, account=uid(), controller, timer, active=false, player, playSequence=0, copyAsset, copying, feedObserver=null, feedScroll=null;
+  let mediaObserver=null, mediaScroll=null;
+  const visibleMedia=new Set();
   const notify = message => window.toast?.(message);
   function action(label, fn) { const button=document.createElement('button');button.type='button';button.textContent=label;button.onclick=fn;return button; }
   function settings() { return {q:($('memes-search')?.value || '').trim(),kind:$('memes-kind')?.value || 'image'}; }
@@ -419,6 +421,65 @@
     if(player.preview && player.node.isConnected)player.node.replaceWith(player.preview);else player.node.remove();
     player=null;
   }
+  // НП: Анимации и превью активируются только возле видимой области экрана.
+  // После ухода GIF из области просмотра его загрузка прекращается.
+  function mediaCardVisible(card) {
+    if(!card.isConnected || !active || document.hidden)return false;
+    const rect=card.getBoundingClientRect(),height=window.innerHeight || document.documentElement.clientHeight || 700;
+    return rect.bottom > -120 && rect.top < height+120;
+  }
+  function activateMedia(card) {
+    const img=card.querySelector('img[data-meme-media]');
+    if(!img)return;
+    if(!img.getAttribute('src') && img.dataset.memeSrc)img.src=img.dataset.memeSrc;
+    visibleMedia.add(card);
+  }
+  function deactivateMedia(card) {
+    visibleMedia.delete(card);
+    const img=card.querySelector('img[data-meme-media]');
+    if(img && img.dataset.memeKind==='gif')img.removeAttribute('src');
+    if(player && card.contains(player.node))releasePlayer();
+  }
+  function updateVisibleMedia() {
+    if(!active)return;
+    const cards=$('memes-gallery')?.querySelectorAll('.meme-card') || [];
+    for(const card of cards) {
+      if(mediaCardVisible(card))activateMedia(card);
+      else deactivateMedia(card);
+    }
+  }
+  function stopMediaWatching() {
+    mediaObserver?.disconnect();mediaObserver=null;
+    if(mediaScroll){
+      window.removeEventListener('scroll',mediaScroll);
+      document.removeEventListener('scroll',mediaScroll,true);
+      window.removeEventListener('resize',mediaScroll);
+      mediaScroll=null;
+    }
+    for(const card of visibleMedia)deactivateMedia(card);
+    visibleMedia.clear();
+  }
+  function watchMedia() {
+    if(!active)return;
+    if(typeof IntersectionObserver==='function'){
+      if(!mediaObserver)mediaObserver=new IntersectionObserver(entries=>{
+        for(const entry of entries) {
+          if(!active || document.hidden)return;
+          if(entry.isIntersecting)activateMedia(entry.target);
+          else deactivateMedia(entry.target);
+        }
+      },{root:null,rootMargin:'120px 0px 120px 0px',threshold:0});
+      $('memes-gallery')?.querySelectorAll('.meme-card').forEach(card=>mediaObserver.observe(card));
+    }else{
+      if(!mediaScroll){
+        mediaScroll=()=>updateVisibleMedia();
+        window.addEventListener('scroll',mediaScroll,{passive:true});
+        document.addEventListener('scroll',mediaScroll,true);
+        window.addEventListener('resize',mediaScroll,{passive:true});
+      }
+      updateVisibleMedia();
+    }
+  }
   function clearCopy() {copyAsset?.controller.abort();copyAsset=null;}
   function prepareCopy(item) {
     if(copyAsset?.item===item && copyAsset.owner===uid())return copyAsset;
@@ -471,16 +532,16 @@
   // Kept only for recovering unfinished uploads made by the previous version.
   M.open = () => window.qcOpen('meme');
   M.leave = function() {
-    active=false;sequence++;M.entryEpoch++;clearTimeout(timer);controller?.abort();unwatchFeed();releasePlayer();clearCopy();
+    active=false;sequence++;M.entryEpoch++;clearTimeout(timer);controller?.abort();unwatchFeed();stopMediaWatching();releasePlayer();clearCopy();
     M.items=[];M.renderedCount=0;M.feedLoading=false;M.feedError=false;
     $('online-meme-view')?.remove();
     $('memes-gallery')?.querySelectorAll('video').forEach(video=>{video.pause();video.removeAttribute('src');});
     $('memes-gallery')?.replaceChildren();if($('memes-count'))$('memes-count').textContent='';
   };
   window.addEventListener('pagehide',M.leave);
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)releasePlayer();});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden){releasePlayer();stopMediaWatching();}else if(active)watchMedia();});
   M.changed = function() {
-    sequence++;M.entryEpoch++;controller?.abort();clearCopy();clearTimeout(timer);unwatchFeed();
+    sequence++;M.entryEpoch++;controller?.abort();clearCopy();clearTimeout(timer);unwatchFeed();stopMediaWatching();
     M.feedLoading=false;M.feedError=false;M.renderedCount=0;
     const gallery=$('memes-gallery');
     //НП: Очищаем прежнюю выдачу один раз, а не пересоздаём заглушку на каждый символ поиска.
@@ -622,12 +683,13 @@
   M.render = function(append=false) {
     const gallery=$('memes-gallery');if(!gallery)return;
     if(!append){
-      releasePlayer();gallery.querySelectorAll('video').forEach(video=>video.pause());
+      stopMediaWatching();releasePlayer();gallery.querySelectorAll('video').forEach(video=>video.pause());
       gallery.replaceChildren();M.renderedCount=0;
     }
     for(const item of M.items.slice(M.renderedCount)){
       const card=document.createElement('article');card.className='meme-card';card.id='meme-'+item.id;
-      if(item.preview_token){const image=document.createElement('img');image.src=mediaURL({token:item.kind==='gif'?item.token:item.preview_token});image.loading='lazy';if(item.kind!=='gif')image.decoding='async';image.alt=item.title || 'Мем';
+      if(item.preview_token || item.kind==='gif' && item.token){const image=document.createElement('img');image.dataset.memeMedia='1';image.dataset.memeKind=item.kind;image.dataset.memeSrc=mediaURL({token:item.kind==='gif'?item.token:item.preview_token});image.loading='lazy';if(item.kind!=='gif')image.decoding='async';image.alt=item.title || 'Мем';
+        image.style.minHeight='120px';
         image.referrerPolicy='no-referrer';image.tabIndex=0;image.setAttribute('role','button');image.setAttribute('aria-label',item.kind==='video'?'Открыть видео':'Открыть мем крупно');
         image.onclick=()=>item.kind==='video'?M.play(item,card):M.view(item);image.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();image.click();}};
         image.onerror=()=>{image.alt='Превью недоступно. Открыть оригинал';};card.append(image);}
@@ -639,6 +701,7 @@
       card.append(buttons);gallery.append(card);
     }
     M.renderedCount=M.items.length;
+    watchMedia();
     if(copying)copyButtons(true);
     if(!M.items.length){
       const empty=document.createElement('div');empty.className='empty';
@@ -745,7 +808,7 @@
   M.enter = function() {
     restoreFeed();
     M.entryEpoch++;sequence++;controller?.abort();unwatchFeed();clearTimeout(timer);
-    active=true;M.items=[];M.renderedCount=0;M.feedLoading=false;M.feedError=false;M.refreshExhausted=false;
+    active=true;stopMediaWatching();M.items=[];M.renderedCount=0;M.feedLoading=false;M.feedError=false;M.refreshExhausted=false;
     M.render();
     if($('memes-status'))$('memes-status').textContent='Подбираю новые мемы…';
     return M.loadMore();
