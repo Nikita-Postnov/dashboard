@@ -152,7 +152,9 @@ def test_private_storage_and_vault_reject_other_registered_account(checks, metho
 
 
 def test_all_private_api_routes_reject_unsigned_requests(checks):
-    public = ('/api/health', '/api/demo/shop', '/api/achievements', '/api/leaderboard', '/api/nprunner/')
+    # НП: Заставка мемов — общедоступный статический ресурс без данных пользователя.
+    public = ('/api/health', '/api/demo/shop', '/api/achievements', '/api/leaderboard', '/api/nprunner/',
+              '/api/memes/intro-image')
     import android_widget
     import browser_watch
     import desk_link
