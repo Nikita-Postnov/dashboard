@@ -105,7 +105,7 @@ async def _admin_gate(request, call_next):
                       "/api/nprunner/", "/api/demo/shop")      # WATCHDEMO v1: тестовый товар
     needs_auth = (
         path.startswith("/api/") or path.startswith("/restart/")
-    ) and not path.startswith(_OPEN_PREFIXES)
+    ) and not path.startswith(_OPEN_PREFIXES) and path != "/api/memes/intro-image"
     if needs_auth:
         init_data = request.headers.get("X-Telegram-Init-Data", "")
         uid = _verify_init_data(init_data)
