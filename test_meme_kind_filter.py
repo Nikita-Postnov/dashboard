@@ -114,7 +114,7 @@ def test_video_falls_back_to_playable_text_links_when_provider_is_empty():
     import sys
     from types import SimpleNamespace
 
-    with patch.dict(sys.modules, {"ddgs": SimpleNamespace(DDGS=FakeDDGS)}), \\
+    with patch.dict(sys.modules, {"ddgs": SimpleNamespace(DDGS=FakeDDGS)}), \
          patch.object(meme_search, "bing_video_search") as bing:
         rows = meme_search.search_web("кот", "video", 1)
 
@@ -146,7 +146,7 @@ def test_video_falls_back_after_provider_exception():
     import sys
     from types import SimpleNamespace
 
-    with patch.dict(sys.modules, {"ddgs": SimpleNamespace(DDGS=FakeDDGS)}), \\
+    with patch.dict(sys.modules, {"ddgs": SimpleNamespace(DDGS=FakeDDGS)}), \
          patch.object(meme_search, "bing_video_search") as bing:
         rows = meme_search.search_web("смешные мемы", "video", 1)
 
