@@ -125,6 +125,8 @@ def test_voice_create_belongs_to_speaker(cl, monkeypatch):
     assert d["ok"]
     notes = json.loads((cl.tmp / "notes.json").read_text(encoding="utf-8"))
     assert [n.get("user_id") for n in notes if n.get("text") == "Голосовая мысль"] == [X]   # раньше: владельцу
+    monkeypatch.setattr(D, "_whisper_transcribe_diagnostic",
+                        lambda raw, filename: {"ok": True, "text": "Голосовая мысль"})
     st, d = cl(X, "POST", "/api/quick_voice", files={"file": ("v.webm", b"123", "audio/webm")})
     assert d == {"ok": True, "text": "Голосовая мысль"}
 

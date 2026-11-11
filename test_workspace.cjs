@@ -126,6 +126,11 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
       if(path==='/api/notes')return json(server.notes.filter(n=>n.collection!=='memes'));
       if(path==='/api/memes')return json(server.memes ? await server.memes() : server.notes.filter(n=>n.collection==='memes'));
       if(path==='/api/memes/online/search') {server.onlineRequests ||= [];server.onlineRequests.push({params:Object.fromEntries(url.searchParams),cache:opt.cache});return json(server.onlineSearch ? await server.onlineSearch(Object.fromEntries(url.searchParams)) : {ok:true,items:server.internetMemes || []});}
+      if(path==='/api/memes/online/feed') {
+        const params=JSON.parse(opt.body || '{}');
+        server.onlineRequests ||= [];server.onlineRequests.push({params,cache:opt.cache,path});
+        return json(server.onlineFeed ? await server.onlineFeed(params) : {ok:true,items:server.internetMemes || [],exhausted:true});
+      }
       if(path==='/api/memes/online/resolve')return json(server.resolveMeme ? await server.resolveMeme() : {ok:true,url:'https://example.org/meme.mp4',token:'resolved-video'});
       if(path==='/api/memes/online/media') {server.mediaRequests ||= [];server.mediaRequests.push({params:Object.fromEntries(url.searchParams),cache:opt.cache});return server.mediaResponse ? server.mediaResponse() : new Response('media bytes',{headers:{'Content-Type':url.searchParams.has('as_png')?'image/png':server.mediaMime || 'image/png'}});}
       if(path==='/api/search') {
@@ -562,7 +567,7 @@ test('My Today screen saves from a separate full-width final button below the co
   rows[0].querySelector('input').click();rows[0].querySelectorAll('button')[1].click();
   compact.querySelector('input').click();await save.onclick();
   assert.equal(f.$('workspace-sheet'),null);assert.equal(f.W.preferences().today.compact,true);
-  assert.equal(f.W.preferences().today.hidden.length,1);
+  assert.equal(f.W.preferences().today.hidden.filter(id=>!id.startsWith('separator')).length,1);
   f.W.showToday();const updated=f.$('workspace-sheet');
   assert.equal(updated.querySelectorAll('.workspace-row')[1].textContent,first);
   assert.equal(updated.querySelectorAll('.workspace-row')[1].querySelector('input').checked,false);
@@ -1598,19 +1603,47 @@ test('old meme metadata caches are removed without touching unsent uploads or or
  await workspaceEntries(f,{id:prefix+'files',uid:507121583,kind:'draft-files',qc:{},items:[],files:[]});
  await f.W.clearLegacyMemeCache();const entries=await workspaceEntries(f);assert.equal(entries.some(e=>e.id===prefix+'cache:/api/memes'),false);assert.equal(entries.some(e=>e.id===prefix+'cache:/api/notes'),true);assert.equal(entries.some(e=>e.kind==='draft-files'),true);await f.close();
 });
-test('late search, changed query and leaving the tab cannot restore stale internet results',async()=>{
- const server=state();let resolve;const f=await fixture({server});try{
-  server.onlineSearch=()=>new Promise(r=>{resolve=r;});const first=f.w.showTab('memes');server.onlineSearch=()=>({ok:true,items:[onlineMeme(2)]});await f.w.NPMemes.search(1);resolve({ok:true,items:[onlineMeme(1)]});await first;assert.ok(f.$('meme-2'));assert.equal(f.$('meme-1'),null);
-  server.onlineSearch=()=>new Promise(r=>{resolve=r;});const late=f.w.NPMemes.search(1);await f.w.showTab('notes');resolve({ok:true,items:[onlineMeme(3)]});await late;assert.equal(f.w.NPMemes.items.length,0);assert.equal(f.$('meme-3'),null);assert.deepEqual(f.errors,[]);
- }finally{await f.close();}
+test('late feed responses and leaving the tab cannot restore stale internet results',async()=>{
+  const server=state();let resolve;const f=await fixture({server});try{
+   server.onlineFeed=()=>new Promise(r=>{resolve=r;});
+   const first=f.w.showTab('memes');
+   await waitFor(()=>typeof resolve==='function','First meme feed request did not start');
+   const resolveFirst=resolve;
+   server.onlineFeed=()=>({ok:true,items:[onlineMeme(2)],exhausted:true});
+   await f.w.NPMemes.enter();
+   resolveFirst({ok:true,items:[onlineMeme(1)],exhausted:true});
+   await first;
+   assert.ok(f.$('meme-2'));assert.equal(f.$('meme-1'),null);
+   resolve=undefined;
+   server.onlineFeed=()=>new Promise(r=>{resolve=r;});
+   const late=f.w.NPMemes.enter();
+   await waitFor(()=>typeof resolve==='function','Second meme feed request did not start');
+   await f.w.showTab('notes');
+   resolve({ok:true,items:[onlineMeme(3)],exhausted:true});
+   await late;
+   assert.equal(f.w.NPMemes.items.length,0);assert.equal(f.$('meme-3'),null);assert.deepEqual(f.errors,[]);
+  }finally{await f.close();}
 });
-test('pagination replaces one page of results and server errors clear previous results',async()=>{
- const server=state();server.onlineSearch=params=>({ok:true,items:Array.from({length:24},(_,i)=>onlineMeme(Number(params.page)*100+i))});const f=await fixture({server});try{
-  await f.w.showTab('memes');assert.equal(f.$('memes-next').disabled,false);await f.w.NPMemes.search(2);assert.equal(f.w.NPMemes.items.length,24);assert.equal(f.$('memes-gallery').children.length,24);assert.equal(f.$('meme-100'),null);assert.equal(f.$('memes-prev').disabled,false);
-  server.onlineSearch=()=>({ok:false,error:'Поиск недоступен'});await f.w.NPMemes.search(1);assert.equal(f.w.NPMemes.items.length,0);assert.match(f.$('memes-status').textContent,/Поиск недоступен/);assert.deepEqual(f.errors,[]);
- }finally{await f.close();}
+test('feed appends unique batches and a server error preserves already loaded memes',async()=>{
+  const server=state();let page=0;
+  server.onlineFeed=()=>{
+   const batch=++page;
+   return {ok:true,items:Array.from({length:24},(_,i)=>onlineMeme(batch*100+i)),exhausted:false,page:batch};
+  };
+  const f=await fixture({server});try{
+   await f.w.showTab('memes');assert.equal(f.w.NPMemes.items.length,24);
+   assert.equal(f.$('memes-gallery').querySelectorAll('.meme-card').length,24);
+   await f.w.NPMemes.loadMore();assert.equal(f.w.NPMemes.items.length,48);
+   assert.equal(f.$('memes-gallery').querySelectorAll('.meme-card').length,48);
+   assert.ok(f.$('meme-100'));assert.ok(f.$('meme-200'));
+   server.onlineFeed=()=>({ok:false,error:'Поиск недоступен'});
+   await f.w.NPMemes.loadMore();
+   assert.equal(f.w.NPMemes.items.length,48);
+   assert.equal(f.$('memes-feed-retry').hidden,false);
+   assert.match(f.$('memes-feed-status').textContent,/Ошибка загрузки/);
+   assert.deepEqual(f.errors,[]);
+  }finally{await f.close();}
 });
-
 test('system groups polling failures with their cause and safe wrapping',async()=>{
  const f=await fixture();
  try{
@@ -1758,7 +1791,7 @@ test('personal tabs hide only requested buttons, skip swipes and keep System acc
 });
 test('personal settings merge fields, restore on another device and retain guest permissions',async()=>{
  const server=state(),f=await fixture({server});let second,guest;try {
-  f.w.NPPersonal.change({hidden_tabs:['game','map']});f.w.NPPersonal.change({rest_seconds:45});await delay(30);assert.deepEqual(server.uiPrefs.personal,{hidden_tabs:['game','map'],rest_seconds:45});
+  f.w.NPPersonal.change({hidden_tabs:['game','map']});f.w.NPPersonal.change({rest_seconds:45});await waitFor(()=>server.uiPrefs.personal.rest_seconds===45,'Rest timer preference was not synced');assert.deepEqual(server.uiPrefs.personal,{hidden_tabs:['game','map'],rest_seconds:45});
   second=await fixture({server});assert.equal(second.w.document.querySelector('[data-tab="map"]').classList.contains('np-tab-hidden'),true);assert.equal(second.$('rest-seconds').value,'45');
   guest=await fixture({uid:333,server,storage:f.saved()});assert.equal(guest.w.document.querySelectorAll('.np-tab-hidden').length,0);assert.equal(guest.w.document.querySelector('[data-tab="system"]').style.display,'none');
   assert.equal(typeof guest.w._switchTabBy,'undefined');
@@ -1844,7 +1877,7 @@ test('System owner badge uses the IT emoji while retaining owner and admin contr
  const f=await fixture({server});try {
   f.w.showTab('system');await delay(30);
   const rows=f.$('users-box').querySelectorAll('.sys-row');assert.match(rows[0].textContent,/👨‍💻 владелец/);assert.doesNotMatch(f.$('users-box').textContent,/👑/);
-  assert.equal(rows[0].querySelector('button'),null);assert.match(rows[1].textContent,/админ/);assert.ok(rows[1].querySelector('button'));
+  assert.equal(rows[0].querySelector('button.icon-btn.del'),null);assert.ok(rows[0].querySelector('button[aria-label="Изменить имя пользователя"]'));assert.match(rows[1].textContent,/админ/);assert.ok(rows[1].querySelector('button'));
  }finally{await delay(50);await f.close();}
 });
 
@@ -2014,7 +2047,7 @@ test('history safely previews text, cancellation saves nothing and restore uses 
  const f=await fixture({server});try{
   await f.w.loadNotes();await f.w.NPRecords.history('note',1);assert.equal(f.$('records-sheet').querySelector('img'),null);assert.match(f.$('records-sheet').textContent,/<img/);assert.equal(Object.keys(f.W.drafts()).length,0);
   f.w.confirm=()=>false;f.$('records-sheet').querySelector('[data-restore-version]').click();await delay(10);assert.equal(calls.length,1);
-  f.w.confirm=()=>true;f.$('records-sheet').querySelector('[data-restore-version]').click();await delay(40);assert.deepEqual(calls[1],['/api/records/note/1/restore','POST',{version:'old',expected:'r1'}]);assert.equal(f.$('records-sheet'),null);assert.equal(Object.keys(f.W.drafts()).length,0);assert.deepEqual(f.errors,[]);
+  f.w.confirm=()=>true;f.$('records-sheet').querySelector('[data-restore-version]').click();await waitFor(()=>f.$('records-sheet')===null,'History restore did not close the sheet');assert.deepEqual(calls[1],['/api/records/note/1/restore','POST',{version:'old',expected:'r1'}]);assert.equal(f.$('records-sheet'),null);assert.equal(Object.keys(f.W.drafts()).length,0);assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
 

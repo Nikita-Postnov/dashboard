@@ -168,14 +168,36 @@ test('bulk removal fails closed if link summary cannot be checked',async()=>{
 test('Today widget uses same one-off completion offer after a confirmed item change',async()=>{
   const f=fixture({links:[once,repeat]});
   try{
-    const begin=html.indexOf('window.shWidgetDone = async function');
-    const finish=html.indexOf("document.addEventListener('visibilitychange'",begin);
-    assert.ok(begin>0 && finish>begin);
-    f.w.eval('var mutating=false;var detail=window._shCurrentDetail;var selected=7;var sequence=0;var busy=false;var render=function(){};var loadSharedWidget=async function(){};var _shRev=-1;');
-    f.w.eval(html.slice(begin,finish));
-    await f.w.shWidgetDone(12,true);
+    const w=f.w;
+    w.currentTab='today';
+    w._shRev=-1;
+    w.Telegram={WebApp:{initDataUnsafe:{user:{id:111}}}};
+    Object.defineProperty(w.document,'hidden',{value:false,configurable:true});
+    w.escHtml=value=>String(value).replace(/[&<>"']/g,ch=>({
+      '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+    }[ch]));
+    w.document.body.insertAdjacentHTML('beforeend',
+      '<div id="shared-widget-primary"><strong id="shared-widget-title"></strong>'
+      +'<div id="shared-widget-items"></div><p id="shared-widget-members"></p></div>'
+      +'<select id="shared-widget-select"></select><button id="shared-widget-add"></button>'
+      +'<button id="shared-widget-open"></button><button id="shared-widget-remove"></button>'
+      +'<div id="shared-widget-extra"></div><p id="shared-widget-status"></p>');
+    const previousFetch=w.fetch;
+    w.fetch=async(url,opts={})=>{
+      if(url==='/api/shared')return{ok:true,json:async()=>({
+        ok:true,lists:[{id:7,title:'Общий список',members:[]}]
+      })};
+      if(url.startsWith('/api/shared/7'))return{ok:true,json:async()=>({
+        ok:true,id:7,rev:1,title:'Общий список',kind:'shop',items:[f.item],members:[]
+      })};
+      return previousFetch(url,opts);
+    };
+    w.eval(fs.readFileSync(__dirname+'/miniapp_today_shared_widget.js','utf8'));
+    await w.loadSharedWidget(true);
+    await w.shWidgetDone(12,true,7);
     assert.equal(f.prompts.length,1);
-    assert.deepEqual(f.calls.filter(c=>c.url.startsWith('/api/reminders/')).map(c=>c.url),['/api/reminders/51/done']);
+    assert.deepEqual(f.calls.filter(c=>c.url.startsWith('/api/reminders/')).map(c=>c.url),
+      ['/api/reminders/51/done']);
     assert.equal(f.item.done,true);
   }finally{f.dom.window.close();}
 });

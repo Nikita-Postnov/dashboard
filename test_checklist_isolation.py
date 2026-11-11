@@ -152,12 +152,14 @@ def test_private_storage_and_vault_reject_other_registered_account(checks, metho
 
 
 def test_all_private_api_routes_reject_unsigned_requests(checks):
+    # НП: Заставка мемов — общедоступный статический ресурс без данных пользователя.
     public = ('/api/health', '/api/demo/shop', '/api/achievements', '/api/leaderboard', '/api/nprunner/')
     import android_widget
     import browser_watch
     import desk_link
     for route in D.app.routes:
-        if not route.path.startswith('/api/') or route.path.startswith(public):
+        if (not route.path.startswith('/api/') or route.path.startswith(public)
+                or route.path == '/api/memes/intro-image'):
             continue
         path = route.path
         for parameter in getattr(route, 'param_convertors', {}):

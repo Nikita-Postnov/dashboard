@@ -11328,6 +11328,12 @@ async function _placesLoad() {
             message.textContent = 'Укажи корректные координаты';
             return;
           }
+          if (nameValue === place.name &&
+              address.value.trim() === String(place.label || '').trim() &&
+              lat === Number(place.lat) && lon === Number(place.lon)) {
+            dismiss();
+            return;
+          }
           busy = true;
           save.disabled = true;
           cancel.disabled = true;
@@ -11366,6 +11372,15 @@ async function _placesLoad() {
             cancel.disabled = false;
           }
         };
+        editor.addEventListener('keydown', function (event) {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            dismiss();
+          } else if (event.key === 'Enter' && event.target === newName) {
+            event.preventDefault();
+            save.click();
+          }
+        });
         editor.append(newName, address, latitude, longitude, findAddress,
           selectPoint, save, cancel, message);
         row.appendChild(editor);
@@ -12106,8 +12121,32 @@ function _patchTodayDOM(container, html) {
     if (!keep.has(node)) node.remove();
   }
 }
+// НП: Начальный showTab('today') выполняется до defer-модуля общих списков.
+// НП: Ждём DOMContentLoaded, не прерывая загрузку Сегодня и не повторяя запросы.
+var _todaySharedWidgetBootPending = false;
+function _todaySharedWidgetBoot() {
+  if (typeof window.loadSharedWidget === 'function') {
+    window.loadSharedWidget(false);
+    return;
+  }
+  if (document.readyState !== 'complete' && !_todaySharedWidgetBootPending) {
+    _todaySharedWidgetBootPending = true;
+    document.addEventListener('DOMContentLoaded', function () {
+      _todaySharedWidgetBootPending = false;
+      if (typeof window.loadSharedWidget === 'function') {
+        window.loadSharedWidget(false);
+      } else {
+        var status = document.getElementById('shared-widget-status');
+        if (status) status.textContent = 'Не удалось загрузить общие списки. Обнови MiniApp.';
+      }
+    }, {once:true});
+  } else if (document.readyState === 'complete') {
+    var status = document.getElementById('shared-widget-status');
+    if (status) status.textContent = 'Не удалось загрузить общие списки. Обнови MiniApp.';
+  }
+}
 async function loadToday() {
-  loadSharedWidget(false);
+  _todaySharedWidgetBoot();
   var box = document.getElementById('today-list');
   if (!box) return;
   if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.today-sec')) box.innerHTML = '<div class="loading">Загрузка...</div>';
