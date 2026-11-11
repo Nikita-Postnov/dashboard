@@ -11194,79 +11194,21 @@ async function _placesLoad() {
         _mapAdd(lat, lon, place.name);
       };
 
-      var rename = document.createElement('button');
-      rename.type = 'button';
-      rename.textContent = 'Переименовать';
-      rename.style.cssText =
-        'padding:9px 10px;border:1px solid var(--border);' +
-        'border-radius:8px;background:var(--secondary);color:var(--text)';
-      rename.onclick = function () {
-        if (row.querySelector('[data-place-rename]')) return;
-        var editor = document.createElement('div');
-        editor.setAttribute('data-place-rename', '1');
-        editor.style.cssText = 'flex:1 1 100%;display:flex;flex-wrap:wrap;gap:6px';
-        var input = document.createElement('input');
-        input.type = 'text';
-        input.maxLength = 60;
-        input.value = place.name;
-        input.setAttribute('aria-label', 'Новое название места');
-        input.style.cssText = 'flex:1 1 140px;min-width:0;padding:9px;' +
-          'border:1px solid var(--border);border-radius:8px;' +
-          'background:var(--input-bg);color:var(--text);font:inherit';
-        var save = document.createElement('button');
-        save.type = 'button';
-        save.textContent = 'Сохранить';
-        save.style.cssText = 'padding:9px;border-radius:8px;border:0;' +
-          'background:var(--btn);color:var(--btn-text)';
-        var cancel = document.createElement('button');
-        cancel.type = 'button';
-        cancel.textContent = 'Отмена';
-        cancel.style.cssText = 'padding:9px;border-radius:8px;' +
-          'border:1px solid var(--border);background:var(--secondary);color:var(--text)';
-        var error = document.createElement('div');
-        error.setAttribute('role', 'alert');
-        error.style.cssText = 'flex:1 1 100%;color:#ed2537;font-size:13px';
-        var busy = false;
-        function dismiss() { if (!busy) editor.remove(); }
-        cancel.onclick = dismiss;
-        save.onclick = async function () {
-          if (busy) return;
-          var newName = input.value.trim();
-          if (!newName) { error.textContent = 'Введи новое название'; return; }
-          if (newName === place.name) { dismiss(); return; }
-          busy = true;
-          save.disabled = true;
-          cancel.disabled = true;
-          error.textContent = '';
-          try {
-            await placeRename(place.name, newName, place);
-          } catch (e) {
-            error.textContent = 'Ошибка переименования: ' +
-              (e && e.message || 'нет соединения');
-            busy = false;
-            save.disabled = false;
-            cancel.disabled = false;
-          }
-        };
-        input.addEventListener('keydown', function (event) {
-          if (event.key === 'Enter') { event.preventDefault(); save.click(); }
-          if (event.key === 'Escape') { event.preventDefault(); dismiss(); }
-        });
-        editor.append(input, save, cancel, error);
-        row.appendChild(editor);
-        input.focus();
-        input.select();
-      };
-
       var editLocation = document.createElement('button');
       editLocation.type = 'button';
-      editLocation.textContent = 'Изменить адрес';
-      editLocation.style.cssText = rename.style.cssText;
+      editLocation.textContent = 'Изменить';
+      editLocation.style.cssText = show.style.cssText;
       editLocation.onclick = function () {
         if (row.querySelector('[data-place-location]')) return;
         var editor = document.createElement('div');
         editor.setAttribute('data-place-location', '1');
         editor.style.cssText = 'flex:1 1 100%;display:flex;flex-wrap:wrap;gap:6px';
+        var newName = document.createElement('input');
+        newName.type = 'text';
+        newName.maxLength = 60;
+        newName.value = place.name;
+        newName.placeholder = 'Название места';
+        newName.setAttribute('aria-label', 'Название места');
         var address = document.createElement('input');
         address.type = 'text';
         address.maxLength = 300;
@@ -11276,6 +11218,7 @@ async function _placesLoad() {
         address.style.cssText = 'flex:1 1 100%;min-width:0;padding:9px;' +
           'border:1px solid var(--border);border-radius:8px;' +
           'background:var(--input-bg);color:var(--text);font:inherit';
+        newName.style.cssText = address.style.cssText;
         var latitude = document.createElement('input');
         var longitude = document.createElement('input');
         [latitude, longitude].forEach(function (input) {
@@ -11293,11 +11236,11 @@ async function _placesLoad() {
         var selectPoint = document.createElement('button');
         selectPoint.type = 'button';
         selectPoint.textContent = 'Выбрать на карте';
-        selectPoint.style.cssText = rename.style.cssText;
+        selectPoint.style.cssText = show.style.cssText;
         var findAddress = document.createElement('button');
         findAddress.type = 'button';
         findAddress.textContent = 'Найти адрес';
-        findAddress.style.cssText = rename.style.cssText;
+        findAddress.style.cssText = show.style.cssText;
         var save = document.createElement('button');
         save.type = 'button';
         save.textContent = 'Сохранить';
@@ -11306,7 +11249,7 @@ async function _placesLoad() {
         var cancel = document.createElement('button');
         cancel.type = 'button';
         cancel.textContent = 'Отмена';
-        cancel.style.cssText = rename.style.cssText;
+        cancel.style.cssText = show.style.cssText;
         var message = document.createElement('div');
         message.setAttribute('role', 'status');
         message.style.cssText = 'flex:1 1 100%;font-size:13px';
@@ -11373,6 +11316,11 @@ async function _placesLoad() {
         };
         save.onclick = async function () {
           if (busy) return;
+          var nameValue = newName.value.trim();
+          if (!nameValue) {
+            message.textContent = 'Укажи название места';
+            return;
+          }
           var lat = Number(latitude.value), lon = Number(longitude.value);
           if (!latitude.value.trim() || !longitude.value.trim() ||
               !Number.isFinite(lat) || !Number.isFinite(lon) ||
@@ -11384,11 +11332,11 @@ async function _placesLoad() {
           save.disabled = true;
           cancel.disabled = true;
           try {
-            var response = await fetch('/api/map/places/location', {
+            var response = await fetch('/api/map/places/edit', {
               method:'PATCH',
               headers:{'Content-Type':'application/json'},
               body:JSON.stringify({
-                name:place.name, label:address.value.trim(), lat:lat, lon:lon
+                old_name:place.name, new_name:nameValue, label:address.value.trim(), lat:lat, lon:lon
               })
             });
             if (!response.ok) throw Error('HTTP ' + response.status);
@@ -11401,6 +11349,7 @@ async function _placesLoad() {
                 if (point.label === place.name &&
                     Number(point.lat) === Number(place.lat) &&
                     Number(point.lon) === Number(place.lon)) {
+                  point.label = nameValue;
                   point.lat = lat;
                   point.lon = lon;
                 }
@@ -11417,10 +11366,10 @@ async function _placesLoad() {
             cancel.disabled = false;
           }
         };
-        editor.append(address, latitude, longitude, findAddress,
+        editor.append(newName, address, latitude, longitude, findAddress,
           selectPoint, save, cancel, message);
         row.appendChild(editor);
-        address.focus();
+        newName.focus();
       };
 
       var remove = document.createElement('button');
@@ -11431,7 +11380,7 @@ async function _placesLoad() {
         'border-radius:8px;background:transparent;color:#ed2537';
       remove.onclick = function () { placeDel(place.name); };
 
-      actions.append(show, rename, editLocation, remove);
+      actions.append(show, editLocation, remove);
       row.append(name, actions);
       content.appendChild(row);
     });
