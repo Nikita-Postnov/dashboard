@@ -145,3 +145,40 @@ test('версия скрипта совпадает с отпечатком р�
  assert.ok(marker);
  assert.ok(html.includes('/miniapp/records.js?v='+marker[1].slice(0,16)));
 });
+
+
+test('ошибка обновления на телефоне оставляет текущую ленту и позволяет повторить',async()=>{
+ let n=0;
+ const f=setup(()=>++n===2?{error:'Провайдер временно недоступен'}:{items:[meme(String(n))]});
+ try{
+   await f.w.loadMemes();
+   const previous=f.w.document.querySelector('.meme-card');
+   await f.M.refresh();
+   assert.equal(f.w.document.querySelector('.meme-card'),previous);
+   assert.equal(f.M.items[0].id,'1');
+   assert.match(f.w.document.getElementById('memes-status').textContent,/Предыдущая подборка сохранена/);
+   assert.equal(f.w.document.getElementById('memes-refresh').textContent,'🔄 Обновить');
+   await f.M.refresh();
+   assert.deepEqual(Array.from(f.M.items,x=>x.id),['3']);
+   assert.equal(f.w.document.querySelectorAll('.meme-card').length,1);
+ }finally{f.close();}
+});
+
+test('мобильное обновление показывает загрузку и не очищает экран до ответа',async()=>{
+ let resolve;
+ const pending=new Promise(r=>{resolve=r;});
+ let n=0;
+ const f=setup(()=>++n===1?{items:[meme('1')]}:pending);
+ try{
+   await f.w.loadMemes();
+   const previous=f.w.document.querySelector('.meme-card');
+   const refresh=f.M.refresh();
+   assert.equal(f.w.document.querySelector('.meme-card'),previous);
+   assert.equal(f.w.document.getElementById('memes-refresh').textContent,'↻ Обновляю…');
+   assert.equal(f.w.document.getElementById('memes-refresh').getAttribute('aria-busy'),'true');
+   resolve({items:[meme('2')]});
+   await refresh;
+   assert.deepEqual(Array.from(f.M.items,x=>x.id),['2']);
+   assert.equal(f.w.document.getElementById('memes-refresh').textContent,'🔄 Обновить');
+ }finally{f.close();}
+});
