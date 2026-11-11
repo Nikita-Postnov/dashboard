@@ -82,7 +82,59 @@ test('GIF uses animated original rather than static preview thumbnail',()=>{
     f.M.render();
     const img=f.gallery.querySelector('.meme-card img');
     assert.ok(img,'GIF image is rendered');
-    assert.match(img.src,/animated-original-token/);
-    assert.doesNotMatch(img.src,/still-thumbnail-token/);
+    assert.match(img.dataset.memeSrc,/animated-original-token/);
+    assert.doesNotMatch(img.dataset.memeSrc,/still-thumbnail-token/);
+    assert.equal(img.getAttribute('src'),null,'GIF remains unloaded before it becomes visible');
+  }finally{f.close();}
+});
+
+test('GIF loads only in viewport and releases source when scrolled away',async()=>{
+  const f=setup();
+  const observed=[];
+  f.w.IntersectionObserver=class {
+    constructor(callback,options){this.callback=callback;this.options=options;observed.push(this);}
+    observe(node){this.node=node;}
+    disconnect(){}
+    trigger(visible){this.callback([{target:this.node,isIntersecting:visible}]);}
+  };
+  try{
+    await f.M.enter();
+    f.M.items=[{id:'animated',kind:'gif',title:'GIF',token:'gif-token',
+      preview_token:'jpg-token',url:'https://example.com/animated.gif'}];
+    f.M.render();
+    const img=f.gallery.querySelector('.meme-card img');
+    const media=observed.find(o=>o.options.rootMargin==='120px 0px 120px 0px');
+    assert.ok(media,'visibility observer registered');
+    assert.equal(img.getAttribute('src'),null,'GIF does not download before view');
+    media.trigger(true);
+    assert.match(img.src,/gif-token/,'animated GIF loads when visible');
+    media.trigger(false);
+    assert.equal(img.getAttribute('src'),null,'GIF is released when offscreen');
+    media.trigger(true);
+    assert.match(img.src,/gif-token/,'GIF resumes on return');
+  }finally{f.close();}
+});
+
+test('video preview loads only when visible, without starting the player',async()=>{
+  const f=setup();
+  const observed=[];
+  f.w.IntersectionObserver=class{
+    constructor(callback,options){this.callback=callback;this.options=options;observed.push(this);}
+    observe(node){this.node=node;}
+    disconnect(){}
+    trigger(visible){this.callback([{target:this.node,isIntersecting:visible}]);}
+  };
+  try{
+    await f.M.enter();
+    f.M.items=[{id:'v',kind:'video',title:'Видео',token:'video-token',
+      preview_token:'poster-token',url:'https://example.com/video.mp4'}];
+    f.M.render();
+    const img=f.gallery.querySelector('.meme-card img');
+    assert.equal(img.getAttribute('src'),null);
+    assert.equal(f.gallery.querySelector('video,iframe'),null);
+    observed.find(o=>o.options.rootMargin==='120px 0px 120px 0px').trigger(true);
+    assert.match(img.src,/poster-token/);
+    assert.equal(f.gallery.querySelector('video,iframe'),null,
+      'video remains click-to-play');
   }finally{f.close();}
 });
