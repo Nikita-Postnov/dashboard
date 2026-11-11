@@ -103,7 +103,7 @@ test('GIF loads only in viewport and releases source when scrolled away',async()
       preview_token:'jpg-token',url:'https://example.com/animated.gif'}];
     f.M.render();
     const img=f.gallery.querySelector('.meme-card img');
-    const media=observed.find(o=>o.options.rootMargin==='120px 0px 120px 0px');
+    const media=observed.filter(o=>o.node && o.options.rootMargin==='120px 0px 120px 0px').at(-1);
     assert.ok(media,'visibility observer registered');
     assert.equal(img.getAttribute('src'),null,'GIF does not download before view');
     media.trigger(true);
@@ -132,7 +132,7 @@ test('video preview loads only when visible, without starting the player',async(
     const img=f.gallery.querySelector('.meme-card img');
     assert.equal(img.getAttribute('src'),null);
     assert.equal(f.gallery.querySelector('video,iframe'),null);
-    observed.find(o=>o.options.rootMargin==='120px 0px 120px 0px').trigger(true);
+    observed.filter(o=>o.node && o.options.rootMargin==='120px 0px 120px 0px').at(-1).trigger(true);
     assert.match(img.src,/poster-token/);
     assert.equal(f.gallery.querySelector('video,iframe'),null,
       'video remains click-to-play');
@@ -155,7 +155,7 @@ test('hidden MiniApp does not activate GIF downloads',async()=>{
     f.M.render();
     const img=f.gallery.querySelector('.meme-card img');
     Object.defineProperty(f.w.document,'hidden',{configurable:true,get:()=>true});
-    observed.find(o=>o.options.rootMargin==='120px 0px 120px 0px').trigger(true);
+    observed.filter(o=>o.node && o.options.rootMargin==='120px 0px 120px 0px').at(-1).trigger(true);
     assert.equal(img.getAttribute('src'),null,'hidden tab should not start download');
   }finally{f.close();}
 });
