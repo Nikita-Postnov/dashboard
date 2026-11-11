@@ -134,6 +134,40 @@ def test_video_is_downloaded_as_file_and_open_graph_resolves_real_media(attachme
     assert 'meme.mp4' in response.headers['content-disposition']
 
 
+
+def test_video_supports_browser_range_requests(attachment_client, monkeypatch):
+    client, *_ = attachment_client
+    raw = b'0123456789abcdef'
+    monkeypatch.setattr(M, 'fetch_remote', lambda *args: (raw, 'video/mp4', args[0]))
+    token = M.sign(111, 'https://example.org/movie.mp4', 'video')
+    path = '/api/memes/online/media'
+    response = client.get(path, params={'token': token}, headers={'Range': 'bytes=4-7'})
+    assert response.status_code == 206
+    assert response.content == b'4567'
+    assert response.headers['content-range'] == 'bytes 4-7/16'
+    assert response.headers['accept-ranges'] == 'bytes'
+    assert response.headers['content-type'] == 'video/mp4'
+    suffix = client.get(path, params={'token': token}, headers={'Range': 'bytes=-3'})
+    assert suffix.status_code == 206 and suffix.content == b'def'
+    open_end = client.get(path, params={'token': token}, headers={'Range': 'bytes=12-'})
+    assert open_end.status_code == 206 and open_end.content == b'cdef'
+    plain = client.get(path, params={'token': token})
+    assert plain.status_code == 200 and plain.content == raw
+
+
+@pytest.mark.parametrize('header', ['bytes=50-', 'bytes=4-3', 'bytes=0-1,5-9',
+                                     'bytes=-0', 'invalid'])
+def test_video_rejects_invalid_byte_ranges(attachment_client, monkeypatch, header):
+    client, *_ = attachment_client
+    monkeypatch.setattr(M, 'fetch_remote', lambda *args: (b'0123456789', 'video/mp4', args[0]))
+    token = M.sign(111, 'https://example.org/movie.mp4', 'video')
+    result = client.get('/api/memes/online/media', params={'token': token},
+                        headers={'Range': header})
+    assert result.status_code == 416
+    assert result.headers['content-range'] == 'bytes */10'
+
+
+
 def test_an_embed_page_is_not_misrepresented_as_a_downloadable_video(attachment_client, monkeypatch):
     client, *_ = attachment_client
     monkeypatch.setattr(M, 'fetch_remote', lambda *args: (b'<iframe src="video.html"></iframe>', 'text/html', args[0]))

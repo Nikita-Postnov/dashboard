@@ -561,7 +561,8 @@
         status.textContent='Нажать ▶ в плеере. Если источник недоступен — открыть оригинал.';
       }else{
         node=document.createElement('video');node.controls=true;node.playsInline=true;node.preload='metadata';node.src=mediaURL(item);node.setAttribute('aria-label',item.title || 'Видео-мем');
-        node.onerror=()=>{if(alive())status.textContent='Видео не загрузилось. Открыть оригинал или попробовать другой мем.';};
+        node.onerror=()=>{if(alive())status.textContent='Видео не загрузилось у источника. Нажми «Оригинал» для просмотра на сайте.';};
+        node.addEventListener('stalled',()=>{if(alive())status.textContent='Источник медленно отдаёт видео. Попробуй «Оригинал».';});
         node.onloadeddata=()=>{if(alive())status.textContent='';};
         status.textContent='Загружаю видео…';
       }
@@ -626,7 +627,7 @@
     }
     for(const item of M.items.slice(M.renderedCount)){
       const card=document.createElement('article');card.className='meme-card';card.id='meme-'+item.id;
-      if(item.preview_token){const image=document.createElement('img');image.src=mediaURL({token:item.preview_token});image.loading='lazy';image.decoding='async';image.alt=item.title || 'Мем';
+      if(item.preview_token){const image=document.createElement('img');image.src=mediaURL({token:item.kind==='gif'?item.token:item.preview_token});image.loading='lazy';if(item.kind!=='gif')image.decoding='async';image.alt=item.title || 'Мем';
         image.referrerPolicy='no-referrer';image.tabIndex=0;image.setAttribute('role','button');image.setAttribute('aria-label',item.kind==='video'?'Открыть видео':'Открыть мем крупно');
         image.onclick=()=>item.kind==='video'?M.play(item,card):M.view(item);image.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();image.click();}};
         image.onerror=()=>{image.alt='Превью недоступно. Открыть оригинал';};card.append(image);}

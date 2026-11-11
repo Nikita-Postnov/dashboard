@@ -371,6 +371,28 @@ def media(data, as_png=False):
     return raw, mime
 
 
+
+def video_byte_range(value, length):
+    """Return a bounded single byte range; reject multipart and malformed ranges."""
+    if not value or not isinstance(value, str) or len(value) > 100:
+        raise ValueError('Неверный диапазон видео')
+    match = re.fullmatch(r'bytes=(\\d*)-(\\d*)', value.strip())
+    if not match or not any(match.groups()) or length <= 0:
+        raise ValueError('Неверный диапазон видео')
+    first, last = match.groups()
+    if first:
+        start = int(first)
+        end = int(last) if last else length - 1
+    else:
+        count = int(last)
+        if count == 0:
+            raise ValueError('Пустой диапазон видео')
+        start, end = max(0, length - count), length - 1
+    if start >= length or end < start:
+        raise ValueError('Диапазон за пределами файла')
+    return start, min(end, length - 1)
+
+
 def register(app, env):
     def uid(request):
         return int(request.state.uid)
@@ -424,6 +446,19 @@ def register(app, env):
             data = verify(token, uid(request))
             raw, mime = await asyncio.to_thread(media, data, as_png)
             headers = dict(NO_STORE)
+            if mime.startswith('video/'):
+                headers['Accept-Ranges'] = 'bytes'
+                range_header = request.headers.get('range')
+                if range_header and not download:
+                    try:
+                        start, end = video_byte_range(range_header, len(raw))
+                    except ValueError:
+                        return Response(status_code=416, headers={
+                            **headers, 'Content-Range': f'bytes */{len(raw)}'
+                        })
+                    headers['Content-Range'] = f'bytes {start}-{end}/{len(raw)}'
+                    return Response(raw[start:end + 1], status_code=206,
+                                    media_type=mime, headers=headers)
             if download:
                 ext = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp',
                        'image/avif': 'avif', 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov'}[mime]

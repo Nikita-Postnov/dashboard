@@ -71,3 +71,18 @@ test('final debounced meme query still fetches and renders fresh results',async(
     assert.equal(f.w.document.getElementById('memes-count').textContent,'1');
   }finally{f.close();}
 });
+
+
+test('GIF uses animated original rather than static preview thumbnail',()=>{
+  const f=setup();
+  try {
+    f.M.items=[{id:'animated',kind:'gif',title:'GIF',
+      token:'animated-original-token',preview_token:'still-thumbnail-token',
+      url:'https://example.com/animated.gif'}];
+    f.M.render();
+    const img=f.gallery.querySelector('.meme-card img');
+    assert.ok(img,'GIF image is rendered');
+    assert.match(img.src,/animated-original-token/);
+    assert.doesNotMatch(img.src,/still-thumbnail-token/);
+  }finally{f.close();}
+});
