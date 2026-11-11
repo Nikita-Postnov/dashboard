@@ -7,6 +7,7 @@
   var key = '', pinned = [], configured = false, overview = [], sequence = 0;
   var details = new Map(), pending = new Set(), busy = false, timer = null;
   var choice = null, lastStatus = '';
+  var MAX_PINNED = 50;
 
   function el(name) { return document.getElementById('shared-widget-' + name); }
   function userId() {
@@ -16,12 +17,13 @@
   }
   function settingsKey() { return 'shared_widget_v2:' + userId(); }
   function validId(value) {
+    if (!/^[1-9]\d*$/.test(String(value))) return null;
     var n = Number(value);
-    return Number.isSafeInteger(n) && n > 0 ? n : null;
+    return Number.isSafeInteger(n) ? n : null;
   }
   function normalizeIds(values) {
     if (!Array.isArray(values)) return [];
-    return Array.from(new Set(values.map(validId).filter(Boolean))).slice(0, 50);
+    return Array.from(new Set(values.map(validId).filter(Boolean))).slice(0, MAX_PINNED);
   }
   function hydrate() {
     var next = settingsKey();
@@ -126,8 +128,8 @@
     }).join('') || '<option value="">Все доступные списки уже добавлены</option>';
     if (picker._options !== markup) { picker.innerHTML = markup; picker._options = markup; }
     picker.value = choice ? String(choice) : '';
-    picker.disabled = !available.length;
-    if (add) add.disabled = !choice;
+    picker.disabled = !available.length || pinned.length >= MAX_PINNED;
+    if (add) add.disabled = !choice || pinned.length >= MAX_PINNED;
   }
   function render() {
     pickerRender();
@@ -258,12 +260,13 @@
   window.shWidgetSelect = function (value) {
     choice = validId(value);
     var add = el('add');
-    if (add) add.disabled = !choice || pinned.includes(choice);
+    if (add) add.disabled = !choice || pinned.includes(choice) ||
+      pinned.length >= MAX_PINNED;
   };
   window.shWidgetAdd = function () {
     hydrate();
     var id = choice || validId(el('select') && el('select').value);
-    if (!id || pinned.includes(id) ||
+    if (!id || pinned.includes(id) || pinned.length >= MAX_PINNED ||
         !overview.some(function (entry) { return validId(entry.id) === id; })) return;
     pinned.push(id); save(); ++sequence; busy = false;
     lastStatus = ''; render(); loadSharedWidget(true);
