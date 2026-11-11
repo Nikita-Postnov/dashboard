@@ -9,7 +9,7 @@ assert.ok(js, 'tab search inline script exists');
 function setup() {
   const dom = new JSDOM('<!doctype html><html><body><div class="np-tab-search">'
     + '<input id="np-tab-search-input"><button id="np-tab-search-clear"></button></div>'
-    + '<div id="np-tab-search-empty" hidden></div>'
+    + '<div id="np-tab-search-empty" hidden>Вкладка не найдена. Скрытые вкладки можно включить в «Система → Мои вкладки».</div>'
     + '<nav class="tabs">'
     + '<button class="tab" data-tab="today"><span class="tab-icon">☀</span><span class="tab-label">Сегодня</span></button>'
     + '<button class="tab" data-tab="map"><span class="tab-label">Карта</span></button>'
@@ -43,7 +43,7 @@ test('hidden tabs remain hidden and are not exposed by search',()=>{
     f.query('пароли');
     assert.deepEqual(f.visible(),[]);
     assert.equal(f.empty.hidden,false);
-    assert.match(f.empty.textContent || 'Скрытые вкладки можно включить','Скрытые вкладки');
+    assert.match(f.empty.textContent,/Скрытые вкладки/);
     f.query('');
     assert.equal(f.w.document.querySelector('[data-tab="vault"]').classList.contains('np-tab-hidden'),true);
   }finally{f.close();}
