@@ -219,6 +219,6 @@ test('markup, source routing and Today integration are present',()=>{
   assert.match(html,/id="shared-widget-extra"/);
   assert.match(html,/id="shared-widget-add"/);
   assert.match(html,/miniapp\/today-shared-widget\.js/);
-  assert.match(html,/async function loadToday\(\) \{\s+loadSharedWidget\(false\)/);
+  assert.match(html,/async function loadToday\\(\\) \\{\\s+_todaySharedWidgetBoot\\(\\)/);
   assert.match(html,/_sw\.style\.display = tab === 'today' \? '' : 'none'/);
 });
