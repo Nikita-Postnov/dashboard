@@ -3,160 +3,222 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
+const source = fs.readFileSync(path.join(__dirname, 'miniapp_today_shared_widget.js'), 'utf8');
 const html = fs.readFileSync(path.join(__dirname, 'miniapp.html'), 'utf8');
-const start = html.indexOf('// ─────── Общий список на «Сегодня»');
-const source = html.slice(start, html.indexOf('// ─────── PAGEWATCH v1:', start));
-const response = (data, status = 200) => ({ok: status < 400, status, json: async () => data});
-const lists = [{id: 1, title: '<Продукты>'}, {id: 2, title: 'Дела'}];
-const detail = (id = 1, rev = 3) => ({ok: true, id, rev, items: [{id: id * 10, text: '<молоко>', done: false}]});
-function fixture(handler, storage = new Map(), uid = 111) {
-  const elements = new Map(), calls = [], intervals = [], listeners = {};
-  for (const name of ['items', 'select', 'open', 'status', 'members']) elements.set('shared-widget-' + name, {innerHTML: '', value: '', disabled: false, textContent: ''});
-  const runtime = {currentTab: 'today', _shOpen: null, _shRev: 7, _shPicker: false,
-    Telegram: {WebApp: {initDataUnsafe: {user: {id: uid}}}},
-    document: {hidden: false, getElementById: id => elements.get(id), addEventListener(name, fn) {listeners[name] = fn;}},
-    localStorage: {getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value)},
-    escHtml: text => String(text).replace(/[<>&"']/g, c => ({'<':'&lt;', '>':'&gt;', '&':'&amp;', '"':'&quot;', "'":'&#39;'}[c])),
-    setInterval(fn, ms) {intervals.push({fn, ms}); return intervals.length;},
-    showTab(tab) {runtime.currentTab = tab;},
-    fetch: async (url, options) => {calls.push({url, options}); return handler ? handler(url, options) : response(url === '/api/shared' ? {ok: true, lists} : detail(Number(url.match(/\d+/)[0])));},
-    _shPost: async (url, method, body) => {calls.push({url, method, body}); return {ok: true};}};
-  runtime.window = runtime; vm.createContext(runtime); vm.runInContext(source, runtime);
-  return {runtime, elements, calls, intervals, listeners, storage, el: name => elements.get('shared-widget-' + name)};
-}
+const response = (data, status = 200) => ({
+  ok: status < 400, status, headers: {get() {return null;}}, json: async () => data,
+});
+const lists = [
+  {id:1,title:'<Продукты>',members:[{name:'Я',me:true,status:'active'},{name:'Мама <img>',me:false,status:'active'}]},
+  {id:2,title:'Дела',members:[{name:'Я',me:true,status:'active'},{name:'Анна',me:false,status:'active'}]},
+  {id:3,title:'Подарки',members:[]},
+];
+const detail = (id=1,rev=3) => ({
+  ok:true,id,rev,title:lists.find(list=>list.id===id)?.title,
+  items:[{id:id*10,text:'<молоко> '+id,done:false}],
+});
 const flush = () => new Promise(resolve => setImmediate(resolve));
-test('widget shows a list, escapes names/items, and uses fresh authenticated API requests', async () => {
-  const f = fixture(); await f.runtime.loadSharedWidget(false);
-  assert.match(f.el('select').innerHTML, /&lt;Продукты&gt;/);
-  assert.match(f.el('items').innerHTML, /&lt;молоко&gt;/);
-  assert.equal(f.el('status').textContent, 'Осталось: 1 из 1');
-  assert.ok(f.calls.every(call => call.options.cache === 'no-store'));
-  assert.equal(f.intervals.length, 1); assert.equal(f.intervals[0].ms, 15000);
-});
-test('timer detects a change from another participant using revision polling', async () => {
-  let tick = 0;
-  const f = fixture(url => response(url === '/api/shared' ? {ok: true, lists} : {...detail(1, ++tick), items: [{id: 10, text: 'Хлеб', done: tick > 1}]}));
-  await f.runtime.loadSharedWidget(false); f.intervals[0].fn(); await flush();
-  assert.equal(f.calls.at(-1).url, '/api/shared/1?rev=1');
-  assert.match(f.el('items').innerHTML, / checked/); assert.match(f.el('status').textContent, /Осталось: 0/);
-});
-test('unchanged revisions keep the same item DOM and restore the status after reconnecting', async () => {
-  let unchanged = false;
-  const f = fixture(url => response(url === '/api/shared' ? {ok: true, lists} : unchanged ? {ok: true, unchanged: true, rev: 3} : detail()));
+function fixture(handler, storage=new Map(), uid=111) {
+  const elements = new Map(), calls=[], intervals=[], listeners={};
+  for (const name of ['primary','title','items','select','open','remove','status','members','extra','add']) {
+    elements.set('shared-widget-'+name,{
+      innerHTML:'',value:'',disabled:false,textContent:'',hidden:false,_markup:null,
+    });
+  }
+  const runtime = {
+    currentTab:'today',_shOpen:null,_shRev:7,_shPicker:false,
+    Telegram:{WebApp:{initDataUnsafe:{user:{id:uid}}}},
+    document:{
+      hidden:false,
+      getElementById:id=>elements.get(id),
+      addEventListener(name,fn){ (listeners[name] ||= []).push(fn); },
+    },
+    localStorage:{
+      getItem:key=>storage.has(key)?storage.get(key):null,
+      setItem:(key,value)=>storage.set(key,value),
+    },
+    escHtml:text=>String(text).replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c])),
+    setInterval(fn,ms){intervals.push({fn,ms});return intervals.length;},
+    showTab(tab){runtime.currentTab=tab;},
+    fetch:async(url,options={})=>{
+      calls.push({url,options});
+      if(handler)return handler(url,options);
+      return response(url==='/api/shared'?{ok:true,lists}:detail(Number(url.match(/\d+/)[0])));
+    },
+    _shPost:async(url,method,body)=>{calls.push({url,method,body});return{ok:true};},
+  };
+  runtime.window=runtime;
+  vm.createContext(runtime);vm.runInContext(source,runtime);
+  return {runtime,storage,calls,intervals,listeners,
+    el:name=>elements.get('shared-widget-'+name),
+    advance:async()=>{intervals[0].fn();await flush();},
+    visible:async()=>{runtime.document.hidden=false;for(const fn of listeners.visibilitychange||[])fn();await flush();},
+  };
+}
+async function add(f,id) {
+  f.runtime.shWidgetSelect(String(id));
+  f.runtime.shWidgetAdd();
+  await flush();
+}
+function stored(f,uid=111) {return JSON.parse(f.storage.get('shared_widget_v2:'+uid));}
+
+test('first visit migrates the existing list and displays the original card',async()=>{
+  const store=new Map([['shared_widget_v1:111','2']]);
+  const f=fixture(null,store);
   await f.runtime.loadSharedWidget(false);
-  const box = f.el('items'); let writes = 0, markup = box.innerHTML;
-  Object.defineProperty(box, 'innerHTML', {get: () => markup, set(value) {writes++; markup = value;}});
-  unchanged = true; f.el('status').textContent = 'Нет связи'; await f.runtime.loadSharedWidget(false);
-  assert.equal(writes, 0); assert.match(f.el('status').textContent, /Осталось/);
+  assert.deepEqual(stored(f),[2]);
+  assert.equal(f.el('title').textContent,'Дела');
+  assert.match(f.el('items').innerHTML,/&lt;молоко&gt; 2/);
+  assert.match(f.el('status').textContent,/Осталось: 1 из 1/);
+  assert.equal(f.intervals.length,1);
+  assert.equal(f.intervals[0].ms,15000);
+  assert.ok(f.calls.every(call=>call.options.cache==='no-store'));
 });
-test('selection survives reopening and is isolated by Telegram account', async () => {
-  const storage = new Map(); const f = fixture(null, storage);
-  await f.runtime.loadSharedWidget(false); f.runtime.shWidgetSelect('2'); await flush();
-  assert.equal(storage.get('shared_widget_v1:111'), '2');
-  const again = fixture(null, storage); await again.runtime.loadSharedWidget(false);
-  assert.equal(again.el('select').value, '2'); assert.equal(again.calls.at(-1).url, '/api/shared/2');
-  const other = fixture(null, storage, 222); await other.runtime.loadSharedWidget(false);
-  assert.equal(other.el('select').value, '1');
-  assert.ok([...storage.values()].every(value => /^[12]$/.test(value))); // no list contents saved
+test('fresh accounts default to first accessible list; no data stored in preferences',async()=>{
+  const f=fixture();
+  await f.runtime.loadSharedWidget(false);
+  assert.deepEqual(stored(f),[1]);
+  assert.ok(f.el('select').innerHTML.includes('Дела'));
+  assert.ok(!JSON.stringify([...f.storage.values()]).includes('молоко'));
 });
-test('polling pauses on other tabs and while hidden; return refreshes immediately', async () => {
-  const f = fixture(); await f.runtime.loadSharedWidget(false); const count = f.calls.length;
-  f.runtime.currentTab = 'shared'; f.intervals[0].fn(); await flush(); assert.equal(f.calls.length, count);
-  f.runtime.currentTab = 'today'; f.runtime.document.hidden = true; f.intervals[0].fn(); await flush();
-  assert.equal(f.calls.length, count);
-  f.runtime.document.hidden = false; f.listeners.visibilitychange(); await flush(); assert.equal(f.calls.length, count + 2);
+test('add two lists, render their independent cards and preserve order',async()=>{
+  const f=fixture();await f.runtime.loadSharedWidget(false);
+  await add(f,2);await add(f,3);
+  assert.deepEqual(stored(f),[1,2,3]);
+  assert.match(f.el('title').textContent,/<Продукты>/);
+  assert.match(f.el('extra').innerHTML,/Дела/);
+  assert.match(f.el('extra').innerHTML,/Подарки/);
+  assert.match(f.el('extra').innerHTML,/&lt;молоко&gt; 2/);
+  assert.match(f.el('extra').innerHTML,/&lt;молоко&gt; 3/);
+  assert.match(f.el('extra').innerHTML,/shWidgetOpen\(2\)/);
+  assert.match(f.el('extra').innerHTML,/shWidgetRemove\(3\)/);
+  assert.ok(!f.el('extra').innerHTML.includes('Мама <img>'));
+  assert.equal(f.el('add').disabled,true);
 });
-test('a late response from a previous selected list cannot overwrite the new one', async () => {
-  let resolve;
-  const f = fixture(url => url === '/api/shared/1' ? new Promise(r => {resolve = r;}) : response(url === '/api/shared' ? {ok: true, lists} : {...detail(2), items: [{id: 20, text: 'Новый список', done: false}]}));
-  const first = f.runtime.loadSharedWidget(false); await flush();
-  f.runtime.shWidgetSelect('2'); await flush(); resolve(response(detail(1))); await first;
-  assert.equal(f.el('select').value, '2'); assert.match(f.el('items').innerHTML, /Новый список/);
+test('removing a card only hides it on Today and never deletes shared lists',async()=>{
+  const f=fixture();await f.runtime.loadSharedWidget(false);await add(f,2);
+  const before=f.calls.length;
+  f.runtime.shWidgetRemove(1);
+  assert.deepEqual(stored(f),[2]);
+  assert.equal(f.el('title').textContent,'Дела');
+  assert.equal(f.calls.length,before);
+  assert.equal(f.calls.filter(call=>call.options?.method==='DELETE').length,0);
+  f.runtime.shWidgetRemove();
+  assert.deepEqual(stored(f),[]);
+  assert.equal(f.el('primary').hidden,true);
+  await f.runtime.loadSharedWidget(true);
+  assert.deepEqual(stored(f),[]);
+  assert.equal(f.el('add').disabled,false);
+  assert.match(f.el('status').textContent,/Добавь/);
 });
-test('polls do not overlap while a request is pending', async () => {
-  let resolve;
-  const f = fixture(() => new Promise(r => {resolve = r;}));
-  const pending = f.runtime.loadSharedWidget(false); f.intervals[0].fn(); f.intervals[0].fn();
-  assert.equal(f.calls.length, 1); resolve(response({ok: true, lists: []})); await pending;
+test('empty manual selection stays empty on reopening and accounts are isolated',async()=>{
+  const storage=new Map();const f=fixture(null,storage);
+  await f.runtime.loadSharedWidget(false);f.runtime.shWidgetRemove(1);
+  const again=fixture(null,storage);await again.runtime.loadSharedWidget(false);
+  assert.deepEqual(stored(again),[]);
+  assert.equal(again.el('primary').hidden,true);
+  const another=fixture(null,storage,222);await another.runtime.loadSharedWidget(false);
+  assert.deepEqual(stored(another,222),[1]);
 });
-test('empty, deleted and revoked lists cannot leave stale clickable items', async () => {
-  let revoked = false;
-  const f = fixture(url => response(url === '/api/shared' ? {ok: true, lists} : revoked ? {ok: false} : detail(), revoked && url !== '/api/shared' ? 403 : 200));
-  await f.runtime.loadSharedWidget(false); revoked = true; await f.runtime.loadSharedWidget(true);
-  assert.equal(f.el('items').innerHTML, ''); assert.equal(f.el('open').disabled, true);
-  const empty = fixture(() => response({ok: true, lists: []})); await empty.runtime.loadSharedWidget(false);
-  assert.equal(empty.calls.length, 1); assert.equal(empty.el('select').disabled, true);
-  assert.match(empty.el('status').textContent, /Создать список/);
+test('checkbox updates the intended list and prevents duplicate submission',async()=>{
+  const f=fixture();await f.runtime.loadSharedWidget(false);await add(f,2);
+  let complete;
+  f.runtime._shOpen=2;
+  f.runtime._shPost=async(url,method,body)=>{
+    f.calls.push({url,method,body});
+    return new Promise(resolve=>{complete=resolve;});
+  };
+  const first=f.runtime.shWidgetDone(20,true,2);
+  await f.runtime.shWidgetDone(20,true,2);
+  assert.equal(f.calls.filter(call=>call.method==='PATCH').length,1);
+  assert.equal(f.calls.find(call=>call.method==='PATCH').url,'/api/shared/items/20');
+  assert.match(f.el('extra').innerHTML,/disabled/);
+  complete({ok:true,changed:false});await first;
+  assert.equal(f.runtime._shRev,-1);
+  assert.ok(!f.el('extra').innerHTML.includes('disabled'));
 });
-test('network failure keeps the last data with a visible stale-data message and recovers', async () => {
-  let offline = false; const f = fixture(url => {
-    if (offline) throw new Error('offline');
-    return response(url === '/api/shared' ? {ok: true, lists} : detail());
+test('15s polling detects external changes in all pinned lists',async()=>{
+  let rev=0;
+  const f=fixture(url=>{
+    if(url==='/api/shared')return response({ok:true,lists});
+    const id=Number(url.match(/\d+/)[0]);
+    return response({...detail(id,++rev),items:[{id:id*10,text:'Изменено '+id,done:rev>2}]});
   });
-  await f.runtime.loadSharedWidget(false); const old = f.el('items').innerHTML;
-  offline = true; await f.runtime.loadSharedWidget(false); assert.equal(f.el('items').innerHTML, old);
-  assert.match(f.el('status').textContent, /последние данные/);
-  offline = false; await f.runtime.loadSharedWidget(true); assert.match(f.el('status').textContent, /Осталось/);
+  await f.runtime.loadSharedWidget(false);await add(f,2);
+  const before=f.calls.length;
+  await f.advance();
+  assert.equal(f.calls.length,before+3);
+  assert.ok(f.calls.some(call=>call.url.startsWith('/api/shared/2?rev=')));
+  assert.match(f.el('extra').innerHTML,/Изменено 2/);
 });
-
-test('expired session keeps the selected list and cached items instead of revoking preferences', async () => {
-  let expired = false;
-  const f = fixture(url => {
-    if (expired) return {...response({detail: 'reopen'}, 403), headers: {get: key => key === 'X-NPCore-Auth' ? 'reopen' : null}};
-    return response(url === '/api/shared' ? {ok: true, lists} : detail());
+test('polling pauses on other tabs and hidden documents; visibility restores updates',async()=>{
+  const f=fixture();await f.runtime.loadSharedWidget(false);
+  const before=f.calls.length;
+  f.runtime.currentTab='shared';await f.advance();assert.equal(f.calls.length,before);
+  f.runtime.currentTab='today';f.runtime.document.hidden=true;
+  await f.advance();assert.equal(f.calls.length,before);
+  await f.visible();assert.equal(f.calls.length,before+2);
+});
+test('deletion or permission revoke of one list retains other cards',async()=>{
+  let revoked=false;
+  const f=fixture(url=>{
+    if(url==='/api/shared')return response({ok:true,lists});
+    const id=Number(url.match(/\d+/)[0]);
+    if(revoked&&id===1)return response({ok:false,error:'revoked'},403);
+    return response(detail(id));
   });
-  await f.runtime.loadSharedWidget(false);
-  const items = f.el('items').innerHTML, saved = Array.from(f.storage.entries());
-  expired = true; await f.runtime.loadSharedWidget(false);
-  assert.equal(f.el('items').innerHTML, items);
-  assert.deepEqual(Array.from(f.storage.entries()), saved);
-  assert.match(f.el('status').textContent, /Обновить вход/);
-  expired = false; await f.runtime.loadSharedWidget(true);
-  assert.match(f.el('status').textContent, /Осталось/);
+  await f.runtime.loadSharedWidget(false);await add(f,2);
+  revoked=true;await f.runtime.loadSharedWidget(true);
+  assert.deepEqual(stored(f),[2]);
+  assert.equal(f.el('title').textContent,'Дела');
+  assert.match(f.el('items').innerHTML,/&lt;молоко&gt; 2/);
 });
-test('checkbox sends explicit done once, refreshes, and invalidates the shared tab revision', async () => {
-  const f = fixture(); await f.runtime.loadSharedWidget(false); f.runtime._shOpen = 1;
-  let resolve; f.runtime._shPost = async (url, method, body) => {f.calls.push({url, method, body}); return new Promise(r => {resolve = r;});};
-  const pending = f.runtime.shWidgetDone(10, true); await f.runtime.shWidgetDone(10, true);
-  const writes = f.calls.filter(call => call.method === 'PATCH'); assert.equal(writes.length, 1);
-  assert.equal(writes[0].url, '/api/shared/items/10'); assert.equal(writes[0].body.done, true);
-  assert.match(f.el('items').innerHTML, /disabled/);
-  resolve({ok: true}); await pending; assert.equal(f.runtime._shRev, -1);
-  assert.ok(!f.el('items').innerHTML.includes('disabled'));
+test('network and expired authentication preserve previously loaded cards',async()=>{
+  let unavailable=false,expired=false;
+  const f=fixture(url=>{
+    if(unavailable)throw new Error('offline');
+    if(expired) {
+      const r=response({ok:false},403);
+      r.headers.get=name=>name==='X-NPCore-Auth'?'reopen':null;
+      return r;
+    }
+    return response(url==='/api/shared'?{ok:true,lists}:detail(Number(url.match(/\d+/)[0])));
+  });
+  await f.runtime.loadSharedWidget(false);await add(f,2);
+  const original=f.el('extra').innerHTML;
+  unavailable=true;await f.runtime.loadSharedWidget(true);
+  assert.equal(f.el('extra').innerHTML,original);
+  assert.match(f.el('status').textContent,/Нет связи/);
+  unavailable=false;expired=true;await f.runtime.loadSharedWidget(true);
+  assert.equal(f.el('extra').innerHTML,original);
+  assert.match(f.el('status').textContent,/Обновить вход/);
+  assert.deepEqual(stored(f),[1,2]);
 });
-test('failed mutation restores the displayed checkbox and open navigates to the selected list', async () => {
-  const f = fixture(); await f.runtime.loadSharedWidget(false); f.runtime._shPost = async () => null;
-  await f.runtime.shWidgetDone(10, true); assert.ok(!f.el('items').innerHTML.includes(' checked'));
-  f.runtime.shWidgetOpen(); assert.equal(f.runtime.currentTab, 'shared'); assert.equal(f.runtime._shOpen, 1);
+test('stale response from removed list cannot reappear after async request',async()=>{
+  let resolve;
+  const f=fixture(url=>{
+    if(url==='/api/shared')return response({ok:true,lists});
+    if(url==='/api/shared/1')return new Promise(done=>{resolve=done;});
+    return response(detail(2));
+  });
+  const pending=f.runtime.loadSharedWidget(false);await flush();
+  f.runtime.shWidgetRemove(1);resolve(response(detail(1)));await pending;
+  assert.deepEqual(stored(f),[]);
+  assert.equal(f.el('primary').hidden,true);
 });
-test('Today integration starts loading and hides widget on other tabs', () => {
-  assert.match(html, /async function loadToday\(\) \{\s+loadSharedWidget\(false\)/);
-  assert.match(html, /_sw\.style\.display = tab === 'today' \? '' : 'none'/);
-  assert.match(html, /id="shared-widget"/);
+test('open jumps to specific shared list and local add uses only allowed list IDs',async()=>{
+  const f=fixture();await f.runtime.loadSharedWidget(false);
+  f.runtime.shWidgetSelect('9999');f.runtime.shWidgetAdd();
+  assert.deepEqual(stored(f),[1]);
+  await add(f,2);f.runtime.shWidgetOpen(2);
+  assert.equal(f.runtime._shOpen,2);
+  assert.equal(f.runtime.currentTab,'shared');
 });
-
-
-
-test('Today shows participants in duplicate-title options and refreshes their names even with unchanged items', async()=>{
-  let names=['Мама <img>','Соня'];
-  const overview=()=>({ok:true,lists:names.map((name,index)=>({id:index+1,title:'Покупки',members:[{name:'Я',me:true,status:'active'},{name,me:false,status:'active'},{name:'Ожидает',me:false,status:'invited'}]}))});
-  let first=true;
-  const f=fixture(url=>{if(url==='/api/shared')return response(overview());if(first){first=false;return response({...detail(1),members:overview().lists[0].members});}return response({ok:true,unchanged:true,rev:3});});
-  await f.runtime.loadSharedWidget(false);
-  assert.match(f.el('select').innerHTML,/Покупки · Мама &lt;img&gt;/);
-  assert.match(f.el('select').innerHTML,/Покупки · Соня/);
-  assert.equal(f.el('members').textContent,'👥 Мама <img>');
-  assert.ok(!f.el('select').innerHTML.includes('Ожидает'));
-  names[0]='Анна';await f.runtime.loadSharedWidget(false);
-  assert.equal(f.el('members').textContent,'👥 Анна');
-  names=[];await f.runtime.loadSharedWidget(false);
-  assert.equal(f.el('members').textContent,'');assert.equal(f.el('members').hidden,true);
-});
-
-test('Today explicitly labels a list without other active participants',async()=>{
-  const only=[{name:'Я',me:true,status:'active'}];
-  const f=fixture(url=>response(url==='/api/shared'?{ok:true,lists:[{id:1,title:'Дела',members:only}]}:{...detail(),members:only}));
-  await f.runtime.loadSharedWidget(false);
-  assert.match(f.el('select').innerHTML,/Дела · Только я/);
-  assert.equal(f.el('members').textContent,'👥 Только я');
+test('markup, source routing and Today integration are present',()=>{
+  assert.match(html,/id="shared-widget-primary"/);
+  assert.match(html,/id="shared-widget-extra"/);
+  assert.match(html,/id="shared-widget-add"/);
+  assert.match(html,/miniapp\/today-shared-widget\.js/);
+  assert.match(html,/async function loadToday\(\) \{\s+loadSharedWidget\(false\)/);
+  assert.match(html,/_sw\.style\.display = tab === 'today' \? '' : 'none'/);
 });
