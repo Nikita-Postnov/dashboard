@@ -51,6 +51,20 @@ class MemeFeedTests(unittest.TestCase):
         self.assertEqual(requests, [("смешные мемы", 1), ("смешные мемы", 2)])
         self.assertTrue(self.path.exists())
 
+    def test_video_search_has_bounded_attempts_and_starts_on_first_page(self):
+        requests = []
+
+        def provider(query, kind, page, proxy):
+            requests.append((query, kind, page))
+            return []
+
+        result = self.next(111, provider, kind="video")
+        self.assertTrue(result["exhausted"])
+        self.assertEqual(result["attempts"], 2)
+        self.assertEqual(len(requests), 2)
+        self.assertTrue(all(kind == "video" and page == 1
+                            for _, kind, page in requests))
+
     def test_repeated_provider_results_never_reappear(self):
         def provider(*_):
             return [item("same")]

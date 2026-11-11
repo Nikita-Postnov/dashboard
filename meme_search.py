@@ -255,14 +255,35 @@ def search_web(query, kind, page, proxy=None):
     with SLOTS, DDGS(proxy=proxy, timeout=10) as search:
         options = {'region': 'ru-ru', 'safesearch': 'off', 'page': page, 'max_results': 24}
         if kind == 'video':
-            #НП: При пустой выдаче DDGS используем резервный видеопоиск.
+            #НП: Видео часто отсутствуют в DDGS videos. Ищем страницы
+            # с разрешёнными встроенными плеерами как резервный источник.
+            rows = []
             try:
                 rows = list(search.videos(words, duration='short', **options))
-            except Exception as exc:
-                if 'No results found' not in str(exc):
-                    raise
-                rows = []
-            return rows if rows else bing_video_search(words, page)
+            except Exception:
+                pass
+            if rows:
+                return rows
+            try:
+                hits = list(search.text(words + ' видео site:youtube.com/watch',
+                                        region='ru-ru', safesearch='off', max_results=24))
+                for hit in hits:
+                    if not isinstance(hit, dict):
+                        continue
+                    url = hit.get('href') or hit.get('url')
+                    try:
+                        if not embed_video(url):
+                            continue
+                        rows.append({'content': web_url(url),
+                                     'title': str(hit.get('title') or 'Видео-мем')[:300],
+                                     'images': {}})
+                    except (TypeError, ValueError):
+                        continue
+            except Exception:
+                pass
+            if rows:
+                return rows
+            return bing_video_search(words, page)
         rows = list(search.images(words, type_image='gif' if kind == 'gif' else None, **options))
         if kind == 'gif':
             #НП: Не выдаём статические изображения за анимированные GIF.
