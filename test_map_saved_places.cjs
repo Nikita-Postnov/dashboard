@@ -19,6 +19,8 @@ function setup(handler) {
   w.confirm = () => true;
   w.eval(`
     window.shown=[];
+    var _map = null;
+    var _mapPts = [];
     function _mapAdd(lat,lon,name) {
       window.shown.push({lat,lon,name});
     }
@@ -110,14 +112,17 @@ test('название отображается текстом, а не HTML',as
   }finally{f.dom.window.close();}
 });
 
-test('переименование меняет только название и сохраняет координаты',async()=>{
+test('Изменить обновляет название и сохраняет адрес, координаты и прочие поля',async()=>{
   let places=[{name:'Дом',lat:55.7,lon:37.6,label:'Точный адрес',other:'сохранить'}];
   const calls=[];
   const f=setup(async(url,options)=>{
     calls.push({url,options});
     if(options?.method==='PATCH'){
+      assert.equal(url,'/api/map/places/edit');
       const body=JSON.parse(options.body);
-      assert.deepEqual(body,{old_name:'Дом',new_name:'Дом родителей'});
+      assert.deepEqual(body,{
+        old_name:'Дом',new_name:'Дом родителей',label:'Точный адрес',lat:55.7,lon:37.6
+      });
       places=places.map(p=>({...p,name:body.new_name}));
       return {ok:true,json:async()=>({ok:true,name:body.new_name,changed:true})};
     }
@@ -126,13 +131,14 @@ test('переименование меняет только название и
   try{
     await f.w._placesLoad();
     const edit=[...f.w.document.querySelectorAll('#map-saved button')]
-      .find(x=>x.textContent==='Переименовать');
-    assert.ok(edit,'Кнопка изменения названия видна');
+      .find(x=>x.textContent==='Изменить');
+    assert.ok(edit,'Единая кнопка изменения видна');
     edit.click();
-    const input=f.w.document.querySelector('[data-place-rename] input');
+    const editor=f.w.document.querySelector('[data-place-location]');
+    const input=editor.querySelector('[aria-label="Название места"]');
     assert.equal(input.value,'Дом');
     input.value='Дом родителей';
-    f.w.document.querySelector('[data-place-rename] button').click();
+    [...editor.querySelectorAll('button')].find(x=>x.textContent==='Сохранить').click();
     await new Promise(resolve=>setTimeout(resolve,25));
     assert.equal(calls.filter(x=>x.options?.method==='PATCH').length,1);
     assert.match(f.w.document.getElementById('map-saved').textContent,/Дом родителей/);
@@ -143,7 +149,7 @@ test('переименование меняет только название и
   }finally{f.dom.window.close();}
 });
 
-test('отмена редактирования по Escape ничего не отправляет',async()=>{
+test('отмена единого редактирования по Escape не отправляет запрос',async()=>{
   const calls=[];
   const f=setup(async(url,options)=>{calls.push({url,options});return{
     ok:true,json:async()=>({items:[{name:'Работа',lat:55,lon:37}]})
@@ -151,42 +157,46 @@ test('отмена редактирования по Escape ничего не о
   try{
     await f.w._placesLoad();
     [...f.w.document.querySelectorAll('#map-saved button')]
-      .find(x=>x.textContent==='Переименовать').click();
-    const input=f.w.document.querySelector('[data-place-rename] input');
+      .find(x=>x.textContent==='Изменить').click();
+    const input=f.w.document.querySelector('[data-place-location] [aria-label="Название места"]');
     input.value='Случайная правка';
     input.dispatchEvent(new f.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
-    assert.equal(f.w.document.querySelector('[data-place-rename]'),null);
+    assert.equal(f.w.document.querySelector('[data-place-location]'),null);
     assert.equal(calls.filter(x=>x.options?.method==='PATCH').length,0);
   }finally{f.dom.window.close();}
 });
 
-test('Enter сохраняет название, повторное имя не посылает запрос',async()=>{
+test('Enter сохраняет изменённое название, неизменённые поля не отправляются',async()=>{
   const calls=[];
+  let places=[{name:'Работа',lat:55,lon:37,label:'Офис'}];
   const f=setup(async(url,options)=>{
     calls.push({url,options});
-    return options?.method==='PATCH'
-      ? {ok:true,json:async()=>({ok:true,name:'Новая работа'})}
-      : {ok:true,json:async()=>({items:[{name:'Работа',lat:55,lon:37}]})};
+    if(options?.method==='PATCH'){
+      const body=JSON.parse(options.body);
+      places=places.map(p=>({...p,name:body.new_name}));
+      return {ok:true,json:async()=>({ok:true,name:body.new_name})};
+    }
+    return {ok:true,json:async()=>({items:places})};
   });
   try{
     await f.w._placesLoad();
     let edit=[...f.w.document.querySelectorAll('#map-saved button')]
-      .find(x=>x.textContent==='Переименовать');
+      .find(x=>x.textContent==='Изменить');
     edit.click();
-    const input=f.w.document.querySelector('[data-place-rename] input');
-    input.value='Работа';
-    f.w.document.querySelector('[data-place-rename] button').click();
+    const unchanged=f.w.document.querySelector('[data-place-location]');
+    [...unchanged.querySelectorAll('button')].find(x=>x.textContent==='Сохранить').click();
     assert.equal(calls.filter(x=>x.options?.method==='PATCH').length,0);
     edit.click();
-    const next=f.w.document.querySelector('[data-place-rename] input');
+    const next=f.w.document.querySelector('[data-place-location] [aria-label="Название места"]');
     next.value='Новая работа';
     next.dispatchEvent(new f.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
     await new Promise(resolve=>setTimeout(resolve,25));
     assert.equal(calls.filter(x=>x.options?.method==='PATCH').length,1);
+    assert.equal(places[0].name,'Новая работа');
   }finally{f.dom.window.close();}
 });
 
-test('пустое или занятое название показывает ошибку и сохраняет редактор',async()=>{
+test('пустое или занятое название показывает ошибку и сохраняет единый редактор',async()=>{
   let patchCount=0;
   const f=setup(async(url,options)=>{
     if(options?.method==='PATCH'){
@@ -198,20 +208,21 @@ test('пустое или занятое название показывает �
   try{
     await f.w._placesLoad();
     [...f.w.document.querySelectorAll('#map-saved button')]
-      .find(x=>x.textContent==='Переименовать').click();
-    const editor=f.w.document.querySelector('[data-place-rename]');
-    const input=editor.querySelector('input');
+      .find(x=>x.textContent==='Изменить').click();
+    const editor=f.w.document.querySelector('[data-place-location]');
+    const input=editor.querySelector('[aria-label="Название места"]');
+    const save=[...editor.querySelectorAll('button')].find(x=>x.textContent==='Сохранить');
     input.value='    ';
-    editor.querySelector('button').click();
+    save.click();
     assert.equal(patchCount,0);
-    assert.match(editor.textContent,/Введи новое название/);
+    assert.match(editor.textContent,/Укажи название места/);
     input.value='Работа';
-    editor.querySelector('button').click();
+    save.click();
     await new Promise(resolve=>setTimeout(resolve,20));
     assert.equal(patchCount,1);
     assert.match(editor.textContent,/Место с таким названием уже существует/);
-    assert.ok(f.w.document.querySelector('[data-place-rename]'));
-    assert.equal(editor.querySelector('button').disabled,false);
+    assert.ok(f.w.document.querySelector('[data-place-location]'));
+    assert.equal(save.disabled,false);
   }finally{f.dom.window.close();}
 });
 
