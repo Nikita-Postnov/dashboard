@@ -672,7 +672,7 @@
       }); removeQueued.className='np-action-danger'; row.append(removeQueued); box.appendChild(row);
     }
   };
-  const READ_PATHS = new Set(['/api/shared/templates','/api/notes','/api/todos','/api/todos/lists','/api/reminders','/api/shop','/api/checks','/api/today','/api/counts','/api/records/candidates','/api/records/link-summary']);
+  const READ_PATHS = new Set(['/api/shared/templates','/api/notes','/api/todos','/api/todos/lists','/api/reminders','/api/shop','/api/checks','/api/today','/api/counts','/api/records/candidates','/api/records/link-summary','/api/map/places']);
   let readAuthBlocked = false;
   function cacheable(url) {
     return url.origin === location.origin && (READ_PATHS.has(url.pathname) || /^\/api\/shared(?:\/\d+(?:\/history)?)?$/.test(url.pathname) || /^\/api\/calendar\/\d{4}\/\d{1,2}$/.test(url.pathname) || /^\/api\/records\/(note|todo|reminder)\/\d+(?:\/links)?$/.test(url.pathname));
@@ -712,42 +712,30 @@
     }
   }
 
-  // Постнов Никита
-  // Объединяем только одновременные обычные чтения списка задач.
-  let sharedTodoRead = null;
+  // Объединяем параллельные запросы только безопасного чтения.
+  // Каждый вызов получает собственную копию, а после ответа снова доступна свежая загрузка.
+  const COALESCED_READS = new Set([
+    '/api/todos', '/api/notes', '/api/reminders', '/api/shop', '/api/map/places'
+  ]);
+  const pendingReads = new Map();
   W.readJson = async function (input, options, onCached) {
     const url = new URL(input, location.href);
-    if (
-      url.origin !== location.origin ||
-      url.pathname !== '/api/todos' ||
-      url.search ||
-      options != null ||
-      onCached != null ||
-      !owned() ||
-      readAuthBlocked
-    ) {
+    if (url.origin !== location.origin || !COALESCED_READS.has(url.pathname) ||
+        url.search || options != null || onCached != null ||
+        !owned() || readAuthBlocked) {
       return readJsonOriginal(input, options, onCached);
     }
-
-    if (!sharedTodoRead) {
-      const request = readJsonOriginal(input, options, onCached);
-      sharedTodoRead = request;
-
-      // Постнов Никита
-      // После завершения разрешаем новый запрос за свежими данными.
+    const name = url.pathname;
+    let request = pendingReads.get(name);
+    if (!request) {
+      request = readJsonOriginal(input, options, onCached);
+      pendingReads.set(name, request);
       request.then(
-        () => {
-          if (sharedTodoRead === request) sharedTodoRead = null;
-        },
-        () => {
-          if (sharedTodoRead === request) sharedTodoRead = null;
-        }
+        () => { if (pendingReads.get(name) === request) pendingReads.delete(name); },
+        () => { if (pendingReads.get(name) === request) pendingReads.delete(name); }
       );
     }
-
-    // Постнов Никита
-    // Каждый вызывающий получает собственную копию списка.
-    return structuredClone(await sharedTodoRead);
+    return structuredClone(await request);
   };
   W.searchOffline = async function (query,options={}) {
     if(!owned() || readAuthBlocked)throw Error('Открыть приложение заново');
