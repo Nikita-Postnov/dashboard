@@ -11491,7 +11491,6 @@ window.mapSave = async function (i) {
       'Впиши название в поиск и нажать \u2b50';
     return;
   }
-  if (_in) _in.value = '';
   try {
     var response = await fetch('/api/map/places', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -11502,6 +11501,7 @@ window.mapSave = async function (i) {
       throw Error((saved && (saved.error || saved.detail)) || 'Место не сохранено');
     }
     p.label = name.trim();
+    if (_in) _in.value = '';
     _mapPaintPts();
     await _placesLoad();
   } catch (e) {
@@ -14969,9 +14969,21 @@ function _nsSetStatus(message) {
   if (status) status.textContent = message;
 }
 var _npNotificationLoadSequence = 0;
+var _npNotificationEditVersion = 0;
+document.addEventListener('input', function (event) {
+  if (event.target && event.target.closest('#notify-time-box')) {
+    _npNotificationEditVersion++;
+  }
+}, true);
+document.addEventListener('change', function (event) {
+  if (event.target && event.target.closest('#notify-time-box')) {
+    _npNotificationEditVersion++;
+  }
+}, true);
 window.loadNotificationCenter = loadNotificationCenter;
 async function loadNotificationCenter() {
   var loadSequence = ++_npNotificationLoadSequence;
+  var editVersion = _npNotificationEditVersion;
   var host = document.getElementById('notify-time-box');
   if (!host || host.style.display === 'none') return;
   _nsSetStatus('Загрузка настроек…');
@@ -14981,6 +14993,10 @@ async function loadNotificationCenter() {
     var data = await response[0].json(), rem = await response[1].json();
     if (loadSequence !== _npNotificationLoadSequence ||
         !host.isConnected || host.style.display === 'none') return;
+    if (editVersion !== _npNotificationEditVersion) {
+      _nsSetStatus('Изменения в форме сохранены для редактирования. Нажми «Сохранить».');
+      return;
+    }
     if (!data.ok || !rem.ok) throw Error('Ошибка получения настроек');
     var p = data.preferences || {}, q = data.quiet || {};
     document.getElementById('ns-digest-on').checked = !!data.digest_enabled;
