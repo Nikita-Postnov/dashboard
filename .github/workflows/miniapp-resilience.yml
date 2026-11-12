@@ -1,0 +1,70 @@
+name: MiniApp resilience regression
+
+on:
+  pull_request:
+    paths:
+      - miniapp.html
+      - miniapp_workspace.js
+      - miniapp_resilience.js
+      - dashboard.py
+      - test_resilience.cjs
+      - test_workspace.cjs
+      - test_map_saved_places.cjs
+      - test_today_shared_widget_boot.cjs
+      - package.json
+      - package-lock.json
+      - .github/workflows/miniapp-resilience.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: miniapp-resilience-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  focused:
+    name: Focused resilience and map tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - name: Verify syntax and generated assets
+        run: |
+          node --check miniapp_workspace.js
+          node --check miniapp_resilience.js
+          python -m py_compile dashboard.py
+      - name: New resilience scenarios
+        run: node --test --test-concurrency=1 test_resilience.cjs
+      - name: Existing map and shared widgets
+        run: |
+          node --test --test-concurrency=2 \
+            test_map_saved_places.cjs \
+            test_today_shared_widget_boot.cjs \
+            test_shared_widget.cjs \
+            test_shared_groups.cjs \
+            test_shared_link_actions.cjs
+  workspace:
+    name: Existing workspace regression (isolated runner)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Test workspace without production resource usage
+        env:
+          NP_WORKSPACE_FAST: '1'
+        run: node --test --test-concurrency=1 test_workspace.cjs
