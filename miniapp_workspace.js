@@ -574,7 +574,9 @@
       else if (rootID === 'colleagues-sheet') { showTab('colleagues'); if (editing) await loadColleagues(); colleagueEdit(editing ? Number(record) : undefined); }
       else if (rootID === 'colleague-import-sheet') { showTab('colleagues'); colleagueImport(); }
       else if (rootID === 'qc-overlay') {
-        showTab(parts[1] === 'meme' ? 'memes' : parts[1] === 'todo' ? 'todos' : 'notes');
+        const tab = parts[1] === 'meme' ? 'memes' : parts[1] === 'todo' ? 'todos' : 'notes';
+        if (editing) await showTab(tab);
+        else showTab(tab);
         if (editing) {
           // Сверяем сохранённую правку с текущей версией сервера.
           // Обычная загрузка может присоединиться к ранее начатому GET и вернуть старую копию.
