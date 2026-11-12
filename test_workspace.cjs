@@ -1122,10 +1122,31 @@ test('new reminder draft restores when reopening the same form',async()=>{
  const f=await fixture();try{f.w.openCreateModal();await delay(10);f.type('rem-text','Позвонить завтра');f.W.captureAll();f.w.closeModal();await delay(10);f.w.openCreateModal();await delay(10);assert.equal(f.$('rem-text').value,'Позвонить завтра');}finally{await f.close();}
 });
 test('a changed server record needs explicit restoration of an old edit draft',async()=>{
- const server=state();server.notes=[{id:8,text:'Старая версия',tags:[],user_id:507121583}];const f=await fixture({server});try{
- f.w.showTab('notes');await f.w.loadNotes();f.w.editNote(8);await delay(10);f.type('qc-text','Мой незаконченный вариант');f.W.captureAll();f.w.qcClose();await delay(10);server.notes[0].text='Сохранено на другом устройстве';await f.W.openDraft('qc-overlay:note:8');await delay(10);
- assert.equal(f.$('qc-text').value,'Сохранено на другом устройстве');const recover=f.$('qc-overlay').querySelector('[data-restore-draft]');assert.ok(recover);recover.click();assert.equal(f.$('qc-text').value,'Мой незаконченный вариант');
- }finally{await f.close();}
+  const server=state();server.notes=[{id:8,text:'Старая версия',tags:[],user_id:507121583}];const f=await fixture({server});try{
+    f.w.showTab('notes');
+    await f.w.loadNotes();
+    f.w.editNote(8);
+    f.type('qc-text','Мой незаконченный вариант');
+    f.W.captureAll();
+    f.w.qcClose();
+    server.notes[0].text='Сохранено на другом устройстве';
+    // The background/coalesced GET may still contain the original version.
+    // Reopening a draft must validate against a NEW server response before applying it.
+    const originalRead = f.W.readJson;
+    f.W.readJson = (url, ...args) => url === '/api/notes'
+      ? Promise.resolve([{id:8,text:'Старая версия',tags:[],user_id:507121583}])
+      : originalRead(url,...args);
+    const beforeFresh = server.requests.filter(([url,method])=>url==='/api/notes' && method==='GET').length;
+    await f.W.openDraft('qc-overlay:note:8');
+    assert.ok(server.requests.filter(([url,method])=>url==='/api/notes' && method==='GET').length > beforeFresh,
+      'reopening an edit must fetch fresh remote state');
+    assert.equal(f.$('qc-text').value,'Сохранено на другом устройстве');
+    const recover=f.$('qc-overlay').querySelector('[data-restore-draft]');
+    assert.ok(recover,'an explicitly recoverable draft is displayed');
+    recover.click();
+    assert.equal(f.$('qc-text').value,'Мой незаконченный вариант');
+    assert.deepEqual(f.errors,[]);
+  }finally{await f.close();}
 });
 test('a deleted record stays a recoverable draft and never opens as a new record',async()=>{
  const server=state();server.notes=[{id:8,text:'Исходная запись',tags:[],user_id:507121583}];const f=await fixture({server});try{f.w.showTab('notes');await f.w.loadNotes();f.w.editNote(8);await delay(10);f.type('qc-text','Не потерять после удаления');f.W.captureAll();f.w.qcClose();await delay(10);server.notes=[];await f.W.openDraft('qc-overlay:note:8');assert.ok(f.W.drafts()['qc-overlay:note:8']);assert.equal(f.$('qc-overlay').classList.contains('show'),false);assert.equal(server.id,0);assert.ok(f.toasts.some(s=>s.includes('удалена')));}finally{await f.close();}
