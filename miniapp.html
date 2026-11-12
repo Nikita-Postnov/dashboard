@@ -11023,7 +11023,17 @@ function loadMap() {
     p.dataset.built = '1';
   }
   _placesLoad();
-  if (!window.L) {
+  if (!window.L && navigator.onLine === false) {
+    var offlineInfo = document.getElementById('map-info');
+    if (offlineInfo) offlineInfo.textContent =
+      'Нет интернета: сохранённые места доступны из кэша, загрузка карты и поиск адресов возобновятся при подключении.';
+    if (!window._npMapRecoveryBound) {
+      window._npMapRecoveryBound = true;
+      window.addEventListener('online', function () {
+        if (currentTab === 'map') loadMap();
+      });
+    }
+  } else if (!window.L) {
     var css = document.createElement('link');
     css.rel = 'stylesheet';
     css.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
@@ -11031,9 +11041,13 @@ function loadMap() {
     var sc = document.createElement('script');
     sc.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
     sc.onload = _mapInit;
+    sc.onerror = function () {
+      var info = document.getElementById('map-info');
+      if (info) info.textContent = 'Не удалось загрузить карту. Сохранённые места доступны ниже.';
+    };
     document.head.appendChild(sc);
   } else { _mapInit(); }
-  _mapLiveStart();
+  if (navigator.onLine !== false) _mapLiveStart();
 }
 
 function _mapInit() {
