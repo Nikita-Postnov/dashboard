@@ -12646,7 +12646,18 @@ function showTab(tab, focusId) {
   else if (tab === 'today') loadToday();
   else if (tab === 'reminders') recordLoad = loadReminders();
   else if (tab === 'notes') recordLoad = loadNotes();
-  else if (tab === 'memes') recordLoad = loadMemes();
+  else if (tab === 'memes') {
+    if (typeof window.loadMemes === 'function') recordLoad = window.loadMemes();
+    else if (document.readyState === 'loading') {
+      // Восстановление сохранённой вкладки запускается раньше отложенного модуля мемов.
+      // Загружаем подборку после инициализации модуля и только если вкладка ещё открыта.
+      document.addEventListener('DOMContentLoaded', function () {
+        if (currentTab === 'memes' && typeof window.loadMemes === 'function') {
+          window.loadMemes();
+        }
+      }, {once: true});
+    }
+  }
   else if (tab === 'todos') recordLoad = loadTodos();
   else if (tab === 'checks') loadChecks();
   else if (tab === 'checks2') loadChecks('general', 'checks2-list');
