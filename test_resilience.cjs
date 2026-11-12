@@ -56,9 +56,10 @@ test('safe parallel data reads are deduplicated and maps have per-user offline c
   for(const p of ['/api/todos','/api/notes','/api/reminders','/api/shop','/api/map/places']){
     assert.ok(workspace.includes("'"+p+"'"));
   }
-  assert.match(workspace,/pendingReads\.set\(name, request\)/);
+  assert.match(workspace,/pendingReads\.set\(name,item\)/);
   assert.match(workspace,/pendingReads\.delete\(name\)/);
-  assert.match(workspace,/return structuredClone\(await request\)/);
+  assert.match(workspace,/return structuredClone\(await item\.request\)/);
+  assert.match(workspace,/callbacks\.forEach\(callback/);
   assert.match(workspace,/read-cache/);
 });
 const mapCode=isolate(html,'async function _placesLoad()','// НП: Изменяем только название');
