@@ -573,7 +573,23 @@
       else if (rootID === 'shared-group-sheet') { showTab('shared'); await shOpen(Number(parts[1])); shGroupEdit(editing ? Number(record) : undefined); }
       else if (rootID === 'colleagues-sheet') { showTab('colleagues'); if (editing) await loadColleagues(); colleagueEdit(editing ? Number(record) : undefined); }
       else if (rootID === 'colleague-import-sheet') { showTab('colleagues'); colleagueImport(); }
-      else if (rootID === 'qc-overlay') { showTab(parts[1] === 'meme' ? 'memes' : parts[1] === 'todo' ? 'todos' : 'notes'); if (editing) { if(parts[1] === 'meme'){const response=await nativeFetch('/api/memes',{cache:'no-store'});if(!response.ok)throw Error('Мем недоступен');window._notesCache=await response.json();}else await (parts[1] === 'todo' ? loadTodos() : loadNotes()); const records = parts[1] === 'todo' ? window._todosCache : window._notesCache; if (!records?.some(x => x.id === Number(record))) throw Error('Запись удалена. Черновик можно скопировать'); await (parts[1] === 'todo' ? editTodo(Number(record)) : editNote(Number(record))); } else await qcOpen(parts[1]); }
+      else if (rootID === 'qc-overlay') {
+        showTab(parts[1] === 'meme' ? 'memes' : parts[1] === 'todo' ? 'todos' : 'notes');
+        if (editing) {
+          // Сверяем сохранённую правку с текущей версией сервера.
+          // Обычная загрузка может присоединиться к ранее начатому GET и вернуть старую копию.
+          const url = parts[1] === 'meme' ? '/api/memes' : parts[1] === 'todo' ? '/api/todos' : '/api/notes';
+          if (navigator.onLine === false) throw Error('Для проверки актуальной записи нужна связь. Черновик сохранён');
+          const response = await nativeFetch(url, {cache:'no-store'});
+          if (!response.ok) throw Error('Не удалось проверить актуальную запись. Черновик сохранён');
+          const latest = await response.json();
+          if (!Array.isArray(latest)) throw Error('Не удалось проверить список записей. Черновик сохранён');
+          if (parts[1] === 'todo') window._todosCache = latest;
+          else window._notesCache = latest;
+          if (!latest.some(x => x.id === Number(record))) throw Error('Запись удалена. Черновик можно скопировать');
+          await (parts[1] === 'todo' ? editTodo(Number(record)) : editNote(Number(record)));
+        } else await qcOpen(parts[1]);
+      }
       else if (rootID === 'qadd-ov') qaddOpen();
       else if (rootID === 'modal-overlay') { showTab('reminders'); if (editing) { await loadReminders(); const item = (window._remsCache || []).find(x => x.id === Number(record)); if (!item) throw Error('Напоминание удалено. Черновик можно скопировать'); openEditModal(item); } else openCreateModal(); }
       else if (rootID === 'bday-overlay') { showTab('birthdays'); await loadBirthdays(); if (editing) { if (!_bdayCache.some(x => x.idx === Number(record))) throw Error('Запись удалена'); editBirthday(Number(record)); } else openBdayModal(); }
