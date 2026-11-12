@@ -1,0 +1,41 @@
+name: Reminder advance completion regression
+
+on:
+  pull_request:
+    paths:
+      - dashboard.py
+      - miniapp.html
+      - test_reminder_precomplete.py
+      - test_reminder_precomplete_ui.cjs
+      - test_reminder_done_no_double_skip.py
+      - .github/workflows/reminder-precomplete.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reminder-precomplete:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: python -m pip install pytest starlette
+      - name: Check Python syntax
+        run: python -m py_compile dashboard.py reminder_schedule_audit.py test_reminder_precomplete.py
+      - name: Isolated reminder API regression
+        run: python -m pytest -q test_reminder_precomplete.py test_reminder_done_no_double_skip.py
+      - name: MiniApp reminder UI regression
+        run: |
+          node --test --test-concurrency=1 \
+            test_reminder_precomplete_ui.cjs \
+            test_reminder_card_buttons_help.cjs \
+            test_reminder_pause_until.cjs
