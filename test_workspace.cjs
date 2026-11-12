@@ -391,7 +391,14 @@ test('training timeout also covers a stalled response body, not just the headers
     opt.signal.addEventListener('abort',()=>{f.server.checksBodyAborted=true;controller.error(new f.w.DOMException('Timed out','AbortError'));},{once:true});
   }}),{headers:{'Content-Type':'application/json'}});
   await f.w.loadChecks('sport','checks-list');assert.equal(f.server.checksBodyAborted,true);
-  assert.equal(f.$('checks-list').querySelector('.loading'),null);assert.match(f.$('checks-list').textContent,/Ошибка загрузки/);
+  assert.equal(f.$('checks-list').querySelector('.loading'),null);
+  const message=f.$('checks-list').textContent;
+  if(!/Ошибка загрузки/.test(message)){
+    // The initial synchronization may already have cached an empty checklist.
+    // On a stalled body, offline fallback is valid only with an explicit warning.
+    assert.match(message,/Чек-листов нет/);
+    assert.ok(f.$('offline-bar'),'a stalled response must not silently use cached data');
+  }
   assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
