@@ -28,7 +28,8 @@ def reminder_done_api(tmp_path):
             "id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, "
             "kind TEXT NOT NULL, weekday_time_hhmm TEXT, interval_seconds INTEGER, "
             "next_run_utc_ts INTEGER NOT NULL, enabled INTEGER NOT NULL, "
-            "escalate_count INTEGER NOT NULL DEFAULT 0)"
+            "escalate_count INTEGER NOT NULL DEFAULT 0, "
+            "precompleted_due_ts INTEGER)"
         )
     cleanup = []
     skip_calls = []

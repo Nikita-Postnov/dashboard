@@ -8501,6 +8501,13 @@ def _install_reminder_schedule_audit():
                 return
         #НП: Для настоящей БД несовместимая схема — критическая ошибка запуска.
         _rem_audit.install(_audit_db)
+        #НП: Отметка относится к конкретному предстоящему срабатыванию.
+        _cols = {r[1] for r in _audit_db.execute("PRAGMA table_info(reminders)")}
+        if "precompleted_due_ts" not in _cols:
+            _audit_db.execute(
+                "ALTER TABLE reminders ADD COLUMN precompleted_due_ts INTEGER"
+            )
+            _audit_db.commit()
 
 ADMIN_USER_ID_FOR_REMINDERS = 507121583
 ADMIN_CHAT_ID_FOR_REMINDERS = -1003710661511  # топик группы «Напоминания»
@@ -8533,6 +8540,12 @@ class _RemCreateBody(_RemBaseModel):
     at_ts: _RemOptional[int] = None  # точный момент (unix, с секундами) — таймер MiniApp; важнее datetime
 
 
+class _RemPrecompleteBody(_RemBaseModel):
+    completed: bool
+    expected_next_run_utc_ts: int
+    expected_precompleted_due_ts: _RemOptional[int] = None
+
+
 class _RemPatchBody(_RemBaseModel):
     expected_text: _RemOptional[str] = None
     expected_next_run_utc_ts: _RemOptional[int] = None
@@ -8559,7 +8572,12 @@ def _rem_row_to_dict(row) -> dict:
     moscow = _rem_tz(__import__("datetime").timedelta(hours=3))
     dt_local = _rem_dt.fromtimestamp(next_ts, tz=moscow)
     enabled = row["enabled"]
-    if enabled == ENABLED_ACTIVE:
+    _pre = (row["precompleted_due_ts"]
+            if "precompleted_due_ts" in row.keys() else None)
+    _pre = int(_pre) if _pre is not None and int(_pre) > int(time.time()) else None
+    if enabled == ENABLED_DISABLED and _pre is not None and row["kind"] == "once":
+        status = "completed"
+    elif enabled == ENABLED_ACTIVE:
         status = "active"
     elif enabled == ENABLED_PAUSED:
         status = "paused"
@@ -8590,6 +8608,7 @@ def _rem_row_to_dict(row) -> dict:
         "datetime_iso": dt_local.isoformat(),
         "next_run_utc_ts": next_ts,
         "status": status,
+        "precompleted_due_ts": _pre,
         "pause_until_utc_ts": (int(row["pause_until_utc_ts"]) if "pause_until_utc_ts" in row.keys() and row["pause_until_utc_ts"] is not None else None),
         "next_runs": _nr,
         "enabled": enabled,
@@ -9112,9 +9131,12 @@ async def api_reminders_list(request: Request = None):
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute(
-            "SELECT * FROM reminders WHERE user_id = ? AND enabled IN (?, ?) "
+            "SELECT * FROM reminders WHERE user_id = ? "
+            "AND (enabled IN (?, ?) OR "
+            "(enabled = ? AND kind = 'once' AND precompleted_due_ts > ?)) "
             "ORDER BY next_run_utc_ts ASC",
-            (_uid, ENABLED_ACTIVE, ENABLED_PAUSED),
+            (_uid, ENABLED_ACTIVE, ENABLED_PAUSED,
+             ENABLED_DISABLED, int(time.time())),
         ).fetchall()
     finally:
         conn.close()
@@ -9273,6 +9295,8 @@ async def api_reminders_patch(rid: int, body: _RemPatchBody, request: Request = 
         sets.append("text = ?")
         params.append(body.text.strip())
     if body.datetime is not None:
+        #НП: Изменение даты отменяет прежнюю отметку конкретного срабатывания.
+        sets.append("precompleted_due_ts = NULL")
         _conn_k = sqlite3.connect(DB_PATH)
         try:
             _krow = _conn_k.execute(
@@ -9355,6 +9379,124 @@ def _compute_skip_ts(kind, weekday_time_hhmm, interval_seconds, cur_next_run_utc
     return False, f"unknown kind: {kind}"
 
 
+
+@app.post("/api/reminders/{rid}/precomplete")
+async def api_reminder_precomplete(
+    rid: int, body: _RemPrecompleteBody, request: Request = None
+):
+    """Отметить предстоящее срабатывание заранее или отменить отметку.
+
+    У повторяющегося переносим только ближайшее срабатывание. Текущий
+    отправитель Telegram и VK видит уже следующий срок и не шлёт отмеченное.
+    """
+    uid = getattr(request.state, "uid", ADMIN_USER_ID_FOR_REMINDERS) if request is not None else ADMIN_USER_ID_FOR_REMINDERS
+    now = int(time.time())
+
+    def conflict(message):
+        return JSONResponse(
+            {"ok": False, "conflict": True, "error": message},
+            status_code=409,
+        )
+
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT kind, weekday_time_hhmm, interval_seconds, "
+            "next_run_utc_ts, enabled, precompleted_due_ts "
+            "FROM reminders WHERE id=? AND user_id=?",
+            (rid, uid),
+        ).fetchone()
+        if row is None:
+            return JSONResponse(
+                {"ok": False, "error": "Напоминание не найдено"},
+                status_code=404,
+            )
+        kind, spec, interval, due, enabled, prev = row
+        due, enabled = int(due), int(enabled)
+        prev = int(prev) if prev is not None else None
+
+        if due != int(body.expected_next_run_utc_ts):
+            return conflict("Расписание изменилось. Обнови список напоминаний.")
+
+        if body.completed:
+            if kind == "geo":
+                return conflict("Геонапоминание не имеет предстоящей даты.")
+            if enabled != ENABLED_ACTIVE:
+                return conflict("Отметить заранее можно активное напоминание.")
+            if due <= now:
+                return conflict("Время напоминания уже наступило.")
+            if prev is not None and prev > now:
+                return conflict("Ближайшее срабатывание уже отмечено.")
+            #НП: Отклоняем отметку, если доставка уже зарегистрирована поллером.
+            if conn.execute(
+                "SELECT 1 FROM reminder_delivery_attempts "
+                "WHERE reminder_id=? AND scheduled_ts=?",
+                (rid, due),
+            ).fetchone():
+                return conflict("Отправка уже началась или завершилась.")
+            if kind == "once":
+                next_due, next_enabled = due, ENABLED_DISABLED
+            else:
+                ok, result = _compute_skip_ts(kind, spec, interval, due)
+                if not ok:
+                    return conflict("Невозможно отметить этот повтор: " + str(result))
+                next_due, next_enabled = int(result), ENABLED_ACTIVE
+                if next_due <= due:
+                    return conflict("Следующее срабатывание рассчитано неверно.")
+            tagged = _rem_audit.tag(conn, rid, "precomplete", "dashboard", uid)
+            cur = conn.execute(
+                "UPDATE reminders SET next_run_utc_ts=?, enabled=?, "
+                "escalate_count=0, precompleted_due_ts=? "
+                "WHERE id=? AND user_id=? AND enabled=? AND next_run_utc_ts=? "
+                "AND NOT EXISTS (SELECT 1 FROM reminder_delivery_attempts "
+                "WHERE reminder_id=? AND scheduled_ts=?)",
+                (next_due, next_enabled, due, rid, uid, enabled, due, rid, due),
+            )
+            _rem_audit.clear(conn, rid, tagged)
+            marked_due = due
+        else:
+            if prev is None or prev <= now:
+                return conflict("Срок отмены отметки уже истёк.")
+            if prev != body.expected_precompleted_due_ts:
+                return conflict("Отметка изменилась. Обнови список напоминаний.")
+            if kind == "once":
+                if enabled != ENABLED_DISABLED or due != prev:
+                    return conflict("Разовое напоминание уже изменено.")
+            else:
+                if enabled not in (ENABLED_ACTIVE, ENABLED_PAUSED):
+                    return conflict("Состояние напоминания изменилось.")
+                ok, result = _compute_skip_ts(kind, spec, interval, prev)
+                if not ok or int(result) != due:
+                    return conflict("Расписание изменилось. Отметку отменить нельзя.")
+            next_due, next_enabled = prev, (
+                ENABLED_ACTIVE if kind == "once" else enabled
+            )
+            tagged = _rem_audit.tag(conn, rid, "undo_precomplete", "dashboard", uid)
+            cur = conn.execute(
+                "UPDATE reminders SET next_run_utc_ts=?, enabled=?, "
+                "escalate_count=0, precompleted_due_ts=NULL "
+                "WHERE id=? AND user_id=? AND enabled=? AND "
+                "next_run_utc_ts=? AND precompleted_due_ts=?",
+                (next_due, next_enabled, rid, uid, enabled, due, prev),
+            )
+            _rem_audit.clear(conn, rid, tagged)
+            marked_due = None
+
+        if cur.rowcount != 1:
+            return conflict("Напоминание изменено другим действием.")
+        conn.commit()
+    finally:
+        conn.close()
+    _wake_bot()
+    return {
+        "ok": True,
+        "completed": bool(body.completed),
+        "next_run": next_due,
+        "precompleted_due_ts": marked_due,
+    }
+
+
 @app.post("/api/reminders/{rid}/skip")
 async def api_reminder_skip(rid: int, request: Request = None):
     _uid = getattr(request.state, "uid", ADMIN_USER_ID_FOR_REMINDERS) if request is not None else ADMIN_USER_ID_FOR_REMINDERS
@@ -9374,7 +9516,8 @@ async def api_reminder_skip(rid: int, request: Request = None):
             return {"ok": False, "error": res}
         _tagged = _rem_audit.tag(conn, rid, "skip", "dashboard", _uid)
         cur = conn.execute(
-            "UPDATE reminders SET next_run_utc_ts = ?, enabled = ? "
+            "UPDATE reminders SET next_run_utc_ts = ?, enabled = ?, "
+            "precompleted_due_ts = NULL "
             "WHERE id = ? AND user_id = ? AND next_run_utc_ts = ?",
             (int(res), ENABLED_ACTIVE, rid, _uid, int(cur_ts)),
         )
@@ -9474,7 +9617,8 @@ async def api_reminder_done(rid: int, request: Request = None):
         if str(kind) == "once":
             _tagged = _rem_audit.tag(conn, rid, "done", "dashboard", _uid)
             cur = conn.execute(
-                "UPDATE reminders SET enabled = ?, escalate_count = 0 "
+                "UPDATE reminders SET enabled = ?, escalate_count = 0, "
+                "precompleted_due_ts = NULL "
                 "WHERE id = ? AND user_id = ? AND next_run_utc_ts = ?",
                 (ENABLED_DISABLED, rid, _uid, int(cur_ts)),
             )
@@ -9495,7 +9639,8 @@ async def api_reminder_done(rid: int, request: Request = None):
             _tagged = _rem_audit.tag(conn, rid, "done", "dashboard", _uid)
             cur = conn.execute(
                 "UPDATE reminders SET next_run_utc_ts = ?, enabled = ?, "
-                "escalate_count = 0 WHERE id = ? AND user_id = ? "
+                "escalate_count = 0, precompleted_due_ts = NULL "
+                "WHERE id = ? AND user_id = ? "
                 "AND next_run_utc_ts = ?",
                 (int(nxt), ENABLED_ACTIVE, rid, _uid, int(cur_ts)),
             )
