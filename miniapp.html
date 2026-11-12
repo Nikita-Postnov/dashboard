@@ -3915,7 +3915,7 @@ try {
 } catch (e) {}
 setTimeout(_fsSyncBtn, 300);
 
-let currentTab = 'reminders';
+let currentTab = 'today';
 let editingRemId = null;
 
 const KIND_LABELS = {
@@ -14171,8 +14171,8 @@ async function loadReminders() {
       // НП: Галочка относится только к конкретному будущему срабатыванию.
       const _advanceAllowed = ['once','every','weekdays','weekly','monthly','yearly','multi_weekly'].includes(r.kind);
       const _advanceCheck = (!_isTpl && _advanceAllowed && (r.status === 'active' || _advanceMarked))
-        ? `<label class="rem-precomplete" style="display:flex;align-items:center;gap:8px;padding:8px 0;cursor:pointer;font-size:14px;">
-            <input type="checkbox" ${_advanceMarked ? 'checked' : ''}
+        ? `<label class="rem-precomplete" style="display:flex;align-items:center;gap:10px;padding:10px 12px;margin:10px 0;cursor:pointer;font-size:14px;border:1px solid rgba(72,197,128,.6);background:rgba(72,197,128,.13);border-radius:10px;">
+            <input type="checkbox" style="width:23px;height:23px;min-width:23px;flex:0 0 23px;accent-color:#48c580;cursor:pointer;" ${_advanceMarked ? 'checked' : ''}
               onchange="setRemPrecompleted(${Number(r.id)},this.checked,${Number(r.next_run_utc_ts)},${_advanceMarked ? Number(r.precompleted_due_ts) : 'null'},this)"
               aria-label="Выполнено заранее">
             <span>${_advanceMarked ? '✅ Выполнено заранее' : 'Отметить выполненным заранее'}</span>
@@ -16686,16 +16686,12 @@ if (window._appUpdRestore && window._appUpdRestore.tab && document.getElementByI
   (window.NPBackNavigation?.setInitialTab(window._appUpdRestore.tab), showTab(window._appUpdRestore.tab));
   setTimeout(function () { try { window.scrollTo(0, window._appUpdRestore.y || 0); } catch (e) {} }, 400);
 } else {
-  var _npView = _npReadView();
-  var _npTab = _npView && document.querySelector('.tab[data-tab="' + _npView.tab + '"]');
-  if (_npView && _npTab && !_npTab.hidden && _npTab.style.display !== 'none' &&
-      document.getElementById(_npView.tab + '-list')) {
-    window.NPBackNavigation?.setInitialTab(_npView.tab);
-    showTab(_npView.tab);
-    setTimeout(function () {
-      try { window.scrollTo(0, _npView.y); } catch (_) {}
-    }, 400);
-  } else showTab('today');
+  //НП: При новом открытии MiniApp всегда начинаем с «Сегодня».
+  //НП: Последняя вкладка и прокрутка из localStorage не меняют стартовую.
+  //НП: Обновление уже открытой страницы выше сохраняет вкладку и черновики.
+  window.NPBackNavigation?.setInitialTab('today');
+  showTab('today');
+  try { window.scrollTo(0, 0); } catch (_) {}
 }
 if (typeof _bindSelHandlers === 'function') _bindSelHandlers();
 
