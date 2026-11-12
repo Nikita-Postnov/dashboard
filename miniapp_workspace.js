@@ -32,7 +32,7 @@
   let stopped = false;
   let bootUID, prefix, nativeFetch, dbPromise, writes = 0, flushing = false, restoreTimer, filesTimer, filePending = 0, filesScheduled = false, filesReady = false, filesRestored = false;
   let prefs = {today:{order:[],hidden:[],compact:false}}, prefsBusy = false, prefsDirty = false;
-  let revision = '', deferred = false, refreshing = false, refreshSkipped = false, syncing = false;
+  let revision = '', deferred = false, refreshing = false, refreshSkipped = false;
   let lastQueued = 0, filesChain = Promise.resolve(), pendingPrefs;
   const intents = new Map();
   const sending = new Map();
