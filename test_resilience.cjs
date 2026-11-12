@@ -114,14 +114,15 @@ test('notification settings load refuses a late response after leaving its tab',
   try{
     const source=isolate(html,'var _npNotificationLoadSequence = 0;','window.saveNotificationCenter = saveNotificationCenter;');
     w.eval('function _nsSetStatus(t){document.getElementById("ns-status").textContent=t;}\n'+source);
-    let resolve;
-    w.fetch=()=>new Promise(r=>{resolve=r;});
+    const waiting=[];
+    w.fetch=()=>new Promise(r=>{waiting.push(r);});
     const p=w.loadNotificationCenter();
     w.document.getElementById('notify-time-box').style.display='none';
-    resolve({ok:true,json:async()=>({ok:true,preferences:{},quiet:{}})});
-    await Promise.resolve();
-    // The second response must resolve too before the loader checks visibility.
-    await p.catch(()=>{});
+    assert.equal(waiting.length,2);
+    for (const resolve of waiting) resolve({
+      ok:true,json:async()=>({ok:true,preferences:{},quiet:{}})
+    });
+    await p;
     assert.equal(w.document.getElementById('ns-digest-on'),null);
   }finally{dom.window.close();}
 });
