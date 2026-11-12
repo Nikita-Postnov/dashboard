@@ -582,7 +582,10 @@
           if (navigator.onLine === false) throw Error('Для проверки актуальной записи нужна связь. Черновик сохранён');
           const response = await nativeFetch(url, {cache:'no-store'});
           if (!response.ok) throw Error('Не удалось проверить актуальную запись. Черновик сохранён');
-          const latest = await response.json();
+          const payload = await response.json();
+          const latest = Array.isArray(payload) ? payload
+            : parts[1] === 'todo' ? payload?.todos
+            : parts[1] === 'meme' ? payload?.items : payload?.notes;
           if (!Array.isArray(latest)) throw Error('Не удалось проверить список записей. Черновик сохранён');
           if (parts[1] === 'todo') window._todosCache = latest;
           else window._notesCache = latest;
