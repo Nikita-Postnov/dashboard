@@ -51,6 +51,21 @@ test('corrupt and old navigation state is ignored and update-session restore kee
     assert.match(html,/window\.NPBackNavigation\?\.setInitialTab\(_npView\.tab\)/);
   }finally{dom.window.close();}
 });
+const bootMemesBranch=isolate(html,"  else if (tab === 'memes') {","  else if (tab === 'todos')");
+test('restored Memes tab initializes safely after deferred scripts, without reopening a left tab',()=>{
+  for(const stillOnMemes of [true,false]){
+    const dom=env(),w=dom.window;
+    try{
+      Object.defineProperty(w.document,'readyState',{configurable:true,value:'loading'});
+      w.eval('var currentTab="memes";var tab="memes";var recordLoad;\nif(false){}\n'+bootMemesBranch);
+      let calls=0;
+      w.loadMemes=()=>{calls++;};
+      if(!stillOnMemes)w.currentTab='notes';
+      w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
+      assert.equal(calls,stillOnMemes?1:0);
+    }finally{w.close();}
+  }
+});
 test('safe parallel data reads are deduplicated and maps have per-user offline cache',()=>{
   assert.match(workspace,/COALESCED_READS = new Set\(\[/);
   for(const p of ['/api/todos','/api/notes','/api/reminders','/api/shop','/api/map/places']){
