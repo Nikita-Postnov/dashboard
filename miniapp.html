@@ -11150,9 +11150,22 @@ async function _placesLoad() {
   box.appendChild(content);
 
   try {
-    var response = await fetch('/api/map/places', {cache:'no-store'});
-    if (!response.ok) throw Error('HTTP ' + response.status);
-    var data = await response.json();
+    var cachedAt = 0, data;
+    if (window.NPWorkspace?.readJson) {
+      data = await window.NPWorkspace.readJson('/api/map/places', undefined,
+        function (updated) { cachedAt = updated; });
+    } else {
+      var response = await fetch('/api/map/places', {cache:'no-store'});
+      if (!response.ok) throw Error('HTTP ' + response.status);
+      data = await response.json();
+    }
+    if (cachedAt) {
+      var cachedLabel = document.createElement('small');
+      cachedLabel.textContent = 'Нет связи · сохранённые места на ' +
+        new Date(cachedAt).toLocaleString('ru-RU') + ' · изменения доступны после подключения';
+      cachedLabel.style.cssText = 'display:block;font-size:12px;color:var(--hint);margin:6px 0';
+      header.after(cachedLabel);
+    }
     if (!data || !Array.isArray(data.items))
       throw Error('Неверный ответ сервера');
 
@@ -11480,14 +11493,22 @@ window.mapSave = async function (i) {
   }
   if (_in) _in.value = '';
   try {
-    await fetch('/api/map/places', {
+    var response = await fetch('/api/map/places', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: name.trim(), lat: p.lat, lon: p.lon, label: p.label })
     });
+    var saved = await response.json().catch(function () { return null; });
+    if (!response.ok || !saved || saved.ok === false) {
+      throw Error((saved && (saved.error || saved.detail)) || 'Место не сохранено');
+    }
     p.label = name.trim();
     _mapPaintPts();
-    _placesLoad();
-  } catch (e) {}
+    await _placesLoad();
+  } catch (e) {
+    var status = document.getElementById('map-info');
+    if (status) status.textContent = 'Не удалось сохранить место: ' +
+      (e.message || 'нет соединения');
+  }
 };
 
 window.mapSearch = async function () {
@@ -12461,6 +12482,41 @@ window._todayDetailsRestore = function () {
     } catch (e) {}
   });
 };
+// Сохраняем только активную вкладку и позицию прокрутки для конкретного Telegram-пользователя.
+// Содержимое черновиков хранится отдельно в NPWorkspace.
+function _npViewStorageKey() {
+  var user = window.Telegram?.WebApp?.initDataUnsafe?.user;
+  var uid = user && Number(user.id);
+  return Number.isSafeInteger(uid) && uid > 0 ? 'npcore-view-v1:' + uid : null;
+}
+function _npReadView() {
+  try {
+    var key = _npViewStorageKey();
+    var value = key && JSON.parse(localStorage.getItem(key) || 'null');
+    if (!value || !/^[a-z0-9]+$/.test(value.tab || '') ||
+        !Number.isFinite(value.at) || Date.now() - value.at > 7 * 86400000 ||
+        Date.now() < value.at) return null;
+    return {tab:value.tab, y:Math.max(0,Math.min(100000,Number(value.y) || 0))};
+  } catch (_) { return null; }
+}
+function _npSaveView(reset) {
+  try {
+    var key = _npViewStorageKey();
+    if (!key || typeof currentTab !== 'string') return;
+    localStorage.setItem(key, JSON.stringify({
+      tab:currentTab, y:reset ? 0 : Math.max(0,window.scrollY || 0), at:Date.now()
+    }));
+  } catch (_) {}
+}
+var _npViewTimer = 0;
+window.addEventListener('scroll', function () {
+  clearTimeout(_npViewTimer);
+  _npViewTimer = setTimeout(function () { _npSaveView(false); }, 250);
+}, {passive:true});
+window.addEventListener('pagehide', function () { clearTimeout(_npViewTimer); _npSaveView(false); });
+document.addEventListener('visibilitychange', function () {
+  if (document.hidden) { clearTimeout(_npViewTimer); _npSaveView(false); }
+});
 function showTab(tab, focusId) {
   var recordLoad;
   if (tab === 'recall') tab = 'search';
@@ -12470,6 +12526,7 @@ function showTab(tab, focusId) {
   try { window.dispatchEvent(new Event('scroll')); } catch (e) {}
   window.NPBackNavigation?.visit(tab);
   currentTab = tab;
+  _npSaveView(true);
   window.NPWorkspace?.refreshDraftBar?.();
   if (tab !== 'map') {
     _mapLiveStop();
@@ -14911,8 +14968,10 @@ function _nsSetStatus(message) {
   var status = document.getElementById('ns-status');
   if (status) status.textContent = message;
 }
+var _npNotificationLoadSequence = 0;
 window.loadNotificationCenter = loadNotificationCenter;
 async function loadNotificationCenter() {
+  var loadSequence = ++_npNotificationLoadSequence;
   var host = document.getElementById('notify-time-box');
   if (!host || host.style.display === 'none') return;
   _nsSetStatus('Загрузка настроек…');
@@ -14920,6 +14979,8 @@ async function loadNotificationCenter() {
     var response = await Promise.all([fetch('/api/notification_center'), fetch('/api/rem_settings')]);
     if (!response[0].ok || !response[1].ok) throw Error('Ошибка загрузки');
     var data = await response[0].json(), rem = await response[1].json();
+    if (loadSequence !== _npNotificationLoadSequence ||
+        !host.isConnected || host.style.display === 'none') return;
     if (!data.ok || !rem.ok) throw Error('Ошибка получения настроек');
     var p = data.preferences || {}, q = data.quiet || {};
     document.getElementById('ns-digest-on').checked = !!data.digest_enabled;
@@ -14954,7 +15015,34 @@ async function loadNotificationCenter() {
     escal.value = String(seconds);
     _nsSetStatus('');
   } catch (e) {
-    _nsSetStatus('⚠ Не удалось загрузить настройки: ' + (e.message || String(e)));
+    if (loadSequence === _npNotificationLoadSequence &&
+        host.isConnected && host.style.display !== 'none')
+      _nsSetStatus('⚠ Не удалось загрузить настройки: ' + (e.message || String(e)));
+  }
+}
+// Повтор допустим только для идемпотентных настроек, а не для отправки сообщений.
+async function _npSaveNotificationSettings(url, value) {
+  if (navigator.onLine === false) throw Error('Нет соединения. Настройки остаются в форме.');
+  var payload = JSON.stringify(value);
+  for (var attempt = 0; attempt < 2; attempt++) {
+    try {
+      var response = await fetch(url, {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:payload
+      });
+      var data = await response.json().catch(function () { return {}; });
+      if (response.ok && data.ok) return data;
+      if (attempt === 0 && [408,429,502,503,504].includes(response.status)) {
+        await new Promise(function (resolve) { setTimeout(resolve,350); });
+        continue;
+      }
+      throw Error(data.detail || data.error || 'Ошибка сохранения HTTP ' + response.status);
+    } catch (error) {
+      if (attempt === 0 && error instanceof TypeError && navigator.onLine !== false) {
+        await new Promise(function (resolve) { setTimeout(resolve,350); });
+        continue;
+      }
+      throw error;
+    }
   }
 }
 window.saveNotificationCenter = saveNotificationCenter;
@@ -14993,23 +15081,18 @@ async function saveNotificationCenter() {
   };
   save.disabled = true;
   _nsSetStatus('Сохранение…');
+  var mainSaved = false;
   try {
-    var resp = await fetch('/api/notification_center',{
-      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
-    });
-    var result = await resp.json();
-    if (!resp.ok || !result.ok) throw Error(result.detail || result.error || 'Ошибка сохранения');
+    await _npSaveNotificationSettings('/api/notification_center', body);
+    mainSaved = true;
     var ev = Number(document.getElementById('ns-escalate').value);
-    var repeat = await fetch('/api/rem_settings',{
-      method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({escalate_every:ev})
-    });
-    var repeatResult = await repeat.json();
-    if (!repeat.ok || !repeatResult.ok) throw Error('Параметры уведомлений сохранены, но настройка повторов не сохранилась');
+    await _npSaveNotificationSettings('/api/rem_settings', {escalate_every:ev});
     _nsSetStatus('✅ Все настройки сохранены');
     if (typeof toast === 'function') toast('✅ Настройки уведомлений сохранены');
   } catch (e) {
-    _nsSetStatus('⚠ ' + (e.message || String(e)));
+    _nsSetStatus('⚠ ' + (mainSaved
+      ? 'Основные настройки сохранены, но настройка повторов не подтверждена. ' : '') +
+      (e.message || String(e)));
   } finally {save.disabled = false;}
 }
 window.sendNotificationTest = sendNotificationTest;
@@ -16509,7 +16592,18 @@ window._appVerCheck = _appVerCheck;
 if (window._appUpdRestore && window._appUpdRestore.tab && document.getElementById(window._appUpdRestore.tab + '-list')) {
   (window.NPBackNavigation?.setInitialTab(window._appUpdRestore.tab), showTab(window._appUpdRestore.tab));
   setTimeout(function () { try { window.scrollTo(0, window._appUpdRestore.y || 0); } catch (e) {} }, 400);
-} else showTab('today');
+} else {
+  var _npView = _npReadView();
+  var _npTab = _npView && document.querySelector('.tab[data-tab="' + _npView.tab + '"]');
+  if (_npView && _npTab && !_npTab.hidden && _npTab.style.display !== 'none' &&
+      document.getElementById(_npView.tab + '-list')) {
+    window.NPBackNavigation?.setInitialTab(_npView.tab);
+    showTab(_npView.tab);
+    setTimeout(function () {
+      try { window.scrollTo(0, _npView.y); } catch (_) {}
+    }, 400);
+  } else showTab('today');
+}
 if (typeof _bindSelHandlers === 'function') _bindSelHandlers();
 
     // ─── Гео-секция в edit-модалке ───
@@ -21655,6 +21749,7 @@ window.loadDev = async function _devLazy () {
 })();
 </script>
 <script src="/miniapp/record-edit.js" defer></script>
+<script src="/miniapp/resilience.js" defer></script>
 </body>
 </html>
 
