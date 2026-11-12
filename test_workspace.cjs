@@ -909,6 +909,29 @@ test('todos refresh retains unchanged cards and updates changed tasks',async()=>
 test('foreground sync defers during typing and preserves scroll after it resumes',async()=>{
  const f=await fixture();try{f.w.showTab('shop');await f.w.loadShop();await delay(20);f.$('shop-in').focus();f.type('shop-in','Набираю');f.server.shop.push({id:44,text:'С другого устройства'});f.server.revision='changed';await f.W.sync();assert.equal(f.$('shop-in').value,'Набираю');assert.equal(f.$('shop-44'),null);f.$('shop-in').blur();await f.W.sync();await delay(10);assert.equal(f.$('shop-in').value,'Набираю');assert.ok(f.$('shop-44'));}finally{await f.close();}
 });
+test('overlapping foreground sync requests wait for the current remote refresh',async()=>{
+  const f=await fixture();
+  let resume;
+  try {
+    f.w.showTab('shop');
+    await f.w.loadShop();
+    f.server.shop.push({id:319,text:'Изменение из другого окна'});
+    f.server.revision='concurrent-sync';
+    f.server.waitShop=new Promise(resolve=>{resume=resolve;});
+    const before=f.server.requests.length;
+    const first=f.W.sync();
+    await waitFor(()=>f.server.requests.slice(before).some(([path])=>path==='/api/shop'),
+      'Current refresh should start before another caller joins');
+    let secondFinished=false;
+    const second=f.W.sync().then(()=>{secondFinished=true;});
+    await delay(20);
+    assert.equal(secondFinished,false,'another caller must wait for the in-progress refresh');
+    resume();resume=null;
+    await Promise.all([first,second]);
+    assert.ok(f.$('shop-319'),'the latest remote item must be visible when all callers finish');
+    assert.deepEqual(f.errors,[]);
+  }finally{if(resume)resume();await f.close();}
+});
 test('background refresh preserves a newer scroll position chosen while waiting for HTTP',async()=>{
  const f=await fixture();
  let resume;
