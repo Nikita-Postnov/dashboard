@@ -721,21 +721,28 @@
   W.readJson = async function (input, options, onCached) {
     const url = new URL(input, location.href);
     if (url.origin !== location.origin || !COALESCED_READS.has(url.pathname) ||
-        url.search || options != null || onCached != null ||
-        !owned() || readAuthBlocked) {
+        url.search || options != null || !owned() || readAuthBlocked) {
       return readJsonOriginal(input, options, onCached);
     }
     const name = url.pathname;
-    let request = pendingReads.get(name);
-    if (!request) {
-      request = readJsonOriginal(input, options, onCached);
-      pendingReads.set(name, request);
+    let item = pendingReads.get(name);
+    if (!item) {
+      const callbacks = new Set();
+      const request = readJsonOriginal(input, options, timestamp => {
+        callbacks.forEach(callback => {
+          try { callback(timestamp); } catch (_) {}
+        });
+      });
+      item = {request,callbacks};
+      pendingReads.set(name,item);
+      const active = item;
       request.then(
-        () => { if (pendingReads.get(name) === request) pendingReads.delete(name); },
-        () => { if (pendingReads.get(name) === request) pendingReads.delete(name); }
+        () => { if (pendingReads.get(name) === active) pendingReads.delete(name); },
+        () => { if (pendingReads.get(name) === active) pendingReads.delete(name); }
       );
     }
-    return structuredClone(await request);
+    if (typeof onCached === 'function') item.callbacks.add(onCached);
+    return structuredClone(await item.request);
   };
   W.searchOffline = async function (query,options={}) {
     if(!owned() || readAuthBlocked)throw Error('Открыть приложение заново');
