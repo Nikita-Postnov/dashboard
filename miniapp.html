@@ -14177,7 +14177,7 @@ async function loadReminders() {
               aria-label="Выполнено заранее">
             <span>${_advanceMarked ? '✅ Выполнено заранее' : 'Отметить выполненным заранее'}</span>
            </label>
-           ${_advanceMarked ? '<div style="font-size:12px;opacity:.8;margin-bottom:6px">Уведомление за ' + escHtml(new Date(Number(r.precompleted_due_ts)*1000).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})) + ' отменено. Следующее повторение сохранено.</div>' : ''}`
+           ${_advanceMarked ? '<div style="font-size:12px;opacity:.8;margin-bottom:6px">Уведомление за ' + escHtml(new Date(Number(r.precompleted_due_ts)*1000).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})) + ' отменено.' + (r.kind === 'once' ? ' Разовое напоминание завершено.' : ' Следующее повторение сохранено.') + '</div>' : ''}`
         : '';
       return `<div class="card ${(r.status === 'paused' && !_isTpl) ? 'paused' : ''}" id="rem-${r.id}">
         <div class="actions">
@@ -14813,7 +14813,8 @@ window.openRemAudit = async function openRemAudit(id) {
   }) + ' МСК';
   const state = value => ({0:'выключено',1:'активно',2:'пауза'})[value] || String(value);
   const labels = {
-    done:'Готово', skip:'Пропустить', pause:'Пауза', resume:'Возобновить',
+    done:'Готово', precomplete:'Выполнено заранее', undo_precomplete:'Снята отметка выполнения',
+    skip:'Пропустить', pause:'Пауза', resume:'Возобновить',
     snooze:'Отложить', delete:'Удалить', edit:'Изменение времени',
     automatic_reschedule:'Автоматическое перепланирование',
     disable:'Отключение', unclassified_change:'Неопознанное изменение'
