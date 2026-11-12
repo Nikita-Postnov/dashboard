@@ -47,8 +47,9 @@ test('corrupt and old navigation state is ignored and update-session restore kee
     w.localStorage.setItem('npcore-view-v1:101',JSON.stringify({tab:'notes";alert(1)',at:Date.now()}));
     assert.equal(w._npReadView(),null);
     assert.match(html,/if \(window\._appUpdRestore &&/);
-    assert.match(html,/var _npView = _npReadView\(\)/);
-    assert.match(html,/window\.NPBackNavigation\?\.setInitialTab\(_npView\.tab\)/);
+    assert.match(html,/NPBackNavigation\?\.setInitialTab\('today'\)/);
+    assert.match(html,/showTab\('today'\)/);
+    assert.doesNotMatch(html,/var _npView = _npReadView\(\)/);
   }finally{dom.window.close();}
 });
 const bootMemesBranch=isolate(html,"  else if (tab === 'memes') {","  else if (tab === 'todos')");
