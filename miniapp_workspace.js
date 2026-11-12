@@ -492,7 +492,24 @@
       }
     } catch (_) { /* Existing data and drafts stay visible. */ }
   }
-  W.sync = async function () { if (syncing) return; syncing = true; try { await sync(); } finally { syncing = false; } };
+  // Concurrent refresh requests share completion and request one last revision check.
+  // Previously callers of an in-flight refresh returned immediately and could
+  // observe stale cards or an old scroll position.
+  let syncPromise = null, syncQueued = false;
+  W.sync = function () {
+    if (syncPromise) {
+      syncQueued = true;
+      return syncPromise;
+    }
+    const task = (async () => {
+      do {
+        syncQueued = false;
+        await sync();
+      } while (syncQueued && owned() && !document.hidden);
+    })();
+    syncPromise = task.finally(() => { syncPromise = null; });
+    return syncPromise;
+  };
   W.preferences = () => prefs;
   async function timedFetch(url,options = {}) {
     const controller = new AbortController(), timer = setTimeout(() => controller.abort(),20000);
@@ -742,8 +759,11 @@
   W.readJson = async function (input, options, onCached) {
     const url = new URL(input, location.href);
     if (url.origin !== location.origin || !COALESCED_READS.has(url.pathname) ||
-        url.search || options != null || !owned() || readAuthBlocked) {
-      return readJsonOriginal(input, options, onCached);
+        url.search || options != null || refreshing || !owned() || readAuthBlocked) {
+      // A revision-triggered refresh must validate fresh server state and never
+      // join a GET started before the remote revision changed.
+      return readJsonOriginal(input, refreshing && options == null
+        ? {cache:'no-store'} : options, onCached);
     }
     const name = url.pathname;
     let item = pendingReads.get(name);
