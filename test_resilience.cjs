@@ -130,7 +130,7 @@ test('diagnostics have bounded HTTP health checks and never expose payloads',asy
   const dom=env('<div id="system-list"></div>'),w=dom.window;
   try{
     w.setInterval=()=>0;w.setTimeout=()=>0;
-    w.eval('let currentTab="system";\n'+diag);
+    w.eval('var currentTab="system";\n'+diag);
     w.NPDiagnostics.render();
     const panel=w.document.getElementById('np-client-diagnostics');
     assert.ok(panel);
