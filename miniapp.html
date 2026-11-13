@@ -364,6 +364,8 @@ body {
   z-index: 100; padding: 16px;
 }
 .modal-overlay.show { display: flex; }
+/* Окно напоминания располагается поверх вспомогательных панелей. */
+#modal-overlay.show { z-index: 99991; }
 .modal-overlay.kb-open { align-items: flex-start; padding-top: 12px; overflow-y: auto; }
 .modal-overlay.kb-open .modal { margin-bottom: 12px; }
 
@@ -14430,7 +14432,8 @@ function _focusField(target) {
   var qcOverlay = el.closest('#qc-overlay');
   if (qcOverlay && !qcOverlay.classList.contains('show')) return;
   var sheet = document.getElementById('records-sheet') || document.getElementById('workspace-sheet');
-  if (sheet && !sheet.contains(el)) return;
+  // Видимая модальная форма может открываться поверх панели записей.
+  if (sheet && !sheet.contains(el) && !el.closest('.modal-overlay.show')) return;
   // Меню «+» находится выше форм и иначе съедает первое нажатие на поле.
   // Заодно отменяем его таймер, чтобы он не накрыл уже открытый редактор.
   if (typeof window.hideFabPopover === 'function') window.hideFabPopover();
