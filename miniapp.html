@@ -12222,6 +12222,13 @@ async function loadToday() {
     _updateTodayBadge(d);
   } catch (e) {
     window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing()) box.innerHTML = '<div class="empty">Ошибка загрузки</div>';
+  } finally {
+    // НП: Первый экран уже получил данные либо обработал ошибку.
+    // НП: Фоновые загрузки могут начинаться после первичного отображения.
+    if (!window._npcoreTodaySettled) {
+      window._npcoreTodaySettled = true;
+      window.dispatchEvent(new Event('npcore-today-settled'));
+    }
   }
 }
 function _updateTodayBadge(d) {
@@ -13602,7 +13609,17 @@ async function loadCounts() {
     });
   } catch (e) {}
 }
-document.addEventListener('DOMContentLoaded', function () { loadCounts(); });
+// НП: Счётчики второстепенных вкладок загружаются после основного экрана.
+// НП: При длительном ответе «Сегодня» сохраняем резервный старт счётчиков.
+document.addEventListener('DOMContentLoaded', function () {
+  var started = false;
+  function startCounts() { if (started) return; started = true; loadCounts(); }
+  if (window._npcoreTodaySettled || typeof currentTab !== 'undefined' && currentTab !== 'today') startCounts();
+  else {
+    window.addEventListener('npcore-today-settled', startCounts, {once:true});
+    setTimeout(startCounts, 2500);
+  }
+});
 function isBirthdayReminder(text) {
   if (!text) return false;
   // Looking for cake emoji 🎂 (U+1F382) in first 120 chars
