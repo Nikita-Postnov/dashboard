@@ -364,6 +364,10 @@ body {
   z-index: 100; padding: 16px;
 }
 .modal-overlay.show { display: flex; }
+/* Любая открытая форма доступна поверх старых панелей записей и черновиков. */
+#npcore-miniapp body:has(.workspace-sheet) > .modal-overlay.show { z-index: 99991; }
+/* Напоминания остаются поверх служебных панелей и в старом WebView. */
+#modal-overlay.show { z-index: 99991; }
 .modal-overlay.kb-open { align-items: flex-start; padding-top: 12px; overflow-y: auto; }
 .modal-overlay.kb-open .modal { margin-bottom: 12px; }
 
@@ -14426,11 +14430,21 @@ function _focusField(target) {
   for (var node = el; node && node !== document.body; node = node.parentElement) {
     if (node.hidden || getComputedStyle(node).display === 'none' || getComputedStyle(node).visibility === 'hidden') return;
   }
-  //НП: Закрытая форма не должна перехватывать фокус у открытой.
-  var qcOverlay = el.closest('#qc-overlay');
-  if (qcOverlay && !qcOverlay.classList.contains('show')) return;
-  var sheet = document.getElementById('records-sheet') || document.getElementById('workspace-sheet');
-  if (sheet && !sheet.contains(el)) return;
+  //НП: Фокус получает только верхняя видимая форма. Панели записей и
+  //НП: черновиков могут остаться в DOM под новым модальным окном.
+  var surfaces = Array.from(document.querySelectorAll('.modal-overlay.show, .workspace-sheet'))
+    .filter(function (node) {
+      if (!node.isConnected || node.hidden) return false;
+      var style = getComputedStyle(node);
+      return style.display !== 'none' && style.visibility !== 'hidden';
+    });
+  var top = null, topZ = -Infinity;
+  surfaces.forEach(function (node) {
+    var z = parseInt(getComputedStyle(node).zIndex, 10);
+    if (!Number.isFinite(z)) z = 0;
+    if (z >= topZ) { top = node; topZ = z; }
+  });
+  if (top && !top.contains(el)) return;
   // Меню «+» находится выше форм и иначе съедает первое нажатие на поле.
   // Заодно отменяем его таймер, чтобы он не накрыл уже открытый редактор.
   if (typeof window.hideFabPopover === 'function') window.hideFabPopover();
