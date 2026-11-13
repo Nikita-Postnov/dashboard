@@ -5,6 +5,8 @@
   const BLOCKS = ['reminders','todos','birthdays','weather','shared','quiet','countdown','fx','time','qr','ocr','separator1','separator2','separator3','separator4','separator5','separator6','separator7','separator8','separator9','separator10','separator11','separator12','separator13'];
   const LABELS = ['Напоминания','Задачи','Дни рождения','Погода','Общий список','Тихие часы','Отсчёты','Валюты','Расчёт времени','QR','Текст с изображения','Разделитель 1','Разделитель 2','Разделитель 3','Разделитель 4','Разделитель 5','Разделитель 6','Разделитель 7','Разделитель 8','Разделитель 9','Разделитель 10','Разделитель 11','Разделитель 12','Разделитель 13'];
   const ROOTS = ['shared-quantity-sheet','shared-template-sheet','shared-group-sheet','colleagues-sheet','colleague-import-sheet','qc-overlay','modal-overlay','rec-overlay','bday-overlay','subs-overlay','exp-overlay','mtr-add-overlay','mtr-overlay','shop-edit-overlay','wd-ed-ov','qadd-ov','notes-list','todos-list','shop-list','shared-list','cd-box','watch-list','expenses-list','subs-list','birthdays-list','checks-list','checks2-list','translator-list','gpt-list','recall-list','words-list','qa-list','dev-list'];
+  const ROOT_IDS = new Set(ROOTS);
+  const ROOT_SELECTOR = ROOTS.map(id => '#' + id).join(',');
   // Dates, currencies and other form defaults are not unfinished records.
   const CONTENT = {
     'shared-quantity-sheet': /^sh-quantity-(value|custom)$/ ,
@@ -160,6 +162,34 @@
     if (root.id.endsWith('-list')) return typeof currentTab !== 'undefined' && root.id === currentTab + '-list';
     if (root.id === 'cd-box') return typeof currentTab !== 'undefined' && currentTab === 'today';
     return root.classList.contains('show') || root.style.display === 'flex';
+  }
+  // НП: Переобрабатываем лишь изменённые формы вместо полного обхода на
+  // НП: каждое обновление карточки, CSS-класса или вспомогательного блока.
+  function affectedWorkspaceMutations(changes) {
+    const ids = new Set();
+    let today = false;
+    for (const change of changes) {
+      const target = change.target?.nodeType === 1 ? change.target : change.target?.parentElement;
+      if (change.type === 'attributes') {
+        if (target && ROOT_IDS.has(target.id)) {
+          ids.add(target.id);
+          if (target.id.endsWith('-list') && change.attributeName === 'style') today = true;
+        }
+        continue;
+      }
+      const parentRoot = target?.closest?.(ROOT_SELECTOR);
+      if (parentRoot) ids.add(parentRoot.id);
+      if (target?.closest?.('[data-today-rates]')) today = true;
+      for (const node of [...change.addedNodes, ...change.removedNodes]) {
+        if (node.nodeType !== 1) continue;
+        if (ROOT_IDS.has(node.id)) ids.add(node.id);
+        // Вставка целого редактора вне уже известной формы.
+        if (!parentRoot) node.querySelectorAll?.(ROOT_SELECTOR).forEach(el => ids.add(el.id));
+        if (!today && (node.matches?.('[data-workspace-block]') ||
+                       node.querySelector?.('[data-workspace-block]'))) today = true;
+      }
+    }
+    return {ids,today};
   }
   function fields(root) {
     const result = {};
@@ -945,9 +975,31 @@
     const style = document.createElement('style'); style.textContent = '#workspace-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 12px;font-size:12px;color:var(--hint)}#workspace-bar button,#workspace-today-settings,.workspace-sheet button{padding:8px 12px;border-radius:9px;border:1px solid var(--border);background:var(--secondary);color:var(--text);cursor:pointer}#workspace-today{display:flex;flex-direction:column}#workspace-today[hidden],[data-workspace-block][hidden]{display:none!important}#workspace-today #today-list:not([style*="display: none"]){display:contents}#workspace-today-settings{align-self:flex-end;margin-bottom:8px;order:-2}#workspace-today .today-head,#workspace-today .today-sum,#workspace-today .today-empty{order:-1}.workspace-compact .today-item{padding:7px 9px}.workspace-compact .today-sec{margin-bottom:6px}.workspace-sheet{position:fixed;inset:0;z-index:99990;background:#0009;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}.workspace-sheet-box{font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:540px;width:100%;max-height:85dvh;overflow:auto;background:var(--bg);color:var(--text);border-radius:16px;padding:18px;box-sizing:border-box}.workspace-sheet-box h2{font-size:18px}.workspace-sheet-box p{overflow-wrap:anywhere}.workspace-sheet-box button{font:inherit;min-height:44px;margin:4px}.workspace-sheet-box button:disabled{opacity:.6;cursor:wait}.workspace-sheet-box [data-remove-confirm]{margin-top:8px;padding:10px;border:1px solid var(--border);border-radius:10px}.workspace-sheet-box textarea{width:95%;min-height:90px}.workspace-card{padding:10px 0;border-bottom:1px solid var(--border)}.workspace-row{display:flex;align-items:center;gap:4px}.workspace-row label{flex:1}.workspace-row input{width:auto}'; document.head.appendChild(style);
     style.textContent += '#workspace-bar[hidden]{display:none!important}';
     style.textContent += '.workspace-sheet-box .workspace-compact-toggle{display:flex;align-items:center;gap:8px;margin-top:12px}.workspace-compact-toggle input{width:auto;margin:0;flex-shrink:0}.workspace-sheet-box button.workspace-today-save{display:block;width:100%;box-sizing:border-box;margin:14px 0 0;background:var(--btn);color:var(--btn-text);border-color:var(--btn)}';
-    document.addEventListener('input',event => { const root = event.target.closest(ROOTS.map(x=>'#'+x).join(',')); if (root) { W.snapshot(root,true); if (root.id === 'qadd-ov') W.scheduleFiles(); } });
-    document.addEventListener('change',event => { const root = event.target.closest(ROOTS.map(x=>'#'+x).join(',')); if (root) { W.snapshot(root,true); W.scheduleFiles(); } });
-    new MutationObserver(() => { clearTimeout(restoreTimer); restoreTimer = setTimeout(() => { ROOTS.forEach(id => { const root = $(id); if (!root) return; if (visible(root)) activate(root); else { root._workspaceContext = null; root._workspaceField = null; } }); applyToday(); },0); }).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style']});
+    document.addEventListener('input',event => { const root = event.target.closest(ROOT_SELECTOR); if (root) { W.snapshot(root,true); if (root.id === 'qadd-ov') W.scheduleFiles(); } });
+    document.addEventListener('change',event => { const root = event.target.closest(ROOT_SELECTOR); if (root) { W.snapshot(root,true); W.scheduleFiles(); } });
+    // НП: Несвязанные изменения DOM больше не запускают обработку всех форм.
+    const pendingRoots = new Set();
+    let pendingToday = false;
+    new MutationObserver(changes => {
+      const affected = affectedWorkspaceMutations(changes);
+      affected.ids.forEach(id => pendingRoots.add(id));
+      if (affected.today) pendingToday = true;
+      if (!pendingRoots.size && !pendingToday || restoreTimer) return;
+      restoreTimer = setTimeout(() => {
+        restoreTimer = null;
+        const ids = [...pendingRoots];
+        pendingRoots.clear();
+        const updateToday = pendingToday;
+        pendingToday = false;
+        ids.forEach(id => {
+          const root = $(id);
+          if (!root) return;
+          if (visible(root)) activate(root);
+          else { root._workspaceContext = null; root._workspaceField = null; }
+        });
+        if (updateToday) applyToday();
+      }, 0);
+    }).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style']});
     window.addEventListener('pagehide',() => { W.captureAll(); stopped = true; }); window.addEventListener('pageshow',() => { stopped = false; W.sync(); }); document.addEventListener('visibilitychange',() => { W.captureAll(); W.scheduleFiles(); if (!document.hidden) { sendPreferences(); W.sync(); } });
     const resume = () => { sendPreferences(); W.sync(); }; window.addEventListener('online',resume); window.addEventListener('focus',resume);
     document.addEventListener('focusout',() => { if (deferred) setTimeout(W.sync,150); }); document.addEventListener('keydown',e => { const modal = $('workspace-sheet'); if (!modal || !modal.contains(e.target)) return; if (e.key === 'Escape') { modal.remove(); $('workspace-drafts')?.focus(); if (deferred) W.sync(); } if (e.key === 'Tab') { const nodes = Array.from(modal.querySelectorAll('button,input,textarea,select')).filter(node => !node.disabled && !node.hidden); const index = nodes.indexOf(document.activeElement); if (nodes.length && (e.shiftKey && index <= 0 || !e.shiftKey && index === nodes.length-1)) { e.preventDefault(); nodes[e.shiftKey ? nodes.length-1 : 0].focus(); } } });
