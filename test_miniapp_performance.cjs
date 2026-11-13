@@ -86,7 +86,7 @@ test('tab switch still refreshes Today and activates only changed forms',async()
     f.doc.getElementById('qc-overlay').classList.add('show');
     await delay();
     assert.deepEqual(JSON.parse(JSON.stringify(f.w._performanceObserver())),{
-      activated:['notes-list','qc-overlay'],todayCalls:1
+      activated:['qc-overlay'],todayCalls:1
     });
   }finally{f.close();}
 });
