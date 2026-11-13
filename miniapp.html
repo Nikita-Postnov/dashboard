@@ -15728,8 +15728,13 @@ async function loadNotes() {
   _keepScroll('notes-list');
   if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.card')) el.innerHTML = '<div class="loading">Загрузка...</div>';
   try {
-    const data = await _cachedJson('/api/notes');
-    await window.NPRecords?.loadSummary();
+    // НП: Данные, связи и сортировку загружаем одновременно, сохраняя
+    // НП: отложенную отрисовку и поведение при ошибке отдельного запроса.
+    const notesRequest = _cachedJson('/api/notes');
+    const summaryRequest = Promise.resolve().then(() => window.NPRecords?.loadSummary());
+    const sortRequest = Promise.resolve().then(() => fetch('/api/notes/sort'))
+      .then(response => response.json()).catch(() => null);
+    const [data, ,sortData] = await Promise.all([notesRequest,summaryRequest,sortRequest]);
     if (window.NPWorkspace?.deferRender('notes')) return;
     const notes = Array.isArray(data) ? data : (data.notes || []);
     document.getElementById('notes-count').textContent =
@@ -15739,18 +15744,11 @@ async function loadNotes() {
       el.innerHTML = '<div class="empty">Заметок нет</div>';
       return;
     }
-    window._notesCache = notes;
-    try {
-      var _sr = await fetch('/api/notes/sort');
-    if (window.NPWorkspace?.deferRender('notes')) return;
-      var _sd = await _sr.json();
-    if (window.NPWorkspace?.deferRender('notes')) return;
-      if (_sd && _sd.ok && _sd.sort && _sd.sort !== _noteSort) {
-        _noteSort = _sd.sort;
-        try { localStorage.setItem(_NOTE_SORT_KEY, _noteSort); } catch (e) {}
-        _restoreNotesSort();
-      }
-    } catch (e) {}
+    if (sortData && sortData.ok && sortData.sort && sortData.sort !== _noteSort) {
+      _noteSort = sortData.sort;
+      try { localStorage.setItem(_NOTE_SORT_KEY, _noteSort); } catch (e) {}
+      _restoreNotesSort();
+    }
     if (window.NPWorkspace?.deferRender('notes')) return;
     renderNoteChips();
     renderNotes();
