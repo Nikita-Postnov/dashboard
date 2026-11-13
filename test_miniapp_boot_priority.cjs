@@ -32,8 +32,8 @@ function makeWarmupFixture(initialTab='today') {
   let runIdle=null;
   w.NPWorkspace={readJson(path){
     const d=deferred();
-    calls.push({path,...d,finished:false});
-    return d.promise.finally(()=>{calls.at(-1);});
+    calls.push({path,...d});
+    return d.promise;
   }};
   w.requestIdleCallback=fn=>{runIdle=fn;return 1;};
   w.eval([
@@ -148,7 +148,7 @@ test('tab counters follow Today, start once and retain a fallback',async()=>{
     countCode
   ].join('\n'));
   try {
-    w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
+    await tick();
     assert.equal(w._countCalls,0);
     w._npcoreTodaySettled=true;
     w.dispatchEvent(new w.Event('npcore-today-settled'));
@@ -158,7 +158,7 @@ test('tab counters follow Today, start once and retain a fallback',async()=>{
   }finally{w.close();}
 });
 
-test('tab counters load immediately if user begins in another tab',()=>{
+test('tab counters load immediately if user begins in another tab',async()=>{
   const dom=new JSDOM('<!doctype html><body></body>',{
     url:'https://miniapp.test',runScripts:'outside-only'
   });
@@ -170,7 +170,7 @@ test('tab counters load immediately if user begins in another tab',()=>{
     countCode
   ].join('\n'));
   try {
-    w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
+    await tick();
     assert.equal(w._countCalls,1);
   }finally{w.close();}
 });
