@@ -815,6 +815,37 @@
     if (typeof onCached === 'function') item.callbacks.add(onCached);
     return structuredClone(await item.request);
   };
+  // НП: При первом открытии наполняем офлайн-кэш после появления основного
+  // НП: экрана, ограничивая фоновые запросы двумя одновременными чтениями.
+  const BOOT_READ_CACHE_PATHS = [
+    '/api/notes','/api/todos','/api/reminders','/api/shop','/api/checks','/api/todos/lists'
+  ];
+  let bootReadCacheScheduled = false;
+  function scheduleBootReadCache() {
+    if (bootReadCacheScheduled || !owned() || navigator.onLine === false) return;
+    bootReadCacheScheduled = true;
+    const warmCache = () => {
+      let next = 0;
+      const worker = async () => {
+        while (next < BOOT_READ_CACHE_PATHS.length && owned() && navigator.onLine !== false) {
+          const path = BOOT_READ_CACHE_PATHS[next++];
+          try { await W.readJson(path); } catch (_) {}
+        }
+      };
+      Promise.all([worker(),worker()]).catch(() => {});
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(warmCache,{timeout:1800});
+    } else setTimeout(warmCache,800);
+  }
+  function waitForPrimaryScreen() {
+    if (window._npcoreTodaySettled ||
+        typeof currentTab !== 'undefined' && currentTab !== 'today') {
+      scheduleBootReadCache();
+    } else {
+      window.addEventListener('npcore-today-settled',scheduleBootReadCache,{once:true});
+    }
+  }
   W.searchOffline = async function (query,options={}) {
     if(!owned() || readAuthBlocked)throw Error('Открыть приложение заново');
     const result={q:query,notes:[],todos:[],checks:[],reminders:[],offline:true}, map={note:'notes',todo:'todos',reminder:'reminders',check:'checks'};
@@ -1015,7 +1046,7 @@
       await W.clearLegacyMemeCache().catch(()=>{});
       try { for (const op of await operations()) if (op.state === 'auth') { op.state = 'waiting'; await updateOperation(op); } } catch (_) {}
       ROOTS.forEach(id => { if ($(id)) activate($(id)); }); applyToday(); badge(); resume();
-      setTimeout(() => { if(owned() && navigator.onLine!==false) Promise.all(['/api/notes','/api/todos','/api/reminders','/api/shop','/api/checks','/api/todos/lists'].map(path=>W.readJson(path))).catch(()=>{}); },800);
+      waitForPrimaryScreen();
     });
     setInterval(resume,20000);
   }
