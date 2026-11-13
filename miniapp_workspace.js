@@ -836,7 +836,7 @@
     };
     if (typeof window.requestIdleCallback === 'function') {
       window.requestIdleCallback(warmCache,{timeout:1800});
-    } else setTimeout(warmCache,300);
+    } else setTimeout(warmCache,800);
   }
   function waitForPrimaryScreen() {
     if (window._npcoreTodaySettled ||
