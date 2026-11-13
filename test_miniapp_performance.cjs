@@ -185,3 +185,19 @@ test('empty notes list renders empty state and keeps the count blank',async()=>{
     assert.deepEqual(f.rendered,[]);
   }finally{f.close();}
 });
+
+
+test('late sorting response cannot override a newer user sorting choice',async()=>{
+  const f=notesFixture();
+  try {
+    const pending=f.w._testLoadNotes();
+    await Promise.resolve();
+    f.w.eval("_noteSort = 'manual'");
+    f.data.resolve([{id:5,text:'Новый порядок'}]);
+    f.summary.resolve();
+    f.sort.resolve({json:async()=>({ok:true,sort:'old'})});
+    await pending;
+    assert.equal(f.w._getNoteSort(),'manual');
+    assert.deepEqual(f.rendered,['chips','notes']);
+  }finally{f.close();}
+});
