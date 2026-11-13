@@ -65,7 +65,7 @@ test('unrelated interface mutations never scan draft roots or reorder Today',asy
       other.appendChild(f.doc.createElement('div'));
     }
     await delay();
-    assert.deepEqual(f.w._performanceObserver(),{activated:[],todayCalls:0});
+    assert.deepEqual(JSON.parse(JSON.stringify(f.w._performanceObserver())),{activated:[],todayCalls:0});
   }finally{f.close();}
 });
 
@@ -75,7 +75,7 @@ test('multiple changes to one editor are processed only once',async()=>{
     const notes=f.doc.getElementById('notes-list');
     for(let i=0;i<20;i++)notes.appendChild(f.doc.createElement('div'));
     await delay();
-    assert.deepEqual(f.w._performanceObserver(),{activated:['notes-list'],todayCalls:0});
+    assert.deepEqual(JSON.parse(JSON.stringify(f.w._performanceObserver())),{activated:['notes-list'],todayCalls:0});
   }finally{f.close();}
 });
 
@@ -85,7 +85,7 @@ test('tab switch still refreshes Today and activates only changed forms',async()
     f.doc.getElementById('notes-list').style.display='none';
     f.doc.getElementById('qc-overlay').classList.add('show');
     await delay();
-    assert.deepEqual(f.w._performanceObserver(),{
+    assert.deepEqual(JSON.parse(JSON.stringify(f.w._performanceObserver())),{
       activated:['notes-list','qc-overlay'],todayCalls:1
     });
   }finally{f.close();}
