@@ -101,7 +101,7 @@ function makeTodayFixture() {
   const events=[];
   w.addEventListener('npcore-today-settled',()=>events.push('settled'));
   w.NPWorkspace={
-    isRefreshing:()=>false,deferRender:()=>false,applyToday(){}
+    isRefreshing:()=>false,deferRender:()=>false,refreshFailed(){},applyToday(){}
   };
   w._todayLoadRequest=d;
   w.eval([
@@ -134,13 +134,26 @@ test('Today signals readiness after rendering, and only once',async()=>{
   }finally{f.close();}
 });
 
+
+test('Today error still releases deferred counters and cache warmup',async()=>{
+  const f=makeTodayFixture();
+  try {
+    const pending=f.w._testLoadToday();
+    f.d.reject(new Error('offline'));
+    await pending;
+    assert.equal(f.w._npcoreTodaySettled,true);
+    assert.deepEqual(f.events,['settled']);
+    assert.match(f.w.document.getElementById('today-list').textContent,/Ошибка загрузки/);
+  }finally{f.close();}
+});
+
 test('tab counters follow Today, start once and retain a fallback',async()=>{
   const dom=new JSDOM('<!doctype html><body></body>',{
     url:'https://miniapp.test',runScripts:'outside-only'
   });
   const w=dom.window;
-  let calls=0,fallback=null;
-  w.setTimeout=fn=>{fallback=fn;return 1;};
+  let fallback=null;
+  w.setTimeout=(fn,ms)=>{if(ms===2500)fallback=fn;return 1;};
   w.eval([
     "var currentTab='today';",
     'function loadCounts(){window._countCalls++;}',
