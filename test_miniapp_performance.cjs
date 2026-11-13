@@ -56,6 +56,22 @@ function observerFixture() {
   return {w, doc:w.document, close:()=>w.close()};
 }
 
+
+test('workspace top-level initialization exposes draft and synchronization methods',()=>{
+  // НП: Проверяем весь реальный модуль, а не только извлечённые функции.
+  // НП: Раннее использование ROOTS раньше объявления сразу вызывает ReferenceError.
+  const dom = new JSDOM('<!doctype html><html><body></body></html>',{
+    url:'https://miniapp.test',runScripts:'outside-only'
+  });
+  try {
+    assert.doesNotThrow(()=>dom.window.eval(workspace));
+    const api=dom.window.NPWorkspace;
+    for (const key of ['refreshFailed','sync','snapshot','captureAll','readJson','applyToday']) {
+      assert.equal(typeof api?.[key],'function',key + ' должен существовать после загрузки модуля');
+    }
+  }finally{dom.window.close();}
+});
+
 test('unrelated interface mutations never scan draft roots or reorder Today',async()=>{
   const f=observerFixture();
   try {
