@@ -15730,6 +15730,7 @@ async function loadNotes() {
   try {
     // НП: Данные, связи и сортировку загружаем одновременно, сохраняя
     // НП: отложенную отрисовку и поведение при ошибке отдельного запроса.
+    const requestedSort = _noteSort;
     const notesRequest = _cachedJson('/api/notes');
     const summaryRequest = Promise.resolve().then(() => window.NPRecords?.loadSummary());
     const sortRequest = Promise.resolve().then(() => fetch('/api/notes/sort'))
@@ -15744,7 +15745,8 @@ async function loadNotes() {
       el.innerHTML = '<div class="empty">Заметок нет</div>';
       return;
     }
-    if (sortData && sortData.ok && sortData.sort && sortData.sort !== _noteSort) {
+    // НП: Запоздавший ответ не отменяет выбор сортировки во время загрузки.
+    if (_noteSort === requestedSort && sortData && sortData.ok && sortData.sort && sortData.sort !== _noteSort) {
       _noteSort = sortData.sort;
       try { localStorage.setItem(_NOTE_SORT_KEY, _noteSort); } catch (e) {}
       _restoreNotesSort();
