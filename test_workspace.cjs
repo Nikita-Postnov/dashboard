@@ -2410,3 +2410,25 @@ test('unchanged Today data preserves existing DOM nodes', async () => {
     await f.close();
   }
 });
+
+
+test('workspace keyboard shortcuts do not steal focus from an open note editor',async()=>{
+  const f=await fixture();
+  try {
+    f.W.showToday();
+    assert.ok(f.$('workspace-sheet'),'workspace sheet must exist');
+    f.w.qcOpen('note');
+    const field=f.$('qc-text');
+    f.w._focusField(field);
+    assert.equal(f.w.document.activeElement,field,'note editor should keep focus');
+    const tab=new f.w.KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true,cancelable:true});
+    field.dispatchEvent(tab);
+    assert.equal(tab.defaultPrevented,false,'background workspace sheet must not trap Shift+Tab');
+    assert.equal(f.w.document.activeElement,field,'workspace must not move focus');
+    field.dispatchEvent(new f.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    assert.ok(f.$('workspace-sheet'),'workspace must not close from another editor');
+    f.type('qc-text','Длинная строка кириллицы: привет');
+    assert.equal(field.value,'Длинная строка кириллицы: привет');
+    assert.deepEqual(f.errors,[]);
+  }finally{await f.close();}
+});
