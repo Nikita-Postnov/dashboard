@@ -86,14 +86,16 @@ function widget(uid) {
   a.runtime.shWidgetSelect(String(second.id));
   a.runtime.shWidgetAdd();
   await a.settle();
-  assert.match(a.el('extra').innerHTML, /Дополнительный список/);
+  assert.equal(a.el('title').textContent, 'Дополнительный список');
+  assert.match(a.el('extra').innerHTML, /Интеграционный список/);
   const addedExtra = await api(owner, 'POST', extraUrl + '/items', {text: 'Купи сахар'});
   await a.advance(15000);
-  assert.match(a.el('extra').innerHTML, /Купи сахар/);
+  assert.match(a.el('items').innerHTML, /Купи сахар/);
   await a.runtime.shWidgetDone(addedExtra.ids[0], true, second.id);
-  assert.match(a.el('extra').innerHTML, / checked/);
+  assert.match(a.el('items').innerHTML, / checked/);
   // Удаление карточки не удаляет общий список в API.
   a.runtime.shWidgetRemove(second.id);
+  assert.equal(a.el('title').textContent, 'Интеграционный список');
   assert.ok(!a.el('extra').innerHTML.includes('Дополнительный список'));
   assert.equal((await api(owner, 'GET', extraUrl)).id, second.id);
   const added = await api(owner, 'POST', url + '/items', {text: 'Молоко'});
