@@ -28,7 +28,7 @@ def attachment_client(monkeypatch, tmp_path):
                            "user_id INTEGER NOT NULL, thread_id INTEGER, text TEXT NOT NULL, kind TEXT NOT NULL, "
                            "interval_seconds INTEGER, weekday_time_hhmm TEXT, "
                            "next_run_utc_ts INTEGER NOT NULL, enabled INTEGER NOT NULL, created_at_utc_ts INTEGER NOT NULL, "
-                           "source TEXT NOT NULL, attachments TEXT)")
+                           "source TEXT NOT NULL, attachments TEXT, precompleted_due_ts INTEGER)")
     monkeypatch.setattr(D, "_NOTES_PATH", str(notes))
     monkeypatch.setattr(D, "_TODOS_PATH", str(todos))
     monkeypatch.setattr(D, "_NOTE_SEQ_PATH", str(tmp_path / "notes_seq.txt"))
