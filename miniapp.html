@@ -21892,7 +21892,7 @@ window.loadDev = async function _devLazy () {
     if (undo) undo.style.bottom = undo.classList.contains('show') ? (selection && selection.classList.contains('show') ? height - selection.getBoundingClientRect().top + gap : bottom) + 'px' : '';
     ['sel-bar','undo-bar'].forEach(function(id) { var el=document.getElementById(id);if(el && el.classList.contains('show')) obstacles.push(el.getBoundingClientRect()); });
     // НП: Защищаем всю область раскрытого раздела, включая поля и кнопки внутри.
-    document.querySelectorAll('details[open], details.rem-settings-details > summary, #reminders-list .rem-toolbar, #system-list #np-client-diagnostics').forEach(function(el) {
+    document.querySelectorAll('details[open], details.rem-settings-details > summary, #reminders-list .rem-toolbar, #system-list #np-client-diagnostics, #backup-settings-box').forEach(function(el) {
       if (!visible(el)) return;
       var rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0 && rect.bottom > top && rect.top < height - bottom) obstacles.push(rect);
