@@ -42,7 +42,7 @@ test('Russian reminder form keeps calendar, recurrence, location and attachments
       assert.ok(f.get('rem-more-options').contains(f.get(id)),id+' должен остаться доступным');
     }
     assert.deepEqual(Array.from(f.w.document.querySelectorAll('#rem-date-shortcuts button'),
-      button=>button.textContent.trim()),['Сегодня','Завтра','Через 3 дня','Через неделю']);
+      button=>button.textContent.trim()),['Сегодня','Завтра','Послезавтра','Через 3 дня','Через неделю']);
     assert.deepEqual(Array.from(f.w.document.querySelectorAll('.rem-quick-times button'),
       button=>button.textContent.trim()),['09:00','12:00','18:00','21:00']);
   }finally{f.close();}
@@ -60,6 +60,19 @@ test('tomorrow and a week presets handle year boundary in Moscow',()=>{
     assert.equal(f.w.document.querySelector('[data-rem-day-offset="1"]').getAttribute('aria-pressed'),'true');
     f.w._remQuickDay(7);
     assert.equal(f.get('rem-datetime').value,'2027-01-07T12:00');
+  }finally{f.close();}
+});
+
+test('day after tomorrow preset handles year boundary in Moscow',()=>{
+  const f=fixture();
+  try {
+    f.get('rem-datetime').value='2026-12-31T12:00';
+    f.w._syncCalFromInput();
+    f.w._remQuickDay(2);
+    assert.equal(f.get('rem-datetime').value,'2027-01-02T12:00');
+    assert.equal(f.get('rem-time').value,'12:00');
+    assert.match(f.get('rem-when-preview').textContent,/2 января 2027/);
+    assert.equal(f.w.document.querySelector('[data-rem-day-offset="2"]').getAttribute('aria-pressed'),'true');
   }finally{f.close();}
 });
 
