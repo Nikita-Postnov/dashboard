@@ -133,6 +133,22 @@ print('WORKSPACE_ASSETS_HASH_PASS')
 PY
 )
 
+echo "=== ПРОВЕРКА ФОКУСА РЕДАКТОРА ЗАМЕТКИ ==="
+(
+  cd "$wt"
+  env -u NP_WORKSPACE_FAST -u NP_BENCH_NO_CSS \
+    timeout 120 node --test --test-reporter=tap \
+    --test-name-pattern '^workspace keyboard shortcuts do not steal focus from an open note editor$' \
+    test_workspace.cjs
+) > "$report/editor-focus.log" 2>&1 || {
+  grep -A 38 -B 3 'not ok ' "$report/editor-focus.log" | head -100 || true
+  tail -20 "$report/editor-focus.log"
+  exit 1
+}
+grep -qx '# pass 1' "$report/editor-focus.log"
+grep -qx '# fail 0' "$report/editor-focus.log"
+echo "EDITOR_FOCUS_PASS"
+
 echo "=== АДРЕСНЫЙ ТЕСТ ОТЛОЖЕННОЙ СИНХРОНИЗАЦИИ ==="
 (
   cd "$wt"
