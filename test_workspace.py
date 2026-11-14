@@ -45,6 +45,7 @@ process.stdout.write(JSON.stringify(names));
         'background refresh preserves a newer scroll position chosen while waiting for HTTP',
         'background refresh corrects a passive layout shift without user scrolling',
         'typing that begins while refresh waits for HTTP is not overwritten',
+        'workspace keyboard shortcuts do not steal focus from an open note editor',
     }
     batches = []
     ready = []
