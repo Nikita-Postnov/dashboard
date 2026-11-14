@@ -271,6 +271,16 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
   return {w,W:w.NPWorkspace,$,type,saved,errors,toasts,server,db,close};
 }
 const post=(f,path,body)=>f.w.fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+async function idleShopBeforeRemoteChange(f) {
+  const active=f.w.document.activeElement;
+  if (active?.matches?.('input,textarea,select')) active.blur();
+  // Establish the revision baseline after automatic tab loading has settled.
+  await f.W.sync();
+  await waitFor(
+    () => !f.W.isWriting() && !f.W.isRefreshing(),
+    'Shop fixture did not become idle before the remote change', 20000
+  );
+}
 
 test('all-participant reminder uses signed fetch after confirmation without creating a local draft or operation',async()=>{
  const server=state(),requests=[];
@@ -906,6 +916,28 @@ test('todos refresh retains unchanged cards and updates changed tasks',async()=>
   assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
+test('background read-cache writes do not block foreground refresh',async()=>{
+  const f=await fixture();
+  const {IDBObjectStore}=require('fake-indexeddb');
+  const original=IDBObjectStore.prototype.put;
+  let inspected=0;
+  try {
+    await idleShopBeforeRemoteChange(f);
+    IDBObjectStore.prototype.put=function(value,...args) {
+      if (value?.kind === 'read-cache') {
+        inspected++;
+        assert.equal(f.W.isWriting(),false,
+          'Persisting a background read-cache entry must not block view synchronization');
+      }
+      return original.call(this,value,...args);
+    };
+    await f.W.readJson('/api/shop');
+    assert.ok(inspected>0,'Read cache must persist at least one entry');
+  } finally {
+    IDBObjectStore.prototype.put=original;
+    await f.close();
+  }
+});
 test('read-only IndexedDB operations do not flag foreground edits',async()=>{
   const f=await fixture();
   try {
@@ -951,6 +983,7 @@ test('overlapping foreground sync requests wait for the current remote refresh',
   try {
     f.w.showTab('shop');
     await f.w.loadShop();
+    await idleShopBeforeRemoteChange(f);
     f.server.shop.push({id:319,text:'Изменение из другого окна'});
     f.server.revision='concurrent-sync';
     f.server.waitShop=new Promise(resolve=>{resume=resolve;});
@@ -980,6 +1013,7 @@ test('background refresh preserves a newer scroll position chosen while waiting 
  let resume;
  try{
   f.w.showTab('shop');await f.w.loadShop();
+  await idleShopBeforeRemoteChange(f);
   let y=180;const jumps=[];
   Object.defineProperty(f.w,'scrollY',{configurable:true,get:()=>y});
   f.w.scrollTo=(x,next)=>{jumps.push(next);y=next;};
@@ -988,7 +1022,7 @@ test('background refresh preserves a newer scroll position chosen while waiting 
   f.server.waitShop=new Promise(resolve=>{resume=resolve;});
   const since=f.server.requests.length;
   const refreshing=f.W.sync();
-  await waitFor(()=>f.server.requests.slice(since).some(([path])=>path==='/api/shop'),'Shop refresh did not start');
+  await waitFor(()=>f.server.requests.slice(since).some(([path])=>path==='/api/shop'),'Shop refresh did not start; active='+f.w.document.activeElement?.id+'; writing='+f.W.isWriting()+'; refreshing='+f.W.isRefreshing()+'; requests='+JSON.stringify(f.server.requests.slice(-8)));
   y=650;
   f.w.dispatchEvent(new f.w.WheelEvent('wheel',{deltaY:470,bubbles:true}));
   resume();resume=null;
@@ -1003,6 +1037,7 @@ test('background refresh corrects a passive layout shift without user scrolling'
  let resume;
  try{
   f.w.showTab('shop');await f.w.loadShop();
+  await idleShopBeforeRemoteChange(f);
   let y=240;const jumps=[];
   Object.defineProperty(f.w,'scrollY',{configurable:true,get:()=>y});
   f.w.scrollTo=(x,next)=>{jumps.push(next);y=next;};
