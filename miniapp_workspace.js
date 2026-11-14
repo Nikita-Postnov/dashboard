@@ -58,12 +58,16 @@
     return dbPromise;
   }
   async function transaction(mode, run) {
-    const db = await database(); writes++;
+    const db = await database();
+    // Чтение IndexedDB не является записью и не должно откладывать
+    // обновление карточек при синхронизации.
+    const writing = mode === 'readwrite';
+    if (writing) writes++;
     try { return await new Promise((resolve,reject) => {
       const tx = db.transaction('entries',mode); let value;
       tx.oncomplete = () => resolve(value); tx.onerror = tx.onabort = () => reject(tx.error || Error('Черновик не сохранён'));
       try { const r = run(tx.objectStore('entries')); if (r) r.onsuccess = () => { value = r.result; }; } catch (e) { tx.abort(); reject(e); }
-    }); } finally { writes--; }
+    }); } finally { if (writing) writes--; }
   }
   const put = entry => transaction('readwrite',s => s.put(entry));
   const del = id => transaction('readwrite',s => s.delete(id));
