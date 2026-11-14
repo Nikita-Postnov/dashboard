@@ -25,7 +25,7 @@ SCHEMA = """CREATE TABLE reminders (
     geo_radius_m INTEGER DEFAULT 200, geo_place_name TEXT, trigger_type TEXT NOT NULL DEFAULT 'enter',
     was_in_zone INTEGER NOT NULL DEFAULT 0, not_before_local_hhmm TEXT, not_after_local_hhmm TEXT,
     checklist TEXT, cmd_msg_id INTEGER, card_msg_id INTEGER, escalate_count INTEGER DEFAULT 0,
-    attachments TEXT);
+    precompleted_due_ts INTEGER, attachments TEXT);
 CREATE TABLE user_settings (user_id INTEGER PRIMARY KEY, escalate_every INTEGER, timezone TEXT);"""
 
 SECRET = "СЕКРЕТ-владельца"
