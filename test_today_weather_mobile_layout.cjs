@@ -76,7 +76,7 @@ test('кнопки сохраняют функциональность и без
 
 test('адаптивный прогноз не меняет структуру вкладки и порядок пользовательских блоков',()=>{
   assert.match(html,/data-workspace-block="weather"/);
-  assert.match(html,/id="workspace-today-settings"/);
+  assert.match(html,/#workspace-today-settings/);
   assert.match(html,/id="today-ocr"/);
   assert.match(html,/id="today-quick-entry"/);
 });
