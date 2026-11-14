@@ -23,11 +23,12 @@ function allow(w, requests){
     requests.push({url,options});
     if(url==='/api/health') return {ok:true,status:200,json:async()=>({ok:true})};
     if(url==='/api/counts') return {ok:true,status:200,json:async()=>({reminders:3,todos:2})};
+    if(url==='/api/diagnostics/storage-write') return {ok:true,status:200,json:async()=>({ok:true,write:true,read:true,delete:true})};
     throw Error('Unexpected endpoint '+url);
   };
 }
 
-test('самодиагностика показывает результаты по-русски и отправляет только GET',async()=>{
+test('самодиагностика делает два GET и один изолированный POST для записи',async()=>{
   const f=fixture();
   try{
     const requests=[];allow(f.w,requests);
@@ -40,12 +41,14 @@ test('самодиагностика показывает результаты �
     }
     assert.equal(f.w.NPDiagnostics.snapshot().fullChecks.length,6);
     assert.equal(f.w.NPDiagnostics.snapshot().fullChecks.find(x=>x.id==='api').status,'ok');
-    assert.equal(f.w.NPDiagnostics.snapshot().fullChecks.find(x=>x.id==='save').status,'info');
-    assert.deepEqual(requests.map(x=>x.url),['/api/health','/api/counts']);
-    requests.forEach(x=>{
+    assert.equal(f.w.NPDiagnostics.snapshot().fullChecks.find(x=>x.id==='save').status,'ok');
+    assert.deepEqual(requests.map(x=>x.url),[
+      '/api/health','/api/counts','/api/diagnostics/storage-write'
+    ]);
+    requests.forEach((x,i)=>{
       assert.equal(x.options.cache,'no-store');
-      assert.equal(x.options.body,undefined);
-      assert.notEqual(x.options.method,'POST');
+      assert.equal(x.options.method || 'GET',i===2?'POST':'GET');
+      assert.equal(x.options.body,i===2?'{}':undefined);
     });
   }finally{f.close();}
 });
@@ -59,6 +62,7 @@ test('отсутствие авторизации отображается бе�
     assert.equal(await f.w.NPDiagnostics.runFull(),false);
     assert.equal(f.w.NPDiagnostics.snapshot().fullChecks.find(x=>x.id==='api').status,'error');
     assert.match(f.get('np-client-diagnostics-report').textContent,/заново из бота/);
+    assert.equal(f.w.NPDiagnostics.snapshot().fullChecks.find(x=>x.id==='save').status,'warning');
     assert.doesNotMatch(f.w.NPDiagnostics.report(),/PRIVATE SECRET/);
   }finally{f.close();}
 });
@@ -71,6 +75,7 @@ test('неправильный формат ответа API — ошибка, �
       : {ok:true,status:200,json:async()=>({ok:true,token:'private-token'})};
     assert.equal(await f.w.NPDiagnostics.runFull(),false);
     assert.equal(f.w.NPDiagnostics.snapshot().fullChecks.find(x=>x.id==='api').status,'error');
+    assert.equal(f.w.NPDiagnostics.snapshot().fullChecks.find(x=>x.id==='save').status,'warning');
     assert.doesNotMatch(f.w.NPDiagnostics.report(),/private-token/);
   }finally{f.close();}
 });
@@ -112,7 +117,7 @@ test('повторное нажатие не дублирует запросы',
     const b=f.w.NPDiagnostics.runFull();
     release();
     assert.deepEqual(await Promise.all([a,b]),[true,true]);
-    assert.equal(count,2);
+    assert.equal(count,3);
   }finally{f.close();}
 });
 
