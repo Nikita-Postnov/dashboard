@@ -149,6 +149,22 @@ grep -qx '# pass 1' "$report/focus-workspace.log"
 grep -qx '# fail 0' "$report/focus-workspace.log"
 echo "FOCUS_WORKSPACE_PASS"
 
+echo "=== АДРЕСНЫЙ ТЕСТ КОНКУРЕНТНОЙ СИНХРОНИЗАЦИИ ==="
+(
+  cd "$wt"
+  env -u NP_WORKSPACE_FAST -u NP_BENCH_NO_CSS \
+    timeout 120 node --test --test-reporter=tap \
+    --test-name-pattern 'overlapping foreground sync requests wait for the current remote refresh' \
+    test_workspace.cjs
+) > "$report/concurrent-workspace.log" 2>&1 || {
+  grep -A 38 -B 3 'not ok ' "$report/concurrent-workspace.log" | head -100 || true
+  tail -20 "$report/concurrent-workspace.log"
+  exit 1
+}
+grep -qx '# pass 1' "$report/concurrent-workspace.log"
+grep -qx '# fail 0' "$report/concurrent-workspace.log"
+echo "CONCURRENT_WORKSPACE_PASS"
+
 echo "=== РЕГРЕССИЯ JS ==="
 (
   cd "$wt"
