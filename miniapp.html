@@ -557,18 +557,19 @@ body {
 /* Постнов Никита
    Цветные мини-карточки прогноза. */
 .wx-days {
-  display:flex;
-  gap:7px;
-  overflow-x:auto;
+  display:grid;
+  grid-template-columns:repeat(7,minmax(0,1fr));
+  gap:6px;
+  width:100%;
+  min-width:0;
+  overflow:visible;
   margin-top:11px;
-  padding:2px 1px 9px;
-  scrollbar-width:thin;
-  -webkit-overflow-scrolling:touch;
+  padding:2px 0 1px;
 }
 .wx-day {
-  flex:0 0 55px;
+  min-width:0;
   box-sizing:border-box;
-  padding:9px 3px 8px;
+  padding:9px 1px 8px;
   text-align:center;
   border:1px solid rgba(150,170,195,.13);
   border-radius:11px;
@@ -597,6 +598,18 @@ body {
 .wx-max.warm {color:#ffd18b}
 .wx-max.cold {color:#9fd8ff}
 .wx-min {font-size:11px;color:#92a9c3;margin-top:2px}
+/* На самом узком телефоне сохраняем свайп без системной полосы прокрутки. */
+@media (max-width:360px) {
+  .wx-days {
+    display:flex;
+    overflow-x:auto;
+    overscroll-behavior-x:contain;
+    scrollbar-width:none;
+    -webkit-overflow-scrolling:touch;
+  }
+  .wx-days::-webkit-scrollbar {display:none}
+  .wx-day {flex:0 0 46px}
+}
 .wx-rates {
   margin-top:6px;
   padding-top:9px;
@@ -2194,6 +2207,17 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #npcore-miniapp body #workspace-today #today-list > *{width:100%;max-width:100%;min-width:0;box-sizing:border-box}
 #npcore-miniapp body #workspace-today :is(.today-sec,.today-card){max-width:100%;min-width:0;box-sizing:border-box}
 #npcore-miniapp body #workspace-today .today-list-label{white-space:normal;overflow-wrap:anywhere}
+/* На «Сегодня» быстрые кнопки доступны, но не перетягивают внимание с карточек. */
+#npcore-miniapp body[data-np-view="today"] :is(#qadd-fab,#scroll-top) {
+  background:color-mix(in srgb,var(--btn) 52%,var(--secondary))!important;
+  border:1px solid color-mix(in srgb,var(--btn) 65%,var(--secondary))!important;
+  border-radius:13px!important;
+  box-shadow:0 2px 8px rgba(0,0,0,.24)!important;
+  opacity:.82;
+  transition:opacity .15s ease;
+}
+#npcore-miniapp body[data-np-view="today"] :is(#qadd-fab,#scroll-top):is(:hover,:focus-visible,:active),
+#npcore-miniapp body[data-np-view="today"] #qadd-fab.dragging {opacity:1}
 
 #npcore-miniapp body #workspace-today-settings{align-self:stretch;width:100%;max-width:100%;box-sizing:border-box;margin:0 0 8px}
 #npcore-miniapp body #workspace-today > *{min-width:0;box-sizing:border-box}
@@ -12628,6 +12652,7 @@ function showTab(tab, focusId) {
   try { window.dispatchEvent(new Event('scroll')); } catch (e) {}
   window.NPBackNavigation?.visit(tab);
   currentTab = tab;
+  document.body.dataset.npView = tab;
   _npSaveView(true);
   window.NPWorkspace?.refreshDraftBar?.();
   if (tab !== 'map') {
