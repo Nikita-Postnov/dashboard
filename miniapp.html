@@ -14527,7 +14527,7 @@ function openCreateModal() {
   if (name) name.value='';
   const radius=document.getElementById('rem-geo-radius');
   if (radius) radius.value='200';
-  _remQuickReset(false);
+  if (typeof _remQuickReset === 'function') _remQuickReset(false);
   document.getElementById('modal-overlay').classList.add('show'); window.NPWorkspace?.formOpened("modal-overlay");
   _kbReset();
   _focusField('rem-text');
@@ -14579,7 +14579,7 @@ function openEditModal(r) {
       console.warn('reminder attachments:',error);
     }
   }
-  _remQuickReset(hasGeo);
+  if (typeof _remQuickReset === 'function') _remQuickReset(hasGeo);
   document.getElementById('modal-overlay').classList.add('show'); window.NPWorkspace?.formOpened("modal-overlay");
   _kbReset();
   _focusField('rem-text');
