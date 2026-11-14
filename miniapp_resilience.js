@@ -51,7 +51,7 @@
       root.style.cssText='padding:12px;margin:12px 0;border:1px solid var(--border);' +
         'border-radius:12px;background:var(--card);color:var(--text)';
       var title=document.createElement('strong');
-      title.textContent='Самодиагностика MiniApp';
+      title.textContent='Диагностика MiniApp';
       var info=document.createElement('p');
       info.id='np-client-diagnostics-info';
       info.setAttribute('role','status');
