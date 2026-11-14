@@ -38,7 +38,7 @@ function fixture(store=new Map(), uid=111, handler) {
     fetch:async(url,options)=>{
       calls.push(url);
       if(handler) return handler(url,options);
-      const id=Number(url.match(/^\\/api\\/shared\\/(\\d+)/)?.[1]);
+      const id=Number.parseInt(url.split('/')[3],10);
       const payload=url==='/api/shared'?{ok:true,lists}:detail(id);
       return {ok:true,status:200,headers:{get(){return null;}},json:async()=>payload};
     },
@@ -102,7 +102,7 @@ test('Убрать скрывает выбранную карточку, спи�
 test('устаревший ответ другого списка не перезаписывает текущий выбор',async()=>{
   let release;
   const f=fixture(new Map(),111,(url)=>{
-    const id=Number(url.match(/^\\/api\\/shared\\/(\\d+)/)?.[1]);
+    const id=Number.parseInt(url.split('/')[3],10);
     if(url==='/api/shared')return Promise.resolve({
       ok:true,status:200,json:async()=>({ok:true,lists})});
     if(id===2)return new Promise(resolve=>{release=resolve;});
