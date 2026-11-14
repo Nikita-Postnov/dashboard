@@ -307,6 +307,7 @@
     if (choice === target) { choice = pinned.length ? pinned[0] : null; saveChoice(); }
     save(); ++sequence; busy = false; lastStatus = '';
     render();
+    if (choice !== null && !details.has(choice)) loadSharedWidget(true);
     // Важно: удаляется только карточка с «Сегодня», не серверный список.
   };
   window.shWidgetOpen = function (id) {
