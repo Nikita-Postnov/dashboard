@@ -907,7 +907,31 @@ test('todos refresh retains unchanged cards and updates changed tasks',async()=>
  }finally{await f.close();}
 });
 test('foreground sync defers during typing and preserves scroll after it resumes',async()=>{
- const f=await fixture();try{f.w.showTab('shop');await f.w.loadShop();await delay(20);f.$('shop-in').focus();f.type('shop-in','Набираю');f.server.shop.push({id:44,text:'С другого устройства'});f.server.revision='changed';await f.W.sync();assert.equal(f.$('shop-in').value,'Набираю');assert.equal(f.$('shop-44'),null);f.$('shop-in').blur();await f.W.sync();await delay(10);assert.equal(f.$('shop-in').value,'Набираю');assert.ok(f.$('shop-44'));}finally{await f.close();}
+ const f=await fixture();
+ try {
+  f.w.showTab('shop');
+  await f.w.loadShop();
+  f.$('shop-in').focus();
+  f.type('shop-in','Набираю');
+  f.server.shop.push({id:44,text:'С другого устройства'});
+  f.server.revision='changed';
+  await f.W.sync();
+  assert.equal(f.$('shop-in').value,'Набираю');
+  assert.equal(f.$('shop-44'),null,'Remote purchase must not replace an active editor');
+  f.$('shop-in').blur();
+  await f.W.sync();
+  await waitFor(
+   () => !!f.$('shop-44'),
+   'Deferred shop refresh did not finish after blur; active=' +
+     f.w.document.activeElement?.id +
+     ', writing=' + f.W.isWriting() +
+     ', refreshing=' + f.W.isRefreshing() +
+     ', shopReads=' + f.server.requests.filter(([path]) => path === '/api/shop').length,
+   12000
+  );
+  assert.equal(f.$('shop-in').value,'Набираю');
+  assert.deepEqual(f.errors,[]);
+ } finally { await f.close(); }
 });
 test('overlapping foreground sync requests wait for the current remote refresh',async()=>{
   const f=await fixture();
