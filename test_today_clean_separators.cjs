@@ -89,11 +89,11 @@ test('Явно выключенный пользователем раздели�
 });
 
 test('При появлении нового блока линия возвращается без изменения настроек',()=>{
-  const f=fixture(['ocr','separator1','shared'],['shared']);
+  const f=fixture(['ocr','separator1','shared'],['shared','reminders']);
   try {
     f.apply();
     assert.equal(f.hidden('separator1'),true);
-    f.window.prefs.today.hidden=[];
+    f.window.prefs.today.hidden=['reminders'];
     f.apply();
     assert.equal(f.hidden('separator1'),false);
     assert.equal(f.window.prefs.today.order[1],'separator1');
