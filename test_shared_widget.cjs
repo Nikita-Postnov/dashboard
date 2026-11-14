@@ -85,13 +85,14 @@ test('add two lists, render their independent cards and preserve order',async()=
   const f=fixture();await f.runtime.loadSharedWidget(false);
   await add(f,2);await add(f,3);
   assert.deepEqual(stored(f),[1,2,3]);
-  assert.match(f.el('title').textContent,/<Продукты>/);
+  assert.equal(f.el('title').textContent,'Подарки');
   assert.match(f.el('extra').innerHTML,/Дела/);
-  assert.match(f.el('extra').innerHTML,/Подарки/);
+  assert.match(f.el('extra').innerHTML,/Продукты/);
+  assert.match(f.el('extra').innerHTML,/&lt;молоко&gt; 1/);
   assert.match(f.el('extra').innerHTML,/&lt;молоко&gt; 2/);
-  assert.match(f.el('extra').innerHTML,/&lt;молоко&gt; 3/);
+  assert.match(f.el('items').innerHTML,/&lt;молоко&gt; 3/);
   assert.match(f.el('extra').innerHTML,/shWidgetOpen\(2\)/);
-  assert.match(f.el('extra').innerHTML,/shWidgetRemove\(3\)/);
+  assert.equal(f.el('remove').disabled,false);
   assert.ok(!f.el('extra').innerHTML.includes('Мама <img>'));
   assert.equal(f.el('add').disabled,true);
 });
@@ -108,8 +109,8 @@ test('removing a card only hides it on Today and never deletes shared lists',asy
   assert.equal(f.el('primary').hidden,true);
   await f.runtime.loadSharedWidget(true);
   assert.deepEqual(stored(f),[]);
-  assert.equal(f.el('add').disabled,false);
-  assert.match(f.el('status').textContent,/Добавь/);
+  assert.equal(f.el('add').disabled,true);
+  assert.match(f.el('status').textContent,/Выбери/);
 });
 test('empty manual selection stays empty on reopening and accounts are isolated',async()=>{
   const storage=new Map();const f=fixture(null,storage);
@@ -132,10 +133,10 @@ test('checkbox updates the intended list and prevents duplicate submission',asyn
   await f.runtime.shWidgetDone(20,true,2);
   assert.equal(f.calls.filter(call=>call.method==='PATCH').length,1);
   assert.equal(f.calls.find(call=>call.method==='PATCH').url,'/api/shared/items/20');
-  assert.match(f.el('extra').innerHTML,/disabled/);
+  assert.match(f.el('items').innerHTML,/disabled/);
   complete({ok:true,changed:false});await first;
   assert.equal(f.runtime._shRev,-1);
-  assert.ok(!f.el('extra').innerHTML.includes('disabled'));
+  assert.ok(!f.el('items').innerHTML.includes('disabled'));
 });
 test('15s polling detects external changes in all pinned lists',async()=>{
   let rev=0;
@@ -149,7 +150,7 @@ test('15s polling detects external changes in all pinned lists',async()=>{
   await f.advance();
   assert.equal(f.calls.length,before+3);
   assert.ok(f.calls.some(call=>call.url.startsWith('/api/shared/2?rev=')));
-  assert.match(f.el('extra').innerHTML,/Изменено 2/);
+  assert.match(f.el('items').innerHTML,/Изменено 2/);
 });
 test('polling pauses on other tabs and hidden documents; visibility restores updates',async()=>{
   const f=fixture();await f.runtime.loadSharedWidget(false);
