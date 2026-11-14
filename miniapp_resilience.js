@@ -1,4 +1,4 @@
-/* NPCore: обезличенная самодиагностика MiniApp, только чтение рабочих API. */
+/* NPCore: самодиагностика с безопасной служебной SQLite-проверкой без пользовательских записей. */
 (function () {
   'use strict';
 
@@ -96,7 +96,7 @@
       if (fullChecking && !state.fullChecks) {
         detail.textContent='Проверяю интерфейс, авторизованный API и локальное сохранение…';
       } else if (!state.fullChecks) {
-        detail.textContent='Полная проверка ещё не запускалась. Она не создаёт и не изменяет записи.';
+        detail.textContent='Полная проверка ещё не запускалась. Пользовательские записи не изменяются.';
       } else {
         var status={'ok':'✓','warning':'!','error':'✕','info':'·'};
         var verdict=state.fullChecks.some(function (entry) { return entry.status==='error'; })
@@ -193,6 +193,37 @@
     }
   }
 
+  async function checkServerWrite() {
+    var controller=new AbortController();
+    var timeout=setTimeout(function () {controller.abort();},9500);
+    try {
+      // Создаётся только изолированная служебная запись. Сервер удаляет её.
+      var response=await fetch('/api/diagnostics/storage-write',{
+        method:'POST',cache:'no-store',
+        headers:{'Content-Type':'application/json'},
+        body:'{}',
+        signal:controller.signal
+      });
+      if (response.status===401 || response.status===403) {
+        return {id:'save',label:'Сохранение записей на сервере',status:'error',
+          message:'Сессия недействительна. Открой MiniApp заново из бота'};
+      }
+      if (!response.ok) throw Error('storage unavailable');
+      var data=await response.json();
+      if (!data || data.ok!==true || data.write!==true ||
+          data.read!==true || data.delete!==true) {
+        throw Error('probe incomplete');
+      }
+      return {id:'save',label:'Сохранение записей на сервере',status:'ok',
+        message:'Служебная запись создана, прочитана и удалена; личные данные не затронуты'};
+    } catch (_) {
+      return {id:'save',label:'Сохранение записей на сервере',status:'error',
+        message:'Запись, чтение или удаление не подтверждены. Повтори проверку'};
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   async function runFull() {
     if (fullChecking) return fullChecking;
     fullChecking=(async function () {
@@ -214,12 +245,14 @@
         status:serverOk ? 'ok':'error',
         message:serverOk ? 'Сервер отвечает' : 'Сервер не подтвердил доступность'});
 
+      var apiResult;
       if (navigator.onLine === false) {
-        rows.push({id:'api',label:'Вход и личный API',status:'error',
-          message:'Нет подключения к сети'});
+        apiResult={id:'api',label:'Вход и личный API',status:'error',
+          message:'Нет подключения к сети'};
       } else {
-        rows.push(await checkAuthorizedApi());
+        apiResult=await checkAuthorizedApi();
       }
+      rows.push(apiResult);
 
       rows.push({id:'js',label:'Ошибки JavaScript',
         status:state.jsErrors ? 'warning':'ok',
@@ -227,8 +260,12 @@
           'Зафиксированы ошибки: '+state.jsErrors+'. Перезапусти MiniApp при повторении' :
           'С момента открытия ошибок не обнаружено'});
 
-      rows.push({id:'save',label:'Сохранение записей на сервере',
-        status:'info',message:'Не проверяется без создания записей; пользовательские данные не меняются'});
+      if (!serverOk || apiResult.status!=='ok') {
+        rows.push({id:'save',label:'Сохранение записей на сервере',
+          status:'warning',message:'Пропущено: сначала восстанови соединение и авторизацию'});
+      } else {
+        rows.push(await checkServerWrite());
+      }
 
       state.lastFull=Date.now();
       state.fullChecks=rows;
