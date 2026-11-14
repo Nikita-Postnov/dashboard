@@ -3148,9 +3148,24 @@ html#npcore-miniapp body #sp-in::placeholder { color:#202020 !important; opacity
     <select id="prod-year" aria-label="Год производственного календаря"
       onchange="npProdChangeYear(this.value)"></select>
   </div>
+  <div id="cal-private-note" style="font-size:12px;opacity:.75;margin:8px 0;">🔒 Личный календарь: напоминания, задачи и события видны только их владельцу.</div>
+  <button type="button" class="btn-primary" id="cal-add-event" onclick="calOpenEventForm()" style="margin:6px 0 10px;">+ Новое событие</button>
   <div id="cal-grid" class="cal-grid"></div>
   <div id="prod-summary"></div>
   <div id="cal-events"></div>
+  <div id="cal-event-form" style="display:none;border:1px solid var(--border);border-radius:10px;padding:12px;margin:10px 0;">
+    <h3 id="cal-event-form-title">Новое событие</h3>
+    <input type="hidden" id="cal-event-id">
+    <label for="cal-event-text">Название события</label>
+    <input id="cal-event-text" type="text" maxlength="300" style="width:100%;box-sizing:border-box;" placeholder="Например, встреча с клиентом">
+    <label for="cal-event-datetime" style="display:block;margin-top:10px;">Дата и время (Москва)</label>
+    <input id="cal-event-datetime" type="datetime-local" style="width:100%;box-sizing:border-box;">
+    <div id="cal-event-error" role="alert" style="font-size:13px;min-height:18px;margin:8px 0;"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button type="button" class="btn-primary" id="cal-event-save" onclick="calSaveEvent()">Сохранить</button>
+      <button type="button" class="btn-secondary" onclick="calCloseEventForm()">Отмена</button>
+    </div>
+  </div>
 </div>
 
 
@@ -17306,13 +17321,11 @@ function renderCalGrid() {
     // Постнов Никита
     // Учитываем содержимое событий при сравнении ячеек.
     c._npcoreCalEvents = JSON.stringify(events);
-    if (events.length || prod) {
-      c.onclick = () => {
-        document.querySelectorAll('.cal-cell').forEach(x => x.classList.remove('selected'));
-        c.classList.add('selected');
-        showDayEvents(day, events);
-      };
-    }
+    c.onclick = () => {
+      document.querySelectorAll('#cal-grid .cal-cell').forEach(x => x.classList.remove('selected'));
+      c.classList.add('selected');
+      showDayEvents(day, events);
+    };
     grid.appendChild(c);
   }
   _patchCalGrid(
@@ -17326,7 +17339,8 @@ function renderCalGrid() {
 function showDayEvents(day, events) {
   const m = ['','января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
   const div = document.getElementById('cal-events');
-  let out = '<h3 style="margin:8px 0">' + day + ' ' + m[calData.month] + ' — событий: ' + events.length + '</h3>';
+  let out = '<h3 style="margin:8px 0">' + day + ' ' + m[calData.month] + ' — событий: ' + events.length + '</h3>' +
+    '<button type="button" class="btn-secondary" style="margin:0 0 10px;" onclick="calOpenEventForm(' + day + ')">+ Событие на этот день</button>';
   // Постнов Никита
   // Показываем статус дня вместе с существующими событиями.
   const prod = npProdEnabled
@@ -17345,6 +17359,8 @@ function showDayEvents(day, events) {
       txt = (e.time ? '<b>' + e.time + '</b> — ' : '') + escCal(e.text);
     } else if (e.type === 'todo') {
       icon = '✅'; txt = (e.time ? '<b>' + escCal(e.time) + '</b> — ' : '') + escCal(e.text);
+    } else if (e.type === 'event') {
+      icon = '📅'; txt = (e.time ? '<b>' + escCal(e.time) + '</b> — ' : '') + escCal(e.text);
     } else if (e.type === 'birthday') {
       icon = '🎂';
       txt = escCal(e.text);
@@ -17360,6 +17376,13 @@ function showDayEvents(day, events) {
         + '</span>';
     }
     if (e.type === 'todo' && e.id != null) actions = '<button type="button" onclick="gotoSrCard(\'todos\',\'' + Number(e.id) + '\')">Открыть задачу</button>';
+    if (e.type === 'event' && Number.isSafeInteger(Number(e.id)) && Number(e.id) > 0) {
+      const eventId = Number(e.id);
+      actions = '<span style="margin-left:auto;display:flex;gap:8px;">' +
+        '<button type="button" class="icon-btn" title="Изменить событие" onclick="calOpenEventForm(' + day + ',' + eventId + ')">' + _icon('edit') + '</button>' +
+        '<button type="button" class="icon-btn del" title="Удалить событие" onclick="calDeleteEvent(' + eventId + ',' + day + ')">' + _icon('trash') + '</button>' +
+        '</span>';
+    }
     const rowId = (e.id != null && e.type === 'reminder') ? ('calrow-' + e.id) : ('calrow-x' + Math.random().toString(36).slice(2));
     out += '<div id="' + rowId + '" class="cal-event-item" style="display:flex;align-items:flex-start;gap:8px;">' +
       '<span style="flex-shrink:0;">' + icon + '</span>' +
@@ -17372,6 +17395,92 @@ function showDayEvents(day, events) {
   div.dataset.calSignature = JSON.stringify([
     calData.year, calData.month, String(day), events, npProdEnabled
   ]);
+}
+
+// Личные события календаря. Сервер сам проверяет владельца по подписанному входу.
+function calOpenEventForm(day, eventId) {
+  const form = document.getElementById('cal-event-form');
+  const name = document.getElementById('cal-event-text');
+  const when = document.getElementById('cal-event-datetime');
+  if (!form || !name || !when || !calData) return;
+  let currentDay = day;
+  if (!Number.isInteger(currentDay) || currentDay < 1 ||
+      currentDay > new Date(calYear, calMonth, 0).getDate()) {
+    const picked = document.querySelector('#cal-grid .cal-cell.selected[data-cal-day]');
+    const today = new Date();
+    currentDay = picked ? Number(picked.dataset.calDay) :
+      (today.getFullYear() === calYear && today.getMonth() + 1 === calMonth ? today.getDate() : 1);
+  }
+  const event = eventId != null
+    ? (calData.days[String(currentDay)] || []).find(x => x.type === 'event' && x.id === Number(eventId))
+    : null;
+  if (eventId != null && !event) return;
+  const date = calYear + '-' + String(calMonth).padStart(2,'0') + '-' + String(currentDay).padStart(2,'0');
+  document.getElementById('cal-event-id').value = event ? String(event.id) : '';
+  document.getElementById('cal-event-form-title').textContent = event ? 'Изменить событие' : 'Новое событие';
+  document.getElementById('cal-event-error').textContent = '';
+  name.value = event ? event.text : '';
+  when.value = date + 'T' + (event && event.time ? event.time : '12:00');
+  form.style.display = '';
+  name.focus();
+  form.scrollIntoView({block:'nearest',behavior:'smooth'});
+}
+
+function calCloseEventForm() {
+  const form = document.getElementById('cal-event-form');
+  if (form) form.style.display = 'none';
+}
+
+async function calSaveEvent() {
+  const name = document.getElementById('cal-event-text');
+  const when = document.getElementById('cal-event-datetime');
+  const id = document.getElementById('cal-event-id').value;
+  const error = document.getElementById('cal-event-error');
+  const button = document.getElementById('cal-event-save');
+  const text = name.value.trim();
+  if (!text || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(when.value)) {
+    error.textContent = 'Заполни название, дату и время события';
+    return;
+  }
+  if (button.disabled) return;
+  button.disabled = true;
+  error.textContent = '';
+  try {
+    const response = await fetch('/api/calendar/events' + (id ? '/' + encodeURIComponent(id) : ''), {
+      method:id ? 'PATCH' : 'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({text:text,datetime:when.value})
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.ok) {
+      throw Error(response.status === 403 ? 'Открой NPCore заново для входа' : (data.error || 'Не удалось сохранить событие'));
+    }
+    const date = when.value.slice(0,10).split('-');
+    const year = Number(date[0]), month = Number(date[1]), day = Number(date[2]);
+    calCloseEventForm();
+    calYear = year;
+    calMonth = month;
+    await reloadCalThenDay(day);
+    toast(id ? 'Событие изменено' : 'Событие добавлено');
+  } catch (failure) {
+    error.textContent = failure.message || 'Не удалось сохранить событие';
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function calDeleteEvent(eventId, day) {
+  if (!confirm('Удалить личное событие?')) return;
+  try {
+    const response = await fetch('/api/calendar/events/' + Number(eventId), {method:'DELETE'});
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.ok) throw Error(response.status === 403
+      ? 'Открой NPCore заново для входа' : (data.error || 'Не удалось удалить событие'));
+    await reloadCalThenDay(day);
+    toast('Событие удалено');
+  } catch (failure) {
+    toast(failure.message || 'Ошибка удаления события');
+  }
 }
 
 function escAttr(s){return String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;');}
