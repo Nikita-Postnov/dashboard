@@ -17407,9 +17407,9 @@ function calOpenEventForm(day, eventId) {
   if (!Number.isInteger(currentDay) || currentDay < 1 ||
       currentDay > new Date(calYear, calMonth, 0).getDate()) {
     const picked = document.querySelector('#cal-grid .cal-cell.selected[data-cal-day]');
-    const today = new Date();
+    const moscow = _remMoscowNow().date.split('-').map(Number);
     currentDay = picked ? Number(picked.dataset.calDay) :
-      (today.getFullYear() === calYear && today.getMonth() + 1 === calMonth ? today.getDate() : 1);
+      (moscow[0] === calYear && moscow[1] === calMonth ? moscow[2] : 1);
   }
   const event = eventId != null
     ? (calData.days[String(currentDay)] || []).find(x => x.type === 'event' && x.id === Number(eventId))
