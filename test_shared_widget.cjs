@@ -202,16 +202,16 @@ test('network and expired authentication preserve previously loaded cards',async
   assert.deepEqual(stored(f),[1,2]);
 });
 test('stale response from removed list cannot override a new selection',async()=>{
-  let resolve;
+  const releases=[];
   const f=fixture(url=>{
     if(url==='/api/shared')return response({ok:true,lists});
-    if(url==='/api/shared/1')return new Promise(done=>{resolve=done;});
+    if(url==='/api/shared/1')return new Promise(done=>{releases.push(done);});
     return response(detail(2));
   });
   const pending=f.runtime.loadSharedWidget(false);await flush();
+  f.runtime.shWidgetSelect('2');await flush();
   f.runtime.shWidgetRemove(1);
-  f.runtime.shWidgetSelect('2');
-  resolve(response(detail(1)));
+  releases.forEach(done=>done(response(detail(1))));
   await pending;await flush();
   assert.deepEqual(stored(f),[]);
   assert.equal(f.el('title').textContent,'Дела');
