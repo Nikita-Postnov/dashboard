@@ -10042,7 +10042,11 @@ async def api_calendar(year: int, month: int, request: Request):
     finally:
         conn.close()
 
-    for b in _read_birthdays():
+    try:
+        bdays = _read_birthdays()
+    except json_storage.StorageError:
+        bdays = []
+    for b in bdays:
         if not isinstance(b, dict) or b.get("user_id") != _uid:
             continue
         if b.get("month") == month:
