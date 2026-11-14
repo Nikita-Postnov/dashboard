@@ -50,6 +50,30 @@ function fixture(store=new Map(), uid=111, handler) {
   return {w,store,calls,el:name=>elements.get('shared-widget-'+name)};
 }
 
+test('в меню только реальные списки, без пустого первого пункта',async()=>{
+  const f=fixture();await f.w.loadSharedWidget(false);
+  assert.equal(f.el('select').value,'1');
+  assert.equal(f.el('select').innerHTML.match(/<option /g).length,lists.length);
+  assert.ok(f.el('select').innerHTML.startsWith('<option value="1">Покупки'));
+  assert.doesNotMatch(f.el('select').innerHTML,/Выбрать общий список/);
+  f.w.shWidgetRemove();
+  assert.equal(f.el('select').value,'1');
+  assert.equal(f.el('title').textContent,'Покупки');
+  assert.equal(f.el('add').disabled,false);
+  assert.deepEqual(JSON.parse(f.store.get('shared_widget_v2:111')),[]);
+});
+
+test('когда доступных списков нет, показывается объяснение вместо пустого меню',async()=>{
+  const f=fixture(new Map(),111,async()=>({
+    ok:true,status:200,headers:{get(){return null;}},
+    json:async()=>({ok:true,lists:[]}),
+  }));
+  await f.w.loadSharedWidget(false);
+  assert.match(f.el('select').innerHTML,/Нет доступных общих списков/);
+  assert.equal(f.el('select').disabled,true);
+  assert.equal(f.el('primary').hidden,true);
+});
+
 test('переключение выбора сразу меняет заголовок и загружает соответствующие пункты',async()=>{
   const f=fixture();
   await f.w.loadSharedWidget(false);
@@ -87,9 +111,10 @@ test('Убрать скрывает выбранную карточку, спи�
   const f=fixture();await f.w.loadSharedWidget(false);
   f.w.shWidgetRemove();
   assert.deepEqual(JSON.parse(f.store.get('shared_widget_v2:111')),[]);
-  assert.equal(f.el('primary').hidden,true);
-  assert.equal(f.el('select').value,'');
-  assert.equal(f.el('add').disabled,true);
+  assert.equal(f.el('primary').hidden,false);
+  assert.equal(f.el('select').value,'1');
+  assert.equal(f.el('add').disabled,false);
+  assert.equal(f.el('remove').disabled,true);
   f.w.shWidgetSelect('2');await flush();
   assert.equal(f.el('primary').hidden,false);
   assert.equal(f.el('title').textContent,'Домашние дела');
