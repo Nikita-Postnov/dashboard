@@ -1,0 +1,112 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {JSDOM}=require('jsdom');
+const html=fs.readFileSync(__dirname+'/miniapp.html','utf8');
+
+function section(start,end){
+  const i=html.indexOf(start);
+  const j=html.indexOf(end,i+start.length);
+  assert.ok(i>=0&&j>i,'Не найден участок: '+start);
+  return html.slice(i,j);
+}
+
+const calendarCode=section('// cal widget','function openCreateModal() {');
+const modalCode=section('function openCreateModal() {','function _focusField(target) {');
+
+function fixture() {
+  const dom=new JSDOM(html,{url:'https://miniapp.test/miniapp',runScripts:'outside-only'});
+  const w=dom.window;
+  w.eval([
+    "function _localNowDatetime(){return '2026-12-31T23:40';}",
+    'function _updateRemDow(){ _remQuickUpdatePreview(); }',
+    calendarCode,
+    'var editingRemId=null;',
+    'function _kbReset() {}',
+    'function _focusField() {}',
+    modalCode
+  ].join('\n'));
+  w.NPRecords={clearReminderLink(){}};
+  w._remMoscowNow=()=>({date:'2026-12-31',time:'22:40'});
+  return {w,close:()=>w.close(),get:id=>w.document.getElementById(id)};
+}
+
+test('Russian reminder form keeps calendar, recurrence, location and attachments',()=>{
+  const f=fixture();
+  try {
+    assert.equal(f.get('rem-text').getAttribute('lang'),'ru');
+    assert.equal(f.get('rem-text').getAttribute('rows'),'4');
+    assert.ok(f.get('rem-calendar-details').contains(f.get('rem-cal')));
+    for (const id of ['rem-add-time-btn','rem-time2-box','rem-geo-enabled','rem-attach-sec']) {
+      assert.ok(f.get('rem-more-options').contains(f.get(id)),id+' должен остаться доступным');
+    }
+    assert.deepEqual(Array.from(f.w.document.querySelectorAll('#rem-date-shortcuts button'),
+      button=>button.textContent.trim()),['Сегодня','Завтра','Через 3 дня','Через неделю']);
+    assert.deepEqual(Array.from(f.w.document.querySelectorAll('.rem-quick-times button'),
+      button=>button.textContent.trim()),['09:00','12:00','18:00','21:00']);
+  }finally{f.close();}
+});
+
+test('tomorrow and a week presets handle year boundary in Moscow',()=>{
+  const f=fixture();
+  try {
+    f.get('rem-datetime').value='2026-12-31T12:00';
+    f.w._syncCalFromInput();
+    f.w._remQuickDay(1);
+    assert.equal(f.get('rem-datetime').value,'2027-01-01T12:00');
+    assert.equal(f.get('rem-time').value,'12:00');
+    assert.match(f.get('rem-when-preview').textContent,/1 января 2027/);
+    assert.equal(f.w.document.querySelector('[data-rem-day-offset="1"]').getAttribute('aria-pressed'),'true');
+    f.w._remQuickDay(7);
+    assert.equal(f.get('rem-datetime').value,'2027-01-07T12:00');
+  }finally{f.close();}
+});
+
+test('today shortcut never schedules a past Moscow time near midnight',()=>{
+  const f=fixture();
+  try {
+    f.get('rem-datetime').value='2026-12-31T09:00';
+    f.w._syncCalFromInput();
+    f.w._localNowDatetime=()=> '2027-01-01T00:30';
+    f.w._remQuickDay(0);
+    assert.equal(f.get('rem-datetime').value,'2027-01-01T00:30');
+    assert.equal(f.get('rem-time').value,'00:30');
+    assert.equal(f.get('rem-when-preview').dataset.past,'false');
+  }finally{f.close();}
+});
+
+test('quick time changes the actual saved timestamp and highlights selection',()=>{
+  const f=fixture();
+  try {
+    f.get('rem-datetime').value='2027-01-03T09:00';
+    f.w._syncCalFromInput();
+    f.w._remQuickTime('18:00');
+    assert.equal(f.get('rem-datetime').value,'2027-01-03T18:00');
+    assert.equal(f.get('rem-time').value,'18:00');
+    assert.equal(f.w.document.querySelector('[data-rem-time="18:00"]').getAttribute('aria-pressed'),'true');
+    assert.match(f.get('rem-when-preview').textContent,/18:00 \(Москва\)/);
+  }finally{f.close();}
+});
+
+test('new reminder closes additional settings, editing a georeminder expands them',()=>{
+  const f=fixture();
+  try {
+    f.w.openCreateModal();
+    assert.equal(f.get('rem-more-options').open,false);
+    assert.equal(f.get('rem-calendar-details').open,false);
+    f.w.openEditModal({
+      id:17,text:'Забрать посылку',datetime_local:'2027-01-02T14:00',
+      geo_lat:55.7,geo_lon:37.6,geo_radius_m:200,geo_place_name:'Почта'
+    });
+    assert.equal(f.get('rem-more-options').open,true);
+    assert.equal(f.get('rem-geo-enabled').checked,true);
+    assert.equal(f.get('rem-datetime').value,'2027-01-02T14:00');
+    assert.equal(f.get('rem-text').value,'Забрать посылку');
+    assert.equal(f.get('rem-geo-name').value,'Почта');
+    f.w.openCreateModal();
+    assert.equal(f.get('rem-more-options').open,false);
+    assert.equal(f.get('rem-geo-enabled').checked,false);
+    assert.equal(f.get('rem-geo-name').value,'');
+  }finally{f.close();}
+});
