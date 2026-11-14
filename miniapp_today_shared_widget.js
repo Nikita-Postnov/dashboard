@@ -121,6 +121,8 @@
   function pickerRender() {
     var picker = el('select'), add = el('add');
     if (!picker) return;
+    if (picker.setAttribute) picker.setAttribute('aria-label',
+      'Выбрать общий список для просмотра и добавления');
     var available = overview.filter(function (item) { return validId(item.id); });
     if (available.length && choice !== null &&
         !available.some(function (item) { return validId(item.id) === choice; })) {
