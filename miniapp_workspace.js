@@ -580,14 +580,14 @@
     let separatorShown = false;
     for (let i = 0; i < visible.length; i++) {
       const node = visible[i];
-      const isSeparator = /^separator\\d+$/.test(node.dataset.workspaceBlock || '');
+      const isSeparator = /^separator\d+$/.test(node.dataset.workspaceBlock || '');
       if (!isSeparator) {
         beforeContent = true;
         separatorShown = false;
         continue;
       }
       const afterContent = visible.slice(i + 1).some(next =>
-        !/^separator\\d+$/.test(next.dataset.workspaceBlock || ''));
+        !/^separator\d+$/.test(next.dataset.workspaceBlock || ''));
       if (!beforeContent || !afterContent || separatorShown) {
         node.hidden = true;
       } else {
