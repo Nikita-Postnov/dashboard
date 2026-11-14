@@ -10109,6 +10109,9 @@ async function loadSystem() {
     _loadMonitor();
   } catch (e) {
     box.innerHTML = '<div class="empty">Ошибка загрузки</div>';
+  } finally {
+    // Самодиагностика остаётся доступной и при сбое системной панели.
+    window.NPDiagnostics?.render();
   }
 }
 
