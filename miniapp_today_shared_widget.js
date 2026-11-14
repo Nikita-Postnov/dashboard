@@ -124,19 +124,20 @@
     if (picker.setAttribute) picker.setAttribute('aria-label',
       'Выбрать общий список для просмотра и добавления');
     var available = overview.filter(function (item) { return validId(item.id); });
-    if (available.length && choice !== null &&
-        !available.some(function (item) { return validId(item.id) === choice; })) {
-      choice = pinned.length ? pinned[0] : null;
+    if (available.length && !available.some(function (item) { return validId(item.id) === choice; })) {
+      var preferred = pinned.find(function (id) {
+        return available.some(function (item) { return validId(item.id) === id; });
+      });
+      choice = preferred || validId(available[0].id);
       saveChoice();
     }
-    var markup = '<option value="">Выбрать общий список…</option>' +
-      available.map(function (item) {
-        return '<option value="' + Number(item.id) + '">' +
-          escHtml(String(item.title || 'Общий список') + ' · ' + membersText(item)) +
-          '</option>';
-      }).join('');
+    var markup = available.map(function (item) {
+      return '<option value="' + Number(item.id) + '">' +
+        escHtml(String(item.title || 'Общий список') + ' · ' + membersText(item)) +
+        '</option>';
+    }).join('') || '<option value="">Нет доступных общих списков</option>';
     if (picker._options !== markup) { picker.innerHTML = markup; picker._options = markup; }
-    picker.value = choice === null ? '' : String(choice);
+    picker.value = available.length && choice !== null ? String(choice) : '';
     picker.disabled = !available.length;
     if (add) add.disabled = !choice || pinned.includes(choice) ||
       pinned.length >= MAX_PINNED;
