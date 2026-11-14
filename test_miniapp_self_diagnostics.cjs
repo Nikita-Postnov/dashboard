@@ -40,7 +40,7 @@ test('самодиагностика показывает результаты �
     }
     assert.equal(f.w.NPDiagnostics.snapshot().fullChecks.length,6);
     assert.equal(f.w.NPDiagnostics.snapshot().fullChecks.find(x=>x.id==='api').status,'ok');
-    assert.equal(f.w.NPDiagnostics.snapshot().fullChecks.find(x=>x.id==='save').status,'warning');
+    assert.equal(f.w.NPDiagnostics.snapshot().fullChecks.find(x=>x.id==='save').status,'info');
     assert.deepEqual(requests.map(x=>x.url),['/api/health','/api/counts']);
     requests.forEach(x=>{
       assert.equal(x.options.cache,'no-store');
