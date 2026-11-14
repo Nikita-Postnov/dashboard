@@ -145,159 +145,8 @@ echo "=== АДРЕСНЫЙ ТЕСТ ОТЛОЖЕННОЙ СИНХРОНИЗАЦ�
   tail -20 "$report/focus-workspace.log"
   exit 1
 }
-grep -q '^# pass 1
-    test_currency_map.cjs \
-    test_shared_widget.cjs \
-    test_shared_widget_selection.cjs \
-    test_today_shared_widget_boot.cjs \
-    test_system_tab_today_isolation.cjs
-) > "$report/node-tests.log" 2>&1 || {
-  tail -100 "$report/node-tests.log"
-  exit 1
-}
-tail -15 "$report/node-tests.log"
-echo "NODE_REGRESSION_PASS"
-
-echo "=== РЕГРЕССИЯ API И ИНТЕГРАЦИЙ ==="
-(
-  cd "$wt"
-  PYTHONPATH="$wt" timeout 900 python3 -m pytest -q \
-    test_desk_link.py \
-    test_shared_link_automation.py \
-    test_fx.py \
-    test_shared_widget_integration.py \
-    test_workspace_api.py \
-    test_reminder_precomplete.py \
-    test_reminder_done_no_double_skip.py
-) > "$report/python-tests.log" 2>&1 || {
-  tail -120 "$report/python-tests.log"
-  exit 1
-}
-tail -18 "$report/python-tests.log"
-echo "API_REGRESSION_PASS"
-
-echo "=== РЕГРЕССИЯ WORKSPACE ==="
-(
-  cd "$wt"
-  PYTHONPATH="$wt" timeout 1200 python3 -m pytest -q -s test_workspace.py
-) > "$report/workspace-tests.log" 2>&1 || {
-  echo "=== ОШИБКИ WORKSPACE ==="
-  grep -A 32 -B 3 'not ok [0-9]' "$report/workspace-tests.log" | head -150 || true
-  grep -E 'Workspace: пакет .*запуск' "$report/workspace-tests.log" | tail -6 || true
-  tail -18 "$report/workspace-tests.log"
-  exit 1
-}
-tail -24 "$report/workspace-tests.log"
-echo "WORKSPACE_REGRESSION_PASS"
-
-echo "=== УСТАНОВКА ==="
-installed=1
-git -C "$repo" merge --ff-only "$target"
-test "$(git -C "$repo" rev-parse HEAD)" = "$target"
-systemctl restart "$service"
-sleep 6
-systemctl is-active --quiet "$service"
-pid=$(systemctl show "$service" -p MainPID --value)
-test "$pid" -gt 0
-kill -0 "$pid"
-
-if [[ -f "$report/marker.before" ]]; then
-  mkdir -p "$(dirname "$marker")"
-  printf '%s\n' "$target" > "$report/marker.new"
-  mv "$report/marker.new" "$marker"
-fi
-
-echo "=== СИНХРОНИЗАЦИЯ С GITHUB ==="
-git -C "$repo" push origin HEAD:refs/heads/master
-test "$(git -C "$repo" ls-remote origin refs/heads/master | awk '{print $1}')" = "$target"
-test -z "$(git -C "$repo" status --porcelain)"
-
-echo "=== РЕЗУЛЬТАТ ==="
-echo "DEPLOY_SUCCESS"
-echo "VERSION=$target"
-echo "WORKSPACE_ASSETS_HASH_PASS"
-echo "NODE_REGRESSION_PASS"
-echo "API_REGRESSION_PASS"
-echo "WORKSPACE_REGRESSION_PASS"
-echo "SERVICE_ACTIVE"
-echo "GITHUB_SYNC_PASS"
-echo "REPORT=$report"
- "$report/focus-workspace.log"
-grep -q '^# fail 0
-    test_currency_map.cjs \
-    test_shared_widget.cjs \
-    test_shared_widget_selection.cjs \
-    test_today_shared_widget_boot.cjs \
-    test_system_tab_today_isolation.cjs
-) > "$report/node-tests.log" 2>&1 || {
-  tail -100 "$report/node-tests.log"
-  exit 1
-}
-tail -15 "$report/node-tests.log"
-echo "NODE_REGRESSION_PASS"
-
-echo "=== РЕГРЕССИЯ API И ИНТЕГРАЦИЙ ==="
-(
-  cd "$wt"
-  PYTHONPATH="$wt" timeout 900 python3 -m pytest -q \
-    test_desk_link.py \
-    test_shared_link_automation.py \
-    test_fx.py \
-    test_shared_widget_integration.py \
-    test_workspace_api.py \
-    test_reminder_precomplete.py \
-    test_reminder_done_no_double_skip.py
-) > "$report/python-tests.log" 2>&1 || {
-  tail -120 "$report/python-tests.log"
-  exit 1
-}
-tail -18 "$report/python-tests.log"
-echo "API_REGRESSION_PASS"
-
-echo "=== РЕГРЕССИЯ WORKSPACE ==="
-(
-  cd "$wt"
-  PYTHONPATH="$wt" timeout 1200 python3 -m pytest -q -s test_workspace.py
-) > "$report/workspace-tests.log" 2>&1 || {
-  tail -110 "$report/workspace-tests.log"
-  exit 1
-}
-tail -24 "$report/workspace-tests.log"
-echo "WORKSPACE_REGRESSION_PASS"
-
-echo "=== УСТАНОВКА ==="
-installed=1
-git -C "$repo" merge --ff-only "$target"
-test "$(git -C "$repo" rev-parse HEAD)" = "$target"
-systemctl restart "$service"
-sleep 6
-systemctl is-active --quiet "$service"
-pid=$(systemctl show "$service" -p MainPID --value)
-test "$pid" -gt 0
-kill -0 "$pid"
-
-if [[ -f "$report/marker.before" ]]; then
-  mkdir -p "$(dirname "$marker")"
-  printf '%s\n' "$target" > "$report/marker.new"
-  mv "$report/marker.new" "$marker"
-fi
-
-echo "=== СИНХРОНИЗАЦИЯ С GITHUB ==="
-git -C "$repo" push origin HEAD:refs/heads/master
-test "$(git -C "$repo" ls-remote origin refs/heads/master | awk '{print $1}')" = "$target"
-test -z "$(git -C "$repo" status --porcelain)"
-
-echo "=== РЕЗУЛЬТАТ ==="
-echo "DEPLOY_SUCCESS"
-echo "VERSION=$target"
-echo "WORKSPACE_ASSETS_HASH_PASS"
-echo "NODE_REGRESSION_PASS"
-echo "API_REGRESSION_PASS"
-echo "WORKSPACE_REGRESSION_PASS"
-echo "SERVICE_ACTIVE"
-echo "GITHUB_SYNC_PASS"
-echo "REPORT=$report"
- "$report/focus-workspace.log"
+grep -qx '# pass 1' "$report/focus-workspace.log"
+grep -qx '# fail 0' "$report/focus-workspace.log"
 echo "FOCUS_WORKSPACE_PASS"
 
 echo "=== РЕГРЕССИЯ JS ==="
@@ -339,7 +188,10 @@ echo "=== РЕГРЕССИЯ WORKSPACE ==="
   cd "$wt"
   PYTHONPATH="$wt" timeout 1200 python3 -m pytest -q -s test_workspace.py
 ) > "$report/workspace-tests.log" 2>&1 || {
-  tail -110 "$report/workspace-tests.log"
+  echo "=== ОШИБКИ WORKSPACE ==="
+  grep -A 32 -B 3 'not ok [0-9]' "$report/workspace-tests.log" | head -150 || true
+  grep -E 'Workspace: пакет .*запуск' "$report/workspace-tests.log" | tail -6 || true
+  tail -18 "$report/workspace-tests.log"
   exit 1
 }
 tail -24 "$report/workspace-tests.log"
