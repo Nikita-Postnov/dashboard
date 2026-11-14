@@ -79,6 +79,8 @@ test('fresh accounts default to first accessible list; no data stored in prefere
   await f.runtime.loadSharedWidget(false);
   assert.deepEqual(stored(f),[1]);
   assert.ok(f.el('select').innerHTML.includes('Дела'));
+  assert.ok(!f.el('select').innerHTML.includes('Выбрать общий список'));
+  assert.equal(f.el('select').value,'1');
   assert.ok(!JSON.stringify([...f.storage.values()]).includes('молоко'));
 });
 test('add two lists, render their independent cards and preserve order',async()=>{
@@ -106,18 +108,22 @@ test('removing a card only hides it on Today and never deletes shared lists',asy
   assert.equal(f.calls.filter(call=>call.options?.method==='DELETE').length,0);
   f.runtime.shWidgetRemove();
   assert.deepEqual(stored(f),[]);
-  assert.equal(f.el('primary').hidden,true);
+  assert.equal(f.el('primary').hidden,false);
+  assert.equal(f.el('title').textContent,'<Продукты>');
+  assert.equal(f.el('remove').disabled,true);
   await f.runtime.loadSharedWidget(true);
   assert.deepEqual(stored(f),[]);
-  assert.equal(f.el('add').disabled,true);
-  assert.match(f.el('status').textContent,/Выбери/);
+  assert.equal(f.el('add').disabled,false);
+  assert.match(f.el('status').textContent,/Предпросмотр/);
 });
-test('empty manual selection stays empty on reopening and accounts are isolated',async()=>{
+test('empty manual pinning stays empty on reopening and accounts are isolated',async()=>{
   const storage=new Map();const f=fixture(null,storage);
   await f.runtime.loadSharedWidget(false);f.runtime.shWidgetRemove(1);
   const again=fixture(null,storage);await again.runtime.loadSharedWidget(false);
   assert.deepEqual(stored(again),[]);
-  assert.equal(again.el('primary').hidden,true);
+  assert.equal(again.el('primary').hidden,false);
+  assert.equal(again.el('select').value,'1');
+  assert.equal(again.el('remove').disabled,true);
   const another=fixture(null,storage,222);await another.runtime.loadSharedWidget(false);
   assert.deepEqual(stored(another,222),[1]);
 });
@@ -195,7 +201,7 @@ test('network and expired authentication preserve previously loaded cards',async
   assert.match(f.el('status').textContent,/Обновить вход/);
   assert.deepEqual(stored(f),[1,2]);
 });
-test('stale response from removed list cannot reappear after async request',async()=>{
+test('stale response from removed list cannot override a new selection',async()=>{
   let resolve;
   const f=fixture(url=>{
     if(url==='/api/shared')return response({ok:true,lists});
@@ -203,9 +209,14 @@ test('stale response from removed list cannot reappear after async request',asyn
     return response(detail(2));
   });
   const pending=f.runtime.loadSharedWidget(false);await flush();
-  f.runtime.shWidgetRemove(1);resolve(response(detail(1)));await pending;
+  f.runtime.shWidgetRemove(1);
+  f.runtime.shWidgetSelect('2');
+  resolve(response(detail(1)));
+  await pending;await flush();
   assert.deepEqual(stored(f),[]);
-  assert.equal(f.el('primary').hidden,true);
+  assert.equal(f.el('title').textContent,'Дела');
+  assert.match(f.el('items').innerHTML,/молоко&gt; 2/);
+  assert.doesNotMatch(f.el('items').innerHTML,/молоко&gt; 1/);
 });
 test('open jumps to specific shared list and local add uses only allowed list IDs',async()=>{
   const f=fixture();await f.runtime.loadSharedWidget(false);
