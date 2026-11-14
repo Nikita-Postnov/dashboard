@@ -41,6 +41,7 @@ process.stdout.write(JSON.stringify(names));
         'My Today screen saves from a separate full-width final button below the compact option',
         'ordinary desktop focus keeps modal geometry stable and stale scrolling is ignored',
         'foreground sync defers during typing and preserves scroll after it resumes',
+        'overlapping foreground sync requests wait for the current remote refresh',
     }
     batches = []
     ready = []
