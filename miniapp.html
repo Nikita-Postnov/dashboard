@@ -3386,20 +3386,58 @@ html#npcore-miniapp body #sp-in::placeholder { color:#202020 !important; opacity
   </div>
 </div>
 
+
+<style>
+/* НП: Быстрый выбор даты и времени с доступными мобильными кнопками. */
+#modal-overlay .rem-quick-buttons { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0; }
+#modal-overlay .rem-quick-buttons > button {
+  min-height:44px;border:1px solid var(--border);border-radius:10px;
+  color:var(--text);background:var(--secondary);font:inherit;font-size:14px;cursor:pointer;
+}
+#modal-overlay .rem-quick-buttons > button[aria-pressed="true"] {
+  background:var(--btn);color:var(--btn-text);border-color:var(--btn);font-weight:600;
+}
+#modal-overlay .rem-quick-details { margin:8px 0;padding:8px 10px;border:1px solid var(--border);border-radius:10px; }
+#modal-overlay .rem-quick-details > summary { cursor:pointer;min-height:32px;display:list-item;padding:5px 0; }
+#modal-overlay .rem-quick-details[open] > summary { margin-bottom:8px; }
+#modal-overlay #rem-when-preview {
+  margin:10px 0 4px;padding:10px 12px;border-radius:10px;
+  background:var(--overlay-soft,var(--secondary));font-size:14px;overflow-wrap:anywhere;
+}
+#modal-overlay #rem-when-preview[data-past="true"] { border:1px solid var(--border); }
+</style>
 <!-- Modal: create / edit reminder -->
 <div id="modal-overlay" class="modal-overlay">
   <div class="modal">
     <h3 id="modal-title">Новое напоминание</h3>
     <input id="rem-link-kind" type="hidden"><input id="rem-link-id" type="hidden"><input id="rem-link-key" type="hidden">
     <div id="rem-link-caption" class="meta"></div>
-    <label for="rem-text">Текст</label>
-    <textarea id="rem-text" rows="8" placeholder="Напомнить себе о…" spellcheck="true" lang="ru" autocorrect="on" autocapitalize="sentences"></textarea>
-    <label>Когда (Москва)</label>
+    <label for="rem-text">Что напомнить?</label>
+    <textarea id="rem-text" rows="4" placeholder="Напомнить себе о…" spellcheck="true" lang="ru" autocorrect="on" autocapitalize="sentences"></textarea>
+    <label>Когда напомнить? (время Москвы)</label>
+    <div class="rem-quick-buttons" id="rem-date-shortcuts" role="group" aria-label="Быстрый выбор дня">
+      <button type="button" data-rem-day-offset="0" onclick="_remQuickDay(0)">Сегодня</button>
+      <button type="button" data-rem-day-offset="1" onclick="_remQuickDay(1)">Завтра</button>
+      <button type="button" data-rem-day-offset="3" onclick="_remQuickDay(3)">Через 3 дня</button>
+      <button type="button" data-rem-day-offset="7" onclick="_remQuickDay(7)">Через неделю</button>
+    </div>
     <input id="rem-datetime" type="hidden">
-    <div id="rem-cal" style="margin-bottom:8px;"></div>
+    <details id="rem-calendar-details" class="rem-quick-details">
+      <summary>Выбрать дату в календаре</summary>
+      <div id="rem-cal" style="margin-bottom:8px;"></div>
+    </details>
     <label for="rem-time" style="display:block;font-size:13px;opacity:0.7;margin-bottom:4px;">Время</label>
     <input id="rem-time" type="time" style="width:auto;" onchange="_calOnTime()">
+    <div class="rem-quick-buttons rem-quick-times" role="group" aria-label="Быстрый выбор времени">
+      <button type="button" data-rem-time="09:00" onclick="_remQuickTime('09:00')">09:00</button>
+      <button type="button" data-rem-time="12:00" onclick="_remQuickTime('12:00')">12:00</button>
+      <button type="button" data-rem-time="18:00" onclick="_remQuickTime('18:00')">18:00</button>
+      <button type="button" data-rem-time="21:00" onclick="_remQuickTime('21:00')">21:00</button>
+    </div>
+    <div id="rem-when-preview" role="status" aria-live="polite"></div>
     <div id="rem-dow" style="font-size:13px;opacity:0.7;margin-top:4px;min-height:16px;"></div>
+    <details id="rem-more-options" class="rem-quick-details">
+      <summary>Дополнительно: повторение, место, вложения</summary>
     <button type="button" onclick="closeRemModalToRecurring()" style="margin-top:8px;background:var(--overlay);color:var(--text);border:none;padding:8px 12px;border-radius:8px;cursor:pointer;font-size:14px;">🔁 Сделать повторяющимся…</button>
     <button type="button" id="rem-add-time-btn" onclick="_toggleSecondTime()" style="margin-top:8px;background:var(--overlay);color:var(--text);border:none;padding:8px 12px;border-radius:8px;cursor:pointer;font-size:14px;">➕ Добавить ещё время</button>
     <div id="rem-time2-box" style="display:none;margin-top:10px;padding-top:10px;border-top:1px solid var(--overlay);">
@@ -3438,6 +3476,7 @@ html#npcore-miniapp body #sp-in::placeholder { color:#202020 !important; opacity
         <div id="rem-attach-hint" style="font-size:12px;opacity:0.6;"></div>
         <div id="rem-attach-list"></div>
       </div>
+    </details>
     <div class="modal-buttons">
       <button class="btn-secondary" onclick="closeModal()">Отмена</button>
       <button class="btn-primary" id="modal-save" onmousedown="event.preventDefault()" onclick="saveReminder()">Сохранить</button>
