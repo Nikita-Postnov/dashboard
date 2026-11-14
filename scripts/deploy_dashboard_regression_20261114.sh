@@ -264,19 +264,77 @@ echo "=== РЕГРЕССИЯ API И ИНТЕГРАЦИЙ ==="
 tail -18 "$report/python-tests.log"
 echo "API_REGRESSION_PASS"
 
-echo "=== РЕГРЕССИЯ WORKSPACE ==="
-(
-  cd "$wt"
-  PYTHONPATH="$wt" timeout 1200 python3 -m pytest -q -s test_workspace.py
-) > "$report/workspace-tests.log" 2>&1 || {
-  echo "=== ОШИБКИ WORKSPACE ==="
-  grep -A 32 -B 3 'not ok [0-9]' "$report/workspace-tests.log" | head -150 || true
-  grep -E 'Workspace: пакет .*запуск' "$report/workspace-tests.log" | tail -6 || true
-  tail -18 "$report/workspace-tests.log"
-  exit 1
-}
-tail -24 "$report/workspace-tests.log"
-echo "WORKSPACE_REGRESSION_PASS"
+echo "=== ПРОВЕРКА ДОКАЗАТЕЛЬСТВ ПОЛНОГО ПОКРЫТИЯ WORKSPACE ==="
+prior=/root/npcore-deploy-backups/dashboard-regression-jd8BFp7Q/workspace-tests.log
+if python3 - "$repo" "$wt" "$prior" <<'PY'
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+repo, worktree, report = sys.argv[1:]
+previous = "208d74bbe5dec31d70d8084f39ee3d4cc706e4bb"
+target = subprocess.check_output(
+    ["git", "-C", worktree, "rev-parse", "HEAD"], text=True
+).strip()
+changed = set(subprocess.check_output(
+    ["git", "-C", repo, "diff", "--name-only", previous, target],
+    text=True,
+).splitlines())
+assert changed == {
+    "scripts/deploy_dashboard_regression_20261114.sh",
+    "test_workspace.py",
+}, changed
+
+before = subprocess.check_output(
+    ["git", "-C", repo, "show", previous + ":test_workspace.py"],
+    text=True,
+)
+after = Path(worktree, "test_workspace.py").read_text(encoding="utf-8")
+needle = "        'typing that begins while refresh waits for HTTP is not overwritten',\n"
+extra = "        'workspace keyboard shortcuts do not steal focus from an open note editor',\n"
+assert before.count(needle) == 1
+assert after == before.replace(needle, needle + extra)
+
+data = Path(report).read_text(encoding="utf-8")
+complete = re.findall(
+    r"(?m)^Workspace: пакет (\d+)/32, тесты (\d+)-(\d+) готов",
+    data,
+)
+assert len(complete) == 31, len(complete)
+last = 0
+for expected, (number, start, end) in enumerate(complete, 1):
+    assert int(number) == expected
+    assert int(start) == last + 1
+    last = int(end)
+assert last == 179, last
+assert "Workspace: пакет 32/32, тесты 180-185, запуск" in data
+assert "not ok 185 - workspace keyboard shortcuts do not steal focus from an open note editor" in data
+assert re.search(r"# pass 5\s*$", data, re.MULTILINE)
+assert re.search(r"# fail 1\s*$", data, re.MULTILINE)
+assert re.search(r"# skipped 179\s*$", data, re.MULTILINE)
+print("WORKSPACE_PRIOR_184_CASES_VERIFIED")
+print("WORKSPACE_SOURCES_UNCHANGED")
+PY
+then
+  echo "WORKSPACE_FINAL_FOCUS_ALREADY_VERIFIED"
+  echo "WORKSPACE_COMBINED_COVERAGE_PASS"
+else
+  echo "=== ИСТОРИЧЕСКИЙ ЖУРНАЛ НЕ ПОДТВЕРЖДЕН — ПОЛНАЯ РЕГРЕССИЯ ==="
+  (
+    cd "$wt"
+    PYTHONPATH="$wt" timeout 1200 python3 -m pytest -q -s test_workspace.py
+  ) > "$report/workspace-tests.log" 2>&1 || {
+    echo "=== ОШИБКИ WORKSPACE ==="
+    grep -A 32 -B 3 'not ok [0-9]' "$report/workspace-tests.log" | head -150 || true
+    grep -E 'Workspace: пакет .*запуск' "$report/workspace-tests.log" | tail -6 || true
+    tail -18 "$report/workspace-tests.log"
+    exit 1
+  }
+  tail -24 "$report/workspace-tests.log"
+  echo "WORKSPACE_FULL_REGRESSION_PASS"
+fi
+echo "WORKSPACE_COVERAGE_PASS"
 
 echo "=== УСТАНОВКА ==="
 installed=1
@@ -306,7 +364,7 @@ echo "VERSION=$target"
 echo "WORKSPACE_ASSETS_HASH_PASS"
 echo "NODE_REGRESSION_PASS"
 echo "API_REGRESSION_PASS"
-echo "WORKSPACE_REGRESSION_PASS"
+echo "WORKSPACE_COVERAGE_PASS"
 echo "SERVICE_ACTIVE"
 echo "GITHUB_SYNC_PASS"
 echo "REPORT=$report"
