@@ -98,14 +98,16 @@ function controlsWithDiagnostics(tab){
     ['scroll-top',node('scroll-top',362,540,44,44)],
     ['fab',node('fab',362,660,44,44,'none')],
     ['system-list',node('system-list',0,0,width,height)],
-    ['np-client-diagnostics',node('np-client-diagnostics',8,500,width-16,200)]
+    ['np-client-diagnostics',node('np-client-diagnostics',8,500,width-16,200)],
+    ['backup-settings-box',node('backup-settings-box',8,430,width-16,52)]
   ]);
   const root={scrollHeight:1320,scrollTop:200};
   const doc={body:{scrollHeight:1320},documentElement:root,scrollingElement:root,
     getElementById(id){return items.get(id)||null;},
     querySelectorAll(selector){
-      return selector.includes('#system-list #np-client-diagnostics') && tab==='system'
-        ? [items.get('np-client-diagnostics')] : [];
+      return selector.includes('#system-list #np-client-diagnostics') &&
+        selector.includes('#backup-settings-box') && tab==='system'
+        ? [items.get('np-client-diagnostics'),items.get('backup-settings-box')] : [];
     },
     addEventListener(){}
   };
@@ -128,10 +130,12 @@ function overlaps(a,b){
 test('плавающие кнопки не перекрывают диагностическую карточку на Системе',()=>{
   const items=controlsWithDiagnostics('system');
   const diagnostics=items.get('np-client-diagnostics').getBoundingClientRect();
+  const backup=items.get('backup-settings-box').getBoundingClientRect();
   for(const id of ['qadd-fab','scroll-top']){
     const control=items.get(id);
     if(control.style.visibility==='hidden')continue;
-    assert.equal(overlaps(control.getBoundingClientRect(),diagnostics),false,id);
+    assert.equal(overlaps(control.getBoundingClientRect(),diagnostics),false,id+' — диагностика');
+    assert.equal(overlaps(control.getBoundingClientRect(),backup),false,id+' — расписание');
   }
 });
 
