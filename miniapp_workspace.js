@@ -569,6 +569,33 @@
     } catch (_) { status('Мой экран сохранён на устройстве · синхронизирую при связи'); }
     finally { prefsBusy = false; if (pendingPrefs && pendingPrefs !== submitted) sendPreferences(); }
   }
+  // НП: Разделитель нужен только между двумя видимыми блоками.
+  // Группы подряд стоящих разделителей превращаем в одну тонкую линию.
+  // Настройки пользователя при этом остаются без изменений.
+  function _workspaceHideRedundantSeparators(host) {
+    const visible = Array.from(host.querySelectorAll('[data-workspace-block]'))
+      .filter(node => !node.hidden)
+      .sort((a,b) => Number(a.style.order) - Number(b.style.order));
+    let beforeContent = false;
+    let separatorShown = false;
+    for (let i = 0; i < visible.length; i++) {
+      const node = visible[i];
+      const isSeparator = /^separator\\d+$/.test(node.dataset.workspaceBlock || '');
+      if (!isSeparator) {
+        beforeContent = true;
+        separatorShown = false;
+        continue;
+      }
+      const afterContent = visible.slice(i + 1).some(next =>
+        !/^separator\\d+$/.test(next.dataset.workspaceBlock || ''));
+      if (!beforeContent || !afterContent || separatorShown) {
+        node.hidden = true;
+      } else {
+        separatorShown = true;
+      }
+    }
+  }
+
   function applyToday() {
     const today = prefs.today, host = $('workspace-today'); if (!host) return;
     const show = typeof currentTab === 'undefined' || currentTab === 'today';
@@ -582,6 +609,7 @@
       if (node.hidden !== hide) node.hidden = hide;
       const index = String(order.indexOf(id)); if (node.style.order !== index) node.style.order = index;
     });
+    _workspaceHideRedundantSeparators(host);
   }
   W.applyToday = applyToday;
   function sheet(title) {
@@ -1001,7 +1029,7 @@
     // Постнов Никита
     // Нейтральная горизонтальная линия для визуального разделения блоков.
     const separatorStyle = document.createElement('style');
-    separatorStyle.textContent = '#workspace-today .workspace-today-separator{display:block;height:0;min-height:0;border:0;border-top:1px solid var(--border);margin:14px 0;pointer-events:none}#workspace-today .workspace-today-separator[hidden]{display:none!important}';
+    separatorStyle.textContent = '#workspace-today .workspace-today-separator{display:block;height:0;min-height:0;border:0;border-top:1px solid var(--border);margin:7px 4px;opacity:.55;pointer-events:none}#workspace-today .workspace-today-separator[hidden]{display:none!important}';
     document.head.appendChild(separatorStyle);
     const style = document.createElement('style'); style.textContent = '#workspace-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 12px;font-size:12px;color:var(--hint)}#workspace-bar button,#workspace-today-settings,.workspace-sheet button{padding:8px 12px;border-radius:9px;border:1px solid var(--border);background:var(--secondary);color:var(--text);cursor:pointer}#workspace-today{display:flex;flex-direction:column}#workspace-today[hidden],[data-workspace-block][hidden]{display:none!important}#workspace-today #today-list:not([style*="display: none"]){display:contents}#workspace-today-settings{align-self:flex-end;margin-bottom:8px;order:-2}#workspace-today .today-head,#workspace-today .today-sum,#workspace-today .today-empty{order:-1}.workspace-compact .today-item{padding:7px 9px}.workspace-compact .today-sec{margin-bottom:6px}.workspace-sheet{position:fixed;inset:0;z-index:99990;background:#0009;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}.workspace-sheet-box{font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:540px;width:100%;max-height:85dvh;overflow:auto;background:var(--bg);color:var(--text);border-radius:16px;padding:18px;box-sizing:border-box}.workspace-sheet-box h2{font-size:18px}.workspace-sheet-box p{overflow-wrap:anywhere}.workspace-sheet-box button{font:inherit;min-height:44px;margin:4px}.workspace-sheet-box button:disabled{opacity:.6;cursor:wait}.workspace-sheet-box [data-remove-confirm]{margin-top:8px;padding:10px;border:1px solid var(--border);border-radius:10px}.workspace-sheet-box textarea{width:95%;min-height:90px}.workspace-card{padding:10px 0;border-bottom:1px solid var(--border)}.workspace-row{display:flex;align-items:center;gap:4px}.workspace-row label{flex:1}.workspace-row input{width:auto}'; document.head.appendChild(style);
     style.textContent += '#workspace-bar[hidden]{display:none!important}';
