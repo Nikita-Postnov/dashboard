@@ -70,6 +70,28 @@ git -C "$repo" merge-base --is-ancestor "$old" "$target"
 git -C "$repo" push --dry-run origin "$target:refs/heads/master" > "$report/push-check.log" 2>&1
 git -C "$repo" worktree add --detach "$wt" "$target"
 
+echo "=== ПОДКЛЮЧЕНИЕ ЗАВИСИМОСТЕЙ NODE.JS ==="
+# Зависимости уже установлены в рабочем проекте. Тестовая копия
+# получает ссылку только для чтения исходного дерева приложения.
+test -d "$repo/node_modules"
+test ! -e "$wt/node_modules"
+ln -s "$repo/node_modules" "$wt/node_modules"
+(
+  cd "$wt"
+  node - <<'JS'
+const path = require('node:path');
+for (const name of ['jsdom', 'fake-indexeddb']) {
+  const modulePath = require.resolve(name);
+  const expected = path.resolve('/root/dashboard/node_modules') + path.sep;
+  if (!modulePath.startsWith(expected)) {
+    throw new Error('Неверный каталог зависимости ' + name + ': ' + modulePath);
+  }
+  require(name);
+}
+console.log('NODE_DEPS_PASS');
+JS
+)
+
 echo "=== ПРОВЕРКА СИНТАКСИСА ==="
 (
   cd "$wt"
