@@ -30,15 +30,20 @@ function setup(readyState = 'loading') {
       return null;
     },
   };
+  const events = [];
   const win = {
     NPWorkspace: {
       isRefreshing() {return false;},
       deferRender() {return false;},
       applyToday() {},
     },
+    dispatchEvent(event) { events.push(event.type); return true; },
   };
+  class BrowserEvent {
+    constructor(type) { this.type = type; }
+  }
   const ctx = {
-    window: win, document: doc, _todayFxSequence: 0,
+    window: win, document: doc, Event: BrowserEvent, _todayFxSequence: 0,
     async _cachedJson() { fetched++; return {todos: [], reminders: []}; },
     _renderToday() { return '<div class="today-sec">Готово</div>'; },
     _patchTodayDOM() { rendered++; box.firstElementChild = {classList: {contains: () => false}}; },
@@ -47,7 +52,7 @@ function setup(readyState = 'loading') {
   };
   vm.createContext(ctx);
   vm.runInContext(bootAndToday, ctx);
-  return {ctx, doc, win, status, listeners, box,
+  return {ctx, doc, win, status, listeners, events, box,
     rendered: () => rendered, fetched: () => fetched};
 }
 
@@ -56,6 +61,7 @@ test('early Today boot keeps the actual Today API and rendering alive', async ()
   await f.ctx.loadToday();
   assert.equal(f.fetched(), 1);
   assert.equal(f.rendered(), 1);
+  assert.deepEqual(f.events, ['npcore-today-settled']);
   assert.equal(f.listeners.filter(x => x.name === 'DOMContentLoaded').length, 1);
   assert.match(f.box._npcoreTodayMarkup, /today-sec/);
 });
