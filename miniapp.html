@@ -14315,6 +14315,7 @@ function _updateRemDow() {
   var out = document.getElementById("rem-dow");
   if (!inp || !out) return;
   out.textContent = _fmtRemDow(inp.value);
+  if (typeof _remQuickUpdatePreview === 'function') _remQuickUpdatePreview();
 }
 document.addEventListener("DOMContentLoaded", function () {
   var inp = document.getElementById("rem-datetime");
@@ -14338,6 +14339,86 @@ function _calBuildVal(){
   if(inp) inp.value = _calY+"-"+_cpad2(_calM)+"-"+_cpad2(_calD)+"T"+_cpad2(+hm[0])+":"+_cpad2(+hm[1]);
   if(typeof _updateRemDow === "function") _updateRemDow();
 }
+// НП: Быстрый выбор дня и времени для напоминаний. Все даты считаем по Москве.
+function _remMoscowNow() {
+  var values = {};
+  new Intl.DateTimeFormat('en-GB', {
+    timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit',
+    hour:'2-digit',minute:'2-digit',hourCycle:'h23'
+  }).formatToParts(new Date()).forEach(function (part) {
+    if (part.type !== 'literal') values[part.type] = part.value;
+  });
+  return {
+    date: values.year + '-' + values.month + '-' + values.day,
+    time: values.hour + ':' + values.minute
+  };
+}
+function _remQuickDate(offset) {
+  var p = _remMoscowNow().date.split('-').map(Number);
+  var next = new Date(Date.UTC(p[0],p[1]-1,p[2]+offset));
+  return next.getUTCFullYear()+'-'+_cpad2(next.getUTCMonth()+1)+'-'+_cpad2(next.getUTCDate());
+}
+window._remQuickDay = function (offset) {
+  if (![0,1,3,7].includes(offset)) return;
+  var input = document.getElementById('rem-datetime');
+  var time = document.getElementById('rem-time');
+  if (!input || !time) return;
+  var now = _remMoscowNow();
+  var choice = time.value || '09:00';
+  if (offset === 0 && choice <= now.time) {
+    choice = _localNowDatetime().slice(11,16);
+  }
+  input.value = _remQuickDate(offset) + 'T' + choice;
+  _syncCalFromInput();
+  _remQuickUpdatePreview();
+};
+window._remQuickTime = function (time) {
+  if (!/^(09|12|18|21):00$/.test(time)) return;
+  var field = document.getElementById('rem-time');
+  if (!field) return;
+  field.value = time;
+  _calOnTime();
+  _remQuickUpdatePreview();
+};
+function _remQuickUpdatePreview() {
+  var field = document.getElementById('rem-datetime');
+  var output = document.getElementById('rem-when-preview');
+  if (!field || !output) return;
+  var value = field.value || '';
+  var matched = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
+  if (!matched) { output.textContent = 'Выбери дату и время'; return; }
+  var day = new Date(Date.UTC(+matched[1],+matched[2]-1,+matched[3]));
+  var valid = day.getUTCFullYear()===+matched[1] &&
+    day.getUTCMonth()+1===+matched[2] && day.getUTCDate()===+matched[3];
+  if (!valid || +matched[4]>23 || +matched[5]>59) {
+    output.textContent = 'Проверь дату и время';
+    return;
+  }
+  var formatted = new Intl.DateTimeFormat('ru-RU',{
+    timeZone:'UTC',weekday:'long',day:'numeric',month:'long',year:'numeric'
+  }).format(day);
+  var now = _remMoscowNow();
+  var isPast = value <= now.date+'T'+now.time;
+  output.dataset.past = String(isPast);
+  output.textContent = (isPast ? 'Выбранное время уже прошло. ' : '')+
+    'Напомню: '+formatted+', '+matched[4]+':'+matched[5]+' (Москва)';
+  var offset = Math.round((Date.parse(value.slice(0,10)+'T00:00:00Z') -
+    Date.parse(now.date+'T00:00:00Z')) / 86400000);
+  document.querySelectorAll('#rem-date-shortcuts [data-rem-day-offset]').forEach(function (button) {
+    button.setAttribute('aria-pressed',String(Number(button.dataset.remDayOffset)===offset));
+  });
+  document.querySelectorAll('.rem-quick-times [data-rem-time]').forEach(function (button) {
+    button.setAttribute('aria-pressed',String(button.dataset.remTime === value.slice(11,16)));
+  });
+}
+function _remQuickReset(expandAdvanced) {
+  var cal = document.getElementById('rem-calendar-details');
+  var advanced = document.getElementById('rem-more-options');
+  if (cal) cal.open = false;
+  if (advanced) advanced.open = !!expandAdvanced;
+  _remQuickUpdatePreview();
+}
+
 window._syncCalFromInput = _syncCalFromInput;
 function _syncCalFromInput(){
   var inp = document.getElementById("rem-datetime");
@@ -14422,6 +14503,7 @@ function openCreateModal() {
   if (name) name.value='';
   const radius=document.getElementById('rem-geo-radius');
   if (radius) radius.value='200';
+  _remQuickReset(false);
   document.getElementById('modal-overlay').classList.add('show'); window.NPWorkspace?.formOpened("modal-overlay");
   _kbReset();
   _focusField('rem-text');
@@ -14473,6 +14555,7 @@ function openEditModal(r) {
       console.warn('reminder attachments:',error);
     }
   }
+  _remQuickReset(hasGeo);
   document.getElementById('modal-overlay').classList.add('show'); window.NPWorkspace?.formOpened("modal-overlay");
   _kbReset();
   _focusField('rem-text');
