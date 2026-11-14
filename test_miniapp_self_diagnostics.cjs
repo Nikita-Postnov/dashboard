@@ -33,7 +33,7 @@ test('самодиагностика показывает результаты �
     const requests=[];allow(f.w,requests);
     assert.equal(await f.w.NPDiagnostics.runFull(),true);
     const panel=f.get('np-client-diagnostics');
-    for(const phrase of ['Самодиагностика MiniApp','Загрузка интерфейса',
+    for(const phrase of ['Диагностика MiniApp','Загрузка интерфейса',
       'Локальное сохранение','Вход и личный API','Ошибки JavaScript',
       'Сохранение записей на сервере']){
       assert.ok(panel.textContent.includes(phrase),phrase);
