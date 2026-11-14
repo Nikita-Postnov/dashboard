@@ -111,6 +111,9 @@ test('повторное нажатие не дублирует запросы',
     f.w.fetch=url=>{
       count++;
       if(url==='/api/health')return new Promise(resolve=>{release=()=>resolve({ok:true,status:200,json:async()=>({ok:true})});});
+      if(url==='/api/diagnostics/storage-write')return Promise.resolve({
+        ok:true,status:200,json:async()=>({ok:true,write:true,read:true,delete:true})
+      });
       return Promise.resolve({ok:true,status:200,json:async()=>({reminders:0,todos:0})});
     };
     const a=f.w.NPDiagnostics.runFull();
