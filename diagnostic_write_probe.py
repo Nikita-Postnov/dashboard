@@ -7,6 +7,7 @@
 import secrets
 import sqlite3
 import time
+from contextlib import closing
 
 
 _TABLE = "npcore_storage_diagnostic_probe"
@@ -62,7 +63,7 @@ def check_write_cycle(db_path, user_id, *, checkpoint=None):
             checkpoint("saved")
 
         # Проверка долговременного сохранения: новый SQLite-коннект после COMMIT.
-        with _connection(db_path) as reader:
+        with closing(_connection(db_path)) as reader:
             row = reader.execute(
                 "SELECT payload FROM " + _TABLE + " WHERE nonce=? AND user_id=?",
                 (nonce, uid),
@@ -82,7 +83,7 @@ def check_write_cycle(db_path, user_id, *, checkpoint=None):
         if checkpoint:
             checkpoint("deleted")
 
-        with _connection(db_path) as reader:
+        with closing(_connection(db_path)) as reader:
             remaining = reader.execute(
                 "SELECT COUNT(*) FROM " + _TABLE + " WHERE nonce=? AND user_id=?",
                 (nonce, uid),
