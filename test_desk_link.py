@@ -22,7 +22,7 @@ def reminders_db(path, rows):
         c.execute("CREATE TABLE reminders (id INTEGER PRIMARY KEY, chat_id INTEGER, user_id INTEGER, thread_id INTEGER,"
                   " text TEXT, kind TEXT, interval_seconds INTEGER, weekday_time_hhmm TEXT,"
                   " next_run_utc_ts INTEGER, enabled INTEGER, created_at_utc_ts INTEGER, source TEXT,"
-                  " escalate_count INTEGER DEFAULT 0)")
+                  " escalate_count INTEGER DEFAULT 0, precompleted_due_ts INTEGER)")
         c.executemany("INSERT INTO reminders(id,chat_id,user_id,text,kind,interval_seconds,next_run_utc_ts,enabled,"
                       "created_at_utc_ts,source) VALUES(?,?,?,?,?,?,?,?,0,'tg')", rows)
     return path
