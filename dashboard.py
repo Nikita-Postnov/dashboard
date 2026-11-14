@@ -266,6 +266,34 @@ async def api_health():
     return {"ok": True, "ts": _t.time()}
 
 
+@app.post("/api/diagnostics/storage-write")
+async def api_diagnostic_storage_write(request: Request):
+    """Изолированный тест реальной SQLite-записи, чтения и удаления.
+
+    Авторизация выполняется общим шлюзом MiniApp. UID берём исключительно
+    из проверенного сервером контекста; содержимое личных записей не читаем.
+    """
+    import diagnostic_write_probe as _probe
+    import logging as _logging
+
+    uid = _shared_uid(request)
+    try:
+        result = await asyncio.to_thread(_probe.check_write_cycle, DB_PATH, uid)
+    except Exception as error:
+        _logging.getLogger(__name__).warning(
+            "NPCore storage diagnostic failed: %s", type(error).__name__
+        )
+        return JSONResponse(
+            {"ok": False, "error": "Сохранение не подтверждено. Повтори проверку позже."},
+            status_code=503,
+            headers={"Cache-Control": "no-store"},
+        )
+    return JSONResponse(
+        {"ok": True, **result},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 MSK = timezone(timedelta(hours=3))
 DB_PATH = "/root/telegram_bot/Data/reminders.db"
 TG_HC = "/root/telegram_bot/Data/healthcheck.txt"
