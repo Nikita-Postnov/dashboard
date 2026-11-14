@@ -59,6 +59,8 @@ function fixture() {
     loadSharedWidget() {}, // widget has its own interaction suite
     toast(message) { toasts.push(message); },
     setTimeout, clearTimeout,
+    Event: class Event { constructor(type) { this.type = type; } },
+    dispatchEvent(event) { assert.equal(event.type, 'npcore-today-settled'); },
   };
   runtime.window = runtime;
   vm.createContext(runtime);
