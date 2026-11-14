@@ -42,6 +42,9 @@ process.stdout.write(JSON.stringify(names));
         'ordinary desktop focus keeps modal geometry stable and stale scrolling is ignored',
         'foreground sync defers during typing and preserves scroll after it resumes',
         'overlapping foreground sync requests wait for the current remote refresh',
+        'background refresh preserves a newer scroll position chosen while waiting for HTTP',
+        'background refresh corrects a passive layout shift without user scrolling',
+        'typing that begins while refresh waits for HTTP is not overwritten',
     }
     batches = []
     ready = []
