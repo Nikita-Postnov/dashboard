@@ -169,14 +169,14 @@ echo "=== ПРОВЕРКА ЧТЕНИЯ INDEXEDDB ==="
 (
   cd "$wt"
   NP_WORKSPACE_FAST=1 timeout 120 node --test --test-reporter=tap \
-    --test-name-pattern 'read-only IndexedDB operations do not flag foreground edits' \
+    --test-name-pattern '^(?:read-only IndexedDB operations do not flag foreground edits|background read-cache writes do not block foreground refresh)$' \
     test_workspace.cjs
 ) > "$report/readonly-workspace.log" 2>&1 || {
   grep -A 38 -B 3 'not ok ' "$report/readonly-workspace.log" | head -100 || true
   tail -20 "$report/readonly-workspace.log"
   exit 1
 }
-grep -qx '# pass 1' "$report/readonly-workspace.log"
+grep -qx '# pass 2' "$report/readonly-workspace.log"
 grep -qx '# fail 0' "$report/readonly-workspace.log"
 echo "READONLY_WORKSPACE_PASS"
 
@@ -195,6 +195,24 @@ echo "=== АДРЕСНЫЕ ТЕСТЫ ПРОКРУТКИ И ОБНОВЛЕНИЯ
 grep -qx '# pass 3' "$report/scroll-workspace.log"
 grep -qx '# fail 0' "$report/scroll-workspace.log"
 echo "SCROLL_WORKSPACE_PASS"
+
+echo "=== ПРОВЕРКА ВОСПРОИЗВОДИМОСТИ ОБНОВЛЕНИЯ ПОКУПОК ==="
+for attempt in 1 2 3; do
+  (
+    cd "$wt"
+    env -u NP_WORKSPACE_FAST -u NP_BENCH_NO_CSS \
+      timeout 120 node --test --test-reporter=tap \
+      --test-name-pattern '^background refresh preserves a newer scroll position chosen while waiting for HTTP$' \
+      test_workspace.cjs
+  ) > "$report/scroll-repeat-$attempt.log" 2>&1 || {
+    grep -A 38 -B 3 'not ok ' "$report/scroll-repeat-$attempt.log" | head -100 || true
+    tail -20 "$report/scroll-repeat-$attempt.log"
+    exit 1
+  }
+  grep -qx '# pass 1' "$report/scroll-repeat-$attempt.log"
+  grep -qx '# fail 0' "$report/scroll-repeat-$attempt.log"
+  echo "SCROLL_REPEAT_PASS=$attempt"
+done
 
 echo "=== РЕГРЕССИЯ JS ==="
 (
