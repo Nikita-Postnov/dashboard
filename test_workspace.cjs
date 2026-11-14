@@ -952,7 +952,14 @@ test('overlapping foreground sync requests wait for the current remote refresh',
     assert.equal(secondFinished,false,'another caller must wait for the in-progress refresh');
     resume();resume=null;
     await Promise.all([first,second]);
-    assert.ok(f.$('shop-319'),'the latest remote item must be visible when all callers finish');
+    assert.ok(f.$('shop-319'),
+      'the latest remote item must be visible when all callers finish' +
+      '; active=' + f.w.document.activeElement?.id +
+      '; writing=' + f.W.isWriting() +
+      '; refreshing=' + f.W.isRefreshing() +
+      '; shopReads=' + f.server.requests.filter(([path]) => path === '/api/shop').length +
+      '; requests=' + JSON.stringify(f.server.requests.slice(-10)) +
+      '; html=' + f.$('shop-list')?.innerHTML.slice(0,350));
     assert.deepEqual(f.errors,[]);
   }finally{if(resume)resume();await f.close();}
 });
