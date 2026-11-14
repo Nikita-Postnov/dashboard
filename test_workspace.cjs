@@ -906,6 +906,18 @@ test('todos refresh retains unchanged cards and updates changed tasks',async()=>
   assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
+test('read-only IndexedDB operations do not flag foreground edits',async()=>{
+  const f=await fixture();
+  try {
+    const loading=f.W.operations();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(f.W.isWriting(),false,
+      'A read-only IndexedDB transaction must not block a remote refresh');
+    await loading;
+    assert.deepEqual(f.errors,[]);
+  } finally { await f.close(); }
+});
 test('foreground sync defers during typing and preserves scroll after it resumes',async()=>{
  const f=await fixture();
  try {
