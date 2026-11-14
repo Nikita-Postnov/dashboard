@@ -36,24 +36,27 @@ process.stdout.write(JSON.stringify(names));
     assert names and len(names) == len(set(names)), 'Workspace cases must have unique names'
     # A fresh process per batch bounds accumulated JSDOM memory on the VPS.
     # Retain a deadline for each batch and verify every discovered case actually passed.
-    total_batches = (len(names) + 11) // 12
+    batch_size = 8
+    total_batches = (len(names) + batch_size - 1) // batch_size
     print(f"Workspace: {len(names)} JS-тестов, {total_batches} пакетов", flush=True)
-    for offset in range(0, len(names), 12):
-        batch_number = offset // 12 + 1
+    for offset in range(0, len(names), batch_size):
+        batch_number = offset // batch_size + 1
         batch_started = time.monotonic()
         print(
             f"Workspace: пакет {batch_number}/{total_batches}, "
-            f"тесты {offset + 1}-{min(offset + 12, len(names))}, запуск",
+            f"тесты {offset + 1}-{min(offset + batch_size, len(names))}, запуск",
             flush=True,
         )
-        batch = names[offset:offset + 12]
+        batch = names[offset:offset + batch_size]
         #НП: Оставляем CSS для проверок оформления и геометрии.
         css_required = any(
             name in ('My Today screen saves from a separate full-width final button below the compact option', 'ordinary desktop focus keeps modal geometry stable and stale scrolling is ignored')
             for name in batch
         )
         environment = os.environ.copy()
-        if os.environ.get("NP_WORKSPACE_FAST") == "1" and not css_required:
+        # Функциональные сценарии запускаются без тяжёлой таблицы стилей:
+        # отрисовку CSS отдельно проверяют два профильных сценария.
+        if not css_required:
             environment["NP_WORKSPACE_FAST"] = "1"
         else:
             environment.pop("NP_WORKSPACE_FAST", None)
