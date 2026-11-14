@@ -14366,7 +14366,15 @@ window._remQuickDay = function (offset) {
   var now = _remMoscowNow();
   var choice = time.value || '09:00';
   if (offset === 0 && choice <= now.time) {
-    choice = _localNowDatetime().slice(11,16);
+    // НП: После 23:00 ближайшее доступное время может быть уже завтра.
+    var nearest = _localNowDatetime();
+    if (nearest.slice(0,10) !== now.date) {
+      input.value = nearest;
+      _syncCalFromInput();
+      _remQuickUpdatePreview();
+      return;
+    }
+    choice = nearest.slice(11,16);
   }
   input.value = _remQuickDate(offset) + 'T' + choice;
   _syncCalFromInput();
