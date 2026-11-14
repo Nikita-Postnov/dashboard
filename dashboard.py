@@ -9965,10 +9965,53 @@ async def api_reminders_delete(rid: int, request: Request = None):
 
 
 
+# Личные события календаря: пользователь определяется только по подписи MiniApp.
+@app.post("/api/calendar/events")
+async def api_calendar_event_create(body: dict, request: Request):
+    import personal_calendar as _pc
+    uid = _shared_uid(request)
+    try:
+        item = _pc.create(DB_PATH, uid, body.get("text"), body.get("datetime"))
+    except ValueError as error:
+        return JSONResponse({"ok": False, "error": str(error)}, status_code=400,
+                            headers={"Cache-Control": "no-store"})
+    return JSONResponse({"ok": True, "event": item},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.patch("/api/calendar/events/{event_id}")
+async def api_calendar_event_update(event_id: int, body: dict, request: Request):
+    import personal_calendar as _pc
+    uid = _shared_uid(request)
+    try:
+        item = _pc.update(DB_PATH, uid, event_id, body.get("text"), body.get("datetime"))
+    except ValueError as error:
+        return JSONResponse({"ok": False, "error": str(error)}, status_code=400,
+                            headers={"Cache-Control": "no-store"})
+    if item is None:
+        return JSONResponse({"ok": False, "error": "Событие не найдено"},
+                            status_code=404, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"ok": True, "event": item},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.delete("/api/calendar/events/{event_id}")
+async def api_calendar_event_delete(event_id: int, request: Request):
+    import personal_calendar as _pc
+    uid = _shared_uid(request)
+    if not _pc.delete(DB_PATH, uid, event_id):
+        return JSONResponse({"ok": False, "error": "Событие не найдено"},
+                            status_code=404, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/calendar/{year}/{month}")
-async def api_calendar(year: int, month: int, request: Request = None):
-    """События за месяц."""
-    _uid = getattr(request.state, "uid", ADMIN_USER_ID_FOR_REMINDERS) if request is not None else ADMIN_USER_ID_FOR_REMINDERS
+async def api_calendar(year: int, month: int, request: Request):
+    """События за месяц только для авторизованного пользователя."""
+    import personal_calendar as _pc
+    _uid = _shared_uid(request)
+    if not 2000 <= year <= 2100 or not 1 <= month <= 12:
+        raise HTTPException(status_code=422, detail="Неверный месяц календаря")
     last_day = calendar.monthrange(year, month)[1]
     start_dt = datetime(year, month, 1, 0, 0, 0, tzinfo=MSK)
     end_dt   = datetime(year, month, last_day, 23, 59, 59, tzinfo=MSK)
@@ -9999,20 +10042,15 @@ async def api_calendar(year: int, month: int, request: Request = None):
     finally:
         conn.close()
 
-    bday_path = Path("/root/telegram_bot/Data/birthdays.json")
-    if bday_path.exists():
-        try:
-            for b in _mjson.loads(bday_path.read_text(encoding="utf-8")):
-                if b.get("user_id") != _uid:
-                    continue
-                if b.get("month") == month:
-                    suffix = f" ({year - b['birth_year']})" if b.get("birth_year") else ""
-                    days.setdefault(str(b["day"]), []).append({
-                        "type": "birthday",
-                        "text": (b.get("name", "") + suffix).strip(),
-                    })
-        except Exception:
-            pass
+    for b in _read_birthdays():
+        if not isinstance(b, dict) or b.get("user_id") != _uid:
+            continue
+        if b.get("month") == month:
+            suffix = f" ({year - b['birth_year']})" if b.get("birth_year") else ""
+            days.setdefault(str(b["day"]), []).append({
+                "type": "birthday",
+                "text": (b.get("name", "") + suffix).strip(),
+            })
 
     todo_data = _read_json(_TODOS_PATH)
     lists = todo_data.get(str(_uid), {}) if isinstance(todo_data, dict) else {}
@@ -10031,7 +10069,19 @@ async def api_calendar(year: int, month: int, request: Request = None):
                     "text": item.get("text", ""), "time": local.strftime("%H:%M"),
                     "list": list_name, "priority": item.get("priority", "normal")})
 
-    return {"year": year, "month": month, "days": days}
+    for item in _pc.list_month(DB_PATH, _uid, year, month):
+        date_part, time_part = item["datetime"].split("T", 1)
+        day = int(date_part[-2:])
+        days.setdefault(str(day), []).append({
+            "type": "event", "id": item["id"], "text": item["text"],
+            "time": time_part,
+        })
+
+    for entries in days.values():
+        entries.sort(key=lambda item: (item.get("time") or "00:00", item["type"], str(item.get("id", ""))))
+
+    return JSONResponse({"year": year, "month": month, "days": days},
+                        headers={"Cache-Control": "no-store"})
 
 @app.get("/api/places")
 async def api_places(request: Request = None):
