@@ -98,11 +98,11 @@
       } else if (!state.fullChecks) {
         detail.textContent='Полная проверка ещё не запускалась. Она не создаёт и не изменяет записи.';
       } else {
-        var status={'ok':'✓','warning':'!','error':'✕'};
+        var status={'ok':'✓','warning':'!','error':'✕','info':'·'};
         var verdict=state.fullChecks.some(function (entry) { return entry.status==='error'; })
           ? 'Обнаружены проблемы'
           : state.fullChecks.some(function (entry) { return entry.status==='warning'; })
-            ? 'Есть предупреждения' : 'Проверки пройдены';
+            ? 'Есть предупреждения' : 'Доступные проверки пройдены';
         detail.textContent=verdict+'\n'+state.fullChecks.map(function (entry) {
           return (status[entry.status] || '?')+' '+entry.label+': '+entry.message;
         }).join('\n');
@@ -228,7 +228,7 @@
           'С момента открытия ошибок не обнаружено'});
 
       rows.push({id:'save',label:'Сохранение записей на сервере',
-        status:'warning',message:'Проверка записи не выполняется, чтобы сохранить пользовательские данные'});
+        status:'info',message:'Не проверяется без создания записей; пользовательские данные не меняются'});
 
       state.lastFull=Date.now();
       state.fullChecks=rows;
