@@ -10110,8 +10110,11 @@ async function loadSystem() {
   } catch (e) {
     box.innerHTML = '<div class="empty">Ошибка загрузки</div>';
   } finally {
-    // Самодиагностика остаётся доступной и при сбое системной панели.
+    // Самодиагностика доступна даже при ошибке панели и запускается при первом входе.
     window.NPDiagnostics?.render();
+    if (window.NPDiagnostics && !window.NPDiagnostics.snapshot().lastFull) {
+      window.NPDiagnostics.runFull();
+    }
   }
 }
 
