@@ -259,7 +259,12 @@
             setStatus('Обновить вход: закрыть приложение и открыть его заново из бота');
           } else if (e.status === 403 || e.status === 404) {
             pinned = pinned.filter(function (x) { return x !== id; });
-            if (choice === id) { choice = pinned.length ? pinned[0] : null; saveChoice(); }
+            overview = overview.filter(function (entry) { return validId(entry.id) !== id; });
+            if (choice === id) {
+              choice = pinned.length ? pinned[0] :
+                (overview.length ? validId(overview[0].id) : null);
+              saveChoice();
+            }
             details.delete(id); save();
             setStatus('Список недоступен. Убран с «Сегодня»');
           } else {
@@ -268,6 +273,23 @@
         }
       }));
       if (token !== sequence) return;
+      // При отзыве доступа сразу открываем другой доступный список.
+      if (choice !== null && !details.has(choice)) {
+        try {
+          var fallback = await get('/api/shared/' + choice);
+          if (token !== sequence) return;
+          if (!fallback.unchanged) details.set(choice, fallback);
+        } catch (e) {
+          if (token !== sequence) return;
+          if (e.status === 403 || e.status === 404) {
+            overview = overview.filter(function (entry) {
+              return validId(entry.id) !== choice;
+            });
+            pinned = pinned.filter(function (entry) { return entry !== choice; });
+            choice = null; save(); saveChoice();
+          }
+        }
+      }
       render();
     } catch (e) {
       if (token !== sequence) return;
