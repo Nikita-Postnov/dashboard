@@ -16,6 +16,7 @@
     return user && /^\d+$/.test(String(user.id)) ? String(user.id) : 'local';
   }
   function settingsKey() { return 'shared_widget_v2:' + userId(); }
+  function choiceKey() { return 'shared_widget_choice_v1:' + userId(); }
   function validId(value) {
     if (!/^[1-9]\d*$/.test(String(value))) return null;
     var n = Number(value);
@@ -49,7 +50,12 @@
         }
       }
     } catch (_) {}
+    try { choice = validId(localStorage.getItem(choiceKey())); } catch (_) {}
+    if (choice === null && pinned.length) choice = pinned[0];
     render();
+  }
+  function saveChoice() {
+    try { localStorage.setItem(choiceKey(), choice === null ? '' : String(choice)); } catch (_) {}
   }
   function save() {
     configured = true;
@@ -115,31 +121,34 @@
   function pickerRender() {
     var picker = el('select'), add = el('add');
     if (!picker) return;
-    var available = overview.filter(function (item) {
-      return validId(item.id) && !pinned.includes(validId(item.id));
-    });
-    if (!available.some(function (item) { return validId(item.id) === choice; })) {
-      choice = available.length ? validId(available[0].id) : null;
+    var available = overview.filter(function (item) { return validId(item.id); });
+    if (available.length && choice !== null &&
+        !available.some(function (item) { return validId(item.id) === choice; })) {
+      choice = pinned.length ? pinned[0] : null;
+      saveChoice();
     }
-    var markup = available.map(function (item) {
-      return '<option value="' + Number(item.id) + '">' +
-        escHtml(String(item.title || 'Общий список') + ' · ' + membersText(item)) +
-        '</option>';
-    }).join('') || '<option value="">Все доступные списки уже добавлены</option>';
+    var markup = '<option value="">Выбрать общий список…</option>' +
+      available.map(function (item) {
+        return '<option value="' + Number(item.id) + '">' +
+          escHtml(String(item.title || 'Общий список') + ' · ' + membersText(item)) +
+          '</option>';
+      }).join('');
     if (picker._options !== markup) { picker.innerHTML = markup; picker._options = markup; }
-    picker.value = choice ? String(choice) : '';
-    picker.disabled = !available.length || pinned.length >= MAX_PINNED;
-    if (add) add.disabled = !choice || pinned.length >= MAX_PINNED;
+    picker.value = choice === null ? '' : String(choice);
+    picker.disabled = !available.length;
+    if (add) add.disabled = !choice || pinned.includes(choice) ||
+      pinned.length >= MAX_PINNED;
   }
   function render() {
     pickerRender();
-    var primary = pinned.length ? pinned[0] : null;
+    var primary = choice;
+    var preview = !!primary && !pinned.includes(primary);
     var first = el('primary'), title = el('title'), members = el('members');
     var box = el('items'), open = el('open'), remove = el('remove');
     if (first) first.hidden = !primary;
     if (title) title.textContent = primary ? listTitle(primary) : '';
     if (open) open.disabled = !primary;
-    if (remove) remove.disabled = !primary;
+    if (remove) remove.disabled = !primary || preview;
     if (members) {
       var data = primary && (listData(primary) || listMeta(primary));
       members.textContent = data ? '👥 ' + membersText(data) : '';
@@ -149,7 +158,7 @@
 
     var other = el('extra');
     if (other) {
-      var markup = pinned.slice(1).map(function (id) {
+      var markup = pinned.filter(function (id) { return id !== primary; }).map(function (id) {
         var data = listData(id) || listMeta(id);
         return '<section class="sh-today-card" data-list-id="' + id + '" style="' +
           'border-top:1px solid var(--border);padding-top:12px;margin-top:12px;">' +
@@ -167,11 +176,12 @@
       }).join('');
       patchItems(other, markup);
     }
-    if (!pinned.length) {
-      setStatus(overview.length ? 'Добавь нужные списки на «Сегодня»' :
+    if (!primary) {
+      setStatus(overview.length ? 'Выбери список для просмотра или добавления' :
         'Создать список или принять приглашение на вкладке «Общие»');
     } else if (!/Нет связи|Не удалось|Обновить вход|недоступен/.test(lastStatus)) {
-      setStatus(countText(primary) + (pinned.length > 1 ? ' · Списков: ' + pinned.length : ''));
+      setStatus((preview ? 'Предпросмотр · ' : '') + countText(primary) +
+        (pinned.length > 1 ? ' · Списков: ' + pinned.length : ''));
     }
   }
   async function get(url) {
@@ -209,19 +219,29 @@
       if (filtered.join(',') !== pinned.join(',') || !configured) {
         pinned = filtered; save();
       }
+      if (choice !== null && !accessible.has(choice)) {
+        choice = pinned.length ? pinned[0] : null;
+        saveChoice();
+      }
+      if (choice === null && pinned.length) {
+        choice = pinned[0];
+        saveChoice();
+      }
+      var displayIds = Array.from(new Set(pinned.concat(choice === null ? [] : [choice])));
       Array.from(details.keys()).forEach(function (id) {
-        if (!pinned.includes(id)) details.delete(id);
+        if (!displayIds.includes(id)) details.delete(id);
       });
       lastStatus = '';
       render();
       // Списки независимы: сбой одного не останавливает обновление остальных.
-      await Promise.all(pinned.slice().map(async function (id) {
+      await Promise.all(displayIds.map(async function (id) {
         var previous = details.get(id);
         try {
           var url = '/api/shared/' + id +
             (!force && previous && previous.rev !== undefined ? '?rev=' + previous.rev : '');
           var data = await get(url);
-          if (token !== sequence || key !== settingsKey() || !pinned.includes(id)) return;
+          if (token !== sequence || key !== settingsKey() ||
+              (!pinned.includes(id) && choice !== id)) return;
           if (!data.unchanged) {
             details.set(id, data);
           } else if (previous) {
@@ -236,6 +256,7 @@
             setStatus('Обновить вход: закрыть приложение и открыть его заново из бота');
           } else if (e.status === 403 || e.status === 404) {
             pinned = pinned.filter(function (x) { return x !== id; });
+            if (choice === id) { choice = pinned.length ? pinned[0] : null; saveChoice(); }
             details.delete(id); save();
             setStatus('Список недоступен. Убран с «Сегодня»');
           } else {
@@ -258,14 +279,17 @@
     }
   };
   window.shWidgetSelect = function (value) {
-    choice = validId(value);
-    var add = el('add');
-    if (add) add.disabled = !choice || pinned.includes(choice) ||
-      pinned.length >= MAX_PINNED;
+    hydrate();
+    var id = validId(value);
+    if (id !== null && !overview.some(function (entry) { return validId(entry.id) === id; })) return;
+    if (choice === id) return;
+    choice = id; saveChoice(); ++sequence; busy = false; lastStatus = '';
+    render();
+    if (id !== null) loadSharedWidget(true);
   };
   window.shWidgetAdd = function () {
     hydrate();
-    var id = choice || validId(el('select') && el('select').value);
+    var id = choice;
     if (!id || pinned.includes(id) || pinned.length >= MAX_PINNED ||
         !overview.some(function (entry) { return validId(entry.id) === id; })) return;
     pinned.push(id); save(); ++sequence; busy = false;
@@ -273,22 +297,23 @@
   };
   window.shWidgetRemove = function (id) {
     hydrate();
-    var target = validId(id) || pinned[0];
+    var target = validId(id) || (pinned.includes(choice) ? choice : pinned[0]);
     if (!target || !pinned.includes(target)) return;
     pinned = pinned.filter(function (entry) { return entry !== target; });
     details.delete(target); pending.delete(target);
+    if (choice === target) { choice = pinned.length ? pinned[0] : null; saveChoice(); }
     save(); ++sequence; busy = false; lastStatus = '';
     render();
     // Важно: удаляется только карточка с «Сегодня», не серверный список.
   };
   window.shWidgetOpen = function (id) {
-    var target = validId(id) || pinned[0];
+    var target = validId(id) || choice || pinned[0];
     if (!target) { showTab('shared'); return; }
     _shOpen = target; _shRev = -1; _shPicker = false;
     showTab('shared');
   };
   window.shWidgetDone = async function (itemId, done, listId) {
-    var id = validId(listId) || pinned[0];
+    var id = validId(listId) || choice || pinned[0];
     var detail = details.get(id);
     var item = detail && (detail.items || []).find(function (it) {
       return Number(it.id) === Number(itemId);
