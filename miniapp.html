@@ -3428,7 +3428,8 @@ html#npcore-miniapp body #sp-in::placeholder { color:#202020 !important; opacity
     <input id="rem-link-kind" type="hidden"><input id="rem-link-id" type="hidden"><input id="rem-link-key" type="hidden">
     <div id="rem-link-caption" class="meta"></div>
     <label for="rem-text">Что напомнить?</label>
-    <textarea id="rem-text" rows="4" placeholder="Напомнить себе о…" spellcheck="true" lang="ru" autocorrect="on" autocapitalize="sentences"></textarea>
+    <textarea id="rem-text" rows="4" placeholder="Напомнить себе о…" spellcheck="true" lang="ru" autocorrect="on" autocapitalize="sentences" oninput="_remSmartPreview()" onblur="_remSmartApply()"></textarea>
+    <div id="rem-smart-hint" role="status" aria-live="polite" style="font-size:12px;line-height:1.5;opacity:.8;margin:6px 0 10px;">Пример: «Напомни послезавтра в 15:00 позвонить клиенту»</div>
     <label>Когда напомнить? (время Москвы)</label>
     <div class="rem-quick-buttons" id="rem-date-shortcuts" role="group" aria-label="Быстрый выбор дня">
       <button type="button" data-rem-day-offset="0" onclick="_remQuickDay(0)">Сегодня</button>
@@ -14357,6 +14358,103 @@ function _calBuildVal(){
   if(inp) inp.value = _calY+"-"+_cpad2(_calM)+"-"+_cpad2(_calD)+"T"+_cpad2(+hm[0])+":"+_cpad2(+hm[1]);
   if(typeof _updateRemDow === "function") _updateRemDow();
 }
+// НП: Локальный разбор русских команд для нового напоминания.
+// Существующие напоминания разбираются только по инициативе пользователя в общем быстром вводе.
+window._remSmartParse = function (raw, clock, defaultTime) {
+  var source=String(raw || '').trim();
+  if (!source) return null;
+  var now=clock || _remMoscowNow();
+  var dm=/(?:^|[\s,;.!?])((?:сегодня|завтра|послезавтра)|(?:через\s+\d{1,2}\s+(?:день|дня|дней|сутки|суток))|(?:через\s+неделю))(?=$|[\s,;.!?])/i.exec(source);
+  var tm=/(?:^|[\s,;.!?])(в\s+(\d{1,2})(?::(\d{2}))?(?:\s*(утра|дня|вечера|ночи|час(?:ов|а)?))?)(?=$|[\s,;.!?])/i.exec(source);
+  if (!dm && !tm) return null;
+  if (!dm && tm && !tm[3] && !/^\s*напомни(?:\s+мне)?\s/i.test(source)) return null;
+
+  var offset=0, day=dm ? dm[1].toLowerCase() : '';
+  if (day==='завтра') offset=1;
+  else if (day==='послезавтра') offset=2;
+  else if (day==='через неделю') offset=7;
+  else if (day.indexOf('через ')===0) {
+    offset=Number((/\d+/.exec(day) || [0])[0]);
+    if (offset<1 || offset>30) return {error:'Укажи срок от 1 до 30 дней'};
+  }
+
+  var chosen=String(defaultTime || '09:00');
+  var hour=Number(chosen.slice(0,2)), minute=Number(chosen.slice(3,5));
+  if (tm) {
+    hour=Number(tm[2]);
+    minute=tm[3] == null ? 0 : Number(tm[3]);
+    var period=(tm[4] || '').toLowerCase();
+    if (period==='вечера' || period==='дня') {
+      if (hour>0 && hour<12) hour+=12;
+    } else if (period==='ночи') {
+      if (hour===12) hour=0;
+      else if (hour>=6 && hour<12) hour+=12;
+    } else if (period==='утра' && hour===12) hour=0;
+  }
+  if (!Number.isInteger(hour) || !Number.isInteger(minute) ||
+      hour<0 || hour>23 || minute<0 || minute>59) {
+    return {error:'Проверь время в тексте напоминания'};
+  }
+
+  var time=_cpad2(hour)+':'+_cpad2(minute);
+  if (!dm && time<=now.time) offset=1;
+  var date=_remQuickDate(offset);
+  var datetime=date+'T'+time;
+  if (datetime<=now.date+'T'+now.time) {
+    return {error:'Выбранное время уже прошло по Москве'};
+  }
+
+  var cleaned=source;
+  if (dm) cleaned=cleaned.replace(dm[1],' ');
+  if (tm) cleaned=cleaned.replace(tm[1],' ');
+  cleaned=cleaned.replace(/^\s*(?:напомни(?:\s+мне)?|напомнить(?:\s+мне)?)[\s,;:—-]*/i,'');
+  cleaned=cleaned.replace(/\s+/g,' ').replace(/^[\s,;:.!—-]+|[\s,;:.!—-]+$/g,'');
+  if (!cleaned) return {error:'Добавь текст самого напоминания'};
+  return {text:cleaned,datetime:datetime,date:date,time:time,explicitTime:!!tm};
+};
+window._remSmartPreview = function () {
+  var hint=document.getElementById('rem-smart-hint');
+  var input=document.getElementById('rem-text');
+  if (!hint || !input) return;
+  if (typeof editingRemId !== 'undefined' && editingRemId) {
+    hint.textContent='';
+    return;
+  }
+  var timeField=document.getElementById('rem-time');
+  var candidate=_remSmartParse(input.value,null,timeField && timeField.value);
+  if (!candidate) {
+    hint.textContent='Пример: «Напомни послезавтра в 15:00 позвонить клиенту»';
+    return;
+  }
+  if (candidate.error) {
+    hint.textContent=candidate.error;
+    return;
+  }
+  hint.textContent='Распознано: '+candidate.date+', '+candidate.time+
+    ' (Москва). Текст: «'+candidate.text+'».';
+};
+window._remSmartApply = function () {
+  if (typeof editingRemId !== 'undefined' && editingRemId) return true;
+  var input=document.getElementById('rem-text');
+  if (!input) return true;
+  var timeField=document.getElementById('rem-time');
+  var candidate=_remSmartParse(input.value,null,timeField && timeField.value);
+  if (!candidate) return true;
+  if (candidate.error) {
+    var errorNode=document.getElementById('rem-smart-hint');
+    if (errorNode) errorNode.textContent=candidate.error;
+    return false;
+  }
+  var datetimeField=document.getElementById('rem-datetime');
+  if (!datetimeField) return false;
+  datetimeField.value=candidate.datetime;
+  input.value=candidate.text;
+  if (typeof _syncCalFromInput==='function') _syncCalFromInput();
+  if (typeof _updateRemDow==='function') _updateRemDow();
+  var hint=document.getElementById('rem-smart-hint');
+  if (hint) hint.textContent='Дата, время и текст заполнены по команде. Проверь перед сохранением.';
+  return true;
+};
 // НП: Быстрый выбор дня и времени для напоминаний. Все даты считаем по Москве.
 function _remMoscowNow() {
   var values = {};
@@ -14509,6 +14607,7 @@ function openCreateModal() {
   document.getElementById('modal-title').textContent = 'Новое напоминание';
   if (window._stHide) window._stHide();
   document.getElementById('rem-text').value = '';
+  if (typeof _remSmartPreview === 'function') _remSmartPreview();
   document.getElementById('rem-datetime').value = _localNowDatetime();
   _updateRemDow();
   _syncCalFromInput();
@@ -14549,6 +14648,7 @@ function openEditModal(r) {
   document.getElementById('modal-title').textContent = 'Изменить';
   if (window._stHide) window._stHide();
   document.getElementById('rem-text').value = r.text;
+  if (typeof _remSmartPreview === 'function') _remSmartPreview();
   document.getElementById('rem-datetime').value = r.datetime_local || '';
   _updateRemDow();
   _syncCalFromInput();
@@ -14817,6 +14917,7 @@ function _updateRemDow2(){
   out.textContent = (typeof _fmtRemDow === "function") ? _fmtRemDow(inp.value) : "";
 }
 async function saveReminder() {
+  if (typeof _remSmartApply === 'function' && !_remSmartApply()) return;
   const text = document.getElementById('rem-text').value.trim();
   const dt = document.getElementById('rem-datetime').value;
   if (!text || !dt) {
