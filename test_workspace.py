@@ -37,22 +37,38 @@ process.stdout.write(JSON.stringify(names));
     # A fresh process per batch bounds accumulated JSDOM memory on the VPS.
     # Retain a deadline for each batch and verify every discovered case actually passed.
     batch_size = 8
-    total_batches = (len(names) + batch_size - 1) // batch_size
+    css_cases = {
+        'My Today screen saves from a separate full-width final button below the compact option',
+        'ordinary desktop focus keeps modal geometry stable and stale scrolling is ignored',
+    }
+    batches = []
+    ready = []
+    for name in names:
+        if name in css_cases:
+            if ready:
+                batches.append(ready)
+                ready = []
+            batches.append([name])
+        else:
+            ready.append(name)
+            if len(ready) == batch_size:
+                batches.append(ready)
+                ready = []
+    if ready:
+        batches.append(ready)
+    total_batches = len(batches)
     print(f"Workspace: {len(names)} JS-тестов, {total_batches} пакетов", flush=True)
-    for offset in range(0, len(names), batch_size):
-        batch_number = offset // batch_size + 1
+    completed = 0
+    for batch_number, batch in enumerate(batches, 1):
         batch_started = time.monotonic()
         print(
             f"Workspace: пакет {batch_number}/{total_batches}, "
-            f"тесты {offset + 1}-{min(offset + batch_size, len(names))}, запуск",
+            f"тесты {completed + 1}-{completed + len(batch)}, запуск",
             flush=True,
         )
-        batch = names[offset:offset + batch_size]
-        #НП: Оставляем CSS для проверок оформления и геометрии.
-        css_required = any(
-            name in ('My Today screen saves from a separate full-width final button below the compact option', 'ordinary desktop focus keeps modal geometry stable and stale scrolling is ignored')
-            for name in batch
-        )
+        completed += len(batch)
+        #НП: Сценарии геометрии запускаются отдельно со всей таблицей стилей.
+        css_required = any(name in css_cases for name in batch)
         environment = os.environ.copy()
         # Функциональные сценарии запускаются без тяжёлой таблицы стилей:
         # отрисовку CSS отдельно проверяют два профильных сценария.
