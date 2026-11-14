@@ -110,3 +110,18 @@ test('new reminder closes additional settings, editing a georeminder expands the
     assert.equal(f.get('rem-geo-name').value,'');
   }finally{f.close();}
 });
+
+test('Today offers separate voice and text quick actions in Russian',()=>{
+  const f=fixture();
+  try {
+    const voice=f.get('today-quick-voice');
+    const text=f.get('today-quick-text');
+    assert.ok(voice&&text);
+    assert.equal(voice.getAttribute('onclick'),'qaddOpen()');
+    assert.equal(text.getAttribute('onclick'),'qaddOpen({autoVoice:false})');
+    assert.equal(voice.textContent.trim(),'🎤 Голосовой ввод');
+    assert.equal(text.textContent.trim(),'✍️ Написать');
+    assert.match(html,/quickEntry\.style\.display = tab === 'today' \? '' : 'none'/);
+    assert.match(html,/if \(autoVoice && !alreadyOpen\) \{\s*window\.qaddMic\(\)/);
+  }finally{f.close();}
+});
