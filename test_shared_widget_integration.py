@@ -37,7 +37,9 @@ def test_two_users_widget_sync(monkeypatch, tmp_path):
     import re
     import sqlite3
 
-    db_source = (root.parent / "telegram_bot" / "db.py").read_text(encoding="utf-8")
+    db_schema_path = core.with_name("db.py")
+    assert db_schema_path.is_file(), f"Не найдена схема бота: {db_schema_path}"
+    db_source = db_schema_path.read_text(encoding="utf-8")
     match = re.search(
         r"CREATE TABLE IF NOT EXISTS reminders\s*\(.*?\);",
         db_source,
