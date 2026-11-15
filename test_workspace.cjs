@@ -761,7 +761,12 @@ test('expired authentication keeps one operation and retries after reopening',as
  const f=await fixture({allowBackgroundPending:true});f.server.status=403;assert.equal((await post(f,'/api/notes',{text:'Не терять'})).status,202);assert.equal((await f.W.operations())[0].state,'auth');const db=f.db,server=f.server,storage=f.saved();await f.close();server.status=0;
  const r=await fixture({db,server,storage,allowBackgroundPending:true});try{
   await r.W.flush();
-  await waitFor(async()=>server.notes.length===1 && (await r.W.operations()).length===0,'Queued operation was not recovered after reopening');
+  try {
+   await waitFor(async()=>server.notes.length===1 && (await r.W.operations()).length===0,'Queued operation was not recovered after reopening');
+  }catch(error){
+   const ops=(await r.W.operations()).map(({state,path,attempts,error:detail,token})=>({state,path,attempts,error:detail,token}));
+   assert.fail('Recovery diagnostics: '+JSON.stringify({notes:server.notes,operations:ops,recentRequests:server.requests.slice(-30),isWriting:r.W.isWriting(),isRefreshing:r.W.isRefreshing(),documentHidden:r.w.document.hidden,jsdomErrors:r.errors,originalError:error.message}));
+  }
  }finally{await r.close();}
 });
 test('storage failure rejects before transmitting and preserves the field',async()=>{
