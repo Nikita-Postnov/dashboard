@@ -56,7 +56,7 @@ test('details can toggle before the late save helper loads, then persist user ch
   } finally {w.close();}
 });
 function state() { return {notes:[],todos:[],shop:[],revision:'one',prefs:defaults(),uiPrefs:{personal:{hidden_tabs:[],rest_seconds:90},details:{}},receipts:new Map(),id:0,requests:[],loseReply:false,status:0,waitShop:null}; }
-async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=state(),offline=false,viewport=false}={}) {
+async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=state(),offline=false,viewport=false,allowBackgroundPending=false}={}) {
   const errors = [], toasts=[], pending=new Set(), lifecycle=new AbortController();
   function track(task) { const promise=Promise.resolve(task).finally(()=>pending.delete(promise));pending.add(promise);return promise; }
   const vc = new VirtualConsole(); vc.on('jsdomError',e => errors.push(e.message));
@@ -254,7 +254,7 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
   await delay(50);w.toast=s=>toasts.push(s);await delay(20);
   // Tests interact with a loaded app, after IndexedDB restoration and initial sync.
   await w.NPWorkspace.ready;
-  await waitFor(()=>pending.size===0 && !w.NPWorkspace.isWriting() && !w.NPWorkspace.isRefreshing(),'Initial workspace sync did not finish');
+  await waitFor(()=>(allowBackgroundPending || pending.size===0) && !w.NPWorkspace.isWriting() && !w.NPWorkspace.isRefreshing(),'Initial workspace sync did not finish');
   const $=id=>w.document.getElementById(id);
   const saved=()=>Object.fromEntries(Array.from({length:w.localStorage.length},(_,i)=>{const k=w.localStorage.key(i);return[k,w.localStorage.getItem(k)];}));
   const type=(id,text)=>{$(id).value=text;$(id).dispatchEvent(new w.Event('input',{bubbles:true}));};
@@ -575,10 +575,11 @@ test('My Today screen saves from a separate full-width final button below the co
   assert.equal(f.w.getComputedStyle(save).display,'block');assert.equal(f.w.getComputedStyle(save).width,'100%');
   assert.equal(f.w.getComputedStyle(compact).display,'flex');
   const rows=box.querySelectorAll('.workspace-row');const first=rows[0].textContent;
+  const defaultHidden=Array.from({length:13},(_,i)=>'separator'+(i+1));
   rows[0].querySelector('input').click();rows[0].querySelectorAll('button')[1].click();
   compact.querySelector('input').click();await save.onclick();
   assert.equal(f.$('workspace-sheet'),null);assert.equal(f.W.preferences().today.compact,true);
-  assert.equal(f.W.preferences().today.hidden.length,1);
+  assert.deepEqual([...f.W.preferences().today.hidden].sort(),['reminders',...defaultHidden].sort());
   f.W.showToday();const updated=f.$('workspace-sheet');
   assert.equal(updated.querySelectorAll('.workspace-row')[1].textContent,first);
   assert.equal(updated.querySelectorAll('.workspace-row')[1].querySelector('input').checked,false);
@@ -751,7 +752,7 @@ test('server validation remains an error and uncertain server failure is queued'
 });
 test('expired authentication keeps one operation and retries after reopening',async()=>{
  const f=await fixture();f.server.status=403;assert.equal((await post(f,'/api/notes',{text:'Не терять'})).status,202);assert.equal((await f.W.operations())[0].state,'auth');const db=f.db,server=f.server,storage=f.saved();await f.close();server.status=0;
- const r=await fixture({db,server,storage});try{await r.W.flush();assert.equal(server.notes.length,1);assert.equal((await r.W.operations()).length,0);}finally{await r.close();}
+ const r=await fixture({db,server,storage,allowBackgroundPending:true});try{await r.W.flush();assert.equal(server.notes.length,1);assert.equal((await r.W.operations()).length,0);}finally{await r.close();}
 });
 test('storage failure rejects before transmitting and preserves the field',async()=>{
  const f=await fixture();try{f.w.showTab('shop');await f.w.loadShop();f.type('shop-in','Не потерять');const before=f.server.requests.length;f.w.indexedDB={open(){throw Error('storage unavailable');}};
@@ -1374,7 +1375,7 @@ test('the reminder hold menu still opens and its timers cannot cover a newer edi
 
 test('new and existing tasks open and focus synchronously while list loading is stalled',async()=>{
  const server=state();server.todos=[{id:4,text:'Старая задача',list:'Работа'}];server.todoLists=()=>new Promise(()=>{});
- const f=await fixture({server});try{
+ const f=await fixture({server,allowBackgroundPending:true});try{
   f.w._todosCache=server.todos;f.w.editTodo(4);
   assert.ok(f.$('qc-overlay').classList.contains('show'));assert.equal(f.w.document.activeElement,f.$('qc-text'));assert.equal(f.$('qc-text').value,'Старая задача');assert.equal(f.$('qc-list').value,'Работа');
   f.w.qcClose();f.w.qcOpen('todo');assert.equal(f.w.document.activeElement,f.$('qc-text'));assert.equal(f.$('qc-text').value,'');assert.equal(f.$('qc-list').value,'default');assert.deepEqual(f.errors,[]);
@@ -1382,7 +1383,7 @@ test('new and existing tasks open and focus synchronously while list loading is 
 });
 test('list refresh preserves a changed selection, custom text and input focus',async()=>{
  const server=state();let resolve;server.todos=[{id:4,text:'Задача',list:'Работа'}];server.todoLists=()=>new Promise(r=>{resolve=r;});
- const f=await fixture({server});try{
+ const f=await fixture({server,allowBackgroundPending:true});try{
   f.w._todosCache=server.todos;f.w.qcOpen('todo');f.$('qc-list').value='__custom';f.$('qc-list').dispatchEvent(new f.w.Event('change',{bubbles:true}));
   assert.equal(f.w.document.activeElement,f.$('qc-list-custom'));f.type('qc-list-custom','Новый список');
   resolve(['default','Работа','Дом']);await delay(180);
@@ -1391,7 +1392,7 @@ test('list refresh preserves a changed selection, custom text and input focus',a
 });
 test('late list requests cannot overwrite a reopened task or a note form',async()=>{
  const server=state(),pending=[];server.todos=[{id:4,text:'Задача',list:'Работа'}];server.todoLists=()=>new Promise(r=>pending.push(r));
- const f=await fixture({server});try{
+ const f=await fixture({server,allowBackgroundPending:true});try{
   f.w._todosCache=server.todos;f.w.qcOpen('todo');f.w.qcClose();f.w.editTodo(4);
   pending[1](['default','Работа','Новый']);await delay(20);pending[0](['default','Устаревший']);await delay(20);
   assert.equal(f.$('qc-list').value,'Работа');assert.ok([...f.$('qc-list').options].some(o=>o.value==='Новый'));assert.ok(![...f.$('qc-list').options].some(o=>o.value==='Устаревший'));
