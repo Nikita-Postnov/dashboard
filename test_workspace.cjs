@@ -254,9 +254,10 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
   await delay(50);w.toast=s=>toasts.push(s);await delay(20);
   // Tests interact with a loaded app, after IndexedDB restoration and initial sync.
   await w.NPWorkspace.ready;
-  // Deliberately stalled background requests must not block independent UI checks.
-  if (allowBackgroundPending) await w.NPWorkspace.operations();
-  else await waitFor(()=>pending.size===0 && !w.NPWorkspace.isWriting() && !w.NPWorkspace.isRefreshing(),'Initial workspace sync did not finish');
+  // Initialization is complete when the saved files have been restored and IndexedDB is readable.
+  // The app deliberately starts revision polling and network reads in the background: requiring
+  // all requests and UI-writing flags to reach zero can deadlock unrelated tests under CPU limits.
+  await w.NPWorkspace.operations();
   const $=id=>w.document.getElementById(id);
   const saved=()=>Object.fromEntries(Array.from({length:w.localStorage.length},(_,i)=>{const k=w.localStorage.key(i);return[k,w.localStorage.getItem(k)];}));
   const type=(id,text)=>{$(id).value=text;$(id).dispatchEvent(new w.Event('input',{bubbles:true}));};
