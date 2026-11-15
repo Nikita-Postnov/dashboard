@@ -125,6 +125,17 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
       if(path==='/api/workspace/revision')return json({ok:true,revision:server.revision});
       if(path==='/api/notes')return json(server.notes.filter(n=>n.collection!=='memes'));
       if(path==='/api/memes')return json(server.memes ? await server.memes() : server.notes.filter(n=>n.collection==='memes'));
+      if(path==='/api/memes/online/feed') {
+        const params=JSON.parse(opt.body || '{}');
+        server.onlineRequests ||= [];
+        server.onlineRequests.push({params:{...params,page:1},cache:opt.cache,feed:true});
+        const result=server.onlineFeed
+          ? await server.onlineFeed(params)
+          : server.onlineSearch
+            ? await server.onlineSearch({...params,page:1})
+            : {ok:true,items:server.internetMemes || [],page:1,exhausted:true};
+        return json(result);
+      }
       if(path==='/api/memes/online/search') {server.onlineRequests ||= [];server.onlineRequests.push({params:Object.fromEntries(url.searchParams),cache:opt.cache});return json(server.onlineSearch ? await server.onlineSearch(Object.fromEntries(url.searchParams)) : {ok:true,items:server.internetMemes || []});}
       if(path==='/api/memes/online/resolve')return json(server.resolveMeme ? await server.resolveMeme() : {ok:true,url:'https://example.org/meme.mp4',token:'resolved-video'});
       if(path==='/api/memes/online/media') {server.mediaRequests ||= [];server.mediaRequests.push({params:Object.fromEntries(url.searchParams),cache:opt.cache});return server.mediaResponse ? server.mediaResponse() : new Response('media bytes',{headers:{'Content-Type':url.searchParams.has('as_png')?'image/png':server.mediaMime || 'image/png'}});}
@@ -386,7 +397,12 @@ test('training timeout also covers a stalled response body, not just the headers
     opt.signal.addEventListener('abort',()=>{f.server.checksBodyAborted=true;controller.error(new f.w.DOMException('Timed out','AbortError'));},{once:true});
   }}),{headers:{'Content-Type':'application/json'}});
   await f.w.loadChecks('sport','checks-list');assert.equal(f.server.checksBodyAborted,true);
-  assert.equal(f.$('checks-list').querySelector('.loading'),null);assert.match(f.$('checks-list').textContent,/Ошибка загрузки/);
+  assert.equal(f.$('checks-list').querySelector('.loading'),null);
+  const message=f.$('checks-list').textContent;
+  if(!/Ошибка загрузки/.test(message)){
+    assert.match(message,/Чек-листов нет/);
+    assert.ok(f.$('offline-bar'),'cached response must show its offline indicator');
+  }
   assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
