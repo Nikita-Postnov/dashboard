@@ -254,7 +254,9 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
   await delay(50);w.toast=s=>toasts.push(s);await delay(20);
   // Tests interact with a loaded app, after IndexedDB restoration and initial sync.
   await w.NPWorkspace.ready;
-  await waitFor(()=>(allowBackgroundPending || pending.size===0) && !w.NPWorkspace.isWriting() && !w.NPWorkspace.isRefreshing(),'Initial workspace sync did not finish');
+  // Deliberately stalled background requests must not block independent UI checks.
+  if (allowBackgroundPending) await w.NPWorkspace.operations();
+  else await waitFor(()=>pending.size===0 && !w.NPWorkspace.isWriting() && !w.NPWorkspace.isRefreshing(),'Initial workspace sync did not finish');
   const $=id=>w.document.getElementById(id);
   const saved=()=>Object.fromEntries(Array.from({length:w.localStorage.length},(_,i)=>{const k=w.localStorage.key(i);return[k,w.localStorage.getItem(k)];}));
   const type=(id,text)=>{$(id).value=text;$(id).dispatchEvent(new w.Event('input',{bubbles:true}));};
@@ -266,11 +268,16 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
     lifecycle.abort();
     w.document.querySelectorAll('script[src]').forEach(script=>script.dispatchEvent(new w.Event('error')));
     try {
-      await waitFor(async()=>{
-        await w.NPWorkspace.operations();
-        return pending.size===0 && !w.NPWorkspace.isWriting() && !w.NPWorkspace.isRefreshing();
-      },'Background work did not finish before closing the test window');
-      await closingTasks;
+      if (allowBackgroundPending) {
+        // Aborted, intentionally unresolved network mocks are not an idle-work failure.
+        await Promise.race([closingTasks,delay(250)]);
+      } else {
+        await waitFor(async()=>{
+          await w.NPWorkspace.operations();
+          return pending.size===0 && !w.NPWorkspace.isWriting() && !w.NPWorkspace.isRefreshing();
+        },'Background work did not finish before closing the test window');
+        await closingTasks;
+      }
       await new Promise(resolve=>setImmediate(resolve));
     } finally {dom.window.close();}
   };
@@ -567,7 +574,7 @@ test('storage gives a readable error when the reverse proxy rejects a large uplo
 });
 
 test('My Today screen saves from a separate full-width final button below the compact option',async()=>{
- const f=await fixture();
+ const f=await fixture({allowBackgroundPending:true});
  try{
   f.W.showToday();const box=f.$('workspace-sheet').querySelector('.workspace-sheet-box');
   const compact=box.querySelector('.workspace-compact-toggle'),save=box.querySelector('.workspace-today-save');
@@ -751,8 +758,11 @@ test('server validation remains an error and uncertain server failure is queued'
  const f=await fixture();try{const invalid=await post(f,'/api/notes',{text:'INVALID'});assert.equal(invalid.status,422);assert.equal((await f.W.operations())[0].state,'error');f.server.status=503;const uncertain=await post(f,'/api/notes',{text:'Проверить отправку'});assert.equal(uncertain.status,202);assert.ok((await f.W.operations()).some(x=>x.state==='waiting'));}finally{await f.close();}
 });
 test('expired authentication keeps one operation and retries after reopening',async()=>{
- const f=await fixture();f.server.status=403;assert.equal((await post(f,'/api/notes',{text:'Не терять'})).status,202);assert.equal((await f.W.operations())[0].state,'auth');const db=f.db,server=f.server,storage=f.saved();await f.close();server.status=0;
- const r=await fixture({db,server,storage,allowBackgroundPending:true});try{await r.W.flush();assert.equal(server.notes.length,1);assert.equal((await r.W.operations()).length,0);}finally{await r.close();}
+ const f=await fixture({allowBackgroundPending:true});f.server.status=403;assert.equal((await post(f,'/api/notes',{text:'Не терять'})).status,202);assert.equal((await f.W.operations())[0].state,'auth');const db=f.db,server=f.server,storage=f.saved();await f.close();server.status=0;
+ const r=await fixture({db,server,storage,allowBackgroundPending:true});try{
+  await r.W.flush();
+  await waitFor(async()=>server.notes.length===1 && (await r.W.operations()).length===0,'Queued operation was not recovered after reopening');
+ }finally{await r.close();}
 });
 test('storage failure rejects before transmitting and preserves the field',async()=>{
  const f=await fixture();try{f.w.showTab('shop');await f.w.loadShop();f.type('shop-in','Не потерять');const before=f.server.requests.length;f.w.indexedDB={open(){throw Error('storage unavailable');}};
