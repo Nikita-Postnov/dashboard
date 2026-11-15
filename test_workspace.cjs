@@ -1620,10 +1620,44 @@ test('late search, changed query and leaving the tab cannot restore stale intern
   server.onlineSearch=()=>new Promise(r=>{resolve=r;});const late=f.w.NPMemes.search(1);await f.w.showTab('notes');resolve({ok:true,items:[onlineMeme(3)]});await late;assert.equal(f.w.NPMemes.items.length,0);assert.equal(f.$('meme-3'),null);assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
-test('pagination replaces one page of results and server errors clear previous results',async()=>{
- const server=state();server.onlineSearch=params=>({ok:true,items:Array.from({length:24},(_,i)=>onlineMeme(Number(params.page)*100+i))});const f=await fixture({server});try{
-  await f.w.showTab('memes');assert.equal(f.$('memes-next').disabled,false);await f.w.NPMemes.search(2);assert.equal(f.w.NPMemes.items.length,24);assert.equal(f.$('memes-gallery').children.length,24);assert.equal(f.$('meme-100'),null);assert.equal(f.$('memes-prev').disabled,false);
-  server.onlineSearch=()=>({ok:false,error:'Поиск недоступен'});await f.w.NPMemes.search(1);assert.equal(f.w.NPMemes.items.length,0);assert.match(f.$('memes-status').textContent,/Поиск недоступен/);assert.deepEqual(f.errors,[]);
+test('infinite meme feed appends unique results, preserves cards on failure and recovers on retry',async()=>{
+ const server=state();
+ server.onlineFeed=({seen})=>!seen.length
+   ? {ok:true,items:[onlineMeme(1),onlineMeme(2)],page:1,exhausted:false}
+   : {ok:true,items:[onlineMeme(2),onlineMeme(3)],page:2,exhausted:false};
+ const f=await fixture({server});
+ try{
+  await f.w.showTab('memes');
+  assert.equal(f.w.NPMemes.items.length,2);
+  const first=f.$('meme-1');
+  assert.ok(first);
+  assert.equal(f.$('memes-gallery').children.length,2);
+  assert.equal(server.onlineRequests.at(-1).cache,'no-store');
+  await f.w.NPMemes.loadMore();
+  assert.equal(f.w.NPMemes.page,2);
+  assert.equal(f.w.NPMemes.items.length,3);
+  assert.equal(f.$('memes-gallery').children.length,3);
+  assert.equal(f.$('meme-1'),first,'existing cards are not replaced');
+  assert.ok(f.$('meme-3'));
+  assert.deepEqual(server.onlineRequests.at(-1).params.seen,['1','2']);
+  server.onlineFeed=()=>({ok:false,error:'Поиск недоступен'});
+  await f.w.NPMemes.loadMore();
+  assert.equal(f.w.NPMemes.feedError,true);
+  assert.equal(f.w.NPMemes.items.length,3,'a failing fetch preserves displayed results');
+  assert.equal(f.$('meme-1'),first);
+  assert.equal(f.w.NPMemes.page,2);
+  assert.equal(f.$('memes-feed-retry').hidden,false);
+  assert.match(f.$('memes-feed-status').textContent,/Ошибка загрузки/);
+  server.onlineFeed=()=>({ok:true,items:[onlineMeme(4)],page:3,exhausted:true});
+  await f.w.NPMemes.retryLoad();
+  assert.equal(f.w.NPMemes.feedError,false);
+  assert.equal(f.w.NPMemes.items.length,4);
+  assert.equal(f.w.NPMemes.page,3);
+  assert.ok(f.$('meme-4'));
+  assert.equal(f.$('memes-gallery').children.length,4);
+  assert.equal(f.$('memes-feed-retry').hidden,true);
+  assert.equal(f.w.NPMemes.refreshExhausted,true);
+  assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
 
