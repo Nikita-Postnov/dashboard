@@ -758,15 +758,25 @@ test('server validation remains an error and uncertain server failure is queued'
  const f=await fixture();try{const invalid=await post(f,'/api/notes',{text:'INVALID'});assert.equal(invalid.status,422);assert.equal((await f.W.operations())[0].state,'error');f.server.status=503;const uncertain=await post(f,'/api/notes',{text:'Проверить отправку'});assert.equal(uncertain.status,202);assert.ok((await f.W.operations()).some(x=>x.state==='waiting'));}finally{await f.close();}
 });
 test('expired authentication keeps one operation and retries after reopening',async()=>{
- const f=await fixture({allowBackgroundPending:true});f.server.status=403;assert.equal((await post(f,'/api/notes',{text:'Не терять'})).status,202);assert.equal((await f.W.operations())[0].state,'auth');const db=f.db,server=f.server,storage=f.saved();await f.close();server.status=0;
+ const f=await fixture({allowBackgroundPending:true});f.server.status=403;
+ assert.equal((await post(f,'/api/notes',{text:'Не терять'})).status,202);
+ const queued=await f.W.operations();assert.equal(queued.length,1);assert.equal(queued[0].state,'auth');
+ const token=queued[0].token,db=f.db,server=f.server,storage=f.saved();await f.close();server.status=0;
  const r=await fixture({db,server,storage,allowBackgroundPending:true});try{
   await r.W.flush();
   try {
-   await waitFor(async()=>server.notes.length===1 && (await r.W.operations()).length===0,'Queued operation was not recovered after reopening');
+   // Observe the server's delivery first: repeatedly reading IndexedDB can starve a throttled jsdom worker.
+   await waitFor(()=>server.notes.length===1,'Queued record was not delivered after reopening',45000);
+   await waitFor(async()=>(await r.W.operations()).length===0,'Delivered operation was not removed from IndexedDB',45000);
   }catch(error){
    const ops=(await r.W.operations()).map(({state,path,attempts,error:detail,token})=>({state,path,attempts,error:detail,token}));
    assert.fail('Recovery diagnostics: '+JSON.stringify({notes:server.notes,operations:ops,recentRequests:server.requests.slice(-30),isWriting:r.W.isWriting(),isRefreshing:r.W.isRefreshing(),documentHidden:r.w.document.hidden,jsdomErrors:r.errors,originalError:error.message}));
   }
+  assert.equal(server.notes.length,1);
+  assert.equal(server.envelopes?.length,1,'The retried request is transmitted only once');
+  assert.equal(server.envelopes[0].request_id,token,'The original idempotency token is preserved');
+  assert.equal(server.receipts.size,1);
+  assert.deepEqual(r.errors,[]);
  }finally{await r.close();}
 });
 test('storage failure rejects before transmitting and preserves the field',async()=>{
