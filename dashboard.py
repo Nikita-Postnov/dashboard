@@ -1373,9 +1373,8 @@ async def _gpt_stream_gen(messages: list, model: str = ""):
     try:
         yield _pack({"status": "processing"})
         while not job.done():
-            try:
-                await asyncio.wait_for(asyncio.shield(job), timeout=3.0)
-            except asyncio.TimeoutError:
+            complete, _ = await asyncio.wait({job}, timeout=3.0)
+            if not complete:
                 yield ": keepalive\n\n"
         try:
             res = await job
