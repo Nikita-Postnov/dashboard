@@ -40,7 +40,7 @@ _TODO_DONE = re.compile(r"/api/desk/todos/[1-9][0-9]{0,17}/done")
 _NATIVE = {("POST", "/api/desk/pair"), ("GET", "/api/desk/reminders"), ("POST", "/api/desk/disconnect"),
            ("POST", "/api/desk/quick/parse"), ("POST", "/api/desk/quick/save"), ("GET", "/api/desk/weather"),
            ("POST", "/api/desk/notes"), ("GET", "/api/desk/todos"), ("POST", "/api/desk/todos"),
-           ("POST", "/api/desk/chat"), ("POST", "/api/desk/voice"),
+           ("POST", "/api/desk/chat"), ("POST", "/api/desk/voice"), ("POST", "/api/desk/translate"),
            ("POST", "/api/desk/windows/interpret"), ("POST", "/api/desk/records/preview"),
            ("POST", "/api/desk/records/delete"), ("GET", "/api/desk/nicholas/update")}
 LEGACY_NOTE_LEN = 20000    # POST /api/desk/notes — для Николаса старой сборки
@@ -314,7 +314,7 @@ class _Once:
             self.done[key] = (now + self.ttl, value)
 
 
-def install(app, store, reminders_db, get_uid, allowed, mark_done, quick=None, weather=None):
+def install(app, store, reminders_db, get_uid, allowed, mark_done, quick=None, weather=None, translate=None):
     """store/reminders_db — callables, so tests and deployments can point them elsewhere.
     mark_done(rid, request_like) — the MiniApp «done» handler (uses request.state.uid).
     quick — {"parse": (text, req), "note": (text, req), "reminder": (text, at_ts, req)}: MiniApp handlers.
@@ -373,6 +373,22 @@ def install(app, store, reminders_db, get_uid, allowed, mark_done, quick=None, w
             except Exception:                          # noqa: BLE001 — a weather outage is not the client's fault
                 data = None
             return weather_view(data)
+
+    if translate is not None:
+        translate_rate = _Rate((30, 600))
+
+        @app.post("/api/desk/translate")
+        async def desk_translate(request: Request, body: dict | None = None):
+            from fastapi.responses import JSONResponse
+            uid = await asyncio.to_thread(token_uid, store(), bearer(request), allowed)
+            translate_rate.check(uid)
+            try:
+                result = await asyncio.to_thread(translate, body or {})
+            except ValueError as failure:
+                status = getattr(failure, "status", 422)
+                return JSONResponse({"ok": False, "error": str(failure)}, status_code=status,
+                                    headers={"Cache-Control": "no-store"})
+            return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     if quick is None:
         return
