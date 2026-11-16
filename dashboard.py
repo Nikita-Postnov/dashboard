@@ -1534,7 +1534,7 @@ def _gpt_models_list() -> list:
     if not items:
         items = [{"id": "openai/gpt-oss-120b",
                   "label": "openai/gpt-oss-120b"}]
-    items.append({"id": "openrouter", "label": "OpenRouter nemotron"})
+    items.append({"id": "openrouter", "label": "OpenRouter — бесплатный резерв"})
     _GPT_MODELS_CACHE["items"] = items
     _GPT_MODELS_CACHE["ts"] = now
     return items
