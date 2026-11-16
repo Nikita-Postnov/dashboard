@@ -7,7 +7,7 @@ repo=/root/dashboard
 service=dashboard.service
 branch=fix/android-reminder-text-focus-20261116
 base=f6c6d5742c5d81678e5dc1cd382c0f3035389005
-source_commit=c3fda5fe133bbfade2a8f0839ded711d3f5a0c8f
+source_commit=05e11b7f8cbfd9b1f067fea5dd051d9d009c4329
 marker=/var/lib/npcore/deployments/dashboard.sha
 report=$(mktemp -d /root/npcore-android-reminder-XXXXXXXX)
 wt="$report/source"
@@ -81,7 +81,7 @@ match = re.search(r'<!-- WORKSPACE-ASSETS:([a-f0-9]{64}) -->', original)
 assert match, 'Отсутствует контрольная сумма HTML'
 old = match.group(1)
 assert original.count(old) >= 1
-updated = original.replace(old, hash_)
+updated = original.replace(old, hash_).replace(old[:16], hash_[:16])
 assert '<!-- WORKSPACE-ASSETS:' + hash_ + ' -->' in updated
 assert '/miniapp/records.js?v=' + hash_[:16] in updated
 file.write_text(updated, encoding='utf-8')
