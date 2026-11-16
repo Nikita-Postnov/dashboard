@@ -1466,7 +1466,7 @@ test('opening forms never steals focus later or resets the user selection',async
 test('existing notes and purchases receive focus before their click handler returns',async()=>{
  const server=state();server.notes=[{id:1,text:'Заметка',tags:[]}];server.shop=[{id:2,text:'Хлеб',done:false}];const f=await fixture({server});try{
   f.w._notesCache=server.notes;f.w.editNote(1);assert.equal(f.w.document.activeElement,f.$('qc-text'));f.w.qcClose();
-  f.w.showTab('shop');await waitFor(()=>f.$('shop-2'),'Existing purchase card did not load');f.w.shopEdit(2);assert.equal(f.w.document.activeElement,f.$('shop-edit-text'));f.w.shopEditClose();
+  f.w.showTab('shop');await f.w.loadShop();assert.ok(f.$('shop-2'),'Existing purchase card did not load');f.w.shopEdit(2);assert.equal(f.w.document.activeElement,f.$('shop-edit-text'));f.w.shopEditClose();
   f.w.openCreateModal();await delay(180);assert.equal(f.w.document.activeElement,f.$('rem-text'));assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
