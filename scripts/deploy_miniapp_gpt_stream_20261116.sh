@@ -126,45 +126,70 @@ for url in /api/health /miniapp; do
 done
 echo 'MINIAPP_HTTP_PASS'
 
-echo '=== РЕАЛЬНАЯ ПРОВЕРКА SSE ЧЕРЕЗ ЛОКАЛЬНЫЙ API ==='
-set +e
-curl --noproxy '*' -N -sS --max-time 51 --connect-timeout 4 \
+echo '=== ПРОВЕРКА ЗАЩИТЫ GPT API ==='
+# Постнов Никита
+# API требует подписанный Telegram initData. Проверяем отказ без подписи,
+# а реальный SSE отдельно через внутренний обработчик, не отключая защиту.
+auth_code=$(curl --noproxy '*' -sS --max-time 8 \
+  -o "$report/auth-guard.json" -w '%{http_code}' \
   -H 'Content-Type: application/json' \
-  --data '{"messages":[{"role":"user","content":"Ответь одним словом: ОК"}],"model":""}' \
-  http://127.0.0.1:8081/api/gpt/stream \
-  > "$report/live-sse.txt" 2> "$report/live-curl.err"
-curl_rc=$?
-set -e
-python3 - "$report/live-sse.txt" "$curl_rc" <<'PY'
-import json
-import sys
-from pathlib import Path
+  --data '{"messages":[{"role":"user","content":"ОК"}]}' \
+  http://127.0.0.1:8081/api/gpt/stream)
+test "$auth_code" = 403 || {
+  echo "MINIAPP_AUTH_GUARD_UNEXPECTED=$auth_code"
+  exit 1
+}
+echo 'MINIAPP_GPT_AUTH_GUARD_PASS'
 
-path, curl_rc = sys.argv[1], int(sys.argv[2])
-frames = []
-for row in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
-    if row.startswith("data: "):
-        try:
-            frames.append(json.loads(row[6:]))
-        except (ValueError, TypeError):
-            pass
-started = bool(frames and frames[0].get("status") == "processing")
-finished = any(frame.get("done") is True for frame in frames)
-responded = any(isinstance(frame.get("delta"), str) and frame["delta"].strip()
-                for frame in frames)
-errors = [frame.get("error", "") for frame in frames if frame.get("error")]
-if not started or not finished:
-    print(f"MINIAPP_SSE_TRANSPORT_FAILED curl={curl_rc} started={started} finished={finished}")
-    sys.exit(1)
-print("MINIAPP_SSE_TRANSPORT_PASS")
-if responded:
-    print("MINIAPP_AI_LIVE_REPLY_PASS")
-elif errors:
-    print("MINIAPP_AI_PROVIDER_UNAVAILABLE")
-    print("PROVIDER_ERROR=" + str(errors[0])[:170])
-else:
-    print("MINIAPP_AI_EMPTY_RESPONSE")
+echo '=== РЕАЛЬНАЯ ПРОВЕРКА ИИ ЧЕРЕЗ SSE-ГЕНЕРАТОР ==='
+(
+  cd "$repo"
+  PYTHONPATH="$repo" timeout 52 python3 - <<'PY'
+import asyncio
+import json
+import dashboard as D
+
+
+async def check():
+    frames = []
+    keepalive = 0
+    async for chunk in D._gpt_stream_gen(
+        [{"role": "user", "content": "Ответь одним словом: ОК"}]):
+        if chunk.startswith(": keepalive"):
+            keepalive += 1
+        if chunk.startswith("data: "):
+            try:
+                frames.append(json.loads(chunk[6:].strip()))
+            except (ValueError, TypeError):
+                pass
+    started = bool(frames and frames[0].get("status") == "processing")
+    done = any(frame.get("done") is True for frame in frames)
+    answered = any(isinstance(frame.get("delta"), str) and frame["delta"].strip()
+                   for frame in frames)
+    errors = [str(frame.get("error")) for frame in frames if frame.get("error")]
+    if not started or not done:
+        print(f"MINIAPP_SSE_FAILED started={started} done={done}")
+        return 1
+    print("MINIAPP_SSE_TRANSPORT_PASS")
+    print("MINIAPP_SSE_KEEPALIVE_COUNT=" + str(keepalive))
+    if answered:
+        print("MINIAPP_AI_LIVE_REPLY_PASS")
+    elif errors:
+        print("MINIAPP_AI_PROVIDER_UNAVAILABLE")
+        print("PROVIDER_ERROR=" + errors[0][:170])
+    else:
+        print("MINIAPP_AI_EMPTY_RESPONSE")
+    return 0
+
+
+raise SystemExit(asyncio.run(check()))
 PY
+) > "$report/live-sse.log" 2>&1 || {
+  tail -35 "$report/live-sse.log"
+  echo 'MINIAPP_SSE_LIVE_CHECK_FAILED'
+  exit 1
+}
+tail -12 "$report/live-sse.log"
 
 echo '=== ФИКСАЦИЯ ВЕРСИИ ==='
 mkdir -p "$(dirname "$marker")"
