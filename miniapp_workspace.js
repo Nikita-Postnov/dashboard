@@ -260,7 +260,7 @@
     if (root.id === 'shared-group-sheet') all[id].groupIntent = root._groupIntent;
     try { write('drafts',all); } catch (_) {} badge();
   };
-  W.formOpened = function (id) { const root = $(id); if (root) { window.hideFabPopover?.(); root._workspaceContext = null; root._workspaceField = null; activate(root); } };
+  W.formOpened = function (id) { const root = $(id); if (root) { window.hideFabPopover?.(); root._workspaceContext = null; root._workspaceField = null; root._workspaceTextEdited = false; activate(root); } };
   W.saveColleagueImport = function (data) {
     const all = W.drafts();
     if (!data.items.length && !data.recognitionJob) {if(all['colleague-import-sheet']?.importData?.recognitionJob){delete all['colleague-import-sheet'];write('drafts',all);badge();}return;}
@@ -274,7 +274,11 @@
     if (root.id === 'colleague-import-sheet' || root.id === 'shared-template-sheet') return;
     const id = context(root), node = root.querySelector('input[id],textarea[id],select[id]');
     if (root._workspaceContext === id && root._workspaceField === node) return;
+    // Постнов Никита
+    // Сохраняем текущий ввод Android при повторной активации формы черновиков.
+    const activeReminder = root.id === 'modal-overlay' && document.activeElement?.id === 'rem-text' && root._workspaceTextEdited;
     root._workspaceContext = id; root._workspaceField = node; root._workspaceBaseline = fields(root);
+    if (activeReminder) return;
     const draft = W.drafts()[id]; if (!draft) return;
     const isEdit = /:(?!new$)[0-9]+$/.test(id) && root.id !== 'shared-list';
     if (isEdit && JSON.stringify(draft.baseline) !== JSON.stringify(root._workspaceBaseline)) {
@@ -1040,7 +1044,7 @@
     const style = document.createElement('style'); style.textContent = '#workspace-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 12px;font-size:12px;color:var(--hint)}#workspace-bar button,#workspace-today-settings,.workspace-sheet button{padding:8px 12px;border-radius:9px;border:1px solid var(--border);background:var(--secondary);color:var(--text);cursor:pointer}#workspace-today{display:flex;flex-direction:column}#workspace-today[hidden],[data-workspace-block][hidden]{display:none!important}#workspace-today #today-list:not([style*="display: none"]){display:contents}#workspace-today-settings{align-self:flex-end;margin-bottom:8px;order:-2}#workspace-today .today-head,#workspace-today .today-sum,#workspace-today .today-empty{order:-1}.workspace-compact .today-item{padding:7px 9px}.workspace-compact .today-sec{margin-bottom:6px}.workspace-sheet{position:fixed;inset:0;z-index:99990;background:#0009;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}.workspace-sheet-box{font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:540px;width:100%;max-height:85dvh;overflow:auto;background:var(--bg);color:var(--text);border-radius:16px;padding:18px;box-sizing:border-box}.workspace-sheet-box h2{font-size:18px}.workspace-sheet-box p{overflow-wrap:anywhere}.workspace-sheet-box button{font:inherit;min-height:44px;margin:4px}.workspace-sheet-box button:disabled{opacity:.6;cursor:wait}.workspace-sheet-box [data-remove-confirm]{margin-top:8px;padding:10px;border:1px solid var(--border);border-radius:10px}.workspace-sheet-box textarea{width:95%;min-height:90px}.workspace-card{padding:10px 0;border-bottom:1px solid var(--border)}.workspace-row{display:flex;align-items:center;gap:4px}.workspace-row label{flex:1}.workspace-row input{width:auto}'; document.head.appendChild(style);
     style.textContent += '#workspace-bar[hidden]{display:none!important}';
     style.textContent += '.workspace-sheet-box .workspace-compact-toggle{display:flex;align-items:center;gap:8px;margin-top:12px}.workspace-compact-toggle input{width:auto;margin:0;flex-shrink:0}.workspace-sheet-box button.workspace-today-save{display:block;width:100%;box-sizing:border-box;margin:14px 0 0;background:var(--btn);color:var(--btn-text);border-color:var(--btn)}';
-    document.addEventListener('input',event => { const root = event.target.closest(ROOT_SELECTOR); if (root) { W.snapshot(root,true); if (root.id === 'qadd-ov') W.scheduleFiles(); } });
+    document.addEventListener('input',event => { const root = event.target.closest(ROOT_SELECTOR); if (root) { if (root.id === 'modal-overlay' && event.target.id === 'rem-text') root._workspaceTextEdited = true; W.snapshot(root,true); if (root.id === 'qadd-ov') W.scheduleFiles(); } });
     document.addEventListener('change',event => { const root = event.target.closest(ROOT_SELECTOR); if (root) { W.snapshot(root,true); W.scheduleFiles(); } });
     // НП: Несвязанные изменения DOM больше не запускают обработку всех форм.
     const pendingRoots = new Set();
