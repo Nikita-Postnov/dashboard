@@ -160,6 +160,28 @@ def test_http_flow_pairs_reads_and_marks_done_through_shared_handler(app):
     assert [(i["id"], i["ts"]) for i in left] == [(2, rows[2][1])]      # the done once-reminder is gone
 
 
+def test_desk_translation_uses_paired_token_and_existing_ai_translator(app, monkeypatch):
+    client, signed, _db, _cleaned = app
+    calls = []
+    monkeypatch.setattr(D, "_translator_call", lambda data: calls.append(data) or {
+        "ok": True, "text": "Hello", "source": "Russian", "target": "English",
+        "detected_language": "Russian"})
+    path = "/api/desk/translate"
+    body = {"text": "Привет", "source": "auto", "target": "en"}
+    assert client.post(path, json=body).status_code == 401
+    assert client.post(path, headers=signed, json=body).status_code == 401
+    bearer = pair_over_http(client, signed)
+    response = client.post(path, headers=bearer, json=body)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json()["text"] == "Hello"
+    assert calls == [{"text": "Привет", "source": "auto", "target": "English"}]
+    assert K.native_route("POST", path)
+    assert not K.native_route("GET", path)
+    assert not K.native_route("POST", path + "/extra")
+    assert client.post(path, headers={"Authorization": "Bearer invalid"}, json=body).status_code == 401
+
+
 def test_native_routes_need_the_desk_token_and_signed_routes_need_launch_data(app):
     client, signed, _db, _cleaned = app
     assert client.get("/api/desk/reminders").status_code == 401
