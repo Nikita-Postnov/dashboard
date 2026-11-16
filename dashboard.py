@@ -1323,6 +1323,11 @@ async def api_gpt(body: dict):
     except _mai.AIUnavailable as exc:
         return {"error": str(exc), "content": "", "model": "",
                 "elapsed": round(_t.monotonic() - _t0, 1)}
+    except Exception as exc:
+        log.warning("MiniApp GPT API error: %s", type(exc).__name__)
+        return {"error": "Сервис ИИ временно недоступен. Повтори запрос позже.",
+                "content": "", "model": "",
+                "elapsed": round(_t.monotonic() - _t0, 1)}
     return {"content": res["content"], "model": res["model"],
             "elapsed": round(_t.monotonic() - _t0, 1)}
 
@@ -1354,6 +1359,9 @@ async def api_gpt_stream(body: dict):
     )
 
 
+_GPT_STREAM_HEARTBEAT_SECONDS = 3.0
+
+
 async def _gpt_stream_gen(messages: list, model: str = ""):
     """SSE-ответ MiniApp с немедленным началом и keepalive при переключении ИИ."""
     import json as _json
@@ -1373,7 +1381,7 @@ async def _gpt_stream_gen(messages: list, model: str = ""):
     try:
         yield _pack({"status": "processing"})
         while not job.done():
-            complete, _ = await asyncio.wait({job}, timeout=3.0)
+            complete, _ = await asyncio.wait({job}, timeout=_GPT_STREAM_HEARTBEAT_SECONDS)
             if not complete:
                 yield ": keepalive\n\n"
         try:
