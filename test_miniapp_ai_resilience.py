@@ -45,6 +45,9 @@ class MiniappAIResilienceTest(unittest.TestCase):
         R._COOLDOWNS.clear()
         MockClient.calls = []
         MockClient.replies = []
+        # Постнов Никита
+        # Сохраняем настоящую функцию чтения ключа до подмены для изолированного теста.
+        self.actual_key = R._key
         self.patcher = patch.object(R, "_key", side_effect=lambda paths: "FAKE-KEY")
         self.patcher.start()
 
@@ -117,7 +120,7 @@ class MiniappAIResilienceTest(unittest.TestCase):
     def test_key_fallback_paths(self):
         with patch.object(R.Path, "read_text", autospec=True) as reader:
             reader.side_effect = [OSError(), "OPENROUTER-KEY\n"]
-            value = R._key(["/first", "/second"])
+            value = self.actual_key(["/first", "/second"])
         self.assertEqual(value, "OPENROUTER-KEY")
 
     def test_limited_parallel_requests_report_busy(self):
