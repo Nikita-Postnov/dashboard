@@ -131,6 +131,7 @@ def ask(messages, model="", *, groq_key_path="/root/telegram_bot/Data/groq_key.t
     try:
         full = [{"role": "system", "content": _SYSTEM}] + list(messages)
         requested = str(model or "").strip()
+        deadline = time.monotonic() + 53.0
         failures = []
         groq_key = _key((groq_key_path,))
         or_key = _key(key_paths)
@@ -147,9 +148,12 @@ def ask(messages, model="", *, groq_key_path="/root/telegram_bot/Data/groq_key.t
             for selected in FREE_MODELS:
                 if _wait_seconds(selected):
                     continue
+                remaining = deadline - time.monotonic()
+                if remaining < 3.0:
+                    break
                 try:
                     return _try_one(OPENROUTER_URL, selected, or_key,
-                                    selected, full, proxy, 19.0,
+                                    selected, full, proxy, min(15.0, remaining),
                                     client_factory=client_factory)
                 except (httpx.HTTPError, OSError, AIUnavailable) as exc:
                     if isinstance(exc, (httpx.HTTPError, OSError)):
