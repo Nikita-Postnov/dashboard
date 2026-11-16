@@ -1,0 +1,37 @@
+name: NPCore desktop AI translation regression
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - "dashboard.py"
+      - "desk_link.py"
+      - "translator.py"
+      - "test_desk_link.py"
+      - "test_translator.py"
+      - ".github/workflows/np-screenshot-ai-translation.yml"
+  push:
+    branches: [master]
+    paths:
+      - "dashboard.py"
+      - "desk_link.py"
+      - "translator.py"
+      - "test_desk_link.py"
+      - "test_translator.py"
+      - ".github/workflows/np-screenshot-ai-translation.yml"
+
+jobs:
+  translation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install server dependencies and pytest
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pytest
+      - name: Run desktop pairing and translation regressions
+        run: python -m pytest -q test_desk_link.py test_translator.py
