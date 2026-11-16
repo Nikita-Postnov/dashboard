@@ -1387,14 +1387,15 @@ async def _gpt_stream_gen(messages: list, model: str = ""):
         try:
             res = await job
         except _mai.AIUnavailable as exc:
-            yield _pack({"error": str(exc)})
-            yield _pack({"done": True, "model": "",
+            # Постнов Никита
+            # Одно событие error+done корректно обрабатывается существующим клиентом MiniApp.
+            yield _pack({"error": str(exc), "done": True, "model": "",
                          "elapsed": round(_t.monotonic() - started, 1)})
             return
         except Exception as exc:
             log.warning("MiniApp GPT stream error: %s", type(exc).__name__)
-            yield _pack({"error": "Сервис ИИ временно недоступен. Повтори запрос позже."})
-            yield _pack({"done": True, "model": "",
+            yield _pack({"error": "Сервис ИИ временно недоступен. Повтори запрос позже.",
+                         "done": True, "model": "",
                          "elapsed": round(_t.monotonic() - started, 1)})
             return
         yield _pack({"delta": res["content"]})
