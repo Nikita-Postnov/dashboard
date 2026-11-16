@@ -9688,6 +9688,12 @@ async def _desk_quick_reminder(text, at_ts, request):
     return await api_reminders_create(_RemCreateBody(text=text, datetime="", at_ts=at_ts), request)
 
 
+def _desk_translate(body):
+    """Translate text through the existing provider/fallback pipeline for a paired desktop."""
+    from translator import validate_request
+    return _translator_call(validate_request(body))
+
+
 # Николас (Nicholas.py) на компьютере: свой отзываемый ключ, ближайшие напоминания и «Готово»,
 # быстрые заметки и напоминания с рабочего стола (тот же разбор и те же обработчики, что у MiniApp),
 # погода дома (тот же кэш, что у виджета) — чтобы одевался по погоде.
@@ -9718,7 +9724,8 @@ desk_link.install(app, lambda: desk_link.Store(Path(_NOTES_PATH).parent / "desk_
                   lambda: DB_PATH, _watch_uid, _gate_uid_ok, api_reminder_done,
                   quick={"parse": _desk_quick_parse, "note": _desk_quick_note,
                          "reminder": _desk_quick_reminder},
-                  weather=lambda: _fetch_weather())
+                  weather=lambda: _fetch_weather(),
+                  translate=_desk_translate)
 
 # Николас: задачи пользователя и существующий ИИ MiniApp, доступ только по ключу конкретного ПК.
 import desk_companion
