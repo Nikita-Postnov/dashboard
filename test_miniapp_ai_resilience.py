@@ -168,11 +168,13 @@ class MiniappAPITest(unittest.TestCase):
         async def read():
             out = []
             async for part in D._gpt_stream_gen([{"role": "user", "content": "Привет"}]):
-                out.append(json.loads(part.removeprefix("data: ").strip()))
+                if part.startswith("data: "):
+                    out.append(json.loads(part.removeprefix("data: ").strip()))
             return out
         with patch.object(R, "ask", return_value=reply) as fn:
             events = asyncio.run(read())
-        self.assertEqual(events[0]["delta"], "Проверенный текст")
+        self.assertEqual(events[0]["status"], "processing")
+        self.assertEqual(events[1]["delta"], "Проверенный текст")
         self.assertTrue(events[-1]["done"])
         self.assertEqual(events[-1]["model"], "free-test")
         fn.assert_called_once()
@@ -182,12 +184,66 @@ class MiniappAPITest(unittest.TestCase):
         async def read():
             out = []
             async for part in D._gpt_stream_gen([{"role": "user", "content": "Привет"}]):
-                out.append(json.loads(part.removeprefix("data: ").strip()))
+                if part.startswith("data: "):
+                    out.append(json.loads(part.removeprefix("data: ").strip()))
             return out
         with patch.object(R, "ask", side_effect=R.AIUnavailable("Резерв недоступен")):
             events = asyncio.run(read())
-        self.assertEqual(events[0]["error"], "Резерв недоступен")
+        self.assertEqual(events[0]["status"], "processing")
+        self.assertEqual(events[1]["error"], "Резерв недоступен")
         self.assertTrue(events[-1]["done"])
+
+
+    def test_stream_starts_immediately_and_sends_keepalives(self):
+        import dashboard as D
+
+        def slow_answer(*args, **kwargs):
+            time.sleep(0.09)
+            return {"content": "Ответ после ожидания",
+                    "model": "free-test", "provider": "openrouter"}
+
+        async def read():
+            generator = D._gpt_stream_gen([{"role": "user", "content": "Привет"}])
+            started = time.monotonic()
+            first = await generator.__anext__()
+            initial_delay = time.monotonic() - started
+            parts = [first]
+            async for part in generator:
+                parts.append(part)
+            return initial_delay, parts
+
+        with patch.object(D, "_GPT_STREAM_HEARTBEAT_SECONDS", 0.02), \
+             patch.object(R, "ask", side_effect=slow_answer):
+            initial_delay, parts = asyncio.run(read())
+        self.assertLess(initial_delay, 0.5)
+        self.assertIn('"status": "processing"', parts[0])
+        self.assertTrue(any(item.startswith(": keepalive") for item in parts))
+        self.assertTrue(any('"delta": "Ответ после ожидания"' in item for item in parts))
+        self.assertIn('"done": true', parts[-1])
+
+    def test_stream_unexpected_ai_failure_returns_sse_error(self):
+        import dashboard as D
+        async def read():
+            out = []
+            async for part in D._gpt_stream_gen([{"role": "user", "content": "Привет"}]):
+                if part.startswith("data: "):
+                    out.append(json.loads(part.removeprefix("data: ").strip()))
+            return out
+        with patch.object(R, "ask", side_effect=RuntimeError("internal private details")):
+            events = asyncio.run(read())
+        self.assertEqual(events[0]["status"], "processing")
+        self.assertIn("временно недоступен", events[1]["error"])
+        self.assertNotIn("private details", events[1]["error"])
+        self.assertTrue(events[-1]["done"])
+
+    def test_api_gpt_unexpected_error_returns_json_not_500(self):
+        import dashboard as D
+        with patch.object(R, "ask", side_effect=RuntimeError("private details")):
+            result = asyncio.run(D.api_gpt({"messages": [
+                {"role": "user", "content": "Привет"}]}))
+        self.assertIn("временно недоступен", result["error"])
+        self.assertNotIn("private details", result["error"])
+        self.assertEqual(result["content"], "")
 
 
 if __name__ == "__main__":
