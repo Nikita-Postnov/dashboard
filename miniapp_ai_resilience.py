@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import httpx
+from miniapp_answer_format import apply_reply_format, prepare_messages
 
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
@@ -129,7 +130,9 @@ def ask(messages, model="", *, groq_key_path="/root/telegram_bot/Data/groq_key.t
     if not _LIMIT.acquire(blocking=False):
         raise AIUnavailable("ИИ обрабатывает другие запросы. Повтори через несколько секунд.")
     try:
-        full = [{"role": "system", "content": _SYSTEM}] + list(messages)
+        # Постнов Никита
+        # Формат последнего запроса одинаково применяется ко всем провайдерам.
+        full = prepare_messages(messages)
         requested = str(model or "").strip()
         deadline = time.monotonic() + 38.0
         failures = []
@@ -137,9 +140,11 @@ def ask(messages, model="", *, groq_key_path="/root/telegram_bot/Data/groq_key.t
         or_key = _key(key_paths)
         if requested != "openrouter" and groq_key and not _wait_seconds("groq"):
             try:
-                return _try_one(GROQ_URL, "groq", groq_key,
-                                requested or GROQ_DEFAULT_MODEL, full, proxy,
-                                10.0, direct=True, client_factory=client_factory)
+                return apply_reply_format(
+                    _try_one(GROQ_URL, "groq", groq_key,
+                             requested or GROQ_DEFAULT_MODEL, full, proxy,
+                             10.0, direct=True, client_factory=client_factory),
+                    messages)
             except (httpx.HTTPError, OSError, AIUnavailable) as exc:
                 if isinstance(exc, (httpx.HTTPError, OSError)):
                     _block("groq")
@@ -152,9 +157,10 @@ def ask(messages, model="", *, groq_key_path="/root/telegram_bot/Data/groq_key.t
                 if remaining < 3.0:
                     break
                 try:
-                    return _try_one(OPENROUTER_URL, selected, or_key,
-                                    selected, full, proxy, min(10.0, remaining),
-                                    client_factory=client_factory)
+                    return apply_reply_format(
+                        _try_one(OPENROUTER_URL, selected, or_key,
+                                 selected, full, proxy, min(10.0, remaining),
+                                 client_factory=client_factory), messages)
                 except (httpx.HTTPError, OSError, AIUnavailable) as exc:
                     if isinstance(exc, (httpx.HTTPError, OSError)):
                         _block(selected)
