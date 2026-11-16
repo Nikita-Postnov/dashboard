@@ -1313,9 +1313,17 @@ async def api_gpt(body: dict):
     model = str(body.get("model") or "").strip()
     import time as _t
     _t0 = _t.monotonic()
-    res = await asyncio.to_thread(_gpt_call, clean, model)
-    return {"content": res.get("content", ""),
-            "model": res.get("model", ""),
+    # Постнов Никита
+    # MiniApp использует собственный отказоустойчивый ИИ-маршрут.
+    import miniapp_ai_resilience as _mai
+    try:
+        res = await asyncio.to_thread(
+            _mai.ask, clean, model, groq_key_path=_GROQ_KEY_PATH,
+            proxy=_groq_proxy_url())
+    except _mai.AIUnavailable as exc:
+        return {"error": str(exc), "content": "", "model": "",
+                "elapsed": round(_t.monotonic() - _t0, 1)}
+    return {"content": res["content"], "model": res["model"],
             "elapsed": round(_t.monotonic() - _t0, 1)}
 
 
@@ -1347,80 +1355,31 @@ async def api_gpt_stream(body: dict):
 
 
 async def _gpt_stream_gen(messages: list, model: str = ""):
+    """SSE-совместимый вывод полного проверенного ответа резервного ИИ."""
     import json as _json
     import time as _t
-    import httpx
+    import miniapp_ai_resilience as _mai
 
     def _pack(obj):
         return "data: " + _json.dumps(obj, ensure_ascii=False) + "\n\n"
 
-    t0 = _t.monotonic()
-    model = (model or "").strip()
-
-    # OpenRouter гоним обычным запросом и отдаём целиком.
-    if model == "openrouter":
-        res = await asyncio.to_thread(_gpt_call, messages, model)
-        yield _pack({"delta": res.get("content", "")})
-        yield _pack({"done": True, "model": res.get("model", ""),
-                     "elapsed": round(_t.monotonic() - t0, 1)})
-        return
-
+    start = _t.monotonic()
+    # Постнов Никита
+    # Отдаём только законченный текст, чтобы после обрыва провайдера
+    # в чате не оставался повреждённый частичный ответ.
     try:
-        key = open(_GROQ_KEY_PATH, encoding="utf-8").read().strip()
-    except Exception:
-        yield _pack({"error": "нет ключа Groq"})
+        res = await asyncio.to_thread(
+            _mai.ask, messages, model, groq_key_path=_GROQ_KEY_PATH,
+            proxy=_groq_proxy_url())
+    except _mai.AIUnavailable as exc:
+        yield _pack({"error": str(exc)})
+        yield _pack({"done": True, "model": "",
+                     "elapsed": round(_t.monotonic() - start, 1)})
         return
+    yield _pack({"delta": res["content"]})
+    yield _pack({"done": True, "model": res["model"],
+                 "elapsed": round(_t.monotonic() - start, 1)})
 
-    sys_p = ("Ты — полезный AI-ассистент. "
-             "Отвечай ясно и по делу на русском. "
-             "Можешь использовать Markdown.")
-    full = [{"role": "system", "content": sys_p}] + messages
-    use = model or "openai/gpt-oss-120b"
-    got = False
-    try:
-        async with httpx.AsyncClient(proxy=_groq_proxy_url(), timeout=90) as c:
-            async with c.stream(
-                "POST", "https://api.groq.com/openai/v1/chat/completions",
-                headers={"Authorization": f"Bearer {key}"},
-                json={"model": use, "messages": full, "max_tokens": 4000,
-                      "temperature": 0.6, "stream": True},
-            ) as r:
-                if r.status_code != 200:
-                    _body = ""
-                    try:
-                        _body = (await r.aread()).decode("utf-8", "replace")[:300]
-                    except Exception:
-                        pass
-                    raise RuntimeError("groq %s: %s" % (r.status_code, _body))
-                async for line in r.aiter_lines():
-                    if not line or not line.startswith("data:"):
-                        continue
-                    chunk = line[5:].strip()
-                    if chunk == "[DONE]":
-                        break
-                    try:
-                        d = _json.loads(chunk)
-                        piece = d["choices"][0]["delta"].get("content") or ""
-                    except Exception:
-                        continue
-                    if piece:
-                        got = True
-                        yield _pack({"delta": piece})
-    except Exception as _e:
-        import logging
-        logging.getLogger("dashboard").warning(
-            "gpt stream fail (model=%s): %r", use, _e)
-
-    if not got:
-        # Грок не отдал ничего — запасной провайдер.
-        res = await asyncio.to_thread(_gpt_call, messages, "openrouter")
-        yield _pack({"delta": res.get("content", "")})
-        yield _pack({"done": True, "model": res.get("model", ""),
-                     "elapsed": round(_t.monotonic() - t0, 1)})
-        return
-
-    yield _pack({"done": True, "model": use,
-                 "elapsed": round(_t.monotonic() - t0, 1)})
 
 
 def _gpt_call(messages: list, model: str = "") -> dict:
@@ -1575,7 +1534,7 @@ def _gpt_models_list() -> list:
     if not items:
         items = [{"id": "openai/gpt-oss-120b",
                   "label": "openai/gpt-oss-120b"}]
-    items.append({"id": "openrouter", "label": "OpenRouter nemotron"})
+    items.append({"id": "openrouter", "label": "OpenRouter — бесплатный резерв"})
     _GPT_MODELS_CACHE["items"] = items
     _GPT_MODELS_CACHE["ts"] = now
     return items
@@ -1616,6 +1575,10 @@ _GROQ_FB_STATS = {"used": 0, "ok": 0, "last": ""}
 
 def _groq_fb_body(request):
     """Тело для OpenRouter или None (запрос не к чату Groq)."""
+    # Постнов Никита
+    # Чат MiniApp сам управляет резервированием, исключаем повторный перехват.
+    if request.headers.get("x-npcore-direct-ai") == "1":
+        return None
     try:
         if request.url.host != "api.groq.com" or not request.url.path.endswith("/chat/completions"):
             return None
