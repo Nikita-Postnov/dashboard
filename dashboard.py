@@ -1355,7 +1355,7 @@ async def api_gpt_stream(body: dict):
 
 
 async def _gpt_stream_gen(messages: list, model: str = ""):
-    """SSE-совместимый вывод полного проверенного ответа резервного ИИ."""
+    """SSE-ответ MiniApp с немедленным началом и keepalive при переключении ИИ."""
     import json as _json
     import time as _t
     import miniapp_ai_resilience as _mai
@@ -1363,22 +1363,39 @@ async def _gpt_stream_gen(messages: list, model: str = ""):
     def _pack(obj):
         return "data: " + _json.dumps(obj, ensure_ascii=False) + "\n\n"
 
-    start = _t.monotonic()
+    started = _t.monotonic()
     # Постнов Никита
-    # Отдаём только законченный текст, чтобы после обрыва провайдера
-    # в чате не оставался повреждённый частичный ответ.
+    # Заголовки и первое событие уходят сразу, даже когда резервный ИИ отвечает долго.
+    # Каждые 3 секунды отправляем SSE-комментарий, исключая неактивное соединение.
+    job = asyncio.create_task(asyncio.to_thread(
+        _mai.ask, messages, model, groq_key_path=_GROQ_KEY_PATH,
+        proxy=_groq_proxy_url()))
     try:
-        res = await asyncio.to_thread(
-            _mai.ask, messages, model, groq_key_path=_GROQ_KEY_PATH,
-            proxy=_groq_proxy_url())
-    except _mai.AIUnavailable as exc:
-        yield _pack({"error": str(exc)})
-        yield _pack({"done": True, "model": "",
-                     "elapsed": round(_t.monotonic() - start, 1)})
-        return
-    yield _pack({"delta": res["content"]})
-    yield _pack({"done": True, "model": res["model"],
-                 "elapsed": round(_t.monotonic() - start, 1)})
+        yield _pack({"status": "processing"})
+        while not job.done():
+            try:
+                await asyncio.wait_for(asyncio.shield(job), timeout=3.0)
+            except asyncio.TimeoutError:
+                yield ": keepalive\n\n"
+        try:
+            res = await job
+        except _mai.AIUnavailable as exc:
+            yield _pack({"error": str(exc)})
+            yield _pack({"done": True, "model": "",
+                         "elapsed": round(_t.monotonic() - started, 1)})
+            return
+        except Exception as exc:
+            log.warning("MiniApp GPT stream error: %s", type(exc).__name__)
+            yield _pack({"error": "Сервис ИИ временно недоступен. Повтори запрос позже."})
+            yield _pack({"done": True, "model": "",
+                         "elapsed": round(_t.monotonic() - started, 1)})
+            return
+        yield _pack({"delta": res["content"]})
+        yield _pack({"done": True, "model": res["model"],
+                     "elapsed": round(_t.monotonic() - started, 1)})
+    finally:
+        if not job.done():
+            job.cancel()
 
 
 
