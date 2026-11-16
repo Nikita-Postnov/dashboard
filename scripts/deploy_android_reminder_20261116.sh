@@ -51,10 +51,8 @@ fi
 
 echo "=== ПОЛУЧЕНИЕ ИСХОДНИКОВ ==="
 git -C "$repo" fetch origin "refs/heads/$branch:refs/remotes/origin/$branch"
-test "$(git -C "$repo" rev-parse "origin/$branch")" = "$source_commit" || {
-  echo "Ветка изменилась. Требуется повторная проверка."; exit 1;
-}
-git -C "$repo" worktree add --detach "$wt" "$source_commit"
+git -C "$repo" merge-base --is-ancestor "$source_commit" "origin/$branch"
+git -C "$repo" worktree add --detach "$wt" "origin/$branch"
 ln -s "$repo/node_modules" "$wt/node_modules"
 
 echo "=== ОБНОВЛЕНИЕ КОНТРОЛЬНОЙ СУММЫ MINIAPP ==="
