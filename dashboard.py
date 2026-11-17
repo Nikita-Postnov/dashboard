@@ -12031,6 +12031,9 @@ import yandex_disk
 yandex_disk.register(app, globals())
 import storage_transfer
 storage_transfer.register(app, globals())
+# Десктопный скриншотер использует отдельную проверку привязанного устройства.
+import screenshot_bridge
+screenshot_bridge.register(app, globals())
 import receipt_expenses
 receipt_expenses.register(app, globals())
 
