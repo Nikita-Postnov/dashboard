@@ -111,6 +111,7 @@ test('text entry creates reviewable shared items and saves only after confirmati
   ]);
   assert.deepEqual(state.requests.slice(1).map(r => r.body.text), ['Хлеб', 'Молоко']);
   assert.equal(state.runtime._qaItems.length, 0);
+  assert.equal(state.runtime.lastShownTab, 'today');
 });
 
 test('voice text uses the same safe shared preview, not automatic save', async () => {
