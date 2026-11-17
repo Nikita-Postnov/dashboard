@@ -42,6 +42,7 @@ function fixture(handler) {
     _focusField() {},
     _qrAny() { return false; },
     currentTab: 'today',
+    showTab(tab) { this.lastShownTab = tab; },
     setTimeout() {},
     escHtml(value) {
       return String(value).replace(/[&<>"']/g, x => ({
