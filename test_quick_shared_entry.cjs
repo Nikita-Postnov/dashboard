@@ -42,7 +42,7 @@ function fixture(handler) {
     _focusField() {},
     _qrAny() { return false; },
     currentTab: 'today',
-    showTab(tab) { this.lastShownTab = tab; },
+    showTab(tab) { notices.push('showTab:' + tab); },
     setTimeout() {},
     escHtml(value) {
       return String(value).replace(/[&<>"']/g, x => ({
@@ -111,7 +111,7 @@ test('text entry creates reviewable shared items and saves only after confirmati
   ]);
   assert.deepEqual(state.requests.slice(1).map(r => r.body.text), ['Хлеб', 'Молоко']);
   assert.equal(state.runtime._qaItems.length, 0);
-  assert.equal(state.runtime.lastShownTab, 'today');
+  assert.ok(state.notices.includes('showTab:today'));
 });
 
 test('voice text uses the same safe shared preview, not automatic save', async () => {
