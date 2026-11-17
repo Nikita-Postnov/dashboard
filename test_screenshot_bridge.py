@@ -14,8 +14,8 @@ import screenshot_bridge as bridge
 OWNER = 507121583
 GUEST = 993665110
 PNG = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwC"
-    "AAAAC0lEQVR42mP8/x8AAwMCAO8Be9cAAAAASUVORK5CYII=")
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91Jpz"
+    "AAAAFklEQVR4nGNsEglgYGBgYmBgYGBgAAALJADqdDALJQAAAABJRU5ErkJggg==")
 
 
 @pytest.fixture
@@ -96,6 +96,16 @@ def test_reject_bad_image_or_extension_without_partial_files(app_data, content, 
     client, token, _guest, root = app_data
     outcome = upload(client, token, content, filename)
     assert outcome.status_code == 400
+    assert not list(root.rglob("*.png"))
+    assert not list(root.rglob("*.tmp"))
+
+
+def test_complete_png_validation_rejects_corrupt_idat(app_data):
+    client, token, _guest, root = app_data
+    corrupted = bytearray(PNG)
+    corrupted[45] ^= 0xFF
+    result = upload(client, token, bytes(corrupted))
+    assert result.status_code == 400
     assert not list(root.rglob("*.png"))
     assert not list(root.rglob("*.tmp"))
 
