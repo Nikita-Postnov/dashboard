@@ -19171,6 +19171,25 @@ window._storagePreview=function(rel,name,kind){
     </button>
   </div>
 </details>
+    <div class="qadd-destination" id="qadd-quick-route" style="margin-bottom:10px;">
+      <label for="qadd-route-mode" style="display:block;font-weight:600;margin-bottom:5px;">📍 Куда записать</label>
+      <select id="qadd-route-mode" onchange="_qaQuickModeChanged(this.value)" style="width:100%;min-height:42px;">
+        <option value="auto">Автоматически — заметки, задачи и другое</option>
+        <option value="shared">👥 В общий список</option>
+      </select>
+      <div id="qadd-route-shared" style="display:none;margin-top:8px;">
+        <label for="qadd-route-list" style="display:block;font-weight:600;margin-bottom:5px;">Выбери общий список</label>
+        <div class="qadd-row">
+          <select id="qadd-route-list" onchange="_qaQuickListChanged(this.value)" style="flex:1;min-width:0;min-height:42px;">
+            <option value="">Выбрать список…</option>
+          </select>
+          <button type="button" id="qadd-route-reload" onclick="_qaLoadShared()">Обновить</button>
+        </div>
+        <div id="qadd-route-status" role="status" aria-live="polite" style="margin-top:5px;font-size:12px;opacity:.85;">
+          Одна строка — один пункт. Перед сохранением покажу список.
+        </div>
+      </div>
+    </div>
     <div id="qadd-voice-error" role="status" aria-live="polite" style="display:none;margin-bottom:8px;font-weight:600;">Не удалось распознать речь</div>
     <textarea id="qadd-in" placeholder="Что записать?" spellcheck="true" lang="ru" oninput="_qaVoiceError(false);_qaResetParsed()"></textarea>
     <div class="qadd-row">
@@ -19334,6 +19353,61 @@ document.addEventListener('paste', function (event) {
 });
 var _QA_T = { reminder: '🔔 Напомнить', todo: '✅ Задача', note: '📝 Заметка', shop: '🛒 Купить', shared: '👥 Общий список', note_append: '➕ Дописать в заметку', expense: '💸 Расход' };
 var _qaSharedLists = null, _qaSharedLoading = false, _qaSharedError = '';
+//НП: Единый выбор назначения для двух кнопок главного экрана.
+var _qaQuickMode = 'auto', _qaQuickSharedId = null;
+function _qaQuickRouteRender() {
+  var mode = document.getElementById('qadd-route-mode');
+  if (!mode) return;
+  var target = document.getElementById('qadd-route-shared');
+  var select = document.getElementById('qadd-route-list');
+  var status = document.getElementById('qadd-route-status');
+  var reload = document.getElementById('qadd-route-reload');
+  var input = document.getElementById('qadd-in');
+  var go = document.getElementById('qadd-go');
+  var locked = Boolean(go && (go.disabled || _qaItems.length));
+  mode.value = _qaQuickMode;
+  mode.disabled = locked;
+  if (input) input.placeholder = _qaQuickMode === 'shared'
+    ? 'Что добавить в общий список? Каждая строка — отдельный пункт'
+    : 'Что записать?';
+  if (target) target.style.display = _qaQuickMode === 'shared' ? '' : 'none';
+  if (!select) return;
+  var lists = Array.isArray(_qaSharedLists) ? _qaSharedLists : [];
+  select.innerHTML = '<option value="">Выбрать список…</option>' +
+    lists.map(function (list) {
+      return '<option value="' + list.id + '">' + escHtml(list.title) + '</option>';
+    }).join('');
+  select.value = lists.some(function (list) { return list.id === Number(_qaQuickSharedId); })
+    ? String(_qaQuickSharedId) : '';
+  select.disabled = locked || _qaSharedLoading || !lists.length;
+  if (reload) reload.disabled = Boolean(go && go.disabled) || _qaSharedLoading;
+  if (status) status.textContent = _qaSharedLoading ? 'Загружаю общие списки…'
+    : _qaSharedError ? _qaSharedError
+    : !lists.length ? 'Нет доступных общих списков. Открой вкладку «Общие» или обнови.'
+    : locked ? 'Список можно изменить в карточках пунктов ниже.'
+    : 'Каждая строка — отдельный пункт. Проверишь записи перед сохранением.';
+}
+window._qaQuickModeChanged = function (mode) {
+  var go = document.getElementById('qadd-go');
+  if ((go && go.disabled) || _qaItems.length) {
+    toast('Сначала сохрани или убери разобранные записи');
+    _qaQuickRouteRender();
+    return;
+  }
+  _qaQuickMode = mode === 'shared' ? 'shared' : 'auto';
+  if (_qaQuickMode === 'auto') _qaQuickSharedId = null;
+  _qaQuickRouteRender();
+  if (_qaQuickMode === 'shared' && !_qaSharedLists) return _qaLoadShared();
+};
+window._qaQuickListChanged = function (value) {
+  var go = document.getElementById('qadd-go');
+  if ((go && go.disabled) || _qaItems.length) { _qaQuickRouteRender(); return; }
+  var id = Number(value);
+  _qaQuickSharedId = (_qaSharedLists || []).some(function (list) {
+    return list.id === id;
+  }) ? id : null;
+  _qaQuickRouteRender();
+};
 function _qaTarget(item) {
   return (item.targets || []).find(function (target) { return target.id === Number(item.note_id); });
 }
@@ -19515,6 +19589,11 @@ window.qaddOpen = function (options) {
   var ov = document.getElementById('qadd-ov');
   var autoVoice = !(options && options.autoVoice === false);
   var alreadyOpen = ov.classList.contains('show');
+  var draftInput = document.getElementById('qadd-in');
+  if (!alreadyOpen && !String(draftInput.value || '').trim() && !_qaItems.length && !_qaFiles.length) {
+    _qaQuickMode = 'auto';
+    _qaQuickSharedId = null;
+  }
   var qb = document.getElementById('qadd-qr'); if (qb) qb.style.display = _qrAny() ? '' : 'none';
   ov.classList.add('show'); window.NPWorkspace?.formOpened('qadd-ov');
   if (!document.getElementById('qadd-go').disabled) _qaRender();
@@ -19566,9 +19645,10 @@ function _qaRender() {
   var focusId = active && active.id && active.id.indexOf('qa-') === 0 ? active.id : '';
   var cursor = focusId ? active.selectionStart : null;
   var disabled = go.disabled ? ' disabled' : '';
+  _qaQuickRouteRender();
   var fileBox = document.getElementById('qadd-files-list');
   if (fileBox) fileBox.innerHTML = _draftFilesMarkup(_qaFiles, '_qaRemoveFile.bind(null,null)');
-  if (!_qaItems.length) { box.innerHTML = ''; go.textContent = _qaFiles.length ? 'Продолжить' : 'Разобрать'; return; }
+  if (!_qaItems.length) { box.innerHTML = ''; go.textContent = _qaQuickMode === 'shared' ? 'Просмотреть' : (_qaFiles.length ? 'Продолжить' : 'Разобрать'); return; }
   go.textContent = go.disabled ? '⏳' : 'Сохранить' + (_qaItems.length > 1 ? ' (' + _qaItems.length + ')' : '');
   box.innerHTML = _qaItems.map(function (it, i) {
     var opts = Object.keys(_QA_T).map(function (k) {
@@ -19661,6 +19741,33 @@ window.qaddGo = async function (options) {
   if (go.disabled) return;
   if (_qaItems.length) return _qaSave();
   var text = document.getElementById('qadd-in').value.trim();
+  if (_qaQuickMode === 'shared') {
+    if (_qaFiles.length) {
+      toast('Для общего списка введи текст без вложений');
+      return;
+    }
+    var listId = Number(_qaQuickSharedId);
+    if (!_qaSharedLists || !_qaSharedLists.some(function (list) { return list.id === listId; })) {
+      toast('Сначала выбери доступный общий список');
+      var choice = document.getElementById('qadd-route-list');
+      if (choice && !choice.disabled) choice.focus();
+      return;
+    }
+    if (!text) { document.getElementById('qadd-in').focus(); return; }
+    //НП: Разделяем только явно указанные строки, не угадываем пункты из речи.
+    var entries = text.split(/\r?\n/).map(function (line) { return line.trim(); })
+      .filter(Boolean);
+    if (entries.length > 30) {
+      toast('За один раз можно добавить не больше 30 пунктов');
+      return;
+    }
+    _qaItems = entries.map(function (line) {
+      return { type: 'shared', text: line, shared_id: listId };
+    });
+    window._qaNoAi = false;
+    _qaRender();
+    return;
+  }
   if (!text && _qaFiles.length) { _qaItems = [{ type: 'note', text: '', files: _qaFiles }]; _qaFiles = []; _qaRender(); return; }
   if (!text) { document.getElementById('qadd-in').focus(); return; }
   _qaBusy(true); go.textContent = '⏳';
