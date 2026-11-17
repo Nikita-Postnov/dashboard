@@ -15,6 +15,7 @@ import tempfile
 import uuid
 
 from fastapi import File, HTTPException, Request, UploadFile
+from PIL import Image, UnidentifiedImageError
 
 import desk_link
 
@@ -83,8 +84,11 @@ def register(app, ctx):
                 if not _png_header_ok(header):
                     raise HTTPException(status_code=400,
                                         detail="Некорректный PNG-файл")
-                stream.write(header)
                 used = len(header)
+                if used > max_size:
+                    raise HTTPException(
+                        status_code=413, detail="Недостаточно места для снимка")
+                stream.write(header)
                 while True:
                     chunk = await file.read(1024 * 1024)
                     if not chunk:
@@ -97,6 +101,17 @@ def register(app, ctx):
                     stream.write(chunk)
                 stream.flush()
                 os.fsync(stream.fileno())
+            # Проверка не только IHDR, но и CRC/целостности реального PNG.
+            # Никаких SVG, ZIP и повреждённых маскирующихся файлов.
+            try:
+                with Image.open(temporary) as picture:
+                    if picture.format != "PNG":
+                        raise ValueError("not PNG")
+                    picture.verify()
+            except (UnidentifiedImageError, OSError, ValueError, SyntaxError,
+                    Image.DecompressionBombError):
+                raise HTTPException(
+                    status_code=400, detail="PNG повреждён или неполный") from None
             os.replace(temporary, destination)
             temporary = None
             entry = ctx["_storage_entry"](destination)
