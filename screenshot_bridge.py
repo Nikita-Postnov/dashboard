@@ -34,7 +34,9 @@ def _png_header_ok(data: bytes) -> bool:
         return False
     if width * height > 50_000_000:
         return False
-    return data[26] in (0, 2, 3, 4, 6) and data[25] == 6
+    return (data[24] in (1, 2, 4, 8, 16) and
+            data[25] in (0, 2, 3, 4, 6) and
+            data[26] == 0 and data[27] == 0 and data[28] in (0, 1))
 
 
 def register(app, ctx):
