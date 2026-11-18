@@ -149,8 +149,19 @@
         const open = button((record.done ? '✓ ' : '') + record.text, () => {
           if (typeof window.showTab === 'function') window.showTab(target, record.id);
         });
-        el.appendChild(open);
+        const unlink = button('Убрать связь', () => perform(async () => {
+          await call('/api/productivity/projects/'+p.id+'/links/'+
+            record.type+'/'+record.id,'DELETE');
+        }));
+        el.appendChild(row(open, unlink));
       }
+      el.appendChild(button('Удалить проект', () => {
+        if (!window.confirm('Удалить проект «'+p.title+
+            '»? Исходные записи сохранятся.')) return;
+        perform(async () => {
+          await call('/api/productivity/projects/'+p.id,'DELETE');
+        });
+      }));
       host.appendChild(el);
     });
   }
@@ -178,9 +189,8 @@
     const data = await call('/api/productivity/budgets?month=' +
       encodeURIComponent(month.value));
     if (identity !== requests) return;
-    if (!data.items.length) {
-      host.appendChild(card('Лимиты пока не заданы')); return;
-    }
+    if (!data.items.length)
+      host.appendChild(card('Лимиты пока не заданы'));
     for (const budget of data.items) {
       const el = card(labels[budget.category] || budget.category,
         budget.spent.toFixed(2) + ' / ' + budget.limit.toFixed(2) + ' ₽');
