@@ -253,6 +253,36 @@ class Store:
                     (project_id, kind, record_id, identity))
         return {"text": str(item.get("text") or "")[:160]}
 
+    def unlink_project(self, uid, project_id, kind, record_id):
+        positive_id(project_id, "проекта")
+        positive_id(record_id, "записи")
+        if kind not in RECORDS:
+            raise ValueError("Неизвестный тип записи")
+        with closing(self.connect()) as c:
+            with c:
+                if not c.execute(
+                    "SELECT 1 FROM np_projects WHERE id=? AND uid=?",
+                    (project_id, uid)).fetchone():
+                    raise LookupError("Проект не найден")
+                changed = c.execute(
+                    "DELETE FROM np_project_links "
+                    "WHERE project_id=? AND kind=? AND record_id=?",
+                    (project_id, kind, record_id)).rowcount
+        if not changed:
+            raise LookupError("Связь не найдена")
+
+    def delete_project(self, uid, project_id):
+        positive_id(project_id, "проекта")
+        with closing(self.connect()) as c:
+            with c:
+                result = c.execute(
+                    "DELETE FROM np_projects WHERE id=? AND uid=?",
+                    (project_id, uid)).rowcount
+                if not result:
+                    raise LookupError("Проект не найден")
+                c.execute("DELETE FROM np_project_links WHERE project_id=?",
+                          (project_id,))
+
     def budgets(self, uid, month):
         month = valid_month(month)
         with closing(self.connect()) as c:
@@ -579,6 +609,24 @@ def register(app, env):
         except (ValueError, LookupError, HTTPException) as exc:
             if isinstance(exc, HTTPException):
                 raise
+            return fail(exc)
+
+    @app.delete("/api/productivity/projects/{project_id}/links/{kind}/{record_id}")
+    async def project_unlink(project_id: int, kind: str, record_id: int, request: Request):
+        user = uid(request)
+        try:
+            store.unlink_project(user, project_id, kind, record_id)
+            return {"ok": True}
+        except (ValueError, LookupError) as exc:
+            return fail(exc)
+
+    @app.delete("/api/productivity/projects/{project_id}")
+    async def project_delete(project_id: int, request: Request):
+        user = uid(request)
+        try:
+            store.delete_project(user, project_id)
+            return {"ok": True}
+        except (ValueError, LookupError) as exc:
             return fail(exc)
 
     @app.get("/api/productivity/budgets")
