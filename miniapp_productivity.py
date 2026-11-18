@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import calendar
 import math
+import re
 import sqlite3
 import time
 from contextlib import closing
@@ -163,6 +164,15 @@ class Store:
                   id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL,
                   kind TEXT NOT NULL, threshold INTEGER NOT NULL,
                   enabled INTEGER NOT NULL DEFAULT 1);
+                CREATE TABLE IF NOT EXISTS np_financial_goals (
+                  id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL,
+                  title TEXT NOT NULL, target_cents INTEGER NOT NULL,
+                  saved_cents INTEGER NOT NULL DEFAULT 0,
+                  active INTEGER NOT NULL DEFAULT 1, created_ts INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS np_goal_contributions (
+                  uid INTEGER NOT NULL, goal_id INTEGER NOT NULL,
+                  request_id TEXT NOT NULL, amount_cents INTEGER NOT NULL,
+                  created_ts INTEGER NOT NULL, UNIQUE(uid,goal_id,request_id));
                 CREATE TABLE IF NOT EXISTS np_rule_events (
                   id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL,
                   rule_id INTEGER NOT NULL, event_key TEXT NOT NULL,
@@ -278,6 +288,67 @@ class Store:
                           "VALUES(?,?,?,?) ON CONFLICT(uid,month,category) "
                           "DO UPDATE SET limit_cents=excluded.limit_cents",
                           (uid, month, category, limit))
+
+    def goals(self, uid):
+        with closing(self.connect()) as c:
+            rows = c.execute(
+                "SELECT id,title,target_cents,saved_cents,created_ts "
+                "FROM np_financial_goals WHERE uid=? AND active=1 ORDER BY id DESC",
+                (uid,)).fetchall()
+        return [{"id": r["id"], "title": r["title"],
+                 "target": r["target_cents"] / 100,
+                 "saved": r["saved_cents"] / 100,
+                 "percent": round(100 * r["saved_cents"] / r["target_cents"], 1)}
+                for r in rows]
+
+    def add_goal(self, uid, title, target):
+        title = clean_title(title)
+        amount = cents(target)
+        with closing(self.connect()) as c:
+            with c:
+                cur = c.execute(
+                    "INSERT INTO np_financial_goals(uid,title,target_cents,created_ts) "
+                    "VALUES(?,?,?,?)", (uid, title, amount, int(time.time())))
+            return cur.lastrowid
+
+    def contribute_goal(self, uid, goal_id, amount, request_id):
+        positive_id(goal_id, "цели")
+        value = cents(amount)
+        if not isinstance(request_id, str) or not re.fullmatch(
+            r"[a-f0-9]{32}", request_id
+        ):
+            raise ValueError("Не указан идентификатор операции")
+        with closing(self.connect()) as c:
+            with c:
+                row = c.execute(
+                    "SELECT saved_cents FROM np_financial_goals "
+                    "WHERE id=? AND uid=? AND active=1",
+                    (goal_id, uid)).fetchone()
+                if not row:
+                    raise LookupError("Финансовая цель не найдена")
+                changed = c.execute(
+                    "INSERT OR IGNORE INTO np_goal_contributions"
+                    "(uid,goal_id,request_id,amount_cents,created_ts) "
+                    "VALUES(?,?,?,?,?)",
+                    (uid, goal_id, request_id, value, int(time.time()))).rowcount
+                if changed:
+                    c.execute(
+                        "UPDATE np_financial_goals SET saved_cents=saved_cents+? "
+                        "WHERE id=? AND uid=?", (value, goal_id, uid))
+                saved = c.execute(
+                    "SELECT saved_cents FROM np_financial_goals WHERE id=? AND uid=?",
+                    (goal_id, uid)).fetchone()[0]
+        return {"saved": saved / 100, "existing": not bool(changed)}
+
+    def archive_goal(self, uid, goal_id):
+        positive_id(goal_id, "цели")
+        with closing(self.connect()) as c:
+            with c:
+                result = c.execute(
+                    "UPDATE np_financial_goals SET active=0 WHERE uid=? AND id=? "
+                    "AND active=1", (uid, goal_id)).rowcount
+        if not result:
+            raise LookupError("Финансовая цель не найдена")
 
     def rule_list(self, uid):
         with closing(self.connect()) as c:
@@ -527,6 +598,38 @@ def register(app, env):
                              body.get("limit"))
             return {"ok": True}
         except ValueError as exc:
+            return fail(exc)
+
+    @app.get("/api/productivity/goals")
+    async def goals(request: Request):
+        return JSONResponse({"ok": True, "items": store.goals(uid(request))},
+                            headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/productivity/goals")
+    async def goal_create(request: Request, body: dict):
+        user = uid(request)
+        try:
+            return {"ok": True, "id": store.add_goal(
+                user, body.get("title"), body.get("target"))}
+        except ValueError as exc:
+            return fail(exc)
+
+    @app.post("/api/productivity/goals/{goal_id}/contributions")
+    async def goal_contribute(goal_id: int, request: Request, body: dict):
+        user = uid(request)
+        try:
+            return {"ok": True, **store.contribute_goal(
+                user, goal_id, body.get("amount"), body.get("request_id"))}
+        except (ValueError, LookupError) as exc:
+            return fail(exc)
+
+    @app.delete("/api/productivity/goals/{goal_id}")
+    async def goal_archive(goal_id: int, request: Request):
+        user = uid(request)
+        try:
+            store.archive_goal(user, goal_id)
+            return {"ok": True}
+        except (ValueError, LookupError) as exc:
             return fail(exc)
 
     @app.get("/api/productivity/rules")
