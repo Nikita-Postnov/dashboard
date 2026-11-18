@@ -73,7 +73,8 @@
 
   async function refresh(force) {
     if (!panel || !details || !details.open || inFlight) return;
-    if (!force && Date.now() - lastFetch < 40 * 1000) return;
+    // details toggle and initial mount may fire together; neither should bypass cooldown.
+    if (Date.now() - lastFetch < 40 * 1000) return;
     inFlight = true;
     lastFetch = Date.now();
     try {
