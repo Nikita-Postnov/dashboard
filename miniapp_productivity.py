@@ -337,7 +337,7 @@ class Store:
                             due = task.get("deadline_at")
                             if task.get("done") or task.get("priority") != "high":
                                 continue
-                            if type(due) is int and datetime.fromtimestamp(due, MSK).date().isoformat() < today:
+                            if type(due) is int and 946684800 <= due <= 4102444800 and datetime.fromtimestamp(due, MSK).date().isoformat() < today:
                                 candidates.append((today + ":" + str(task.get("id")),
                                   "Просрочена важная задача №%s" % task.get("id")))
                     for key, msg in candidates:
@@ -431,6 +431,9 @@ class Store:
         task, identity = self.record(uid, "todo", todo_id)
         if task.get("done"):
             raise Conflict("Задача уже выполнена")
+        # Ensure metadata tables exist before accessing the unique booking key.
+        with closing(self.connect()):
+            pass
         import personal_calendar
         c = personal_calendar._connect(self.path)
         try:
@@ -454,7 +457,7 @@ class Store:
                 cur = c.execute(
                     "INSERT INTO np_personal_calendar_events"
                     "(user_id,text,datetime_local,created_at) VALUES(?,?,?,?)",
-                    (uid, "📌 " + clean_title(task.get("text") or "Задача", 280),
+                    (uid, "📌 " + clean_title(str(task.get("text") or "Задача")[:275], 275),
                      start, int(time.time())))
                 c.execute(
                     "INSERT INTO np_plan_bookings(uid,todo_id,day,record_identity,event_id) "
