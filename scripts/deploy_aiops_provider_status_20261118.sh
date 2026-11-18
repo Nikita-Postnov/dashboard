@@ -121,11 +121,12 @@ for file in ai_ops.py network_checks.py; do
     exit 1
   }
 done
-test -f "$watchdog"
-git -C "$infra_repo" show "$infra_old:scripts/adguard_groq_connect.sh" | cmp -s "$watchdog" - || {
-  echo "Сторож AdGuard на VPS отличается от ожидаемой версии. Остановлено без изменений." >&2
+test -s "$watchdog"
+cmp -s "$infra_repo/scripts/adguard_groq_connect.sh" "$watchdog" || {
+  echo "Защищённый сторож VPN на VPS отличается от сохранённой в GitHub версии. Установка остановлена без изменений." >&2
   exit 1
 }
+echo "Защищённый сторож VPN совпадает с GitHub — локальная защита сохранена"
 
 echo "=== СИНТАКСИС ==="
 python3 -m py_compile "$worktree/dashboard.py" "$infra_repo/ai_ops/ai_ops.py" "$infra_repo/ai_ops/network_checks.py"
@@ -196,9 +197,9 @@ for file in network_checks.py ai_ops.py; do
   mv -f "$aiops/.$file.npcore.$$" "$aiops/$file"
 done
 python3 -m py_compile "$aiops/ai_ops.py" "$aiops/network_checks.py"
-install -m 755 "$infra_repo/scripts/adguard_groq_connect.sh" "$watchdog.npcore.$BASHPID"
-mv -f "$watchdog.npcore.$BASHPID" "$watchdog"
 bash -n "$watchdog"
+cmp -s "$infra_repo/scripts/adguard_groq_connect.sh" "$watchdog"
+echo "Сторож VPN не перезаписывался"
 
 echo "=== ОБНОВЛЕНИЕ DASHBOARD ==="
 changed_dashboard=1
