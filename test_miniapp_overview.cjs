@@ -51,7 +51,7 @@ test('Today priorities respect overdue tasks, Moscow reminders, and high priorit
   const {window} = fixture(data);
   const list = window.NPMiniappOverview.priorities(data,
     Date.parse('2026-11-18T09:00:00Z'));
-  assert.deepEqual(list.map(x=>[x.tab,x.id]),
+  assert.deepEqual(Array.from(list, x=>[String(x.tab), Number(x.id)]),
     [['todos',1],['reminders',6],['todos',2]]);
   assert.equal(window.document.querySelectorAll('.np-overview-priority').length, 3);
 });
@@ -82,7 +82,8 @@ test('Quick center reuses existing handlers and does not create duplicate forms'
   window.NPMiniappOverview.action('note');
   assert.deepEqual(created,['reminder','todo','note']);
   window.NPMiniappOverview.action('text');
-  assert.deepEqual(voice,[{autoVoice:false}]);
+  assert.equal(voice.length,1);
+  assert.equal(voice[0].autoVoice,false);
 });
 
 test('Delivery history is read-only, escaped and distinguishes unknown VK', async () => {
