@@ -265,8 +265,11 @@
       }
     }
     if (tab === 'reminders') api.refreshDelivery(false);
-    var today = todayPayload();
-    if (tab === 'today' && today) renderToday(today);
+    if (tab === 'today') {
+      var today = todayPayload();
+      if (today) renderToday(today);
+      else if (focusHost) focusHost.replaceChildren();
+    }
   };
 
   function addDelivery(host) {
