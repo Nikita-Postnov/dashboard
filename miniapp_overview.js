@@ -31,6 +31,13 @@
     } catch (_) { return ''; }
   }
 
+  function deadlineKey(value) {
+    if (typeof value === 'number' && Number.isSafeInteger(value) &&
+        value >= 946684800 && value <= 4102444800)
+      return moscowNow(value * 1000).slice(0, 10);
+    return dateKey(value);
+  }
+
   api.priorities = function (data, now) {
     var today = dateKey(data && data.date);
     var clock = moscowNow(now == null ? Date.now() : now);
@@ -50,7 +57,7 @@
     (Array.isArray(data && data.todos) ? data.todos : []).forEach(function (t) {
       id = Number(t.id);
       if (!Number.isSafeInteger(id) || id <= 0) return;
-      var deadline = dateKey(t.deadline_at);
+      var deadline = deadlineKey(t.deadline_at);
       var high = t.priority === 'high';
       var score = deadline && today && deadline < today ? 0
         : deadline && today && deadline === today ? 2 : high ? 4 : 10;
