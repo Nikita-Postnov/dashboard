@@ -9,6 +9,7 @@ umask 077
 mode="${1:-}"
 target="${2:-}"
 old="${3:-}"
+source_branch="${NPCORE_DEPLOY_BRANCH:-master}"
 repo=/root/dashboard
 unit=dashboard.service
 marker=/var/lib/npcore/deployments/dashboard.sha
@@ -106,8 +107,9 @@ fi
 
 echo "=== ПРЕДУСЛОВИЯ ДЕПЛОЯ ==="
 systemctl is-active --quiet "$unit"
-git -C "$repo" fetch origin refs/heads/master:refs/remotes/origin/master
-test "$(git -C "$repo" rev-parse origin/master)" = "$target"
+git -C "$repo" check-ref-format --branch "$source_branch" >/dev/null
+git -C "$repo" fetch origin "refs/heads/$source_branch:refs/remotes/origin/$source_branch"
+test "$(git -C "$repo" rev-parse "refs/remotes/origin/$source_branch")" = "$target"
 test "$(git -C "$repo" rev-parse HEAD)" = "$old"
 test -z "$(git -C "$repo" status --porcelain --untracked-files=no)"
 status=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$url/api/health" || true)
