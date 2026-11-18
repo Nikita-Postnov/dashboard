@@ -43,8 +43,8 @@ test('Today priorities respect overdue tasks, Moscow reminders, and high priorit
     date:'2026-11-18',
     reminders:[{id:5, text:'Встреча', datetime_local:'2026-11-18T12:15'},
                {id:6, text:'Звонок', datetime_local:'2026-11-18T11:45'}],
-    todos:[{id:1,text:'Сдать отчёт',deadline_at:'2026-11-17',priority:'normal'},
-           {id:2,text:'Сделать сегодня',deadline_at:'2026-11-18',priority:'normal'},
+    todos:[{id:1,text:'Сдать отчёт',deadline_at:Date.parse('2026-11-17T12:00:00Z')/1000,priority:'normal'},
+           {id:2,text:'Сделать сегодня',deadline_at:Date.parse('2026-11-18T12:00:00Z')/1000,priority:'normal'},
            {id:3,text:'Важное',priority:'high'}]
   };
   const {window} = fixture(data);
