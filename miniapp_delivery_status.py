@@ -6,6 +6,7 @@ VK may delete its delivery rows on completion, so absence is never failure.
 from __future__ import annotations
 
 import asyncio
+from contextlib import closing
 import re
 import sqlite3
 import time
@@ -23,8 +24,9 @@ def read_delivery(db_path, uid: int, limit: int = 15) -> dict:
     if not target.is_file():
         raise sqlite3.OperationalError("reminder database unavailable")
     limit = max(1, min(40, int(limit)))
-    with sqlite3.connect(f"file:{target.as_posix()}?mode=ro", uri=True,
-                         timeout=3) as conn:
+    with closing(sqlite3.connect(
+        f"file:{target.as_posix()}?mode=ro", uri=True, timeout=3
+    )) as conn:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA query_only=ON")
         tables = {r[0] for r in conn.execute(
