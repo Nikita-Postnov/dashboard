@@ -78,7 +78,9 @@ fi
 
 node --test test_shared_images.cjs test_button_layout.cjs test_android_widget.cjs
 node --test test_shared_widget.cjs
+node --test test_miniapp_overview.cjs
 python3 -m pytest -q \
+  test_miniapp_delivery_status.py \
   test_shared_images.py \
   test_shared_api.py \
   test_ui_controls.py \

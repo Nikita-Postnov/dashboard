@@ -97,3 +97,24 @@ def test_today_shared_widget_asset():
             headers={"If-None-Match": response.headers["etag"]},
         )
         assert cached.status_code == 304
+
+
+
+def test_overview_module_is_served_and_delivery_route_is_private(monkeypatch):
+    """The candidate JS loads from the MiniApp origin; journal requires auth."""
+    monkeypatch.setattr(D, "_MINIAPP_HTML", os.path.join(HERE, "miniapp.html"))
+    with TestClient(D.app) as client:
+        page = client.get("/miniapp", headers={"Accept-Encoding": "identity"})
+        assert page.status_code == 200
+        assert b'/miniapp/overview.js' in page.content
+        result = client.get("/miniapp/overview.js")
+        assert result.status_code == 200
+        assert "javascript" in result.headers["content-type"]
+        assert "window.NPMiniappOverview" in result.text
+        cache = client.get(
+            "/miniapp/overview.js",
+            headers={"If-None-Match": result.headers["etag"]},
+        )
+        assert cache.status_code == 304
+        denied = client.get("/api/delivery/reminders")
+        assert denied.status_code == 403

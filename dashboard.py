@@ -8219,6 +8219,18 @@ async def miniapp_resilience(request: Request):
     )
 
 
+@app.get("/miniapp/overview.js")
+async def miniapp_overview_script(request: Request):
+    """Today priorities, action navigation and delivery evidence view."""
+    return _app_html_response(
+        request,
+        os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                     "miniapp_overview.js"),
+        media_type="application/javascript; charset=utf-8",
+        cache="no-cache",
+    )
+
+
 @app.get("/miniapp/voice-silence.js")
 async def miniapp_voice_silence(request: Request):
     return _app_html_response(
@@ -12056,3 +12068,7 @@ record_edit_gaps.register(app, globals())
 #НП: Замена вложений с сохранением исходных записей.
 import attachment_replace
 attachment_replace.register(app, globals())
+
+# User-scoped, read-only delivery evidence; never retries notifications.
+import miniapp_delivery_status
+miniapp_delivery_status.register(app, DB_PATH)
