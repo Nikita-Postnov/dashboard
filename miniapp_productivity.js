@@ -378,8 +378,6 @@
     root = $('details',null,'np-productivity');
     root.id='np-productivity';
     root.appendChild($('summary','🗓 Планирование и цели'));
-    root.appendChild($('p','План дня, проекты, бюджеты, правила и ответственные — без новых вкладок.',
-      'np-productivity-muted'));
     const nav = $('nav',null,'np-productivity-nav');
     for (const [id, values] of Object.entries(pages)) {
       const btn = button(values[0],() => activate(id));
