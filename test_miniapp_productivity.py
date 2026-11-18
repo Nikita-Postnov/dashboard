@@ -191,3 +191,44 @@ def test_project_unlink_and_delete_preserve_original_task(store):
     store.delete_project(10, project_id)
     assert store.projects(10) == []
     assert store.env["_record_features"].get(10, "todo", 4)["text"] == "Отчет"
+
+
+def test_http_gate_does_not_use_owner_fallback(store):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from miniapp_productivity import register
+
+    app = FastAPI()
+    register(app, {"DB_PATH": store.path, "_record_features": store.env["_record_features"],
+                   "_shared": SharedCore})
+    with TestClient(app) as client:
+        for route in ("/api/productivity/projects", "/api/productivity/rules",
+                      "/api/productivity/goals", "/api/productivity/plan?day=2026-11-18"):
+            r = client.get(route)
+            assert r.status_code == 403
+
+
+def test_http_scoped_api_does_not_leak_another_users_projects(store):
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+    from miniapp_productivity import register
+
+    pid = store.add_project(10, "Private project 10")
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def signed_user(request: Request, call_next):
+        request.state.uid = 20
+        return await call_next(request)
+
+    register(app, {"DB_PATH": store.path, "_record_features": store.env["_record_features"],
+                   "_shared": SharedCore})
+    with TestClient(app) as client:
+        r = client.get("/api/productivity/projects")
+        assert r.status_code == 200
+        assert r.json() == {"ok": True, "items": []}
+        assert "Private project 10" not in r.text
+        assert r.headers["cache-control"] == "no-store"
+        denied = client.post(f"/api/productivity/projects/{pid}/links",
+                             json={"type": "todo", "id": 4})
+        assert denied.status_code in (404, 422)
