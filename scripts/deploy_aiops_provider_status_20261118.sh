@@ -235,5 +235,16 @@ printf '%s\n' "$infra_target" > "$dir/aiops-installed.sha"
 cp "$dir/aiops-installed.sha" "/var/lib/npcore/deployments/aiops-vpsinfra.sha.tmp.$$"
 mv -f "/var/lib/npcore/deployments/aiops-vpsinfra.sha.tmp.$$" "/var/lib/npcore/deployments/aiops-vpsinfra.sha"
 
+echo "=== ВОССТАНОВЛЕНИЕ ТАЙМЕРОВ ==="
+if [[ $timer_was_active -eq 1 ]]; then
+  systemctl start ai_ops.timer
+  systemctl is-active --quiet ai_ops.timer
+  timer_was_active=0
+fi
+if [[ $watchdog_timer_was_active -eq 1 ]]; then
+  systemctl start adguard-groq-watchdog.timer
+  systemctl is-active --quiet adguard-groq-watchdog.timer
+  watchdog_timer_was_active=0
+fi
 finished=1
 echo "DEPLOY PASSED — Dashboard $target / AI-Ops $infra_target"
