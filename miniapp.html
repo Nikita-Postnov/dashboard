@@ -12294,6 +12294,8 @@ async function loadToday() {
   try {
     var d = await _cachedJson('/api/today');
     if (window.NPWorkspace?.deferRender('today')) return;
+    window._npcoreTodayPayload = d;
+    window.NPMiniappOverview?.updateToday(d);
     if (d.fx) _todayFxApply(d.fx, fxSequence);
     // Постнов Никита
     // Сохраняем элементы экрана, если данные не изменились.
@@ -12653,6 +12655,7 @@ function showTab(tab, focusId) {
   window.NPBackNavigation?.visit(tab);
   currentTab = tab;
   document.body.dataset.npView = tab;
+  window.NPMiniappOverview?.onTab(tab);
   _npSaveView(true);
   window.NPWorkspace?.refreshDraftBar?.();
   if (tab !== 'map') {
@@ -22369,6 +22372,7 @@ window.loadDev = async function _devLazy () {
 </script>
 <script src="/miniapp/record-edit.js" defer></script>
 <script src="/miniapp/resilience.js" defer></script>
+<script src="/miniapp/overview.js" defer></script>
 </body>
 </html>
 
