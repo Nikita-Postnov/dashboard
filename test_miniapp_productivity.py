@@ -15,6 +15,8 @@ class Records:
              "deadline_at": 1794945600},
             {"id": 5, "text": "Выполненная", "priority": "high", "done": True,
              "deadline_at": 1794945600},
+            {"id": 6, "text": "Вторая задача", "priority": "high", "done": False,
+             "deadline_at": 1794945600},
         ]
 
     def collection(self, uid, kind):
@@ -66,10 +68,10 @@ def test_project_links_reuse_real_record_and_enforce_owner(store):
     assert result[0]["total"] == 1
     assert result[0]["records"][0]["id"] == 4
     assert store.projects(20) == []
-    with pytest.raises(LookupError):
-        store.link_project(20, pid, "todo", 4)
     with pytest.raises(HTTPException):
         store.link_project(20, pid, "todo", 4)
+    with pytest.raises(LookupError):
+        store.link_project(10, 9999, "todo", 4)
 
 
 def test_money_validation_and_real_expense_aggregation(store):
@@ -128,7 +130,7 @@ def test_day_planner_avoids_busy_calendar_windows():
     date = "2026-11-18"
     tasks = [{"id": 1, "text": "Отчет", "priority": "high", "done": False},
              {"id": 2, "text": "Выполнено", "priority": "high", "done": True}]
-    now = datetime(2026, 11, 18, 8, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 18, 5, 0, tzinfo=timezone.utc)
     out = day_plan(tasks, [(9*60,60), (10*60,30)], date, now=now)
     assert [x["todo_id"] for x in out] == [1]
     assert out[0]["time"] == "10:30"
@@ -145,7 +147,7 @@ def test_booking_is_idempotent_and_owner_scoped(store):
     with pytest.raises(HTTPException):
         store.book(20, "2026-11-19", 4, "11:00")
     with pytest.raises(Conflict):
-        store.book(10, "2026-11-19", 4, "09:45")
+        store.book(10, "2026-11-19", 6, "09:45")
 
 
 def test_validators_reject_bad_dates_and_cross_user_limit(store):
