@@ -450,9 +450,18 @@ class Store:
                             (uid, rule["id"], key, msg, int(time.time()))).rowcount
         return fired
 
+    @staticmethod
+    def shared_detail(core, list_id, uid):
+        try:
+            return core.list_detail(list_id, uid)
+        except (core.AccessDenied, PermissionError) as exc:
+            raise HTTPException(403, "Нет доступа к общему списку") from exc
+        except (core.NotFound, LookupError) as exc:
+            raise HTTPException(404, "Общий список не найден") from exc
+
     def assignments(self, uid, list_id, core):
         positive_id(list_id, "списка")
-        detail = core.list_detail(list_id, uid)
+        detail = self.shared_detail(core, list_id, uid)
         members = [m for m in detail["members"] if m["status"] == "active"]
         active = {m["uid"] for m in members}
         item_ids = {x["id"] for x in detail["items"]}
@@ -477,7 +486,7 @@ class Store:
             due_on = valid_day(due_on).isoformat()
         else:
             due_on = None
-        detail = core.list_detail(list_id, uid)
+        detail = self.shared_detail(core, list_id, uid)
         if item_id not in {i["id"] for i in detail["items"]}:
             raise LookupError("Пункт не найден")
         active = {m["uid"] for m in detail["members"] if m["status"] == "active"}
