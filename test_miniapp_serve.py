@@ -138,3 +138,19 @@ def test_productivity_panel_assets_and_private_api(monkeypatch):
                     "/api/productivity/rules", "/api/productivity/plan?day=2026-11-18"):
             response = client.get(url)
             assert response.status_code == 403
+
+def test_aiops_status_asset_injected_into_miniapp(monkeypatch):
+    monkeypatch.setattr(D, "_MINIAPP_HTML", os.path.join(HERE, "miniapp.html"))
+    with TestClient(D.app) as client:
+        page = client.get("/miniapp", headers={"Accept-Encoding": "identity"})
+        assert page.status_code == 200
+        assert page.content.count(b'/miniapp/aiops-status.js') == 1
+        script = client.get("/miniapp/aiops-status.js")
+        assert script.status_code == 200
+        assert "javascript" in script.headers["content-type"]
+        assert "window.NPAIOpsProviderStatus" in script.text
+        cached = client.get(
+            "/miniapp/aiops-status.js", headers={"If-None-Match": script.headers["etag"]}
+        )
+        assert cached.status_code == 304
+        assert client.get("/api/aiops/status").status_code == 403
