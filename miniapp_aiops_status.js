@@ -71,7 +71,7 @@
     );
   }
 
-  async function refresh(force) {
+  async function refresh() {
     if (!panel || !details || !details.open || inFlight) return;
     // details toggle and initial mount may fire together; neither should bypass cooldown.
     if (Date.now() - lastFetch < 40 * 1000) return;
@@ -112,8 +112,8 @@
     }
     panel = current;
     panel.replaceChildren(line('AI-Ops', 'Ожидается проверка', 'unknown'));
-    details.addEventListener('toggle', () => { if (details.open) refresh(true); });
-    if (details.open) refresh(true);
+    details.addEventListener('toggle', () => { if (details.open) refresh(); });
+    if (details.open) refresh();
   }
 
   const css = node('style');
@@ -137,7 +137,7 @@
   document.addEventListener('click', () => setTimeout(mount, 50));
   setInterval(() => {
     mount();
-    if (details && details.open) refresh(false);
+    if (details && details.open) refresh();
   }, 30 * 1000);
   window.NPAIOpsProviderStatus = {mount, render};
 })();
