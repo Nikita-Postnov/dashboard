@@ -79,6 +79,8 @@ def day_plan(tasks, busy, day, now=None, already=()):
     """Propose 30-min blocks without writing records or bypassing existing calendar."""
     day = valid_day(day).isoformat()
     current = now or datetime.now(MSK)
+    if current.tzinfo is not None:
+        current = current.astimezone(MSK)
     start = 9 * 60
     if current.date().isoformat() == day:
         start = max(start, ((current.hour * 60 + current.minute + 14) // 15) * 15)
@@ -415,7 +417,7 @@ class Store:
             if when[:10] == day.isoformat() and len(when) >= 16:
                 hour, minute = map(int, when[11:16].split(":"))
                 busy.append((hour * 60 + minute, 15))
-        return build_day_plan(tasks, busy, day.isoformat(), already=existing)
+        return day_plan(tasks, busy, day.isoformat(), already=existing)
 
     def book(self, uid, day, todo_id, start_time):
         day = valid_day(day).isoformat()
@@ -431,9 +433,9 @@ class Store:
         task, identity = self.record(uid, "todo", todo_id)
         if task.get("done"):
             raise Conflict("Задача уже выполнена")
-        # Ensure metadata tables exist before accessing the unique booking key.
-        with closing(self.connect()):
-            pass
+        # Initialize the metadata tables before writing a calendar booking.
+        with closing(self.connect()) as initialized:
+            initialized.execute("SELECT 1 FROM np_plan_bookings LIMIT 1")
         import personal_calendar
         c = personal_calendar._connect(self.path)
         try:
