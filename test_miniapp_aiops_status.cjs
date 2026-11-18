@@ -45,6 +45,10 @@ test('independent statuses render with no false infrastructure incident', async 
     assert.match(f.pane().textContent,/Groq: HTTP 403/);
     assert.match(f.w.document.querySelector('#aiops').textContent,/Старая история/);
     assert.equal(f.fetches(),1);
+    f.w.document.querySelector('#aiops').dispatchEvent(new f.w.Event('toggle'));
+    f.w.NPAIOpsProviderStatus.mount();
+    await tick();
+    assert.equal(f.fetches(),1, 'repeat toggle and remount must not duplicate GET');
   } finally {f.dom.window.close();}
 });
 
