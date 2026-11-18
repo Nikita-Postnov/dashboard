@@ -41,6 +41,9 @@ class Records:
 
 
 class SharedCore:
+    AccessDenied = PermissionError
+    NotFound = LookupError
+
     def list_detail(self, lid, uid):
         if lid != 99 or uid not in (10, 20):
             raise PermissionError("not member")
@@ -120,8 +123,9 @@ def test_shared_assignment_rejects_nonmembers_and_stale_assignees(store):
     assert store.assignments(10, 99, core)["items"][0]["assigned_uid"] == 20
     with pytest.raises(ValueError):
         store.assign(10, 99, 301, 30, None, core)
-    with pytest.raises(PermissionError):
+    with pytest.raises(HTTPException) as denied:
         store.assign(40, 99, 301, 10, None, core)
+    assert denied.value.status_code == 403
     store.assign(20, 99, 301, None, None, core)
     assert store.assignments(10, 99, core)["items"][0]["assigned_uid"] is None
 
@@ -158,3 +162,32 @@ def test_validators_reject_bad_dates_and_cross_user_limit(store):
         store.set_budget(10, "2026-11", "fake", 10)
     with pytest.raises(ValueError):
         store.add_rule(10, "unknown", 100)
+
+
+def test_goals_contributions_are_idempotent_and_owner_scoped(store):
+    goal_id = store.add_goal(10, "Новый ноутбук", "100000")
+    token = "a" * 32
+    added = store.contribute_goal(10, goal_id, "500.50", token)
+    assert added == {"saved": 500.50, "existing": False}
+    repeated = store.contribute_goal(10, goal_id, "500.50", token)
+    assert repeated == {"saved": 500.50, "existing": True}
+    assert store.goals(10)[0]["target"] == 100000.0
+    assert store.goals(20) == []
+    with pytest.raises(LookupError):
+        store.contribute_goal(20, goal_id, "20", "b" * 32)
+    with pytest.raises(ValueError):
+        store.contribute_goal(10, goal_id, "20", "not-uuid")
+    store.archive_goal(10, goal_id)
+    assert store.goals(10) == []
+
+
+def test_project_unlink_and_delete_preserve_original_task(store):
+    project_id = store.add_project(10, "Рабочие задачи")
+    store.link_project(10, project_id, "todo", 4)
+    with pytest.raises(LookupError):
+        store.delete_project(20, project_id)
+    store.unlink_project(10, project_id, "todo", 4)
+    assert store.projects(10)[0]["records"] == []
+    store.delete_project(10, project_id)
+    assert store.projects(10) == []
+    assert store.env["_record_features"].get(10, "todo", 4)["text"] == "Отчет"
