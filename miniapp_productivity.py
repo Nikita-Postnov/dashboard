@@ -543,6 +543,18 @@ class Store:
         task, identity = self.record(uid, "todo", todo_id)
         if task.get("done"):
             raise Conflict("Задача уже выполнена")
+        begin_minutes = hh * 60 + mm
+        for reminder in self.env["_record_features"].collection(uid, "reminder"):
+            when = str(reminder.get("datetime_local") or "")
+            if when[:10] != day or len(when) < 16:
+                continue
+            try:
+                rh, rm = map(int, when[11:16].split(":"))
+            except ValueError:
+                continue
+            rem_start = rh * 60 + rm
+            if begin_minutes < rem_start + 15 and begin_minutes + 30 > rem_start:
+                raise Conflict("Время занято напоминанием")
         # Initialize the metadata tables before writing a calendar booking.
         with closing(self.connect()) as initialized:
             initialized.execute("SELECT 1 FROM np_plan_bookings LIMIT 1")
@@ -558,7 +570,16 @@ class Store:
                     "WHERE uid=? AND todo_id=? AND day=?",
                     (uid, todo_id, day)).fetchone()
                 if previous:
-                    return {"event_id": previous["event_id"], "existing": True}
+                    same_event = c.execute(
+                        "SELECT 1 FROM np_personal_calendar_events "
+                        "WHERE id=? AND user_id=?",
+                        (previous["event_id"], uid)).fetchone()
+                    if same_event:
+                        return {"event_id": previous["event_id"], "existing": True}
+                    c.execute(
+                        "DELETE FROM np_plan_bookings "
+                        "WHERE uid=? AND todo_id=? AND day=?",
+                        (uid, todo_id, day))
                 collisions = c.execute(
                     "SELECT 1 FROM np_personal_calendar_events "
                     "WHERE user_id=? AND datetime_local < ? AND "
