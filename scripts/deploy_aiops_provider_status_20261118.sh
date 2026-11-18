@@ -74,6 +74,14 @@ cleanup() {
        [[ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ]]; then
       git -C "$repo" reset --hard "$old" || true
     fi
+    if [[ -f "$dir/dashboard-marker.before" ]]; then
+      cp -p "$dir/dashboard-marker.before" "$marker" || true
+    fi
+    if [[ -f "$dir/aiops-marker.before" ]]; then
+      cp -p "$dir/aiops-marker.before" "/var/lib/npcore/deployments/aiops-vpsinfra.sha" || true
+    else
+      rm -f "/var/lib/npcore/deployments/aiops-vpsinfra.sha" || true
+    fi
     if [[ $restarted -eq 1 ]]; then systemctl restart "$service" || true; fi
   fi
   if [[ $timer_was_active -eq 1 ]]; then systemctl start ai_ops.timer || true; fi
@@ -86,7 +94,12 @@ trap cleanup EXIT
 
 echo "=== ЗАГРУЗКА И ПРОВЕРКА ИСТОЧНИКОВ ==="
 git -C "$repo" worktree add --detach "$worktree" "$target"
-git clone --quiet --no-checkout git@github.com:Nikita-Postnov/vps-infra.git "$infra_repo"
+infra_url=$(git -C "$repo" remote get-url origin)
+case "$infra_url" in
+  *Nikita-Postnov/dashboard*) infra_url="${infra_url/dashboard/vps-infra}" ;;
+  *) echo "Неожиданный GitHub origin Dashboard" >&2; exit 1 ;;
+esac
+git clone --quiet --no-checkout "$infra_url" "$infra_repo"
 git -C "$infra_repo" fetch --quiet origin "refs/heads/$infra_branch:refs/remotes/origin/$infra_branch"
 test "$(git -C "$infra_repo" rev-parse "refs/remotes/origin/$infra_branch")" = "$infra_target"
 git -C "$infra_repo" merge-base --is-ancestor "$infra_old" "$infra_target"
@@ -135,6 +148,10 @@ fi
 echo "=== РЕЗЕРВИРОВАНИЕ И ОСТАНОВКА ТАЙМЕРА ==="
 for file in ai_ops.py network_checks.py; do cp -p "$aiops/$file" "$dir/$file.before"; done
 printf '%s\n' "$old" > "$dir/dashboard-before.sha"
+if [[ -f "$marker" ]]; then cp -p "$marker" "$dir/dashboard-marker.before"; fi
+if [[ -f /var/lib/npcore/deployments/aiops-vpsinfra.sha ]]; then
+  cp -p /var/lib/npcore/deployments/aiops-vpsinfra.sha "$dir/aiops-marker.before"
+fi
 if systemctl is-active --quiet ai_ops.timer; then
   timer_was_active=1
   systemctl stop ai_ops.timer
