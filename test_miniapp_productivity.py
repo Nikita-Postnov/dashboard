@@ -1,0 +1,158 @@
+"""Five MiniApp productivity services against temporary SQLite and fake identities."""
+import sqlite3
+from datetime import datetime, timezone
+
+import pytest
+from fastapi import HTTPException
+
+from miniapp_productivity import Store, Conflict, day_plan, cents, valid_day
+
+
+class Records:
+    def __init__(self):
+        self.tasks = [
+            {"id": 4, "text": "Отчет", "priority": "high", "done": False,
+             "deadline_at": 1794945600},
+            {"id": 5, "text": "Выполненная", "priority": "high", "done": True,
+             "deadline_at": 1794945600},
+        ]
+
+    def collection(self, uid, kind):
+        assert uid in (10, 20)
+        if kind == "todo":
+            return self.tasks if uid == 10 else []
+        if kind == "reminder":
+            return []
+        if kind == "note":
+            return []
+        raise AssertionError(kind)
+
+    def get(self, uid, kind, rid):
+        rows = [r for r in self.collection(uid, kind) if r["id"] == rid]
+        if len(rows) != 1:
+            raise HTTPException(404, "not found")
+        return rows[0]
+
+    def identity(self, uid, kind, rid):
+        self.get(uid, kind, rid)
+        return f"{uid}:{kind}:{rid}:stable"
+
+
+class SharedCore:
+    def list_detail(self, lid, uid):
+        if lid != 99 or uid not in (10, 20):
+            raise PermissionError("not member")
+        return {
+            "title": "Совместный",
+            "items": [{"id": 301, "text": "<script>bad</script>", "done": False}],
+            "members": [
+                {"uid": 10, "name": "Первый", "status": "active"},
+                {"uid": 20, "name": "Второй", "status": "active"},
+                {"uid": 30, "name": "Исключён", "status": "removed"},
+            ],
+        }
+
+
+@pytest.fixture
+def store(tmp_path):
+    path = tmp_path / "reminders.db"
+    return Store(path, {"_record_features": Records()})
+
+
+def test_project_links_reuse_real_record_and_enforce_owner(store):
+    pid = store.add_project(10, "  Разработка  NPCore ")
+    assert store.link_project(10, pid, "todo", 4)["text"] == "Отчет"
+    result = store.projects(10)
+    assert result[0]["total"] == 1
+    assert result[0]["records"][0]["id"] == 4
+    assert store.projects(20) == []
+    with pytest.raises(LookupError):
+        store.link_project(20, pid, "todo", 4)
+    with pytest.raises(HTTPException):
+        store.link_project(20, pid, "todo", 4)
+
+
+def test_money_validation_and_real_expense_aggregation(store):
+    assert cents("1200.50") == 120050
+    for bad in ("NaN", "0", "-5", "0.001", "1e100"):
+        with pytest.raises(ValueError):
+            cents(bad)
+    with store.connect() as c:
+        c.execute("CREATE TABLE expenses("
+                  "id INTEGER PRIMARY KEY,user_id INTEGER,amount REAL,"
+                  "category TEXT,day TEXT)")
+        c.executemany("INSERT INTO expenses(user_id,amount,category,day) VALUES(?,?,?,?)", [
+            (10, 250.50, "food", "2026-11-18"),
+            (10, 30.25, "transport", "2026-11-18"),
+            (20, 900000, "food", "2026-11-18"),
+        ])
+    store.set_budget(10, "2026-11", "all", "300")
+    store.set_budget(10, "2026-11", "food", "200")
+    data = {r["category"]: r for r in store.budgets(10, "2026-11")}
+    assert data["all"]["spent"] == 280.75
+    assert data["food"]["spent"] == 250.50
+    assert store.budgets(20, "2026-11") == []
+
+
+def test_automation_rules_idempotent_and_scoped(store):
+    with store.connect() as c:
+        c.execute("CREATE TABLE expenses(user_id INTEGER,amount REAL,"
+                  "category TEXT,day TEXT)")
+        c.execute("INSERT INTO expenses VALUES(?,?,?,?)",
+                  (10, 85, "food", "2026-11-18"))
+    store.set_budget(10, "2026-11", "food", "100")
+    rid = store.add_rule(10, "budget_percent", 80)
+    assert store.evaluate_rules(10, "2026-11-18") == 1
+    assert store.evaluate_rules(10, "2026-11-18") == 0
+    assert len(store.rule_list(10)["events"]) == 1
+    assert store.rule_list(20)["events"] == []
+    store.set_rule_enabled(10, rid, False)
+    assert store.evaluate_rules(10, "2026-11-18") == 0
+    with pytest.raises(LookupError):
+        store.set_rule_enabled(20, rid, True)
+
+
+def test_shared_assignment_rejects_nonmembers_and_stale_assignees(store):
+    core = SharedCore()
+    store.assign(10, 99, 301, 20, "2026-11-20", core)
+    assert store.assignments(10, 99, core)["items"][0]["assigned_uid"] == 20
+    with pytest.raises(ValueError):
+        store.assign(10, 99, 301, 30, None, core)
+    with pytest.raises(PermissionError):
+        store.assign(40, 99, 301, 10, None, core)
+    store.assign(20, 99, 301, None, None, core)
+    assert store.assignments(10, 99, core)["items"][0]["assigned_uid"] is None
+
+
+def test_day_planner_avoids_busy_calendar_windows():
+    date = "2026-11-18"
+    tasks = [{"id": 1, "text": "Отчет", "priority": "high", "done": False},
+             {"id": 2, "text": "Выполнено", "priority": "high", "done": True}]
+    now = datetime(2026, 11, 18, 8, 0, tzinfo=timezone.utc)
+    out = day_plan(tasks, [(9*60,60), (10*60,30)], date, now=now)
+    assert [x["todo_id"] for x in out] == [1]
+    assert out[0]["time"] == "10:30"
+
+
+def test_booking_is_idempotent_and_owner_scoped(store):
+    first = store.book(10, "2026-11-19", 4, "09:30")
+    assert first["existing"] is False
+    second = store.book(10, "2026-11-19", 4, "09:30")
+    assert second["existing"] is True
+    assert second["event_id"] == first["event_id"]
+    with sqlite3.connect(store.path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM np_personal_calendar_events").fetchone()[0] == 1
+    with pytest.raises(HTTPException):
+        store.book(20, "2026-11-19", 4, "11:00")
+    with pytest.raises(Conflict):
+        store.book(10, "2026-11-19", 4, "09:45")
+
+
+def test_validators_reject_bad_dates_and_cross_user_limit(store):
+    for bad in ("2026-02-30", "209", "2026-13-02"):
+        with pytest.raises(ValueError):
+            valid_day(bad)
+    with pytest.raises(ValueError):
+        store.set_budget(10, "2026-11", "fake", 10)
+    with pytest.raises(ValueError):
+        store.add_rule(10, "unknown", 100)
