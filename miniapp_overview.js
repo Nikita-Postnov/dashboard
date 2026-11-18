@@ -119,6 +119,9 @@
     window.showTab(tab);
     if (type === 'reminder' && typeof window.openCreateModal === 'function')
       window.openCreateModal();
+    if ((type === 'todo' || type === 'note') &&
+        typeof window.qcOpen === 'function')
+      window.qcOpen(type);
   };
 
   function addQuickCenter(host) {
@@ -133,8 +136,8 @@
     menu.id = 'np-actions-menu';
     menu.hidden = true;
     [
-      ['reminder', '🔔 Напоминание'], ['todo', '✅ Задачи'],
-      ['note', '📝 Заметки'], ['shared', '👥 Общие списки'],
+      ['reminder', '🔔 Напоминание'], ['todo', '✅ Новая задача'],
+      ['note', '📝 Новая заметка'], ['shared', '👥 Общие списки'],
       ['search', '🔎 Поиск'], ['calendar', '📅 Календарь']
     ].forEach(function (entry) {
       var button = create('button', 'np-overview-action', entry[1]);
