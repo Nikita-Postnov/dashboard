@@ -118,3 +118,23 @@ def test_overview_module_is_served_and_delivery_route_is_private(monkeypatch):
         assert cache.status_code == 304
         denied = client.get("/api/delivery/reminders")
         assert denied.status_code == 403
+
+
+def test_productivity_panel_assets_and_private_api(monkeypatch):
+    """New compact Today panel is versioned and the API is never public."""
+    monkeypatch.setattr(D, "_MINIAPP_HTML", os.path.join(HERE, "miniapp.html"))
+    with TestClient(D.app) as client:
+        page = client.get("/miniapp", headers={"Accept-Encoding": "identity"})
+        assert page.status_code == 200
+        assert b'/miniapp/productivity.js' in page.content
+        result = client.get("/miniapp/productivity.js")
+        assert result.status_code == 200
+        assert "javascript" in result.headers["content-type"]
+        assert "window.NPProductivity" in result.text
+        not_modified = client.get("/miniapp/productivity.js",
+                                  headers={"If-None-Match":result.headers["etag"]})
+        assert not_modified.status_code == 304
+        for url in ("/api/productivity/projects", "/api/productivity/goals",
+                    "/api/productivity/rules", "/api/productivity/plan?day=2026-11-18"):
+            response = client.get(url)
+            assert response.status_code == 403
