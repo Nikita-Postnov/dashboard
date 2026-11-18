@@ -23,6 +23,7 @@ function fixture(payload) {
   window.showTab = (tab, id) => { navigation.push([tab, id]); };
   window.qaddOpen = opts => voice.push(opts);
   window.openCreateModal = () => created.push('reminder');
+  window.qcOpen = mode => created.push(mode);
   window.fetch = async url => {
     requests.push(url);
     return {ok:true, json:async () => ({
@@ -77,6 +78,9 @@ test('Quick center reuses existing handlers and does not create duplicate forms'
   window.NPMiniappOverview.action('reminder');
   assert.deepEqual(navigation,[['reminders',undefined]]);
   assert.deepEqual(created,['reminder']);
+  window.NPMiniappOverview.action('todo');
+  window.NPMiniappOverview.action('note');
+  assert.deepEqual(created,['reminder','todo','note']);
   window.NPMiniappOverview.action('text');
   assert.deepEqual(voice,[{autoVoice:false}]);
 });
