@@ -1,4 +1,4 @@
-"""MiniApp Today priorities, action routing and safe delivery presentation."""
+// MiniApp Today priorities, action routing and safe delivery presentation.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
