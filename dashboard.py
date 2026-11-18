@@ -8154,6 +8154,13 @@ def _app_html_entry(path):
     ent = _APP_HTML_CACHE.get(path)
     if not ent or ent["key"] != key:
         raw = open(path, "rb").read()
+        if path == _MINIAPP_HTML:
+            script = b'<script defer src="/miniapp/aiops-status.js"></script>'
+            if script not in raw:
+                closing_body = raw.lower().rfind(b"</body>")
+                if closing_body < 0:
+                    raise ValueError("miniapp.html: missing closing body tag")
+                raw = raw[:closing_body] + script + b"\n" + raw[closing_body:]
         ent = {"key": key, "raw": raw, "gz": _gz.compress(raw, 6),
                "etag": '"' + _hl.sha1(raw).hexdigest()[:20] + '"'}
         _APP_HTML_CACHE[path] = ent
@@ -8226,6 +8233,17 @@ async def miniapp_productivity_script(request: Request):
         request,
         os.path.join(os.path.dirname(os.path.abspath(__file__)),
                      "miniapp_productivity.js"),
+        media_type="application/javascript; charset=utf-8",
+        cache="no-cache",
+    )
+
+
+@app.get("/miniapp/aiops-status.js")
+async def miniapp_aiops_status_script(request: Request):
+    return _app_html_response(
+        request,
+        os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                     "miniapp_aiops_status.js"),
         media_type="application/javascript; charset=utf-8",
         cache="no-cache",
     )
@@ -8349,10 +8367,35 @@ async def api_aiops_status():
         pass
     reports.reverse()
     last, busy = _aiops_last((_d / "ai_ops.log"))
+    pending = st.get("pending", [])
+    if not isinstance(pending, list):
+        pending = []
+    pending = [str(code)[:120] for code in pending][:100]
+    providers = st.get("providers", {})
+    if not isinstance(providers, dict):
+        providers = {}
+    warnings = providers.get("external_warnings", [])
+    if not isinstance(warnings, list):
+        warnings = []
+    warnings = [str(w)[:180] for w in warnings][:5]
+    core_problems = [code for code in pending
+                     if code != "ai:unavailable" and not code.startswith("groq:")]
+    ai = {
+        "active": str(providers.get("active", "unknown"))[:30],
+        "checked_at": providers.get("checked_at", 0),
+        "groq_http": str(providers.get("groq_http", "unknown"))[:12],
+        "openrouter_http": str(providers.get("openrouter_http", "unknown"))[:12],
+    }
     return {"ok": True, "paused": paused,
             "timer": timer.splitlines()[0] if timer else "unknown",
-            "pending": st.get("pending", []), "incident": st.get("incident"),
-            "last": last[:200], "busy": busy, "reports": reports}
+            "pending": pending, "incident": st.get("incident"),
+            "last": last[:200], "busy": busy, "reports": reports,
+            "components": {
+                "infrastructure": {"problem_count": len(core_problems),
+                                   "problems": core_problems},
+                "ai": ai,
+                "external": {"warnings": warnings},
+            }}
 
 
 @app.post("/api/aiops/pause")
