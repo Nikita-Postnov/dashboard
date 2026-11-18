@@ -29,12 +29,6 @@ test -z "$(git -C "$repo" status --porcelain --untracked-files=no)"
 git -C "$repo" cat-file -e "${target}^{commit}"
 git -C "$repo" merge-base --is-ancestor "$old" "$target"
 
-allowed=$(printf '%s\n' \
-  dashboard.py deploy-dashboard.sh miniapp.html \
-  miniapp_delivery_status.py miniapp_overview.js \
-  test_miniapp_delivery_status.py test_miniapp_overview.cjs \
-  test_miniapp_serve.py scripts/deploy_miniapp_overview_20261118.sh |
-  LC_ALL=C sort)
 changed_files=$(git -C "$repo" diff --name-only "$old" "$target" | LC_ALL=C sort)
 while IFS= read -r path; do
   [ -z "$path" ] && continue
@@ -142,8 +136,8 @@ done
 test "$healthy" = 1
 curl -fsS --max-time 10 -o "$dir/overview.js" "$url/miniapp/overview.js"
 grep -q 'window.NPMiniappOverview' "$dir/overview.js"
-curl -fsS --max-time 10 -o "$dir/miniapp.html" "$url/miniapp"
-grep -q 'src="/miniapp/overview.js"' "$dir/miniapp.html"
+curl -fsS --max-time 10 -o "$dir/served-miniapp.html" "$url/miniapp"
+grep -q 'src="/miniapp/overview.js"' "$dir/served-miniapp.html"
 auth_code=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$url/api/delivery/reminders" || true)
 test "$auth_code" = 403
 test "$(git -C "$repo" rev-parse HEAD)" = "$target"
