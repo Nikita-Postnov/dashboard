@@ -86,3 +86,49 @@ def test_limit_is_bounded_and_existing_tables_unchanged(tmp_path):
     assert len(read_delivery(path, 10, 0)["items"]) == 1
     assert len(read_delivery(path, 10, 5000)["items"]) == 2
     assert path.read_bytes() == before
+
+
+def test_endpoint_does_not_fall_back_to_owner_on_missing_auth(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from miniapp_delivery_status import register
+
+    path = _database(tmp_path)
+    app = FastAPI()
+    register(app, path)
+    with TestClient(app) as client:
+        response = client.get("/api/delivery/reminders")
+        assert response.status_code == 403
+        assert response.json()["error"] == "unauthorized"
+        assert response.headers["cache-control"] == "no-store"
+
+
+def test_endpoint_returns_only_signed_user_rows(tmp_path):
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+    from miniapp_delivery_status import register
+
+    path = _database(tmp_path)
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def fake_verified_user(request: Request, call_next):
+        request.state.uid = 10
+        return await call_next(request)
+
+    register(app, path)
+    with TestClient(app) as client:
+        response = client.get("/api/delivery/reminders")
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        assert {row["id"] for row in response.json()["items"]} == {1, 3}
+        assert "Секрет другого" not in response.text
+
+
+def test_no_vk_table_is_not_a_delivery_failure(tmp_path):
+    path = _database(tmp_path)
+    with sqlite3.connect(path) as conn:
+        conn.execute("DROP TABLE rem_vk_msgs")
+    mine = read_delivery(path, 10)
+    status = next(x for x in mine["items"] if x["id"] == 1)
+    assert status["vk"] == "unknown"
