@@ -99,3 +99,17 @@ test('Delivery history is read-only, escaped and distinguishes unknown VK', asyn
     {telegram:'sending', vk:'unknown', attempted_ts:1}, 300);
   assert.match(status.telegram,/неизвестен/);
 });
+
+
+test('Today focus is cleared if active Telegram account changes', () => {
+  const f=fixture({
+    date:'2026-11-18', reminders:[],
+    todos:[{id:12,text:'Private account A task',priority:'high'}]
+  });
+  const focus=f.window.document.getElementById('np-overview-focus');
+  assert.match(focus.textContent,/Private account A task/);
+  f.window._npcoreTodayOwner=101;
+  f.window.Telegram={WebApp:{initDataUnsafe:{user:{id:202}}}};
+  f.window.NPMiniappOverview.onTab('today');
+  assert.doesNotMatch(focus.textContent,/Private account A task/);
+});
