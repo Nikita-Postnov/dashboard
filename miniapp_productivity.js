@@ -15,7 +15,7 @@
     return user?.id == null ? '' : String(user.id);
   }
   function dayNow() {
-    return new Intl.DateTimeFormat('en-CA', {
+    return new Intl.DateTimeFormat('sv-SE', {
       timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit'
     }).format(new Date());
   }
@@ -69,16 +69,28 @@
     return data;
   }
   async function perform(action) {
-    try { await action(); message('Изменения сохранены'); await render(); }
-    catch (error) { message(error.message || 'Ошибка сохранения', true); }
+    try {
+      const response = await action();
+      message(response && response.note ? response.note : 'Изменения сохранены');
+      await render();
+    } catch (error) { message(error.message || 'Ошибка сохранения', true); }
+  }
+
+  function idempotencyKey() {
+    const bytes = new Uint8Array(16);
+    if (!window.crypto?.getRandomValues)
+      throw Error('Для подтверждения операции нужен защищённый HTTPS');
+    window.crypto.getRandomValues(bytes);
+    return Array.from(bytes, b => b.toString(16).padStart(2,'0')).join('');
   }
 
   async function renderPlan(host, identity) {
     const title = $('h4', 'Планирование дня');
-    const day = input('date', dayNow());
+    const day = input('date', api.day || dayNow());
     const refresh = button('Подобрать время', () => render());
     host.append(title, row(day, refresh));
     const stamp = day.value;
+    api.day = stamp;
     let data;
     try { data = await call('/api/productivity/plan?day=' + encodeURIComponent(stamp)); }
     catch (e) { host.appendChild(card('Не удалось получить план', e.message)); return; }
@@ -130,7 +142,7 @@
           'POST', {type:type.value, id:Number(rid.value)});
       }))));
     data.items.forEach(p => {
-      const el = card(p.title, 'Выполнено задач: ' + p.completed + ' из ' + p.total + ' связанных записей');
+      const el = card(p.title, 'Отмечено выполненными: ' + p.completed + ' из ' + p.total + ' связанных записей');
       for (const record of p.records) {
         const target = record.type === 'todo' ? 'todos' :
           record.type === 'note' ? 'notes' : 'reminders';
@@ -178,6 +190,57 @@
       el.append(meter, $('span', budget.percent + '%', 'np-productivity-muted'));
       host.appendChild(el);
     }
+    await renderGoals(host, identity);
+  }
+
+  async function renderGoals(host, identity) {
+    host.appendChild($('h4','Финансовые цели'));
+    host.appendChild($('p',
+      'Накопления учитываются вручную. Пополнение здесь не переводит деньги и не создаёт расход.',
+      'np-productivity-muted'));
+    const title = input('text', '', 'Название цели');
+    title.maxLength = 100;
+    const amount = input('number', '', 'Сколько накопить, ₽');
+    amount.min = '0.01'; amount.step = '0.01';
+    host.appendChild(row(title, amount,
+      button('Создать цель', () => perform(async () => {
+        await call('/api/productivity/goals','POST',
+          {title:title.value,target:amount.value});
+      }), true)));
+    const data = await call('/api/productivity/goals');
+    if (identity !== requests) return;
+    if (!data.items.length) {
+      host.appendChild(card('Финансовых целей пока нет'));
+      return;
+    }
+    for (const goal of data.items) {
+      const el = card(goal.title,goal.saved.toFixed(2)+' из '+
+                      goal.target.toFixed(2)+' ₽ накоплено');
+      const progress = $('progress');
+      progress.max = 100; progress.value = Math.min(100,Math.max(0,goal.percent));
+      progress.setAttribute('aria-label','Накоплено '+goal.percent+'%');
+      const contribution = input('number','','Добавить к накоплениям, ₽');
+      contribution.min='0.01'; contribution.step='0.01';
+      let requestId = idempotencyKey(), inFlight=false;
+      const save = button('Учесть пополнение',async () => {
+        if(inFlight) return;
+        inFlight=true;save.disabled=true;
+        try {
+          await perform(async () => {
+            await call('/api/productivity/goals/'+goal.id+'/contributions',
+              'POST',{amount:contribution.value,request_id:requestId});
+          });
+        } finally {inFlight=false;save.disabled=false;}
+      },true);
+      const archive = button('Архивировать', () => {
+        if (!window.confirm('Архивировать финансовую цель «'+goal.title+'»?')) return;
+        perform(async () => {
+          await call('/api/productivity/goals/'+goal.id,'DELETE');
+        });
+      });
+      el.append(progress,row(contribution,save,archive));
+      host.appendChild(el);
+    }
   }
 
   const ruleNames = {
@@ -200,7 +263,7 @@
       }), true),
       button('Проверить условия', () => perform(async () => {
         const result = await call('/api/productivity/rules/check','POST');
-        message('Новых событий: ' + result.new_events);
+        return {note:'Новых событий: '+result.new_events};
       }))));
     const data = await call('/api/productivity/rules');
     if (identity !== requests) return;
@@ -239,7 +302,7 @@
     if (identity !== requests) return;
     const participants = [['','Без ответственного'], ...data.members.map(
       m => [m.uid, m.name + (m.me ? ' (я)' : '')])];
-    const mine = currentUser();
+    const mine = String((data.members.find(m => m.me) || {}).uid || '');
     const onlyMine = input('checkbox');
     onlyMine.id = 'np-assign-mine'; onlyMine.checked = !!api.mine;
     onlyMine.addEventListener('change', () => {api.mine=onlyMine.checked;render();});
