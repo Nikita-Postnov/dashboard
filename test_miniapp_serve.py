@@ -100,8 +100,9 @@ def test_today_shared_widget_asset():
 
 
 
-def test_overview_module_is_served_and_delivery_route_is_private():
-    """The new JS loads from the real MiniApp origin; journal requires auth."""
+def test_overview_module_is_served_and_delivery_route_is_private(monkeypatch):
+    """The candidate JS loads from the MiniApp origin; journal requires auth."""
+    monkeypatch.setattr(D, "_MINIAPP_HTML", os.path.join(HERE, "miniapp.html"))
     with TestClient(D.app) as client:
         page = client.get("/miniapp", headers={"Accept-Encoding": "identity"})
         assert page.status_code == 200
