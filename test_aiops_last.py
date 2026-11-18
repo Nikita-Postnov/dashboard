@@ -36,3 +36,41 @@ def test_old_tool_lines_not_busy_and_noise_skipped(tmp_path):
 
 def test_no_file(tmp_path):
     assert D._aiops_last(tmp_path / "nope.log", NOW) == ("", False)
+
+def test_aiops_status_separates_infrastructure_ai_and_external_warning(monkeypatch, tmp_path):
+    import asyncio
+    import json
+    async def active(_cmd):
+        return "active"
+    monkeypatch.setattr(D, "_run", active)
+    monkeypatch.setattr(D, "_AIOPS_DIR", tmp_path)
+    state = {
+        "pending": ["groq:403", "health:dashboard", "ai:unavailable"],
+        "providers": {
+            "checked_at": 1795000000,
+            "groq_http": "403",
+            "openrouter_http": "200",
+            "active": "openrouter",
+            "external_warnings": ["Groq: HTTP 403 — внешний отказ в доступе"]
+        }
+    }
+    (tmp_path / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    result = asyncio.run(D.api_aiops_status())
+    assert result["components"]["infrastructure"]["problem_count"] == 1
+    assert result["components"]["infrastructure"]["problems"] == ["health:dashboard"]
+    assert result["components"]["ai"]["active"] == "openrouter"
+    assert result["components"]["ai"]["openrouter_http"] == "200"
+    assert len(result["components"]["external"]["warnings"]) == 1
+
+
+def test_aiops_status_legacy_missing_provider_data_is_unknown(monkeypatch, tmp_path):
+    import asyncio
+    import json
+    async def active(_cmd):
+        return "active"
+    monkeypatch.setattr(D, "_run", active)
+    monkeypatch.setattr(D, "_AIOPS_DIR", tmp_path)
+    (tmp_path / "state.json").write_text(json.dumps({"pending": []}), encoding="utf-8")
+    result = asyncio.run(D.api_aiops_status())
+    assert result["components"]["ai"]["active"] == "unknown"
+    assert result["components"]["ai"]["checked_at"] == 0
