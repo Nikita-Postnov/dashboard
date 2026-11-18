@@ -12295,6 +12295,7 @@ async function loadToday() {
     var d = await _cachedJson('/api/today');
     if (window.NPWorkspace?.deferRender('today')) return;
     window._npcoreTodayPayload = d;
+    window._npcoreTodayOwner = window.Telegram?.WebApp?.initDataUnsafe?.user?.id ?? null;
     window.NPMiniappOverview?.updateToday(d);
     if (d.fx) _todayFxApply(d.fx, fxSequence);
     // Постнов Никита
