@@ -62,6 +62,7 @@ cleanup() {
       echo "ОТКАТ НЕ ВЫПОЛНЕН: обнаружены новые изменения отслеживаемых файлов" >&2
     fi
   fi
+  cd /
   git -C "$repo" worktree remove --force "$wt" >/dev/null 2>&1 || true
   echo "Диагностика и резервная версия: $dir"
   exit "$rc"
