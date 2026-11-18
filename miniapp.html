@@ -12657,6 +12657,7 @@ function showTab(tab, focusId) {
   currentTab = tab;
   document.body.dataset.npView = tab;
   window.NPMiniappOverview?.onTab(tab);
+  window.NPProductivity?.onTab(tab);
   _npSaveView(true);
   window.NPWorkspace?.refreshDraftBar?.();
   if (tab !== 'map') {
@@ -22374,6 +22375,7 @@ window.loadDev = async function _devLazy () {
 <script src="/miniapp/record-edit.js" defer></script>
 <script src="/miniapp/resilience.js" defer></script>
 <script src="/miniapp/overview.js" defer></script>
+<script src="/miniapp/productivity.js" defer></script>
 </body>
 </html>
 
