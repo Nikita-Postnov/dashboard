@@ -4,6 +4,20 @@
 
   var api = window.NPMiniappOverview = {};
   var lastDelivery = 0, pendingDelivery = null, deliveryHost = null, focusHost = null;
+  var deliveryOwner = null;
+
+  function ownerId() {
+    var user = window.Telegram && window.Telegram.WebApp &&
+      window.Telegram.WebApp.initDataUnsafe &&
+      window.Telegram.WebApp.initDataUnsafe.user;
+    return user && user.id != null ? String(user.id) : '';
+  }
+
+  function todayPayload() {
+    if (String(window._npcoreTodayOwner == null ? '' :
+               window._npcoreTodayOwner) !== ownerId()) return null;
+    return window._npcoreTodayPayload || null;
+  }
 
   function create(tag, cls, label) {
     var element = document.createElement(tag);
@@ -219,6 +233,7 @@
     if (!force && lastDelivery && Date.now() - lastDelivery < 45000) return;
     var status = deliveryHost.querySelector('#np-delivery-state');
     if (status) status.textContent = 'Проверяю журнал…';
+    var requestedOwner = ownerId();
     pendingDelivery = (async function () {
       try {
         var response = await fetch('/api/delivery/reminders', {
@@ -227,6 +242,7 @@
         if (!response.ok) throw Error('HTTP ' + response.status);
         var data = await response.json();
         if (!data.ok) throw Error('invalid response');
+        if (requestedOwner !== ownerId()) return;
         lastDelivery = Date.now();
         renderDelivery(data);
         if (status) status.textContent = 'Последние зарегистрированные попытки';
@@ -239,10 +255,18 @@
   };
 
   api.onTab = function (tab) {
-    if (deliveryHost) deliveryHost.style.display = tab === 'reminders' ? '' : 'none';
+    if (deliveryHost) {
+      deliveryHost.style.display = tab === 'reminders' ? '' : 'none';
+      if (deliveryOwner !== ownerId()) {
+        deliveryOwner = ownerId();
+        lastDelivery = 0;
+        var entries = deliveryHost.querySelector('#np-delivery-entries');
+        if (entries) entries.replaceChildren();
+      }
+    }
     if (tab === 'reminders') api.refreshDelivery(false);
-    if (tab === 'today' && window._npcoreTodayPayload)
-      renderToday(window._npcoreTodayPayload);
+    var today = todayPayload();
+    if (tab === 'today' && today) renderToday(today);
   };
 
   function addDelivery(host) {
@@ -276,7 +300,8 @@
       addQuickCenter(host);
     }
     addDelivery(document.getElementById('reminders-list'));
-    if (window._npcoreTodayPayload) renderToday(window._npcoreTodayPayload);
+    var today = todayPayload();
+    if (today) renderToday(today);
     api.onTab(typeof window.currentTab === 'string'
       ? window.currentTab : (document.body.dataset.npView || 'today'));
   }
