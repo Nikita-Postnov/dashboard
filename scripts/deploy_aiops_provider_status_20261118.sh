@@ -12,6 +12,7 @@ infra_target=${4:-}
 infra_old=${5:-}
 repo=/root/dashboard
 aiops=/root/ai_ops
+watchdog=/root/adguard_groq_connect.sh
 service=dashboard.service
 marker=/var/lib/npcore/deployments/dashboard.sha
 dash_branch=fix/miniapp-aiops-provider-status-20261118
@@ -51,6 +52,7 @@ dir=$(mktemp -d /root/npcore-deploy-backups/aiops-provider-status-XXXXXXXX)
 worktree="$dir/dashboard-candidate"
 infra_repo="$dir/vps-infra"
 timer_was_active=0
+watchdog_timer_was_active=0
 changed_aiops=0
 changed_dashboard=0
 restarted=0
@@ -62,6 +64,10 @@ cleanup() {
   if [[ $finished -eq 0 && ( $changed_aiops -eq 1 || $changed_dashboard -eq 1 ) ]]; then
     echo "=== АВТОМАТИЧЕСКИЙ ОТКАТ ==="
     if [[ $changed_aiops -eq 1 ]]; then
+      if [[ -f "$dir/watchdog.before" ]]; then
+        cp -p "$dir/watchdog.before" "$watchdog.restore.$"
+        mv -f "$watchdog.restore.$" "$watchdog" || true
+      fi
       for file in ai_ops.py network_checks.py; do
         if [[ -f "$dir/$file.before" ]]; then
           cp -p "$dir/$file.before" "$aiops/.$file.restore.$$"
@@ -85,6 +91,9 @@ cleanup() {
     if [[ $restarted -eq 1 ]]; then systemctl restart "$service" || true; fi
   fi
   if [[ $timer_was_active -eq 1 ]]; then systemctl start ai_ops.timer || true; fi
+  if [[ $watchdog_timer_was_active -eq 1 ]]; then
+    systemctl start adguard-groq-watchdog.timer || true
+  fi
   cd /
   git -C "$repo" worktree remove --force "$worktree" >/dev/null 2>&1 || true
   echo "Отчёт и резервные копии: $dir"
@@ -112,18 +121,25 @@ for file in ai_ops.py network_checks.py; do
     exit 1
   }
 done
+test -f "$watchdog"
+git -C "$infra_repo" show "$infra_old:scripts/adguard_groq_connect.sh" | cmp -s "$watchdog" - || {
+  echo "Сторож AdGuard на VPS отличается от ожидаемой версии. Остановлено без изменений." >&2
+  exit 1
+}
 
 echo "=== СИНТАКСИС ==="
 python3 -m py_compile "$worktree/dashboard.py" "$infra_repo/ai_ops/ai_ops.py" "$infra_repo/ai_ops/network_checks.py"
 node --check "$worktree/miniapp_aiops_status.js"
 node --check "$worktree/test_miniapp_aiops_status.cjs"
+bash -n "$infra_repo/scripts/adguard_groq_connect.sh"
 bash -n "$worktree/scripts/deploy_aiops_provider_status_20261118.sh"
 
 echo "=== ТЕСТЫ AI-OPS ==="
 (
   cd "$infra_repo"
   python3 -m pytest -q tests/test_network_checks.py tests/test_aiops_incidents.py \
-    tests/test_aiops_openrouter_fallback.py tests/test_aiops_recovery.py tests/test_deploy_aiops.py
+    tests/test_aiops_openrouter_fallback.py tests/test_aiops_recovery.py \
+    tests/test_adguard_watchdog.py tests/test_deploy_aiops.py
 ) | tee "$dir/aiops-tests.log"
 
 echo "=== ТЕСТЫ DASHBOARD ==="
@@ -147,6 +163,7 @@ fi
 
 echo "=== РЕЗЕРВИРОВАНИЕ И ОСТАНОВКА ТАЙМЕРА ==="
 for file in ai_ops.py network_checks.py; do cp -p "$aiops/$file" "$dir/$file.before"; done
+cp -p "$watchdog" "$dir/watchdog.before"
 printf '%s\n' "$old" > "$dir/dashboard-before.sha"
 if [[ -f "$marker" ]]; then cp -p "$marker" "$dir/dashboard-marker.before"; fi
 if [[ -f /var/lib/npcore/deployments/aiops-vpsinfra.sha ]]; then
@@ -155,6 +172,14 @@ fi
 if systemctl is-active --quiet ai_ops.timer; then
   timer_was_active=1
   systemctl stop ai_ops.timer
+fi
+if systemctl is-active --quiet adguard-groq-watchdog.timer; then
+  watchdog_timer_was_active=1
+  systemctl stop adguard-groq-watchdog.timer
+fi
+if systemctl is-active --quiet adguard-groq-watchdog.service; then
+  echo "Сторож VPN сейчас выполняется — установка отменена без изменений" >&2
+  exit 1
 fi
 if systemctl is-active --quiet ai_ops.service ||
    pgrep -f '/root/ai_ops/ai_ops[.]py' >/dev/null; then
@@ -171,6 +196,9 @@ for file in network_checks.py ai_ops.py; do
   mv -f "$aiops/.$file.npcore.$$" "$aiops/$file"
 done
 python3 -m py_compile "$aiops/ai_ops.py" "$aiops/network_checks.py"
+install -m 755 "$infra_repo/scripts/adguard_groq_connect.sh" "$watchdog.npcore.$"
+mv -f "$watchdog.npcore.$" "$watchdog"
+bash -n "$watchdog"
 
 echo "=== ОБНОВЛЕНИЕ DASHBOARD ==="
 changed_dashboard=1
