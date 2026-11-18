@@ -71,6 +71,7 @@ test('single compact panel, unchanged quick buttons, all five categories',async(
     assert.equal(f.w.document.querySelectorAll('#np-productivity').length,1);
     assert.equal(f.w.document.getElementById('today-quick-voice').textContent,'Голос');
     assert.equal(f.root.querySelectorAll('[data-productivity-page]').length,5);
+    assert.doesNotMatch(f.root.textContent,/без новых вкладок/i);
     f.w.NPProductivity.onTab('notes');
     assert.equal(f.root.style.display,'none');
     f.w.NPProductivity.onTab('today');
