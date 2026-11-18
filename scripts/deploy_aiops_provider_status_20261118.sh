@@ -65,8 +65,8 @@ cleanup() {
     echo "=== АВТОМАТИЧЕСКИЙ ОТКАТ ==="
     if [[ $changed_aiops -eq 1 ]]; then
       if [[ -f "$dir/watchdog.before" ]]; then
-        cp -p "$dir/watchdog.before" "$watchdog.restore.$"
-        mv -f "$watchdog.restore.$" "$watchdog" || true
+        cp -p "$dir/watchdog.before" "$watchdog.restore.$BASHPID"
+        mv -f "$watchdog.restore.$BASHPID" "$watchdog" || true
       fi
       for file in ai_ops.py network_checks.py; do
         if [[ -f "$dir/$file.before" ]]; then
@@ -196,8 +196,8 @@ for file in network_checks.py ai_ops.py; do
   mv -f "$aiops/.$file.npcore.$$" "$aiops/$file"
 done
 python3 -m py_compile "$aiops/ai_ops.py" "$aiops/network_checks.py"
-install -m 755 "$infra_repo/scripts/adguard_groq_connect.sh" "$watchdog.npcore.$"
-mv -f "$watchdog.npcore.$" "$watchdog"
+install -m 755 "$infra_repo/scripts/adguard_groq_connect.sh" "$watchdog.npcore.$BASHPID"
+mv -f "$watchdog.npcore.$BASHPID" "$watchdog"
 bash -n "$watchdog"
 
 echo "=== ОБНОВЛЕНИЕ DASHBOARD ==="
