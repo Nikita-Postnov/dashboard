@@ -307,6 +307,9 @@ def main():
         print("UI_SHOP="+("PASS" if result["passed"] else "FAIL"))
         print("PHASES="+str(len(phases)))
         print("API_CALLS="+str(len(fake.calls)))
+        print("PAGE_ERRORS="+json.dumps(browser_errors[:4], ensure_ascii=False))
+        print("WARNINGS="+json.dumps(warnings[:4], ensure_ascii=False))
+        print("CURRENT_TAB="+str(result.get("current_tab", "")))
         print("SCREENSHOTS="+str(shots))
         print("REPORT="+str(out/"report.json"))
         if result.get("error"):
