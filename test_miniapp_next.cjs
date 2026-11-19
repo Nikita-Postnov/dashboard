@@ -181,3 +181,170 @@ test('Search button uses the existing unified search dialog', () => {
   assert.equal(typeof api.openSearch, 'function');
   assert.match(code, /search\.onclick=\(\)=>N\.openSearch\(\)/);
 });
+
+
+function tabSearchFixture() {
+  const listeners = {};
+  const opened = [];
+  const byId = new Map();
+  const tabButtons = [];
+  const makeElement = tag => {
+    const node = {
+      tagName: tag.toUpperCase(), children:[], attrs:{}, dataset:{}, style:{}, hidden:false,
+      id:'', className:'', textContent:'', value:'', _classes:new Set(),
+      append(...nodes){this.children.push(...nodes);},
+      replaceChildren(...nodes){this.children=[...nodes];},
+      setAttribute(key,value){this.attrs[key]=String(value);},
+      getAttribute(key){return this.attrs[key]??null;},
+      addEventListener(event,handler){this._events ||= {};this._events[event]=handler;},
+      focus(){}, blur(){}, click(){this.onclick?.();},
+      querySelector(selector){
+        if(selector==='.tab-label')return this.children.find(x=>x.className==='tab-label')||null;
+        if(selector==='.tab-icon')return this.children.find(x=>x.className==='tab-icon')||null;
+        if(selector==='.np-next-context')return this.children.find(x=>x.className==='np-next-context')||null;
+        if(selector==='button[data-np-nav-tab]'){
+          const queue=[...this.children];
+          while(queue.length){
+            const item=queue.shift();
+            if(item.attrs['data-np-nav-tab'])return item;
+            queue.push(...item.children);
+          }
+        }
+        return null;
+      },
+      querySelectorAll(selector){
+        if(selector==='button')return this.children.filter(x=>x.tagName==='BUTTON');
+        return [];
+      }
+    };
+    node.classList={
+      add(key){node._classes.add(key);},
+      remove(key){node._classes.delete(key);},
+      contains(key){return node._classes.has(key);},
+      toggle(key,force){
+        const active=force===undefined?!node._classes.has(key):!!force;
+        if(active)node._classes.add(key);else node._classes.delete(key);
+        return active;
+      }
+    };
+    Object.defineProperty(node,'id',{get(){return this._id||'';},set(id){
+      this._id=id;
+      if(id)byId.set(id,this);
+    }});
+    return node;
+  };
+  const menu=makeElement('div');
+  menu.querySelectorAll=selector=>selector===':scope > .tab'?tabButtons:[];
+  function addTab(tab,name,icon,opts={}) {
+    const b=makeElement('button');
+    b.dataset.tab=tab;
+    b.classList.add('tab');
+    b.hidden=!!opts.hidden;
+    if(opts.hiddenClass)b.classList.add('np-tab-hidden');
+    if(opts.displayNone)b.style.display='none';
+    if(opts.ariaHidden)b.setAttribute('aria-hidden','true');
+    const iconEl=makeElement('span');iconEl.className='tab-icon';iconEl.textContent=icon;
+    const label=makeElement('span');label.className='tab-label';label.textContent=name;
+    b.append(iconEl,label);
+    b.click=()=>opened.push(tab);
+    tabButtons.push(b);
+    return b;
+  }
+  addTab('calendar','Календарь','📅');
+  addTab('expenses','Расходы','💸');
+  addTab('gpt','GPT','💬');
+  addTab('secret','Скрытая вкладка','🔐',{hiddenClass:true});
+  addTab('other-hidden','Скрытая заметка','📝',{displayNone:true});
+  const navSearch=makeElement('div');
+  const inserts=[];
+  navSearch.parentNode={insertBefore(node){inserts.push(node);}};
+  const body=makeElement('body');
+  body.dataset.npView='today';
+  body.appendChild=node=>inserts.push(node);
+  const document={
+    readyState:'loading',body,
+    head:{appendChild(node){inserts.push(node);}},
+    createElement:makeElement,
+    createTextNode:text=>({textContent:String(text),children:[]}),
+    querySelector(sel){
+      if(sel==='.tabs')return menu;
+      if(sel==='.np-tab-search')return navSearch;
+      return null;
+    },
+    getElementById(id){return byId.get(id)||null;},
+    addEventListener(type,handler){listeners[type]=handler;}
+  };
+  let resets=0;
+  const window={
+    NPNextPersonalStorage:{getItem(){return null;},setItem(){}},
+    NPTabSearch:{reset(){resets++;}},
+    matchMedia:()=>({matches:true}),
+    addEventListener(){}
+  };
+  vm.runInNewContext(code,{window,document,navigator:{onLine:false},
+    setTimeout(){return 1;},clearTimeout(){},console,
+    fetch:async()=>({ok:true,json:async()=>({groups:{}})})});
+  listeners.DOMContentLoaded();
+  const api=window.NPMiniappNext;
+  api.openSearch();
+  const field=byId.get('np-next-query');
+  const suggestions=byId.get('np-next-tabs');
+  const results=byId.get('np-next-results');
+  function change(value){field.value=value;field.oninput();}
+  return {api,field,suggestions,results,change,opened,
+    get resets(){return resets;},tabs:tabButtons};
+}
+
+test('unified search suggests real Calendar tab without matching records',()=>{
+  const f=tabSearchFixture();
+  f.change('Календарь');
+  assert.equal(f.suggestions.hidden,false);
+  assert.match(f.suggestions.children[0].textContent,/Вкладки · 1/);
+  const button=f.suggestions.querySelector('button[data-np-nav-tab]');
+  assert.ok(button);
+  assert.equal(button.dataset.npNavTab,'calendar');
+  assert.equal(button.children[1].textContent,'Календарь');
+  button.onclick();
+  assert.deepEqual(f.opened,['calendar']);
+  assert.equal(f.resets,1);
+});
+
+test('unified search hides suggestions for empty and unmatched queries',()=>{
+  const f=tabSearchFixture();
+  assert.equal(f.suggestions.hidden,true);
+  f.change('нет такой вкладки');
+  assert.equal(f.suggestions.hidden,true);
+  f.change('расход');
+  assert.equal(f.suggestions.hidden,false);
+  assert.equal(f.suggestions.querySelector('button[data-np-nav-tab]').dataset.npNavTab,'expenses');
+  f.change('');
+  assert.equal(f.suggestions.hidden,true);
+});
+
+test('unified search respects hidden tabs and native navigation actions',()=>{
+  const f=tabSearchFixture();
+  f.change('скрыт');
+  assert.equal(f.suggestions.hidden,true);
+  assert.equal(f.api.matchingTabs('секретная').length,0);
+  f.change('gpt');
+  const button=f.suggestions.querySelector('button[data-np-nav-tab]');
+  button.onclick();
+  assert.deepEqual(f.opened,['gpt']);
+});
+
+test('Enter opens the first suggested tab without submitting search',()=>{
+  const f=tabSearchFixture();
+  f.change('кален');
+  let prevented=false;
+  f.field._events.keydown({key:'Enter',preventDefault(){prevented=true;}});
+  assert.equal(prevented,true);
+  assert.deepEqual(f.opened,['calendar']);
+});
+
+test('navigation suggestion uses text nodes, not raw user-controlled HTML',()=>{
+  const f=tabSearchFixture();
+  f.change('<img src=x onerror=alert(1)>');
+  assert.equal(f.suggestions.hidden,true);
+  assert.match(code,/tabResults\.append\(title,grid\)/);
+  assert.doesNotMatch(code,/tabResults\.innerHTML/);
+});

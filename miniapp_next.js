@@ -16,7 +16,7 @@
   const store = () => window.NPNextPersonalStorage || null;
   const notify = s => { if (typeof window.toast === 'function') window.toast(s); };
   let toolbar, navBtn, contextBar, compact = false, expanded = false;
-  let panel, queryInput, results, filter = '', timer, controller;
+  let panel, queryInput, tabResults, results, filter = '', timer, controller;
   let syncEnabled = false, syncBusy = false, syncTimer, dirty = 0, retry = false, applying = false;
 
   function css() {
@@ -39,6 +39,13 @@
       '#np-next-filters{display:flex;gap:6px;overflow-x:auto;padding:0 10px 8px}',
       '#np-next-filters button{flex:none;font-size:12px;border-radius:15px;padding:7px 9px;background:var(--secondary);color:var(--text);border:1px solid var(--border)}',
       '#np-next-filters button[aria-pressed=true]{border-color:var(--link);color:var(--link)}',
+      '#np-next-tabs[hidden]{display:none!important}',
+      '#np-next-tabs{padding:3px 12px 12px;max-height:29dvh;overflow-y:auto;overscroll-behavior:contain}',
+      '#np-next-tab-title{font-size:13px;font-weight:700;color:var(--hint);margin:0 0 9px}',
+      '#np-next-tab-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}',
+      '#np-next-tabs button{display:flex;gap:7px;align-items:center;justify-content:center;min-width:0;min-height:46px;padding:10px 9px;border:1px solid var(--border);border-radius:12px;background:var(--secondary);color:var(--text);font:inherit;font-size:14px;line-height:1.25;cursor:pointer;overflow-wrap:anywhere}',
+      '#np-next-tabs button:focus-visible{outline:3px solid var(--link);outline-offset:1px}',
+      '#np-next-tabs .np-next-tab-icon{flex:none;font-size:17px}',
       '#np-next-results{overflow:auto;padding:8px 12px 16px;overscroll-behavior:contain}',
       '.np-next-group{font-size:13px;font-weight:650;color:var(--hint);margin:11px 0 6px}',
       '.np-next-hit{padding:10px;border:1px solid var(--border);border-radius:10px;background:var(--secondary);margin-bottom:8px;overflow-wrap:anywhere}',
@@ -116,13 +123,16 @@
     panel.setAttribute('aria-label','Единый поиск NPCore');
     const box=make('div');box.id='np-next-dialog';
     const heading=make('div');heading.id='np-next-head';
-    heading.append(make('strong','🔎 Поиск по всем данным'));
+    heading.append(make('strong','🔎 Поиск по вкладкам и данным'));
     const close=make('button','×');close.type='button';
     close.setAttribute('aria-label','Закрыть поиск');close.onclick=()=>N.closeSearch();
     heading.append(close);
     queryInput=make('input');queryInput.id='np-next-query';
     queryInput.type='search';queryInput.maxLength=150;
-    queryInput.placeholder='Записи, расходы, календарь, GPT…';
+    queryInput.placeholder='Название вкладки или текст записи…';
+    queryInput.setAttribute('aria-label','Поиск вкладок и записей');
+    tabResults=make('section');tabResults.id='np-next-tabs';tabResults.hidden=true;
+    tabResults.setAttribute('aria-label','Найденные вкладки');
     const categories=make('div');categories.id='np-next-filters';
     for(const [id,label] of [['','Все'],...kinds.map(k=>[k,names[k]])]){
       const button=make('button',label);button.type='button';
@@ -138,18 +148,83 @@
     results=make('div');results.id='np-next-results';
     queryInput.oninput=()=>{
       clearTimeout(timer);controller?.abort();
+      showMatchingTabs(queryInput.value);
       timer=setTimeout(runSearch,300);
     };
-    box.append(heading,queryInput,categories,results);panel.append(box);
+    queryInput.addEventListener('keydown',event=>{
+      if(event.key!=='Enter')return;
+      const first=tabResults.querySelector('button[data-np-nav-tab]');
+      if(first){
+        event.preventDefault();
+        first.click();
+      }
+    });
+    box.append(heading,queryInput,tabResults,categories,results);panel.append(box);
     panel.onclick=e=>{if(e.target===panel)N.closeSearch();};
     document.body.appendChild(panel);
   }
+  // Suggest only tabs visible to this account. Reuse their real click handlers,
+  // including special routes such as the game, instead of recreating navigation.
+  function searchFold(value){
+    return String(value||'').trim().toLocaleLowerCase('ru').replace(/ё/g,'е');
+  }
+  function matchingTabs(query){
+    const needle=searchFold(query);
+    if(!needle)return [];
+    const menu=document.querySelector('.tabs');
+    if(!menu)return [];
+    return Array.from(menu.querySelectorAll(':scope > .tab')).filter(button=>{
+      if(button.hidden||button.classList.contains('np-tab-hidden')||
+         button.style.display==='none'||button.getAttribute('aria-hidden')==='true')
+        return false;
+      const label=button.querySelector('.tab-label');
+      return label&&searchFold(label.textContent).includes(needle);
+    }).sort((left,right)=>{
+      const a=searchFold(left.querySelector('.tab-label').textContent);
+      const b=searchFold(right.querySelector('.tab-label').textContent);
+      return Number(!a.startsWith(needle))-Number(!b.startsWith(needle));
+    });
+  }
+  function showMatchingTabs(query){
+    if(!tabResults)return;
+    const matches=matchingTabs(query);
+    tabResults.replaceChildren();
+    tabResults.hidden=!matches.length;
+    if(!matches.length)return;
+    const title=make('div','Вкладки · '+matches.length);
+    title.id='np-next-tab-title';
+    const grid=make('div');grid.id='np-next-tab-grid';
+    for(const tab of matches.slice(0,12)){
+      const nav=make('button');
+      nav.type='button';
+      nav.dataset.npNavTab=tab.dataset.tab;
+      nav.setAttribute('data-np-nav-tab',tab.dataset.tab);
+      const icon=tab.querySelector('.tab-icon')?.textContent||'';
+      if(icon)nav.append(make('span',icon,'np-next-tab-icon'));
+      nav.append(make('span',tab.querySelector('.tab-label').textContent));
+      nav.onclick=()=>{
+        // A tab can become hidden between searching and tapping.
+        if(tab.hidden||tab.classList.contains('np-tab-hidden')||
+           tab.style.display==='none')return;
+        N.closeSearch();
+        window.NPTabSearch?.reset?.();
+        tab.click();
+      };
+      grid.append(nav);
+    }
+    tabResults.append(title,grid);
+    if(matches.length>12)
+      tabResults.append(make('div','Показаны первые 12 вкладок. Уточни название.'));
+  }
+  N.matchingTabs=matchingTabs;
+
   N.openSearch=function(kind=''){
     modal();filter=kinds.includes(kind)?kind:'';
     for(const b of panel.querySelectorAll('#np-next-filters button'))
       b.setAttribute('aria-pressed',String(b.dataset.kind===filter));
     panel.hidden=false;
-    results.replaceChildren(make('span','Введи минимум два символа.'));
+    showMatchingTabs(queryInput.value);
+    results.replaceChildren(make('span','Введи название вкладки или минимум два символа из записи.'));
     queryInput.focus();
     if(queryInput.value.trim().length>=2)runSearch();
   };
@@ -219,12 +294,13 @@
       }
       results.append(group);
     }
-    if(!count)results.append(make('div','Ничего не найдено.'));
+    if(!count)results.append(make('div',tabResults&&!tabResults.hidden?'Совпадений в записях нет.':'Ничего не найдено.'));
   }
   async function runSearch(){
     if(!panel||panel.hidden)return;
     const q=queryInput.value.trim();
-    if(q.length<2){results.replaceChildren(make('span','Введи минимум два символа.'));return;}
+    showMatchingTabs(q);
+    if(q.length<2){results.replaceChildren(make('span','Для поиска записей введи минимум два символа.'));return;}
     controller?.abort();
     const ctl=controller=new AbortController();
     results.replaceChildren(make('span','Ищу по твоим данным…'));
