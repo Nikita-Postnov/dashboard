@@ -98,7 +98,7 @@
     host.appendChild(row(
       field('На какой день составить план',day,
         'Например, на завтра: выбери дату в календаре.'),
-      button('Подобрать время',()=>{api.day=day.value;render();})
+      button('Подобрать время',()=>{api.day=day.value;api.planRequestedDay=day.value;render();})
     ));
     const stamp=day.value;
     api.day=stamp;
@@ -111,9 +111,12 @@
       'с учетом занятых часов. Календарь меняется только после нажатия «Добавить в календарь».',
       'np-productivity-muted'));
     if(!data.items.length){
-      host.appendChild(card('Нет подходящих задач',
-        'Сначала создай задачу с высокой важностью или сроком, затем нажми «Подобрать время».'));
+      host.appendChild(card(api.planRequestedDay===stamp ? 'Подбор выполнен: предложений нет' : 'Нет предложений для планирования',
+        'Подходящих незавершенных задач нет либо свободные интервалы заняты. Подбор учитывает просроченные задачи, задачи со сроком на выбранный день и задачи с высоким приоритетом. Проверь срок и важность задач или выбери другой день.'));
       return;
+    }
+    if(api.planRequestedDay===stamp){
+      host.appendChild($('p','Подбор выполнен: предложено интервалов — '+data.items.length+'.', 'np-productivity-muted'));
     }
     for(const item of data.items){
       const el=card(item.text||'Задача #'+item.todo_id,item.reason);
