@@ -2,6 +2,11 @@
 from __future__ import annotations
 
 import base64
+import json
+
+import httpx
+import yandex_disk as Y
+from test_yandex_disk import Remote
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -19,9 +24,20 @@ PNG = base64.b64decode(
 
 
 @pytest.fixture
-def app_data(tmp_path):
+def app_data(tmp_path, monkeypatch):
     root = tmp_path / "storage"
     root.mkdir()
+    remote = Remote()
+    config = tmp_path / "yandex.json"
+    config.write_text(json.dumps({"token": "private-test-token"}))
+    config.chmod(0o600)
+    monkeypatch.setattr(Y, "CONFIG_PATH", config)
+    monkeypatch.setattr(Y, "client", lambda: httpx.AsyncClient(
+        transport=httpx.MockTransport(remote.handle), follow_redirects=False))
+    remote.dirs.update({
+        Y.ROOT + "/Files/Скриншоты",
+        Y.ROOT + "/Files/Скриншоты/NP Screenshot",
+    })
     store = desk_link.Store(tmp_path / "desk_link.db")
 
     def token(uid):
@@ -42,7 +58,7 @@ def app_data(tmp_path):
         },
     }
     bridge.register(app, ctx)
-    return TestClient(app), token(OWNER), token(GUEST), root
+    return TestClient(app), token(OWNER), token(GUEST), remote
 
 
 def upload(client, bearer, contents=PNG, filename="capture.png"):
@@ -53,14 +69,13 @@ def upload(client, bearer, contents=PNG, filename="capture.png"):
 
 
 def test_owner_upload_is_visible_in_existing_miniapp_disk(app_data):
-    client, owner, _guest, root = app_data
+    client, owner, _guest, remote = app_data
     result = upload(client, owner)
     assert result.status_code == 200, result.text
     body = result.json()
     assert body["ok"] and body["folder"] == "Скриншоты/NP Screenshot"
     assert body["entry"]["preview"] == "image"
-    saved = root / body["entry"]["rel"]
-    assert saved.is_file() and saved.read_bytes() == PNG
+    assert remote.files[Y.ROOT + "/Files/" + body["entry"]["rel"]] == PNG
     listed = client.get("/api/desk/screenshots/list",
                         headers={"Authorization": "Bearer " + owner})
     assert listed.status_code == 200
@@ -69,22 +84,22 @@ def test_owner_upload_is_visible_in_existing_miniapp_disk(app_data):
 
 
 def test_no_token_or_guest_device_cannot_upload_or_list(app_data):
-    client, _owner, guest, root = app_data
+    client, _owner, guest, remote = app_data
     for token in ("", guest):
         outcome = upload(client, token)
         assert outcome.status_code in (401, 403), outcome.text
         params = {"Authorization": "Bearer " + token} if token else {}
         listing = client.get("/api/desk/screenshots/list", headers=params)
         assert listing.status_code in (401, 403)
-    assert not list(root.rglob("*.png"))
+    assert not remote.files
 
 
 def test_revoked_owner_token_cannot_upload(app_data, tmp_path):
-    client, token, _guest, root = app_data
+    client, token, _guest, remote = app_data
     store = desk_link.Store(tmp_path / "desk_link.db")
     desk_link.disconnect(store, token, lambda uid: uid == OWNER)
     assert upload(client, token).status_code == 401
-    assert not list(root.rglob("*.png"))
+    assert not remote.files
 
 
 @pytest.mark.parametrize("content,filename", [
@@ -93,30 +108,30 @@ def test_revoked_owner_token_cannot_upload(app_data, tmp_path):
     (PNG[:20], "capture.png"),
 ])
 def test_reject_bad_image_or_extension_without_partial_files(app_data, content, filename):
-    client, token, _guest, root = app_data
+    client, token, _guest, remote = app_data
     outcome = upload(client, token, content, filename)
     assert outcome.status_code == 400
-    assert not list(root.rglob("*.png"))
-    assert not list(root.rglob("*.tmp"))
+    assert not remote.files
+    assert not remote.files
 
 
 def test_complete_png_validation_rejects_corrupt_idat(app_data):
-    client, token, _guest, root = app_data
+    client, token, _guest, remote = app_data
     corrupted = bytearray(PNG)
     corrupted[45] ^= 0xFF
     result = upload(client, token, bytes(corrupted))
     assert result.status_code == 400
-    assert not list(root.rglob("*.png"))
-    assert not list(root.rglob("*.tmp"))
+    assert not remote.files
+    assert not remote.files
 
 
 def test_size_limit_rejects_upload_without_remaining_partial_file(app_data):
-    client, token, _guest, root = app_data
+    client, token, _guest, remote = app_data
     # Valid first PNG header and then a payload exceeding the 15 MB threshold.
     outcome = upload(client, token, PNG + b"x" * (15 * 1024 * 1024))
     assert outcome.status_code == 413
-    assert not list(root.rglob("*.png"))
-    assert not list(root.rglob("*.tmp"))
+    assert not remote.files
+    assert not remote.files
 
 
 def test_native_route_requires_scoped_desktop_token():
