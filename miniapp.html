@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru" id="npcore-miniapp">
+<html lang="ru" id="npcore-miniapp" class="np-first-frame-pending">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
@@ -2429,6 +2429,44 @@ html#npcore-miniapp body #spell-list .sp-hist-entry > button.sp-hist-x {
 }
 html#npcore-miniapp body #sp-in::placeholder { color:#202020 !important; opacity:1 !important; }
 </style>
+<style id="npcore-first-frame-style">
+/* Assemble the first Today screen offscreen, then reveal it in one paint. */
+html#npcore-miniapp.np-first-frame-pending body {
+  visibility:hidden!important;
+}
+</style>
+<script id="npcore-first-frame-script">
+(function () {
+  var domReady = document.readyState !== 'loading';
+  var todayReady = !!window._npcoreTodaySettled;
+  var revealed = false;
+  var scheduled = false;
+  var fallback = setTimeout(reveal, 8000);
+  function reveal() {
+    if (revealed) return;
+    revealed = true;
+    clearTimeout(fallback);
+    document.documentElement.classList.remove('np-first-frame-pending');
+  }
+  function check() {
+    if (!domReady || !todayReady || scheduled || revealed) return;
+    scheduled = true;
+    requestAnimationFrame(function () {
+      requestAnimationFrame(reveal);
+    });
+  }
+  if (!domReady) document.addEventListener('DOMContentLoaded', function () {
+    domReady = true;
+    check();
+  }, {once:true});
+  if (!todayReady) window.addEventListener('npcore-today-settled', function () {
+    todayReady = true;
+    check();
+  }, {once:true});
+  check();
+})();
+</script>
+<noscript><style>html#npcore-miniapp.np-first-frame-pending body{visibility:visible!important}</style></noscript>
 <style id="npcore-nav-first-paint">
 /* Hide tab grid before deferred JavaScript mounts the two-button toolbar. */
 html#npcore-miniapp body.np-next-compact:not(.np-next-nav-open) .tabs {
