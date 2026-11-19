@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Read-only audit orchestrator. Tests use temporary fixtures, never live user CRUD.
+
+Run from an isolated worktree of the deployed MiniApp revision. Results are
+evidence of covered test scenarios, NOT proof of complete browser CRUD.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+
+SUITES = [
+    "test_creation_attachments.py",
+    "test_record_features.py",
+    "test_workspace_api.py",
+    "test_miniapp_productivity.py",
+    "test_miniapp_next.py",
+    "test_shared_widget_integration.py",
+    "test_birthdays.py",
+    "test_shop.py",
+    "test_colleagues.py",
+    "test_shared_api.py",
+    "test_receipt_expenses.py",
+    "test_storage_transfer.py",
+    "test_yandex_disk.py",
+    "test_meme_search.py",
+    "test_screenshot_bridge.py",
+]
+
+# Every entry is a named, real UI tab. Modules are representative test evidence,
+# not a claim that every behavior of that tab is covered.
+TABS = [
+    ("today", "Сегодня", ["test_miniapp_productivity.py"]),
+    ("reminders", "Напоминания", ["test_creation_attachments.py", "test_workspace_api.py", "test_record_features.py"]),
+    ("notes", "Заметки", ["test_creation_attachments.py", "test_workspace_api.py", "test_record_features.py"]),
+    ("memes", "Мемы", ["test_meme_search.py"]),
+    ("todos", "Задачи", ["test_creation_attachments.py", "test_workspace_api.py", "test_record_features.py"]),
+    ("map", "Карта", []),
+    ("shop", "Купить", ["test_shop.py"]),
+    ("subs", "Подписки", []),
+    ("expenses", "Расходы", ["test_receipt_expenses.py"]),
+    ("meters", "Счётчики", []),
+    ("calculator", "Калькулятор", []),
+    ("colleagues", "Коллеги", ["test_colleagues.py"]),
+    ("shared", "Общие", ["test_shared_api.py", "test_shared_widget_integration.py"]),
+    ("watch", "Слежение", []),
+    ("words", "Словарь", []),
+    ("spell", "Правописание", []),
+    ("translator", "Переводчик", []),
+    ("checks", "Тренировка", ["test_record_features.py"]),
+    ("checks2", "Чек-лист", ["test_record_features.py"]),
+    ("calendar", "Календарь", ["test_miniapp_productivity.py"]),
+    ("birthdays", "Дни рождения", ["test_birthdays.py"]),
+    ("search", "Поиск", ["test_miniapp_next.py"]),
+    ("help", "Команды", []),
+    ("qa", "Тестирование", []),
+    ("dev", "Разработка", []),
+    ("system", "Система", []),
+    ("vault", "Пароли", []),
+    ("gpt", "GPT", ["test_miniapp_next.py"]),
+    ("storage", "Хранилище", ["test_storage_transfer.py", "test_yandex_disk.py", "test_screenshot_bridge.py"]),
+    ("game", "Игра", []),
+]
+
+# Each listed test has been reviewed for the specific operation shown.
+# Four green checks here mean an API/logic cycle only, not a browser E2E cycle.
+CRUD = {
+    "shop": {
+        "create": ["test_create_and_list"],
+        "read": ["test_create_and_list"],
+        "update_status": ["test_toggle_marks_bought"],
+        "delete": ["test_delete_and_undo"],
+    },
+    "birthdays": {
+        "create": ["test_create_inherits_context"],
+        "read": ["test_list_only_owner"],
+        "edit": ["test_update_with_foreign_interleaved"],
+        "delete": ["test_delete_with_foreign"],
+    },
+    "colleagues": {
+        "create": ["test_crud_is_private_and_stale_edit_keeps_data"],
+        "read": ["test_crud_is_private_and_stale_edit_keeps_data"],
+        "edit": ["test_crud_is_private_and_stale_edit_keeps_data"],
+        "delete": ["test_crud_is_private_and_stale_edit_keeps_data"],
+    },
+    "shared": {
+        "create": ["test_full_flow"],
+        "read": ["test_full_flow"],
+        "edit": ["test_full_flow"],
+        "delete": ["test_full_flow"],
+    },
+}
+
+def testcases(path):
+    found = {}
+    if not path.is_file():
+        return found
+    for test in ET.parse(path).getroot().iter("testcase"):
+        name = test.get("name", "")
+        module = test.get("classname", "").split(".")[-1] + ".py"
+        if module not in SUITES:
+            module = Path(test.get("file", "")).name or module
+        outcome = "passed"
+        for tag in ("failure", "error", "skipped"):
+            if test.find(tag) is not None:
+                outcome = tag
+                break
+        found.setdefault(module, []).append({"name": name, "status": outcome})
+    return found
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output", required=True)
+    args = parser.parse_args()
+    out = Path(args.output)
+    out.mkdir(parents=True, exist_ok=True)
+    if len(TABS) != 30 or len({tab[0] for tab in TABS}) != 30:
+        raise RuntimeError("The 30-tab manifest is inconsistent")
+    absent = [name for name in SUITES if not Path(name).is_file()]
+    if absent:
+        print("Missing files:", ", ".join(absent), file=sys.stderr)
+        return 2
+    env = os.environ.copy()
+    env.pop("PYTHONPATH", None)
+    env.pop("LD_PRELOAD", None)
+    env.pop("LD_LIBRARY_PATH", None)
+    xml = out / "pytest.xml"
+    with (out / "pytest.log").open("w", encoding="utf-8") as log:
+        try:
+            completed = subprocess.run(
+                [sys.executable, "-m", "pytest", "-q",
+                 "--junitxml=" + str(xml), *SUITES],
+                stdout=log, stderr=subprocess.STDOUT,
+                timeout=360, env=env, check=False,
+            )
+            pytest_code = completed.returncode
+        except subprocess.TimeoutExpired:
+            pytest_code = 124
+    with (out / "node.log").open("w", encoding="utf-8") as log:
+        try:
+            completed = subprocess.run(
+                ["node", "--test", "test_miniapp_next.cjs"],
+                stdout=log, stderr=subprocess.STDOUT,
+                timeout=90, env=env, check=False,
+            )
+            node_code = completed.returncode
+        except subprocess.TimeoutExpired:
+            node_code = 124
+    cases = testcases(xml)
+    status = {}
+    for key, label, modules in TABS:
+        collected = [t for module in modules for t in cases.get(module, [])]
+        failures = [t["name"] for t in collected if t["status"] in ("failure", "error")]
+        skipped = [t["name"] for t in collected if t["status"] == "skipped"]
+        passed = sum(t["status"] == "passed" for t in collected)
+        if failures:
+            mark = "FAIL"
+        elif not collected:
+            mark = "NOT_COVERED"
+        else:
+            mark = "PARTIAL"  # Passing module tests alone never prove full UI/CRUD.
+        evidence = {}
+        names_passed = {t["name"].split("[", 1)[0] for t in collected if t["status"] == "passed"}
+        for action, known_tests in CRUD.get(key, {}).items():
+            evidence[action] = "PASS" if all(t in names_passed for t in known_tests) else "NOT_COVERED"
+        status[key] = {
+            "label": label, "status": mark, "pytest_passed": passed,
+            "pytest_failed": failures, "pytest_skipped": skipped,
+            "modules": modules, "backend_crud_evidence": evidence,
+            "browser_crud": "NOT_TESTED",
+        }
+    report = {
+        "generated_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "pytest_exit": pytest_code, "node_exit": node_code,
+        "selected_suites": SUITES, "tabs": status,
+        "warning": "Only representative isolated unit/API scenarios were executed. "
+                   "This is NOT a complete 30-tab functional/browser CRUD audit.",
+    }
+    (out / "matrix.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    rows = [
+        "# MiniApp CRUD audit — intermediate matrix",
+        "",
+        f"Pytest exit code: `{pytest_code}`; Node exit code: `{node_code}`.",
+        "",
+        "| Tab | Isolated tests passed | Status | Explicit backend CRUD evidence |",
+        "|---|---:|---|---|",
+    ]
+    for key, item in status.items():
+        action = ", ".join(f"{name}: {flag}" for name, flag in item["backend_crud_evidence"].items()) or "Not yet assessed"
+        rows.append(f"| {item['label']} | {item['pytest_passed']} | {item['status']} | {action} |")
+    rows.extend([
+        "",
+        "PARTIAL means the selected tests passed but full CRUD and browser interactions are not established.",
+        "NOT_COVERED means this selected suite provides no direct evidence; it is not a product failure.",
+        "Browser CRUD was not executed; no live user data were intentionally changed.",
+    ])
+    (out / "matrix.md").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    print("\n".join(rows))
+    print("\nFiles:", out / "matrix.json", out / "matrix.md", out / "pytest.log", out / "node.log")
+    print("SUMMARY:", {"pytest": pytest_code, "node": node_code,
+                       "partial": sum(x["status"] == "PARTIAL" for x in status.values()),
+                       "not_covered": sum(x["status"] == "NOT_COVERED" for x in status.values()),
+                       "failed_tabs": sum(x["status"] == "FAIL" for x in status.values())})
+    return 0 if pytest_code == 0 and node_code == 0 else 1
+
+if __name__ == "__main__":
+    raise SystemExit(main())
