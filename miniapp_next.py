@@ -160,6 +160,70 @@ def _fold(value):
     return str(value or "").casefold().replace("ё", "е")
 
 
+_EN_KEYS = "qwertyuiop[]asdfghjkl;'zxcvbnm,."
+_RU_KEYS = "йцукенгшщзхъфывапролджэячсмитьбю"
+_EN_TO_RU = str.maketrans(_EN_KEYS, _RU_KEYS)
+_RU_TO_EN = str.maketrans(_RU_KEYS, _EN_KEYS)
+_WORDS = re.compile(r"[^\\W_]+", re.UNICODE)
+
+
+def _query_forms(query):
+    original = _fold(query)
+    latin = sum("a" <= ch <= "z" for ch in original)
+    russian = sum("а" <= ch <= "я" for ch in original)
+    converted = (original.translate(_EN_TO_RU) if latin >= 2 and latin > russian
+                 else original.translate(_RU_TO_EN) if russian >= 2 and russian > latin
+                 else original)
+    return (original, converted) if converted != original else (original,)
+
+
+def _near_word(source, target):
+    if not (source.isalpha() and target.isalpha()):
+        return False
+    if len(source) < 4 or len(target) < 4 or max(len(source), len(target)) > 32:
+        return False
+    allowed = 1 if max(len(source), len(target)) <= 5 else 2
+    if abs(len(source) - len(target)) > allowed:
+        return False
+    previous, before_previous = list(range(len(target) + 1)), None
+    for i, a in enumerate(source, 1):
+        current = [i]
+        for j, b in enumerate(target, 1):
+            cost = 0 if a == b else 1
+            distance = min(current[j - 1] + 1, previous[j] + 1,
+                           previous[j - 1] + cost)
+            if (before_previous is not None and i > 1 and j > 1
+                    and a == target[j - 2] and source[i - 2] == b):
+                distance = min(distance, before_previous[j - 2] + 1)
+            current.append(distance)
+        if min(current) > allowed:
+            return False
+        before_previous, previous = previous, current
+    return previous[-1] <= allowed
+
+
+def _match_score(text, forms):
+    hay = _fold(text)
+    for index, query in enumerate(forms):
+        if query in hay:
+            return 100 - index * 10
+    words = _WORDS.findall(hay)
+    if not words:
+        return 0
+    for index, query in enumerate(forms):
+        parts = _WORDS.findall(query)
+        if not parts:
+            continue
+        if all(any(part in word for word in words) for part in parts):
+            return 75 - index * 10
+    for index, query in enumerate(forms):
+        parts = _WORDS.findall(query)
+        if parts and all(any(part in word or _near_word(part, word)
+                             for word in words) for part in parts):
+            return 35 - index * 5
+    return 0
+
+
 def _snippet(text, query, length=260):
     text = " ".join(str(text or "").split())
     at = _fold(text).find(_fold(query))
@@ -179,15 +243,33 @@ def unified_search(uid, query, env, path=CHAT_DB, limit=12):
     query = " ".join(query.split())
     if not 2 <= len(query) <= 150:
         raise ValueError("Запрос: от 2 до 150 символов")
+    forms = _query_forms(query)
     groups = {name: [] for name in _GROUPS}
-    records = env["_record_features"].search(uid, query)
-    for kind in ("notes", "todos", "checks", "reminders"):
-        for item in (records.get(kind) or [])[:limit]:
-            groups[kind].append(_hit(kind, item.get("id"), item.get("text", ""), query,
-                                      date=item.get("datetime_local") or item.get("created_at") or "",
-                                      list=item.get("list") or ""))
+    store = env["_record_features"]
+    fallback = None
+    if not callable(getattr(store, "collection", None)):
+        fallback = store.search(uid, query)
+    for kind, singular in (("notes", "note"), ("todos", "todo"),
+                           ("checks", "check"), ("reminders", "reminder")):
+        records = (store.collection(uid, singular) if fallback is None
+                   else fallback.get(kind) or [])
+        ranked = []
+        for item in records:
+            text = str(item.get("text") or "")
+            searchable = " ".join((text, str(item.get("list") or ""),
+                                  " ".join(map(str, item.get("tags") or [])),
+                                  " ".join(str(a.get("name", "")) for a in
+                                           (item.get("attachments") or []) if isinstance(a, dict))))
+            strength = _match_score(searchable, forms)
+            if strength:
+                ranked.append((strength, _hit(
+                    kind, item.get("id"), text, query,
+                    date=item.get("datetime_local") or item.get("created_at") or "",
+                    list=item.get("list") or "")))
+        ranked.sort(key=lambda item: item[0], reverse=True)
+        groups[kind] = [item for _, item in ranked[:limit]]
+
     main_path = env["DB_PATH"]
-    # Other categories use the same per-user SQLite models as their existing routes.
     conn = sqlite3.connect(str(main_path), timeout=8)
     conn.row_factory = sqlite3.Row
     try:
@@ -195,12 +277,14 @@ def unified_search(uid, query, env, path=CHAT_DB, limit=12):
             rows = conn.execute(
                 "SELECT id,category,note,amount,day FROM expenses WHERE user_id=? "
                 "ORDER BY id DESC LIMIT 15000", (uid,)).fetchall()
+            ranked = []
             for row in rows:
                 desc = str(row["note"] or "") + " " + str(row["category"] or "") + " " + str(row["amount"])
-                if _fold(query) in _fold(desc):
-                    groups["expenses"].append(_hit("expenses", row["id"], desc, query, date=row["day"]))
-                    if len(groups["expenses"]) >= limit:
-                        break
+                strength = _match_score(desc, forms)
+                if strength:
+                    ranked.append((strength, _hit("expenses", row["id"], desc, query, date=row["day"])))
+            ranked.sort(key=lambda item: item[0], reverse=True)
+            groups["expenses"] = [item for _, item in ranked[:limit]]
         except sqlite3.OperationalError as exc:
             if "no such table" not in str(exc):
                 raise
@@ -208,12 +292,14 @@ def unified_search(uid, query, env, path=CHAT_DB, limit=12):
             rows = conn.execute(
                 "SELECT id,text,datetime_local FROM np_personal_calendar_events "
                 "WHERE user_id=? ORDER BY datetime_local DESC LIMIT 15000", (uid,)).fetchall()
+            ranked = []
             for row in rows:
-                if _fold(query) in _fold(row["text"]):
-                    groups["calendar"].append(
-                        _hit("calendar", row["id"], row["text"], query, date=row["datetime_local"]))
-                    if len(groups["calendar"]) >= limit:
-                        break
+                strength = _match_score(row["text"], forms)
+                if strength:
+                    ranked.append((strength, _hit("calendar", row["id"], row["text"],
+                                                  query, date=row["datetime_local"])))
+            ranked.sort(key=lambda item: item[0], reverse=True)
+            groups["calendar"] = [item for _, item in ranked[:limit]]
         except sqlite3.OperationalError as exc:
             if "no such table" not in str(exc):
                 raise
@@ -224,15 +310,19 @@ def unified_search(uid, query, env, path=CHAT_DB, limit=12):
         rows = conn.execute(
             "SELECT chat_id,payload FROM np_gpt_chats "
             "WHERE user_id=? AND deleted=0 ORDER BY ts DESC LIMIT 20", (uid,)).fetchall()
+        ranked = []
         for row in rows:
             chat = json.loads(row["payload"])
             texts = [chat.get("title", "")] + [
                 str(m.get("content") or "") for m in chat.get("msgs", []) if isinstance(m, dict)]
-            match = next((text for text in texts if _fold(query) in _fold(text)), None)
-            if match is not None:
-                groups["gpt"].append(_hit("gpt", chat["id"], match, query, title=chat.get("title", "Чат")))
-                if len(groups["gpt"]) >= limit:
-                    break
+            candidates = [(score, text) for text in texts
+                          if (score := _match_score(text, forms))]
+            if candidates:
+                strength, match = max(candidates, key=lambda item: item[0])
+                ranked.append((strength, _hit("gpt", chat["id"], match, query,
+                                              title=chat.get("title", "Чат"))))
+        ranked.sort(key=lambda item: item[0], reverse=True)
+        groups["gpt"] = [item for _, item in ranked[:limit]]
     finally:
         conn.close()
     return {"ok": True, "q": query, "groups": groups,
