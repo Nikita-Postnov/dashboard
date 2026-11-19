@@ -219,6 +219,9 @@
     } catch (err) {
       if (session.cancelled) {
         finish(session, session.acc || '⏹ Генерация остановлена');
+      } else if (err.fatal) {
+        interrupted = null;
+        finish(session, errorText(session, err.message || 'Ошибка запроса к ИИ.'));
       } else {
         interrupted = session;
         finish(session, errorText(session, 'Соединение прервано. Ответ можно восстановить.'));
