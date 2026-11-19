@@ -266,3 +266,18 @@ test('rules are clearly manual and do not promise automatic notifications',async
     assert.equal(f.sent.filter(x=>x.method!=='GET').length,0);
   }finally{f.dom.window.close();}
 });
+
+test('plan action confirms a completed empty selection instead of silently refreshing',async()=>{
+  const f=fixture({plan:{ok:true,items:[]}});
+  try {
+    await f.open('plan');
+    assert.match(f.root.textContent,/Нет предложений для планирования/);
+    const pick=[...f.root.querySelectorAll('button')].find(e=>e.textContent==='Подобрать время');
+    assert.ok(pick);
+    const n=f.sent.filter(x=>x.url.startsWith('/api/productivity/plan?')).length;
+    pick.click();await tick();await tick();
+    assert.match(f.root.textContent,/Подбор выполнен: предложений нет/);
+    assert.match(f.root.textContent,/свободные интервалы заняты/);
+    assert.ok(f.sent.filter(x=>x.url.startsWith('/api/productivity/plan?')).length>n);
+  }finally{f.dom.window.close();}
+});
