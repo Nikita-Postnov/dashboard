@@ -101,7 +101,8 @@ console.log('Vault card JS syntax OK');
 NODE
 
 echo "=== РЕГРЕССИЯ ХРАНИЛИЩА И MINIAPP ==="
-node --test test_vault_card_click.cjs test_vault_copy_value.cjs \
+test -d "$repo/node_modules/jsdom"
+NODE_PATH="$repo/node_modules" node --test test_vault_card_click.cjs test_vault_copy_value.cjs \
   test_vault_notes.cjs test_shop_password.cjs test_miniapp_controls.cjs \
   | tee "$dir/vault-tests.log"
 
