@@ -93,7 +93,7 @@ def _cleanup(now):
             _SESSIONS.pop(key, None)
 
 
-def _create(uid, identifier, messages, model, groq_key_path, proxy_getter):
+def _create(uid, identifier, messages, model, groq_key_path, proxy_getter, resume_only=False):
     fp = _fingerprint(messages, model)
     with _LOCK:
         now = time.monotonic()
@@ -104,6 +104,8 @@ def _create(uid, identifier, messages, model, groq_key_path, proxy_getter):
             if current.fingerprint != fp:
                 raise ValueError("Идентификатор запроса уже занят другим вопросом")
             return current
+        if resume_only:
+            raise LookupError('Запрос уже недоступен на сервере. Автоматически повторять его нельзя.')
         if len(_SESSIONS) >= _MAX_SESSIONS:
             raise RuntimeError("Слишком много ожидающих запросов")
         if sum(1 for s in _SESSIONS.values() if s.user == uid and not s.done) >= _ACTIVE_PER_USER:
@@ -252,7 +254,10 @@ def register(app, groq_key_path: str, proxy_getter: Callable[[], str | None]):
                 raise ValueError("Некорректная позиция ответа")
             messages = _clean(body.get("messages"))
             model = str(body.get("model") or "")[:200]
-            session = _create(uid, identifier, messages, model, groq_key_path, proxy_getter)
+            session = _create(uid, identifier, messages, model, groq_key_path, proxy_getter,
+                              resume_only=body.get('resume_only') is True)
+        except LookupError as exc:
+            return JSONResponse({'error': str(exc)}, status_code=410)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=409)
         except (TypeError, RuntimeError) as exc:
