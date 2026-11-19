@@ -9,10 +9,11 @@ from __future__ import annotations
 import asyncio
 import os
 from pathlib import Path
-import re
 import struct
 import tempfile
 import uuid
+
+import yandex_disk as Y
 
 from fastapi import File, HTTPException, Request, UploadFile
 from PIL import Image, UnidentifiedImageError
@@ -64,45 +65,30 @@ def register(app, ctx):
         if (not isinstance(name, str) or not name.lower().endswith(".png") or
                 len(name) > 180):
             raise HTTPException(status_code=400, detail="Разрешены только PNG-файлы")
-        available = ctx["_storage_free_for_upload"]()
-        if available < 1:
-            raise HTTPException(status_code=507, detail="Нет свободного места")
-        max_size = min(available, _UPLOAD_MAX_BYTES)
-        folder = ctx["_storage_resolve"](_FOLDER)
-        folder.mkdir(parents=True, exist_ok=True)
-
-        # Имя генерируется сервером; клиент не управляет путём.
-        destination = folder / ("NP_" + uuid.uuid4().hex + ".png")
         temporary = None
         used = 0
         try:
             with tempfile.NamedTemporaryFile(
-                    prefix=".np_upload_", suffix=".tmp",
-                    dir=str(folder), delete=False) as stream:
+                    prefix=".np_upload_", suffix=".tmp", delete=False) as stream:
                 temporary = Path(stream.name)
                 header = await file.read(33)
                 if not _png_header_ok(header):
                     raise HTTPException(status_code=400,
                                         detail="Некорректный PNG-файл")
                 used = len(header)
-                if used > max_size:
-                    raise HTTPException(
-                        status_code=413, detail="Недостаточно места для снимка")
                 stream.write(header)
                 while True:
                     chunk = await file.read(1024 * 1024)
                     if not chunk:
                         break
                     used += len(chunk)
-                    if used > max_size:
+                    if used > _UPLOAD_MAX_BYTES:
                         raise HTTPException(
                             status_code=413,
                             detail="Изображение слишком велико (максимум 15 МБ)")
                     stream.write(chunk)
                 stream.flush()
                 os.fsync(stream.fileno())
-            # Проверка не только IHDR, но и CRC/целостности реального PNG.
-            # Никаких SVG, ZIP и повреждённых маскирующихся файлов.
             try:
                 with Image.open(temporary) as picture:
                     if picture.format != "PNG":
@@ -112,11 +98,42 @@ def register(app, ctx):
                     Image.DecompressionBombError):
                 raise HTTPException(
                     status_code=400, detail="PNG повреждён или неполный") from None
-            os.replace(temporary, destination)
-            temporary = None
-            entry = ctx["_storage_entry"](destination)
+
+            token = Y.load_config()
+            if not token:
+                raise Y.failure(503, "Яндекс Диск ещё не подключён на сервере")
+            class Reader:
+                def __init__(self, path):
+                    self.stream = open(path, "rb")
+
+                async def read(self, count):
+                    return await asyncio.to_thread(self.stream.read, count)
+
+                def close(self):
+                    self.stream.close()
+
+            reader = Reader(temporary)
+            try:
+                async with Y.client() as http:
+                    disk = Y.Disk(token, http)
+                    await disk.locate()
+                    target_folder = disk.path(_FOLDER)
+                    folder_meta = await disk.api("GET", "/resources", path=target_folder)
+                    if folder_meta.get("type") != "dir":
+                        raise Y.failure(409, "Папка скриншотов на Яндекс Диске недоступна")
+                    result = await disk.upload(_FOLDER, "NP_" + uuid.uuid4().hex + ".png",
+                                               reader, used)
+            finally:
+                reader.close()
+            entry = {
+                "name": result["name"],
+                "rel": _FOLDER + "/" + result["name"],
+                "size": used,
+                "preview": "image",
+                "is_dir": False,
+            }
             return {"ok": True, "entry": entry, "folder": _FOLDER,
-                    "message": "Снимок сохранён в личном Диске NPCore"}
+                    "message": "Снимок сохранён на Яндекс Диске"}
         finally:
             await file.close()
             if temporary is not None:
@@ -128,11 +145,24 @@ def register(app, ctx):
     @app.get("/api/desk/screenshots/list")
     async def desktop_screenshots_list(request: Request):
         await asyncio.to_thread(owner_id, request)
-        folder = ctx["_storage_resolve"](_FOLDER)
-        if not folder.is_dir():
-            return {"ok": True, "folder": _FOLDER, "files": []}
-        paths = sorted((p for p in folder.iterdir()
-                        if p.is_file() and p.suffix.lower() == ".png"),
-                       key=lambda p: p.stat().st_mtime, reverse=True)[:40]
-        return {"ok": True, "folder": _FOLDER,
-                "files": [ctx["_storage_entry"](p) for p in paths]}
+        token = Y.load_config()
+        if not token:
+            raise Y.failure(503, "Яндекс Диск ещё не подключён на сервере")
+        async with Y.client() as http:
+            disk = Y.Disk(token, http)
+            await disk.locate()
+            meta = await disk.optional_meta(disk.path(_FOLDER))
+            if meta is None:
+                return {"ok": True, "folder": _FOLDER, "files": []}
+            if meta.get("type") != "dir":
+                raise Y.failure(409, "Папка скриншотов на Яндекс Диске недоступна")
+            files = []
+            offset = 0
+            while True:
+                page = await disk.listing(_FOLDER, offset, lambda name, mime: "image" if mime.startswith("image/") else "file")
+                files.extend(item for item in page["files"] if item["name"].lower().endswith(".png"))
+                offset = page["next_offset"]
+                if offset is None:
+                    break
+            files.sort(key=lambda item: item.get("modified") or item.get("created") or "", reverse=True)
+            return {"ok": True, "folder": _FOLDER, "files": files[:40]}
