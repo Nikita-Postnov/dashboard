@@ -32,7 +32,7 @@ function setup(fetcher) {
   elements['gpt-input'] = element('gpt-input');
   elements['gpt-send'] = element('gpt-send');
   elements['gpt-input'].value = 'Первый вопрос';
-  const win = {_gptHistory:[], _gptChats:[], _gptActiveId:null, _gptModel:'groq'};
+  const win = {gptSend:function(){}, _gptHistory:[], _gptChats:[], _gptActiveId:null, _gptModel:'groq'};
   let saveCount = 0;
   const context = {
     window:win, document:{getElementById:id=>elements[id] || null,
