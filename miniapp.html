@@ -9619,7 +9619,7 @@ async function vaultCardClick(event, id) {
     else if (parts.length === 1 && parts[0].trim()) passwords.push(parts[0]);
     parts.slice(2).forEach(function (field) {
       const pair = _vfSplit(field);
-      if (/^(?:пароль|password)(?:\\s*\\d+)?$/i.test(pair.k) && pair.v) {
+      if (/^(?:пароль|password)(?:\s*\d+)?$/i.test(pair.k) && pair.v) {
         passwords.push(pair.v);
       }
     });
