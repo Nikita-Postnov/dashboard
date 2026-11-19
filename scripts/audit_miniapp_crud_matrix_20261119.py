@@ -34,6 +34,7 @@ SUITES = [
     "test_miniapp_audit_missing_crud.py",
     "test_miniapp_audit_words_vault_tools.py",
     "test_miniapp_audit_ops_sections.py",
+    "test_miniapp_audit_watch_real_sqlite.py",
 ]
 
 # Every entry is a named, real UI tab. Modules are representative test evidence,
@@ -52,7 +53,7 @@ TABS = [
     ("calculator", "Калькулятор", []),
     ("colleagues", "Коллеги", ["test_colleagues.py"]),
     ("shared", "Общие", ["test_shared_api.py", "test_shared_widget_integration.py"]),
-    ("watch", "Слежение", ["test_miniapp_audit_ops_sections.py"]),
+    ("watch", "Слежение", ["test_miniapp_audit_ops_sections.py", "test_miniapp_audit_watch_real_sqlite.py"]),
     ("words", "Словарь", ["test_miniapp_audit_words_vault_tools.py"]),
     ("spell", "Правописание", ["test_miniapp_audit_words_vault_tools.py"]),
     ("translator", "Переводчик", ["test_miniapp_audit_words_vault_tools.py"]),
@@ -91,6 +92,12 @@ EXTRA_PREFIX = {
 # Each listed test has been reviewed for the specific operation shown.
 # Four green checks here mean an API/logic cycle only, not a browser E2E cycle.
 CRUD = {
+    "watch": {
+        "create": ["test_watch_real_sqlite_crud_and_owner_isolation"],
+        "read": ["test_watch_real_sqlite_crud_and_owner_isolation"],
+        "edit": ["test_watch_real_sqlite_crud_and_owner_isolation"],
+        "delete": ["test_watch_real_sqlite_crud_and_owner_isolation"],
+    },
     "words": {
         "create": ["test_words_create_read_edit_delete_and_owner_restriction"],
         "read": ["test_words_create_read_edit_delete_and_owner_restriction"],
@@ -232,7 +239,7 @@ def main():
             "javascript_evidence": "PASS" if js_test and node_code == 0 else
                                    "FAIL" if js_test else "NOT_ASSESSED",
             "limitations": (
-                "Fake in-memory watch store; real persistence and network checks are not tested."
+                "Real SQLite storage and HTTP CRUD tested; external page retrieval and scheduled notification remain untested."
                 if key == "watch" else
                 "External NP Runner launch only, not game functionality."
                 if key == "game" else
@@ -264,7 +271,7 @@ def main():
         "PARTIAL means the selected tests passed but full CRUD and browser interactions are not established.",
         "NOT_COVERED means this selected suite provides no direct evidence; it is not a product failure.",
         "Browser CRUD was not executed; no live user data were intentionally changed.",
-        "Watch lifecycle uses a fake store; NP Runner game service was not exercised.",
+        "Watch SQLite CRUD tested without external network; NP Runner game service was not exercised.",
     ])
     (out / "matrix.md").write_text("\n".join(rows) + "\n", encoding="utf-8")
     print("\n".join(rows))
