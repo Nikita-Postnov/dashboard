@@ -150,8 +150,9 @@ test -z "$(git -C "$repo" status --porcelain --untracked-files=no)"
 echo "=== ОБНОВЛЕНИЕ МАРКЕРА ==="
 mkdir -p "$(dirname "$marker")"
 printf '%s\n' "$target" > "$dir/installed.sha"
-cp "$dir/installed.sha" "$marker.tmp.$"
-mv -f "$marker.tmp.$" "$marker"
+tmp_marker="$marker.tmp.$BASHPID"
+cp "$dir/installed.sha" "$tmp_marker"
+mv -f "$tmp_marker" "$marker"
 
 finished=1
 echo "DEPLOY PASSED — $target"
