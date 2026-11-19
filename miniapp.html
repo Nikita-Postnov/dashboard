@@ -20819,19 +20819,22 @@ window._TAB_HELP_EXTRA = [
   ['🖱 На ПК', 'Правым кликом копирую, вставляю или выделяю всё. Доступ к буферу настраиваю в «Системе».']
 ];
 window._tabHelpHtml = function () {
-  var owner = true;
-  try { var u = Telegram.WebApp.initDataUnsafe.user; owner = !(u && u.id && u.id !== 507121583); } catch (e) {}
+  var uid = null;
+  try { uid = Number(window.Telegram.WebApp.initDataUnsafe.user.id); } catch (e) {}
+  var owner = uid === 507121583;
   var by = {};
   _TAB_HELP.forEach(function (h) { by[h[0]] = h; });
-  // порядок — как сейчас стоят вкладки (после перетаскивания); скрытые не показываем
+  // Справка следует доступу пользователя и фактической видимости вкладок.
   var order = Array.prototype.map.call(document.querySelectorAll('.tabs > .tab[data-tab]'), function (t) {
-    return t.style.display === 'none' || t.classList.contains('np-tab-hidden') ? null : t.dataset.tab;
+    var h = by[t.dataset.tab];
+    if (!h || (h[3] && !owner) || t.hidden ||
+        t.classList.contains('np-tab-hidden') ||
+        window.getComputedStyle(t).display === 'none') return null;
+    return t.dataset.tab;
   }).filter(Boolean);
-  _TAB_HELP.forEach(function (h) { if (order.indexOf(h[0]) < 0 && document.querySelector('.tabs > .tab[data-tab="' + h[0] + '"]') === null) order.push(h[0]); });
   function item(t, b) { return '<details class="tab-help"><summary>' + t + '</summary><div class="tab-help-body">' + b + '</div></details>'; }
   var out = '<div class="tab-help-list">' + order.map(function (id) {
     var h = by[id];
-    if (!h || (h[3] && !owner)) return '';
     return item(h[1], h[2]);
   }).join('');
   return out + _TAB_HELP_EXTRA.map(function (h) {
