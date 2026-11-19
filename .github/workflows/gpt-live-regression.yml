@@ -1,0 +1,41 @@
+name: GPT live regression
+on:
+  push:
+    branches:
+      - feat/gpt-reliable-live-20261119
+    paths:
+      - miniapp_gpt_stream.py
+      - miniapp_gpt_runtime.js
+      - test_miniapp_gpt_live.py
+      - test_miniapp_gpt_runtime.cjs
+      - .github/workflows/gpt-live-regression.yml
+  pull_request:
+    paths:
+      - miniapp_gpt_stream.py
+      - miniapp_gpt_runtime.js
+      - test_miniapp_gpt_live.py
+      - test_miniapp_gpt_runtime.cjs
+      - .github/workflows/gpt-live-regression.yml
+jobs:
+  gpt-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install Python test dependencies
+        run: python -m pip install fastapi httpx pytest
+      - name: Check JS and Python syntax
+        run: |
+          node --check miniapp_gpt_runtime.js
+          node --check test_miniapp_gpt_runtime.cjs
+          python -m py_compile miniapp_gpt_stream.py test_miniapp_gpt_live.py
+      - name: Run live regression
+        run: |
+          node --test test_miniapp_gpt_runtime.cjs
+          python -m pytest -q test_miniapp_gpt_live.py
