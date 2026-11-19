@@ -6,10 +6,10 @@ set -Eeuo pipefail
 unset LD_PRELOAD LD_LIBRARY_PATH PYTHONPATH
 umask 077
 
-mode="\${1:-}"
-target="\${2:-}"
-old="\${3:-}"
-source_branch="\${NPCORE_DEPLOY_BRANCH:-fix/miniapp-aiops-provider-status-20261118}"
+mode="${1:-}"
+target="${2:-}"
+old="${3:-}"
+source_branch="${NPCORE_DEPLOY_BRANCH:-fix/miniapp-aiops-provider-status-20261118}"
 repo=/root/dashboard
 unit=dashboard.service
 marker=/var/lib/npcore/deployments/dashboard.sha
@@ -22,15 +22,23 @@ if [[ "$mode" != check && "$mode" != deploy ]] ||
 fi
 
 git -C "$repo" check-ref-format --branch "$source_branch" >/dev/null
-git -C "$repo" fetch -q origin "refs/heads/$source_branch:refs/remotes/origin/$source_branch"
-test "$(git -C "$repo" rev-parse "refs/remotes/origin/$source_branch")" = "$target"
 exec 9>/run/lock/npcore-dashboard-deploy.lock
 flock -n 9 || { echo "Другой деплой Dashboard уже выполняется" >&2; exit 1; }
+git -C "$repo" fetch -q origin "refs/heads/$source_branch:refs/remotes/origin/$source_branch"
+test "$(git -C "$repo" rev-parse "refs/remotes/origin/$source_branch")" = "$target"
 
 test "$(git -C "$repo" branch --show-current)" = master
 test "$(git -C "$repo" rev-parse HEAD)" = "$old"
 test -z "$(git -C "$repo" status --porcelain --untracked-files=no)"
-git -C "$repo" cat-file -e "\${target}^{commit}"
+if [[ -f "$marker" ]]; then
+  installed=""
+  read -r installed < "$marker" || true
+  if [[ "$installed" != "$old" ]]; then
+    echo "Маркер Dashboard не совпадает с ожидаемой рабочей версией: $installed" >&2
+    exit 1
+  fi
+fi
+git -C "$repo" cat-file -e "${target}^{commit}"
 git -C "$repo" merge-base --is-ancestor "$old" "$target"
 
 changed_files=$(git -C "$repo" diff --name-only "$old" "$target" | LC_ALL=C sort)
@@ -142,8 +150,8 @@ test -z "$(git -C "$repo" status --porcelain --untracked-files=no)"
 echo "=== ОБНОВЛЕНИЕ МАРКЕРА ==="
 mkdir -p "$(dirname "$marker")"
 printf '%s\n' "$target" > "$dir/installed.sha"
-cp "$dir/installed.sha" "$marker.tmp.$$"
-mv -f "$dir/installed.sha" "$marker"
+cp "$dir/installed.sha" "$marker.tmp.$"
+mv -f "$marker.tmp.$" "$marker"
 
 finished=1
 echo "DEPLOY PASSED — $target"
