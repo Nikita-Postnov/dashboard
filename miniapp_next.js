@@ -15,7 +15,7 @@
   };
   const store = () => window.NPNextPersonalStorage || null;
   const notify = s => { if (typeof window.toast === 'function') window.toast(s); };
-  let toolbar, navBtn, contextBar, compact = false, expanded = false;
+  let toolbar, navBtn, contextBar, expanded = false;
   let panel, queryInput, tabResults, results, filter = '', timer, controller;
   let syncEnabled = false, syncBusy = false, syncTimer, dirty = 0, retry = false, applying = false;
 
@@ -27,7 +27,6 @@
       '#np-next-toolbar button{flex:1 1 0;min-width:0;min-height:56px;border:2px solid var(--border);border-radius:14px;background:var(--secondary);color:var(--text);padding:12px 14px;font:inherit;font-size:16px;font-weight:750;line-height:1.2;letter-spacing:.01em;white-space:nowrap;box-shadow:0 3px 10px rgba(0,0,0,.18);cursor:pointer}',
       '#np-next-toolbar button:focus-visible{outline:3px solid var(--link);outline-offset:2px}',
       '#np-next-actions button{border:1px solid var(--border);border-radius:10px;background:var(--secondary);color:var(--text);padding:9px 10px;min-height:40px;font-size:13px}',
-      '#npcore-miniapp body.np-next-compact:not(.np-next-nav-open) .tabs{display:none!important}',
       '#np-next-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}#np-next-actions[hidden]{display:none!important}',
       '#np-next-actions span{font-size:12px;color:var(--hint)}',
       '#np-next-panel[hidden]{display:none!important}',
@@ -64,23 +63,21 @@
     const tabsMenu = document.querySelector('.tabs');
     if (!tabsMenu || !tabsMenu.parentNode) return;
     if (!tabsMenu.id) tabsMenu.id = 'np-next-tab-menu';
-    compact = window.matchMedia?.('(max-width:768px)').matches ?? true;
-    const saved = store()?.getItem('np-next-compact-v1');
-    if (saved === '0' || saved === '1') compact = saved === '1';
-    document.body.classList.toggle('np-next-compact', compact);
+    // The HTML and critical CSS hide tabs from the first paint.
+    // Never restore an expanded state from an older session.
+    expanded = false;
+    document.body.classList.add('np-next-compact');
+    document.body.classList.remove('np-next-nav-open');
     toolbar = make('div'); toolbar.id = 'np-next-toolbar';
     navBtn = make('button','☰ Разделы'); navBtn.type='button';
     navBtn.id='np-next-menu-button';
     navBtn.setAttribute('aria-controls',tabsMenu.id);
-    navBtn.setAttribute('aria-expanded',String(!compact));
+    navBtn.setAttribute('aria-expanded','false');
     navBtn.onclick = () => {
-      if (!compact) compact = true;
-      else expanded = !expanded;
-      document.body.classList.toggle('np-next-compact',compact);
+      expanded = !expanded;
       document.body.classList.toggle('np-next-nav-open',expanded);
       navBtn.textContent=expanded?'✕ Свернуть':'☰ Разделы';
-      navBtn.setAttribute('aria-expanded',String(!compact||expanded));
-      store()?.setItem('np-next-compact-v1',compact?'1':'0');
+      navBtn.setAttribute('aria-expanded',String(expanded));
     };
     const search = make('button','🔎 Поиск');
     search.id='np-next-search-button';
@@ -98,14 +95,19 @@
     N.onTab(document.body.dataset.npView||'today');
   }
 
+  function collapseNavigation() {
+    expanded=false;
+    document.body.classList.add('np-next-compact');
+    document.body.classList.remove('np-next-nav-open');
+    if(navBtn){
+      navBtn.textContent='☰ Разделы';
+      navBtn.setAttribute('aria-expanded','false');
+    }
+  }
+
   N.onTab = function (tab) {
     if (!toolbar) return;
-    if (compact) {
-      expanded=false;
-      document.body.classList.remove('np-next-nav-open');
-      navBtn.textContent='☰ Разделы';
-    }
-    navBtn.setAttribute('aria-expanded',String(!compact||expanded));
+    collapseNavigation();
     if(contextBar){
       contextBar.hidden=!['notes','todos','reminders','expenses','calendar'].includes(tab);
       contextBar.dataset.kind=tab;
@@ -389,6 +391,9 @@
         syncTimer=setTimeout(syncNow,800);
     }
   }
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) collapseNavigation();
+  });
   window.addEventListener('online',()=>{if(syncEnabled)N.queueSync();});
   document.addEventListener('visibilitychange',()=>{
     if(!document.hidden&&syncEnabled&&retry)N.queueSync();

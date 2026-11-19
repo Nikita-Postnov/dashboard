@@ -2429,8 +2429,14 @@ html#npcore-miniapp body #spell-list .sp-hist-entry > button.sp-hist-x {
 }
 html#npcore-miniapp body #sp-in::placeholder { color:#202020 !important; opacity:1 !important; }
 </style>
+<style id="npcore-nav-first-paint">
+/* Hide tab grid before deferred JavaScript mounts the two-button toolbar. */
+html#npcore-miniapp body.np-next-compact:not(.np-next-nav-open) .tabs {
+  display: none !important;
+}
+</style>
 </head>
-<body>
+<body class="np-next-compact">
 
 <button id="fs-btn" onclick="_fsToggle()" title="Полный экран"
   style="display:none;position:fixed;top:0;left:4px;z-index:999;width:34px;height:26px;
@@ -22488,7 +22494,7 @@ window.loadDev = async function _devLazy () {
 <script src="/miniapp/record-edit.js" defer></script>
 <script src="/miniapp/resilience.js" defer></script>
 <script src="/miniapp/overview.js" defer></script>
-<script src="/miniapp/productivity.js" defer></script> <script src="/miniapp/next.js?v=20261119-clean-nav1" defer></script>
+<script src="/miniapp/productivity.js" defer></script> <script src="/miniapp/next.js?v=20261119-nav-prepaint1" defer></script>
 </body>
 </html>
 

@@ -64,17 +64,20 @@ test('unified search exposes an explicit open control and GPT action',()=>{
   assert.match(code,/N\.openSearch/);
 });
 
-test('compact navigation has a reversible user preference',()=>{
-  assert.match(code,/np-next-compact-v1/);
-  assert.match(code,/np-next-nav-open/);
+test('navigation starts collapsed and ignores older expanded preferences',()=>{
+  assert.doesNotMatch(code,/np-next-compact-v1/);
+  assert.match(code,/classList\.add\('np-next-compact'\)/);
+  assert.match(code,/classList\.remove\('np-next-nav-open'\)/);
   assert.match(code,/aria-controls/);
   assert.match(code,/aria-expanded/);
 });
 
 
-function mountNavigation() {
+function mountNavigation(options = {}) {
   const callbacks = new Map();
+  const windowCallbacks = new Map();
   const pref = new Map();
+  if (options.legacyExpanded) pref.set('np-next-compact-v1', '0');
   const changed = new Set();
   function classes() {
     const values = new Set();
@@ -122,12 +125,12 @@ function mountNavigation() {
     addEventListener(event, cb) { callbacks.set(event, cb); }
   };
   const window = {
-    matchMedia() {return {matches:true};},
+    matchMedia() {return {matches:!!options.mobile};},
     NPNextPersonalStorage: {
       getItem(key) {return pref.get(key) || null;},
       setItem(key, value) {pref.set(key, value);}
     },
-    addEventListener() {}
+    addEventListener(event, callback) {windowCallbacks.set(event,callback);}
   };
   vm.runInNewContext(code, {window,document,navigator:{onLine:false},
     setTimeout() {},clearTimeout() {},console});
@@ -135,7 +138,7 @@ function mountNavigation() {
   callbacks.get('DOMContentLoaded')();
   const toolbar = [...changed].find(node => node.id === 'np-next-toolbar');
   assert.ok(toolbar, 'navigation is mounted');
-  return {toolbar, body, style, menu, api:window.NPMiniappNext, pref};
+  return {toolbar, body, style, menu, api:window.NPMiniappNext, pref, windowCallbacks};
 }
 
 test('main navigation has only two equal, large, bold buttons', () => {
@@ -151,7 +154,7 @@ test('main navigation has only two equal, large, bold buttons', () => {
 });
 
 test('one Sections button expands and collapses the menu', () => {
-  const {toolbar, body, menu, api, pref} = mountNavigation();
+  const {toolbar, body, menu, api} = mountNavigation({legacyExpanded:true});
   const [sections] = toolbar.children;
   assert.equal(menu.id, 'np-next-tab-menu');
   assert.equal(sections.attrs['aria-controls'], menu.id);
@@ -168,7 +171,8 @@ test('one Sections button expands and collapses the menu', () => {
   api.onTab('notes');
   assert.equal(body.classList.contains('np-next-nav-open'), false);
   assert.equal(sections.attrs['aria-expanded'], 'false');
-  assert.equal(pref.get('np-next-compact-v1'), '1');
+  assert.equal(body.classList.contains('np-next-compact'),true);
+  assert.equal(sections.textContent,'☰ Разделы');
 });
 
 test('Search button uses the existing unified search dialog', () => {
@@ -359,9 +363,45 @@ test('only unified search is offered, legacy field and handlers are absent', () 
   assert.doesNotMatch(html, /id="np-tab-search-input"|class="np-tab-search"|npcore-tab-search-script/);
   assert.doesNotMatch(html, /np-tab-search-empty|npcore-tab-search-style|NPTabSearch/);
   assert.match(html, /<div class="tabs">/);
-  assert.match(html, /src="\/miniapp\/next\.js\?v=20261119-clean-nav1"/);
+  assert.match(html, /src="\/miniapp\/next\.js\?v=20261119-nav-prepaint1"/);
   const {toolbar,api} = mountNavigation();
   assert.equal(toolbar.children.length, 2);
   assert.equal(toolbar.children[1].textContent,'🔎 Поиск');
   assert.equal(typeof api.openSearch,'function');
+});
+
+
+test('first paint hides tabs before deferred scripts and toolbar initialization', () => {
+  const html = fs.readFileSync(require('node:path').join(__dirname, 'miniapp.html'), 'utf8');
+  const closeHead = html.indexOf('</head>');
+  const body = html.indexOf('<body class="np-next-compact">');
+  const tabs = html.indexOf('<div class="tabs">');
+  const critical = html.indexOf('<style id="npcore-nav-first-paint">');
+  assert.ok(critical > 0 && critical < closeHead, 'critical CSS belongs in the head');
+  assert.ok(closeHead < body && body < tabs, 'collapsed class exists before tab grid');
+  const style = html.slice(critical,closeHead);
+  assert.match(style,/body\.np-next-compact:not\(\.np-next-nav-open\) \.tabs/);
+  assert.match(style,/display:\s*none\s*!important/);
+  assert.match(html,/src="\/miniapp\/next\.js\?v=20261119-nav-prepaint1"/);
+});
+
+test('desktop and old expanded preference cannot open menu on startup', () => {
+  const fixture = mountNavigation({mobile:false,legacyExpanded:true});
+  assert.equal(fixture.body.classList.contains('np-next-compact'),true);
+  assert.equal(fixture.body.classList.contains('np-next-nav-open'),false);
+  assert.equal(fixture.toolbar.children[0].attrs['aria-expanded'],'false');
+  assert.equal(fixture.toolbar.children[0].textContent,'☰ Разделы');
+  assert.equal(fixture.pref.get('np-next-compact-v1'),'0');
+});
+
+test('restored page begins with collapsed menu after pageshow', () => {
+  const fixture = mountNavigation({legacyExpanded:true});
+  const toggle = fixture.toolbar.children[0];
+  toggle.onclick();
+  assert.equal(fixture.body.classList.contains('np-next-nav-open'),true);
+  assert.ok(fixture.windowCallbacks.has('pageshow'));
+  fixture.windowCallbacks.get('pageshow')({persisted:true});
+  assert.equal(fixture.body.classList.contains('np-next-nav-open'),false);
+  assert.equal(toggle.attrs['aria-expanded'],'false');
+  assert.equal(toggle.textContent,'☰ Разделы');
 });

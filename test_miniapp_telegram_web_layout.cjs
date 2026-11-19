@@ -54,6 +54,15 @@ test('MiniApp scrollbars use the active theme instead of a white browser track',
 test('unified navigation stays in document flow below the Telegram safe inset', () => {
   assert.match(html, /body\s*\{[^}]*padding:\s*max\(12px,\s*var\(--safe-top,\s*env\(safe-area-inset-top\)\)\)/s);
   assert.match(html, /<div class="tabs">/);
-  assert.match(html, /src="\/miniapp\/next\.js\?v=20261119-clean-nav1"/);
+  assert.match(html, /src="\/miniapp\/next\.js\?v=20261119-nav-prepaint1"/);
   assert.doesNotMatch(html, /<div class="np-tab-search" role="search"|id="np-tab-search-input"|npcore-tab-search-script/);
+});
+
+
+test('tabs are hidden at first paint on every screen size', () => {
+  const head = html.slice(0,html.indexOf('</head>'));
+  assert.match(head,/<style id="npcore-nav-first-paint">/);
+  assert.match(head,/body\.np-next-compact:not\(\.np-next-nav-open\) \.tabs\s*\{\s*display:\s*none\s*!important/);
+  assert.match(html,/<body class="np-next-compact">/);
+  assert.ok(html.indexOf('npcore-nav-first-paint') < html.indexOf('<div class="tabs">'));
 });
