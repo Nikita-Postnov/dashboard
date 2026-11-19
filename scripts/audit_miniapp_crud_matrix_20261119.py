@@ -33,6 +33,7 @@ SUITES = [
     "test_screenshot_bridge.py",
     "test_miniapp_audit_missing_crud.py",
     "test_miniapp_audit_words_vault_tools.py",
+    "test_miniapp_audit_ops_sections.py",
 ]
 
 # Every entry is a named, real UI tab. Modules are representative test evidence,
@@ -51,7 +52,7 @@ TABS = [
     ("calculator", "Калькулятор", []),
     ("colleagues", "Коллеги", ["test_colleagues.py"]),
     ("shared", "Общие", ["test_shared_api.py", "test_shared_widget_integration.py"]),
-    ("watch", "Слежение", []),
+    ("watch", "Слежение", ["test_miniapp_audit_ops_sections.py"]),
     ("words", "Словарь", ["test_miniapp_audit_words_vault_tools.py"]),
     ("spell", "Правописание", ["test_miniapp_audit_words_vault_tools.py"]),
     ("translator", "Переводчик", ["test_miniapp_audit_words_vault_tools.py"]),
@@ -60,10 +61,10 @@ TABS = [
     ("calendar", "Календарь", ["test_miniapp_productivity.py"]),
     ("birthdays", "Дни рождения", ["test_birthdays.py"]),
     ("search", "Поиск", ["test_miniapp_next.py"]),
-    ("help", "Команды", []),
-    ("qa", "Тестирование", []),
-    ("dev", "Разработка", []),
-    ("system", "Система", []),
+    ("help", "Команды", ["test_miniapp_audit_ops_sections.py"]),
+    ("qa", "Тестирование", ["test_miniapp_audit_ops_sections.py"]),
+    ("dev", "Разработка", ["test_miniapp_audit_ops_sections.py"]),
+    ("system", "Система", ["test_miniapp_audit_ops_sections.py"]),
     ("vault", "Пароли", ["test_miniapp_audit_words_vault_tools.py"]),
     ("gpt", "GPT", ["test_miniapp_next.py"]),
     ("storage", "Хранилище", ["test_storage_transfer.py", "test_yandex_disk.py", "test_screenshot_bridge.py"]),
@@ -80,6 +81,11 @@ EXTRA_PREFIX = {
     "vault": "test_vault_",
     "spell": "test_spell_",
     "translator": "test_translator_",
+    "watch": "test_watch_",
+    "help": "test_help_",
+    "qa": "test_qa_",
+    "dev": "test_dev_",
+    "system": "test_system_",
 }
 
 # Each listed test has been reviewed for the specific operation shown.
@@ -189,7 +195,8 @@ def main():
     with (out / "node.log").open("w", encoding="utf-8") as log:
         try:
             completed = subprocess.run(
-                ["node", "--test", "test_miniapp_next.cjs"],
+                ["node", "--test", "test_miniapp_next.cjs",
+                 "test_calculator.cjs", "test_miniapp_audit_game.cjs"],
                 stdout=log, stderr=subprocess.STDOUT,
                 timeout=90, env=env, check=False,
             )
@@ -206,12 +213,13 @@ def main():
         failures = [t["name"] for t in collected if t["status"] in ("failure", "error")]
         skipped = [t["name"] for t in collected if t["status"] == "skipped"]
         passed = sum(t["status"] == "passed" for t in collected)
-        if failures:
+        js_test = key in ("calculator", "game")
+        if failures or (js_test and node_code != 0):
             mark = "FAIL"
-        elif passed == 0:
+        elif passed == 0 and not (js_test and node_code == 0):
             mark = "NOT_COVERED"
         else:
-            mark = "PARTIAL"  # Passing module tests alone never prove full UI/CRUD.
+            mark = "PARTIAL"  # Passing tests never proves full UI/CRUD.
         evidence = {}
         names_passed = {t["name"].split("[", 1)[0] for t in collected if t["status"] == "passed"}
         for action, known_tests in CRUD.get(key, {}).items():
@@ -221,6 +229,16 @@ def main():
             "pytest_failed": failures, "pytest_skipped": skipped,
             "modules": modules, "backend_crud_evidence": evidence,
             "browser_crud": "NOT_TESTED",
+            "javascript_evidence": "PASS" if js_test and node_code == 0 else
+                                   "FAIL" if js_test else "NOT_ASSESSED",
+            "limitations": (
+                "Fake in-memory watch store; real persistence and network checks are not tested."
+                if key == "watch" else
+                "External NP Runner launch only, not game functionality."
+                if key == "game" else
+                "Unit arithmetic and conversion tests, not touch UI."
+                if key == "calculator" else ""
+            ),
         }
     report = {
         "generated_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -235,17 +253,18 @@ def main():
         "",
         f"Pytest exit code: `{pytest_code}`; Node exit code: `{node_code}`.",
         "",
-        "| Tab | Isolated tests passed | Status | Explicit backend CRUD evidence |",
-        "|---|---:|---|---|",
+        "| Tab | Pytest passed | JS tests | Status | Backend CRUD evidence |",
+        "|---|---:|---|---|---|",
     ]
     for key, item in status.items():
         action = ", ".join(f"{name}: {flag}" for name, flag in item["backend_crud_evidence"].items()) or "Not yet assessed"
-        rows.append(f"| {item['label']} | {item['pytest_passed']} | {item['status']} | {action} |")
+        rows.append(f"| {item['label']} | {item['pytest_passed']} | {item['javascript_evidence']} | {item['status']} | {action} |")
     rows.extend([
         "",
         "PARTIAL means the selected tests passed but full CRUD and browser interactions are not established.",
         "NOT_COVERED means this selected suite provides no direct evidence; it is not a product failure.",
         "Browser CRUD was not executed; no live user data were intentionally changed.",
+        "Watch lifecycle uses a fake store; NP Runner game service was not exercised.",
     ])
     (out / "matrix.md").write_text("\n".join(rows) + "\n", encoding="utf-8")
     print("\n".join(rows))
