@@ -136,6 +136,7 @@ def main():
         "phases": phases,
         "requests": fake.calls,
         "blocked_api": fake.denied,
+        "missing_resources": [],
         "page_errors": browser_errors,
         "warnings": warnings,
         "passed": False,
@@ -183,6 +184,8 @@ def main():
                           content_type="application/json")
             return
         if path.endswith((".js", ".css", ".svg", ".png", ".webp", ".ico", ".woff2")):
+            if len(result["missing_resources"]) < 50:
+                result["missing_resources"].append(path)
             route.fulfill(status=404, body="")
             return
         route.fulfill(status=404, body="")
@@ -204,7 +207,8 @@ def main():
             browser = p.chromium.launch(
                 headless=True, executable_path="/usr/bin/chromium",
                 args=["--no-sandbox","--disable-dev-shm-usage",
-                      "--disable-background-networking", "--no-first-run"],
+                      "--disable-background-networking", "--no-first-run",
+                      "--host-resolver-rules=MAP * ~NOTFOUND"],
             )
             context = browser.new_context(
                 viewport={"width":390,"height":844}, is_mobile=True,
@@ -261,6 +265,14 @@ def main():
             context.close()
             browser.close()
     except Exception as exc:
+        if "page" in locals() and not page.is_closed():
+            try:
+                page.screenshot(path=str(shots/"failure.png"), full_page=False, timeout=5000)
+                result["failure_html"] = str(out/"failure.html")
+                (out/"failure.html").write_text(page.content()[:1000000],encoding="utf-8")
+                result["current_tab"] = page.evaluate("document.body.dataset.npView || ''")
+            except Exception as snapshot_error:
+                warnings.append("Could not capture failure state: "+str(snapshot_error)[:200])
         result["error"] = type(exc).__name__+": "+str(exc)
         result["traceback"] = traceback.format_exc(limit=8)
         print(result["traceback"],file=sys.stderr)
