@@ -1,9 +1,9 @@
-/* Compact Today priorities, existing quick actions, and read-only delivery evidence. */
+/* Today quick actions and read-only delivery evidence, without duplicate priority cards. */
 (function () {
   'use strict';
 
   var api = window.NPMiniappOverview = {};
-  var lastDelivery = 0, pendingDelivery = null, deliveryHost = null, focusHost = null;
+  var lastDelivery = 0, pendingDelivery = null, deliveryHost = null;
   var deliveryOwner = null;
 
   function ownerId() {
@@ -13,108 +13,12 @@
     return user && user.id != null ? String(user.id) : '';
   }
 
-  function todayPayload() {
-    if (String(window._npcoreTodayOwner == null ? '' :
-               window._npcoreTodayOwner) !== ownerId()) return null;
-    return window._npcoreTodayPayload || null;
-  }
-
   function create(tag, cls, label) {
     var element = document.createElement(tag);
     if (cls) element.className = cls;
     if (label != null) element.textContent = label;
     return element;
   }
-
-  function dateKey(value) {
-    var key = String(value || '').slice(0, 10);
-    return /^\d{4}-\d{2}-\d{2}$/.test(key) ? key : '';
-  }
-
-  function timeKey(value) {
-    var key = String(value || '').replace(' ', 'T').slice(0, 16);
-    return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(key) ? key : '';
-  }
-
-  function moscowNow(now) {
-    try {
-      return new Intl.DateTimeFormat('sv-SE', {
-        timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit',
-        day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
-      }).format(new Date(now)).replace(' ', 'T');
-    } catch (_) { return ''; }
-  }
-
-  function deadlineKey(value) {
-    if (typeof value === 'number' && Number.isSafeInteger(value) &&
-        value >= 946684800 && value <= 4102444800)
-      return moscowNow(value * 1000).slice(0, 10);
-    return dateKey(value);
-  }
-
-  api.priorities = function (data, now) {
-    var today = dateKey(data && data.date);
-    var clock = moscowNow(now == null ? Date.now() : now);
-    var items = [], id;
-    (Array.isArray(data && data.reminders) ? data.reminders : []).forEach(function (r) {
-      id = Number(r.id);
-      if (!Number.isSafeInteger(id) || id <= 0) return;
-      var when = timeKey(r.datetime_local);
-      if (!when || !today || when.slice(0, 10) !== today) return;
-      items.push({
-        id: id, tab: 'reminders', text: String(r.text || '').slice(0, 180),
-        detail: when.slice(11, 16) + ' · напоминание',
-        score: clock && when <= clock ? 1 : 3,
-        stamp: when
-      });
-    });
-    (Array.isArray(data && data.todos) ? data.todos : []).forEach(function (t) {
-      id = Number(t.id);
-      if (!Number.isSafeInteger(id) || id <= 0) return;
-      var deadline = deadlineKey(t.deadline_at);
-      var high = t.priority === 'high';
-      var score = deadline && today && deadline < today ? 0
-        : deadline && today && deadline === today ? 2 : high ? 4 : 10;
-      if (score === 10) return;
-      var reason = score === 0 ? 'Просроченная задача'
-        : score === 2 ? 'Срок сегодня' : 'Высокий приоритет';
-      items.push({
-        id: id, tab: 'todos', text: String(t.text || '').slice(0, 180),
-        detail: reason, score: score, stamp: deadline || '9999-12-31'
-      });
-    });
-    items.sort(function (a, b) {
-      return a.score - b.score || a.stamp.localeCompare(b.stamp)
-        || a.id - b.id;
-    });
-    return items.slice(0, 3);
-  };
-
-  function renderToday(data) {
-    if (!focusHost) return;
-    focusHost.replaceChildren();
-    var title = create('div', 'np-overview-title', '🧭 В фокусе');
-    focusHost.appendChild(title);
-    var priorities = api.priorities(data);
-    if (!priorities.length) {
-      focusHost.appendChild(create('div', 'np-overview-muted',
-        'Срочных напоминаний и приоритетных задач нет'));
-      return;
-    }
-    priorities.forEach(function (item) {
-      var btn = create('button', 'np-overview-priority');
-      btn.type = 'button';
-      btn.appendChild(create('span', 'np-overview-priority-text',
-        item.text || 'Без названия'));
-      btn.appendChild(create('span', 'np-overview-muted', item.detail));
-      btn.addEventListener('click', function () {
-        if (typeof window.showTab === 'function')
-          window.showTab(item.tab, item.id);
-      });
-      focusHost.appendChild(btn);
-    });
-  }
-  api.updateToday = renderToday;
 
   api.action = function (type) {
     var menu = document.getElementById('np-actions-menu');
@@ -265,11 +169,6 @@
       }
     }
     if (tab === 'reminders') api.refreshDelivery(false);
-    if (tab === 'today') {
-      var today = todayPayload();
-      if (today) renderToday(today);
-      else if (focusHost) focusHost.replaceChildren();
-    }
   };
 
   function addDelivery(host) {
@@ -295,30 +194,15 @@
 
   function boot() {
     var host = document.getElementById('today-quick-entry');
-    if (host && !document.getElementById('np-overview-focus')) {
-      focusHost = create('section', 'np-overview-focus');
-      focusHost.id = 'np-overview-focus';
-      focusHost.setAttribute('aria-label', 'Важное на сегодня');
-      host.insertBefore(focusHost, host.firstChild);
-      addQuickCenter(host);
-    }
+    if (host) addQuickCenter(host);
     addDelivery(document.getElementById('reminders-list'));
-    var today = todayPayload();
-    if (today) renderToday(today);
     api.onTab(typeof window.currentTab === 'string'
       ? window.currentTab : (document.body.dataset.npView || 'today'));
   }
 
   var css = create('style');
   css.textContent =
-    '#np-overview-focus{grid-column:1/-1;display:grid;gap:6px;background:var(--secondary);' +
-    'border:1px solid var(--border);border-radius:12px;padding:10px;min-width:0}' +
-    '.np-overview-title{font-weight:700;font-size:14px;margin-bottom:2px}' +
     '.np-overview-muted{font-size:12px;opacity:.78;overflow-wrap:anywhere}' +
-    '.np-overview-priority{display:flex;flex-direction:column;gap:3px;text-align:left;' +
-    'background:var(--bg);color:var(--text);border:1px solid var(--border);' +
-    'border-radius:9px;padding:9px;cursor:pointer;min-width:0;overflow-wrap:anywhere}' +
-    '.np-overview-priority-text{font-size:13px;font-weight:600}' +
     '#np-actions-menu[hidden],#np-delivery-history[hidden]{display:none!important}' +
     '#np-actions-menu{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}' +
     '.np-overview-action,.np-overview-refresh{min-height:42px;cursor:pointer;' +
