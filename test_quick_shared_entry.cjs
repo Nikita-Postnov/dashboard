@@ -69,12 +69,18 @@ function response(data, status = 200) {
   return { ok: status < 400, status, json: async () => data };
 }
 
-test('both Today buttons keep voice and text entry, with destination control', () => {
-  assert.match(html, /id="today-quick-voice" onclick="qaddOpen\(\)"/);
-  assert.match(html, /id="today-quick-text" onclick="qaddOpen\(\{autoVoice:false\}\)"/);
-  assert.match(html, /id="qadd-route-mode"/);
-  assert.match(html, /id="qadd-route-list"/);
-  assert.match(html, /value="shared">👥 В общий список/);
+test('floating capture replaces duplicate Today buttons without changing voice, text or destination modes', () => {
+  assert.ok(!html.includes('id="today-quick-voice"'), 'duplicate voice button must be removed');
+  assert.ok(!html.includes('id="today-quick-text"'), 'duplicate text button must be removed');
+  assert.ok(html.includes('id="qadd-fab" title="Быстро распознать" onclick="_qaddFabClick()"'), 'floating capture must remain');
+  assert.ok(html.includes('window._qaddFabClick = function ()'), 'floating click handler must remain');
+  assert.ok(html.includes('window.qaddOpen = function (options)'), 'shared voice/text form must remain');
+  assert.ok(html.includes('options && options.autoVoice === false'), 'text-only launch must remain');
+  assert.ok(html.includes('window.qaddMic();'), 'voice launch must remain');
+  assert.ok(html.includes('id="qadd-in"'), 'text field must remain');
+  assert.ok(html.includes('id="qadd-route-mode"'), 'destination mode must remain');
+  assert.ok(html.includes('id="qadd-route-list"'), 'shared-list destination must remain');
+  assert.ok(html.includes('value="shared">👥 В общий список'), 'shared destination must remain');
 });
 
 test('shared lists are fetched only after choosing shared destination', async () => {
