@@ -1,4 +1,4 @@
-// MiniApp Today priorities, action routing and safe delivery presentation.
+// MiniApp Today action routing, removal of duplicate focus and safe delivery presentation.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -10,9 +10,7 @@ const source = fs.readFileSync(path.join(__dirname, 'miniapp_overview.js'), 'utf
 function fixture(payload) {
   const dom = new JSDOM(
     '<!doctype html><html><head></head><body data-np-view="today">' +
-    '<div id="today-quick-entry">' +
-    '<button id="today-quick-voice">Голос</button>' +
-    '<button id="today-quick-text">Текст</button></div>' +
+    '<div id="today-quick-entry"></div>' +
     '<div id="reminders-list"></div></body></html>',
     {url:'https://npcore.example', runScripts:'outside-only'}
   );
@@ -39,33 +37,19 @@ function fixture(payload) {
   return {window, navigation, voice, created, requests, dom};
 }
 
-test('Today priorities respect overdue tasks, Moscow reminders, and high priority', () => {
-  const data = {
+test('Today mounts action center without duplicate focus cards', () => {
+  const f = fixture({
     date:'2026-11-18',
-    reminders:[{id:5, text:'Встреча', datetime_local:'2026-11-18T12:15'},
-               {id:6, text:'Звонок', datetime_local:'2026-11-18T11:45'}],
-    todos:[{id:1,text:'Сдать отчёт',deadline_at:Date.parse('2026-11-17T12:00:00Z')/1000,priority:'normal'},
-           {id:2,text:'Сделать сегодня',deadline_at:Date.parse('2026-11-18T12:00:00Z')/1000,priority:'normal'},
-           {id:3,text:'Важное',priority:'high'}]
-  };
-  const {window} = fixture(data);
-  const list = window.NPMiniappOverview.priorities(data,
-    Date.parse('2026-11-18T09:00:00Z'));
-  assert.deepEqual(Array.from(list, x=>[String(x.tab), Number(x.id)]),
-    [['todos',1],['reminders',6],['todos',2]]);
-  assert.equal(window.document.querySelectorAll('.np-overview-priority').length, 3);
-});
-
-test('Priority text is rendered literally and card navigates to original record', () => {
-  const {window,navigation} = fixture({
-    date:'2026-11-18', reminders:[],
-    todos:[{id:3, text:'<img src=x onerror=alert(1)>', priority:'high'}]
+    reminders:[{id:5, text:'Встреча', datetime_local:'2026-11-18T12:15'}],
+    todos:[{id:3, text:'Важное', priority:'high'}]
   });
-  assert.equal(window.document.querySelectorAll('.np-overview-priority img').length,0);
-  const button = window.document.querySelector('.np-overview-priority');
-  assert.match(button.textContent, /<img src=x/);
-  button.click();
-  assert.deepEqual(navigation, [['todos',3]]);
+  const doc = f.window.document;
+  assert.equal(doc.querySelector('#np-overview-focus'), null);
+  assert.equal(doc.querySelectorAll('.np-overview-priority').length, 0);
+  assert.ok(doc.getElementById('np-actions-trigger'));
+  assert.ok(doc.getElementById('np-actions-menu'));
+  f.window.NPMiniappOverview.onTab('today');
+  assert.equal(doc.querySelector('#np-overview-focus'), null);
 });
 
 test('Quick center reuses existing handlers and does not create duplicate forms', () => {
@@ -101,15 +85,15 @@ test('Delivery history is read-only, escaped and distinguishes unknown VK', asyn
 });
 
 
-test('Today focus is cleared if active Telegram account changes', () => {
+test('Switching Telegram accounts keeps action center intact without showing cached priorities', () => {
   const f=fixture({
     date:'2026-11-18', reminders:[],
     todos:[{id:12,text:'Private account A task',priority:'high'}]
   });
-  const focus=f.window.document.getElementById('np-overview-focus');
-  assert.match(focus.textContent,/Private account A task/);
   f.window._npcoreTodayOwner=101;
   f.window.Telegram={WebApp:{initDataUnsafe:{user:{id:202}}}};
   f.window.NPMiniappOverview.onTab('today');
-  assert.doesNotMatch(focus.textContent,/Private account A task/);
+  assert.equal(f.window.document.getElementById('np-overview-focus'), null);
+  assert.ok(f.window.document.getElementById('np-actions-trigger'));
+  assert.doesNotMatch(f.window.document.body.textContent,/Private account A task/);
 });
