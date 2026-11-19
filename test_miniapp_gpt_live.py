@@ -85,6 +85,10 @@ class LiveGPTTest(unittest.TestCase):
             a = L._create(1, ID, MESSAGES, "", "fake.key", lambda: None)
             b = L._create(1, ID, MESSAGES, "", "fake.key", lambda: None, resume_only=True)
             self.assertIs(a, b)
+            for _ in range(100):
+                if a.done:
+                    break
+                time.sleep(0.005)
             self.assertTrue(a.done)
         self.assertEqual(calls, [ID])
 
