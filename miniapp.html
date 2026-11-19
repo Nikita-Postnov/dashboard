@@ -2675,10 +2675,7 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
   <input id="today-ocr-gallery" type="file" accept="image/*" hidden onchange="todayOcrRead(this)">
 </div>
 <div id="today-timer-host"></div>
-<div id="today-quick-entry" role="group" aria-label="Быстрое добавление">
-  <button type="button" id="today-quick-voice" onclick="qaddOpen()" aria-label="Записать голосом">🎤 Голосовой ввод</button>
-  <button type="button" id="today-quick-text" onclick="qaddOpen({autoVoice:false})" aria-label="Написать запись">✍️ Написать</button>
-</div>
+<div id="today-quick-entry" role="group" aria-label="Важное и действия на сегодня"></div>
 <div id="today-list" style="padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <div class="vc-bar" id="vc-bar-reminder" style="display:none"><button class="vc-btn" id="vc-btn-reminder" onclick="toggleVoiceCreate('reminder')">🎤 Голос</button><button class="vc-btn" id="vc-tpl-reminder" onclick="if(typeof openRemTemplatePicker==='function')openRemTemplatePicker()" style="margin-left:8px;">⭐ Из шаблона</button></div>
 <div id="reminders-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
@@ -3481,7 +3478,7 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
 
 
 <style>
-/* НП: Голосовой ввод и текстовая запись с первого экрана. */
+/* Контейнер для блока «В фокусе» и меню «Все действия». */
 #today-quick-entry {
   display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
   gap:8px;margin:8px 0 12px;
