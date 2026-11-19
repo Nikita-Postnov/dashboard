@@ -8256,6 +8256,17 @@ async def miniapp_resilience(request: Request):
     )
 
 
+@app.get("/miniapp/next.js")
+async def miniapp_next_script(request: Request):
+    """Optional compact UI, unified search and GPT synchronization."""
+    return _app_html_response(
+        request,
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp_next.js"),
+        media_type="application/javascript; charset=utf-8",
+        cache="no-cache",
+    )
+
+
 @app.get("/miniapp/productivity.js")
 async def miniapp_productivity_script(request: Request):
     """Five optional personal planning modules, served with the existing cache policy."""
@@ -12161,3 +12172,7 @@ miniapp_delivery_status.register(app, DB_PATH)
 # Optional productivity metadata: reuses existing account gate and record models.
 import miniapp_productivity
 miniapp_productivity.register(app, globals())
+
+# Unified search and per-account GPT synchronization.
+import miniapp_next
+miniapp_next.register(app, globals())

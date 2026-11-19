@@ -4258,7 +4258,7 @@ function _accountStorage(kind) {
     removeItem(name) { try { storage()?.removeItem(key(name)); } catch (_) {} }
   };
 }
-const _personalLocal = _accountStorage('localStorage');
+const _personalLocal = _accountStorage('localStorage'); window.NPNextPersonalStorage = _personalLocal;
 const _personalSession = _accountStorage('sessionStorage');
 
 function _cacheSet(url, data) {
@@ -12751,6 +12751,7 @@ function showTab(tab, focusId) {
   window.NPBackNavigation?.visit(tab);
   currentTab = tab;
   document.body.dataset.npView = tab;
+  window.NPMiniappNext?.onTab(tab);
   window.NPMiniappOverview?.onTab(tab);
   window.NPProductivity?.onTab(tab);
   _npSaveView(true);
@@ -13200,6 +13201,7 @@ function _gptSaveChats() {
     if (window._gptActiveId) _personalLocal.setItem(_GPT_ACTIVE, window._gptActiveId);
     else _personalLocal.removeItem(_GPT_ACTIVE);
   } catch (e) {}
+  window.NPMiniappNext?.queueSync();
 }
 // Разовый перенос старых одиночных чатов в новый формат.
 function _gptMigrateOld() {
@@ -13294,7 +13296,7 @@ function _gptRenderChips() {
   }).join('');
 }
 function gptInit() {
-  if (!window._gptLoaded) { _gptLoad(); window._gptLoaded = true; }
+  if (!window._gptLoaded) { _gptLoad(); window._gptLoaded = true; window.NPMiniappNext?.initGptSync(); }
   if (window._gptHistory.length) {
     _gptRender();
   } else {
@@ -13747,7 +13749,7 @@ window.gptSwitchChat = function (id) {
 window.gptDeleteChat = function (id) {
   var c = _gptFindChat(id);
   if (!c) return;
-  if (!confirm('Удалить чат «' + c.title + '»?')) return;
+  if (!confirm('Удалить чат «' + c.title + '»?')) return; window.NPMiniappNext?.deletedChat(id);
   window._gptChats = (window._gptChats || []).filter(function (x) { return x.id !== id; });
   if (window._gptActiveId === id) {
     window._gptActiveId = null;
@@ -22552,7 +22554,7 @@ window.loadDev = async function _devLazy () {
 <script src="/miniapp/record-edit.js" defer></script>
 <script src="/miniapp/resilience.js" defer></script>
 <script src="/miniapp/overview.js" defer></script>
-<script src="/miniapp/productivity.js" defer></script>
+<script src="/miniapp/productivity.js" defer></script> <script src="/miniapp/next.js" defer></script>
 </body>
 </html>
 
