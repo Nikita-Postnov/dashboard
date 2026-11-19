@@ -119,7 +119,7 @@ class LiveGPTTest(unittest.TestCase):
         FakeClient.replies = [(200, ["При", "вет"])]
         with patch.object(L, "_providers", return_value=iter([
             ("https://fake.test/chat/completions", "groq", "FAKE", "fake-model", True)
-        ])), patch.object(L.httpx, "Client", FakeClient), \\
+        ])), patch.object(L.httpx, "Client", FakeClient), \
              patch.object(L.ai, "_success"), patch.object(L.ai, "_block"):
             L._run(session, "fake.key", lambda: None)
         values = collect(session)
@@ -134,7 +134,7 @@ class LiveGPTTest(unittest.TestCase):
         with patch.object(L, "_providers", return_value=iter([
             ("https://fake.test/first", "first", "FAKE", "first", False),
             ("https://fake.test/second", "second", "FAKE", "second", False),
-        ])), patch.object(L.httpx, "Client", FakeClient), \\
+        ])), patch.object(L.httpx, "Client", FakeClient), \
              patch.object(L.ai, "_success"), patch.object(L.ai, "_block"):
             L._run(session, "fake.key", lambda: None)
         self.assertEqual(len(FakeClient.calls), 2)
