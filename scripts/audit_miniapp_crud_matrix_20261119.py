@@ -32,6 +32,7 @@ SUITES = [
     "test_meme_search.py",
     "test_screenshot_bridge.py",
     "test_miniapp_audit_missing_crud.py",
+    "test_miniapp_audit_words_vault_tools.py",
 ]
 
 # Every entry is a named, real UI tab. Modules are representative test evidence,
@@ -51,9 +52,9 @@ TABS = [
     ("colleagues", "Коллеги", ["test_colleagues.py"]),
     ("shared", "Общие", ["test_shared_api.py", "test_shared_widget_integration.py"]),
     ("watch", "Слежение", []),
-    ("words", "Словарь", []),
-    ("spell", "Правописание", []),
-    ("translator", "Переводчик", []),
+    ("words", "Словарь", ["test_miniapp_audit_words_vault_tools.py"]),
+    ("spell", "Правописание", ["test_miniapp_audit_words_vault_tools.py"]),
+    ("translator", "Переводчик", ["test_miniapp_audit_words_vault_tools.py"]),
     ("checks", "Тренировка", ["test_record_features.py"]),
     ("checks2", "Чек-лист", ["test_record_features.py"]),
     ("calendar", "Календарь", ["test_miniapp_productivity.py"]),
@@ -63,7 +64,7 @@ TABS = [
     ("qa", "Тестирование", []),
     ("dev", "Разработка", []),
     ("system", "Система", []),
-    ("vault", "Пароли", []),
+    ("vault", "Пароли", ["test_miniapp_audit_words_vault_tools.py"]),
     ("gpt", "GPT", ["test_miniapp_next.py"]),
     ("storage", "Хранилище", ["test_storage_transfer.py", "test_yandex_disk.py", "test_screenshot_bridge.py"]),
     ("game", "Игра", []),
@@ -75,11 +76,27 @@ EXTRA_PREFIX = {
     "map": "test_map_",
     "meters": "test_meter_",
     "subs": "test_subscription_",
+    "words": "test_words_",
+    "vault": "test_vault_",
+    "spell": "test_spell_",
+    "translator": "test_translator_",
 }
 
 # Each listed test has been reviewed for the specific operation shown.
 # Four green checks here mean an API/logic cycle only, not a browser E2E cycle.
 CRUD = {
+    "words": {
+        "create": ["test_words_create_read_edit_delete_and_owner_restriction"],
+        "read": ["test_words_create_read_edit_delete_and_owner_restriction"],
+        "edit": ["test_words_create_read_edit_delete_and_owner_restriction"],
+        "delete": ["test_words_create_read_edit_delete_and_owner_restriction"],
+    },
+    "vault": {
+        "create": ["test_vault_ciphertext_create_read_edit_delete_with_temp_db"],
+        "read": ["test_vault_ciphertext_create_read_edit_delete_with_temp_db"],
+        "edit": ["test_vault_ciphertext_create_read_edit_delete_with_temp_db"],
+        "delete": ["test_vault_ciphertext_create_read_edit_delete_with_temp_db"],
+    },
     "map": {
         "create": ["test_map_create_read_edit_delete_and_other_user_isolation"],
         "read": ["test_map_create_read_edit_delete_and_other_user_isolation"],
