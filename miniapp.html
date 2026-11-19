@@ -3109,12 +3109,60 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
 <div id="gpt-list" style="display:none;padding-bottom:12px;">
   <div id="gpt-chat" style="display:flex;flex-direction:column;gap:10px;min-height:200px;padding-bottom:8px;"></div>
 <style>
+
+@keyframes npGptProgressMove {
+  from { transform:translateX(-100%); }
+  to { transform:translateX(400%); }
+}
+#np-gpt-progress {
+  display:none;
+  padding:10px 12px;
+  margin-bottom:8px;
+  border:1px solid var(--sep,#444);
+  border-radius:10px;
+  background:var(--card);
+  color:var(--text);
+}
+#np-gpt-progress[aria-hidden="false"] { display:block; }
+.np-gpt-progress-track {
+  height:5px;
+  overflow:hidden;
+  border-radius:8px;
+  background:var(--sep,#444);
+  margin:8px 0;
+}
+.np-gpt-progress-bar {
+  width:25%;
+  height:100%;
+  background:var(--link);
+  border-radius:8px;
+  animation:npGptProgressMove 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion:reduce) {
+  .np-gpt-progress-bar { animation:none;width:100%; }
+}
 @keyframes gptdot { 0%,60%,100%{opacity:.25} 30%{opacity:1} }
 .gpt-typing span { display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--text);margin:0 2px;animation:gptdot 1.2s infinite; }
 .gpt-typing span:nth-child(2){ animation-delay:.2s }
 .gpt-typing span:nth-child(3){ animation-delay:.4s }
 </style>
   <div style="position:sticky;bottom:0;background:var(--bg);padding:8px 0;margin-top:10px;">
+    <div id="np-gpt-progress" role="status" aria-live="polite" aria-hidden="true">
+      <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;">
+        <strong>GPT обрабатывает запрос</strong>
+        <span id="np-gpt-progress-time">00:00</span>
+      </div>
+      <div class="np-gpt-progress-track"
+           role="progressbar"
+           aria-label="Выполнение запроса GPT"
+           aria-valuetext="Выполняется">
+        <div class="np-gpt-progress-bar"></div>
+      </div>
+      <div id="np-gpt-progress-status"
+           style="font-size:11px;color:var(--hint);">
+        Подключение к модели…
+      </div>
+    </div>
     <div id="gpt-chips" style="display:flex;gap:6px;overflow-x:auto;padding-bottom:7px;scrollbar-width:none;"></div>
     <div style="display:flex;gap:6px;align-items:flex-end;">
       <textarea id="gpt-input" rows="2" placeholder="Спросить GPT..." oninput="this.style.height='auto';this.style.height=Math.min(this.scrollHeight,140)+'px'" style="flex:1;resize:none;padding:10px;border-radius:10px;border:1px solid var(--sep,#444);background:var(--card);color:var(--text);font-family:inherit;font-size:15px;min-height:44px;max-height:140px;line-height:1.35;"></textarea>
@@ -13422,10 +13470,65 @@ function _gptPaintStream(idx, text) {
   var box = document.getElementById('gpt-chat');
   if (box && window._gptAtBottom !== false) box.scrollTop = box.scrollHeight;
 }
+
+var _npGptProgress = {
+  active:false,
+  started:0,
+  lastSignal:0,
+  stage:'Подключение к модели…',
+  timer:null
+};
+function _npGptProgressUpdate() {
+  var p = _npGptProgress;
+  if (!p.active) return;
+  var t = document.getElementById('np-gpt-progress-time');
+  var st = document.getElementById('np-gpt-progress-status');
+  var sec = Math.floor((Date.now() - p.started) / 1000);
+  if (t) {
+    t.textContent =
+      String(Math.floor(sec / 60)).padStart(2,'0') + ':' +
+      String(sec % 60).padStart(2,'0');
+  }
+  if (st) {
+    st.textContent = Date.now() - p.lastSignal > 12000
+      ? 'Нет новых данных от сервера. Ожидаем…'
+      : p.stage;
+  }
+}
+function _npGptProgressStart() {
+  var p = _npGptProgress;
+  if (p.active) return false;
+  p.active = true;
+  p.started = Date.now();
+  p.lastSignal = p.started;
+  p.stage = 'Подключение к модели…';
+  var el = document.getElementById('np-gpt-progress');
+  if (el) el.setAttribute('aria-hidden','false');
+  if (p.timer) clearInterval(p.timer);
+  p.timer = setInterval(_npGptProgressUpdate, 1000);
+  _npGptProgressUpdate();
+  return true;
+}
+function _npGptProgressSignal(stage) {
+  var p = _npGptProgress;
+  if (!p.active) return;
+  p.lastSignal = Date.now();
+  if (stage) p.stage = stage;
+  _npGptProgressUpdate();
+}
+function _npGptProgressStop() {
+  var p = _npGptProgress;
+  p.active = false;
+  if (p.timer) clearInterval(p.timer);
+  p.timer = null;
+  var el = document.getElementById('np-gpt-progress');
+  if (el) el.setAttribute('aria-hidden','true');
+}
 window.gptSend = async function () {
   var inp = document.getElementById('gpt-input');
   var btn = document.getElementById('gpt-send');
   if (!inp) return;
+  if (_npGptProgress.active) return;
   var text = inp.value.trim();
   if (!text) return;
   inp.value = '';
@@ -13435,6 +13538,7 @@ window.gptSend = async function () {
   window._gptHistory.push({ role: 'assistant', content: '\u2026' });
   _gptRender();
   if (btn) btn.disabled = true;
+  _npGptProgressStart();
   var idx = window._gptHistory.length - 1;
   var payload = window._gptHistory.slice(0, idx)
     .filter(function (m) { return m.content !== '\u2026'; })
@@ -13447,12 +13551,14 @@ window.gptSend = async function () {
       body: JSON.stringify({ messages: payload, model: window._gptModel || '' }),
     });
     if (!r.ok || !r.body) throw new Error('stream unavailable');
+    _npGptProgressSignal('Ожидание ответа модели…');
     var reader = r.body.getReader();
     var dec = new TextDecoder();
     var buf = '', acc = '', last = 0;
     while (true) {
       var res = await reader.read();
       if (res.done) break;
+    _npGptProgressSignal();
       buf += dec.decode(res.value, { stream: true });
       var parts = buf.split('\n\n');
       buf = parts.pop();
@@ -13465,6 +13571,10 @@ window.gptSend = async function () {
           acc = '\u274c ' + ev.error;
           finished = true;
         }
+        if (ev.status === 'processing')
+          _npGptProgressSignal('ИИ обрабатывает запрос…');
+        if (ev.delta)
+          _npGptProgressSignal('Получение ответа…');
         if (ev.delta) acc += ev.delta;
         if (ev.done) {
           window._gptHistory[idx] = {
@@ -13495,7 +13605,8 @@ window.gptSend = async function () {
   } catch (e) {
     // стрим не задался — обычный запрос
     try {
-      var r2 = await fetch('/api/gpt', {
+      _npGptProgressSignal('Повторное подключение к ИИ…');
+    var r2 = await fetch('/api/gpt', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ messages: payload, model: window._gptModel || '' }),
@@ -13511,6 +13622,7 @@ window.gptSend = async function () {
       };
     }
   }
+  _npGptProgressStop();
   if (btn) btn.disabled = false;
   _gptSave();
   _gptRender();
@@ -13518,6 +13630,7 @@ window.gptSend = async function () {
 window.gptRegen = async function () {
   // \u0443\u0431\u0438\u0440\u0430\u0435\u043c \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0438\u0439 \u043e\u0442\u0432\u0435\u0442 AI \u0438 \u043f\u043e\u0432\u0442\u043e\u0440\u044f\u0435\u043c \u0437\u0430\u043f\u0440\u043e\u0441
   if (!window._gptHistory.length) return;
+  if (_npGptProgress.active) return;
   var last = window._gptHistory[window._gptHistory.length - 1];
   if (!last || last.role !== 'assistant') return;
   window._gptHistory.pop();
@@ -13526,15 +13639,18 @@ window.gptRegen = async function () {
   window._gptHistory.push({ role: 'assistant', content: '\u2026' });
   _gptRender();
   if (btn) btn.disabled = true;
+  _npGptProgressStart();
   try {
     var payload = window._gptHistory.filter(function (m) { return m.content !== '\u2026'; })
       .map(function (m) { return { role: m.role, content: m.content }; });
-    var r = await fetch('/api/gpt', {
+    _npGptProgressSignal('ИИ формирует другой ответ…');
+  var r = await fetch('/api/gpt', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ messages: payload, model: window._gptModel || '' }),
     });
     var d = await r.json();
+    _npGptProgressSignal('Ожидание ответа модели…');
     window._gptHistory.pop();
     if (d.content) {
       window._gptHistory.push({ role: 'assistant', content: d.content, ts: Date.now(), meta: { model: d.model || '', elapsed: d.elapsed } });
@@ -13545,6 +13661,7 @@ window.gptRegen = async function () {
     window._gptHistory.pop();
     window._gptHistory.push({ role: 'assistant', content: '\u274c \u041e\u0448\u0438\u0431\u043a\u0430 \u0441\u0435\u0442\u0438', ts: Date.now() });
   }
+  _npGptProgressStop();
   if (btn) btn.disabled = false;
   _gptSave();
   _gptRender();
