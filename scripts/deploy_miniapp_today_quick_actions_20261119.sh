@@ -32,7 +32,7 @@ curl -fsS --max-time 10 "$health" >/dev/null
 echo "=== EXCLUSIVE FILE CHANGE REVIEW ==="
 actual=$(git -C "$repo" diff --name-only "$base" "$target" | LC_ALL=C sort)
 expected=$(printf '%s\n' \
-  miniapp.html test_miniapp_today_quick_actions.py \
+  miniapp.html test_miniapp_today_quick_actions.py test_quick_shared_entry.cjs \
   scripts/deploy_miniapp_today_quick_actions_20261119.sh | LC_ALL=C sort)
 test "$actual" = "$expected" || {
   diff -u <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") || true
@@ -94,7 +94,7 @@ echo "=== BACKUP ==="
 mkdir -p /root/npcore-deploy-backups
 backup=$(mktemp -d /root/npcore-deploy-backups/miniapp-quick-actions-XXXXXXXX)
 cp -a "$marker" "$backup/dashboard.sha"
-for name in miniapp.html; do cp -a "$repo/$name" "$backup/$name"; done
+for name in miniapp.html test_quick_shared_entry.cjs; do cp -a "$repo/$name" "$backup/$name"; done
 git -C "$repo" diff --binary "$base" "$target" > "$backup/revision.patch"
 
 echo "=== FAST FORWARD DEPLOY ==="
