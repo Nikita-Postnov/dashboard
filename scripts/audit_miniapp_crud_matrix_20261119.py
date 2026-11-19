@@ -69,6 +69,14 @@ TABS = [
     ("game", "Игра", []),
 ]
 
+# The extra module holds tests for several tabs; do not count the same cases as
+# coverage for each unrelated tab.
+EXTRA_PREFIX = {
+    "map": "test_map_",
+    "meters": "test_meter_",
+    "subs": "test_subscription_",
+}
+
 # Each listed test has been reviewed for the specific operation shown.
 # Four green checks here mean an API/logic cycle only, not a browser E2E cycle.
 CRUD = {
@@ -175,6 +183,9 @@ def main():
     status = {}
     for key, label, modules in TABS:
         collected = [t for module in modules for t in cases.get(module, [])]
+        if key in EXTRA_PREFIX:
+            collected = [item for item in collected
+                         if item["name"].startswith(EXTRA_PREFIX[key])]
         failures = [t["name"] for t in collected if t["status"] in ("failure", "error")]
         skipped = [t["name"] for t in collected if t["status"] == "skipped"]
         passed = sum(t["status"] == "passed" for t in collected)
