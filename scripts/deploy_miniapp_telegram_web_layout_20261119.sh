@@ -22,6 +22,8 @@ if [[ "$mode" != check && "$mode" != deploy ]] ||
 fi
 
 git -C "$repo" check-ref-format --branch "$source_branch" >/dev/null
+git -C "$repo" fetch -q origin "refs/heads/$source_branch:refs/remotes/origin/$source_branch"
+test "$(git -C "$repo" rev-parse "refs/remotes/origin/$source_branch")" = "$target"
 exec 9>/run/lock/npcore-dashboard-deploy.lock
 flock -n 9 || { echo "Другой деплой Dashboard уже выполняется" >&2; exit 1; }
 
