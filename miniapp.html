@@ -2200,6 +2200,27 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #npcore-miniapp body #workspace-today > :not(#today-list){width:100%;max-width:100%;min-width:0;box-sizing:border-box}
 #npcore-miniapp body #workspace-today details > summary{min-width:0;max-width:100%}
 #npcore-miniapp body #workspace-today .fx-peek{min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* Flex-wrap keeps full countdown and exchange-rate previews readable on narrow screens. */
+#npcore-miniapp body #fx-box > summary,
+#npcore-miniapp body #cd-box > summary{
+  display:flex;flex-wrap:wrap;align-items:center;column-gap:8px;row-gap:4px;
+}
+#npcore-miniapp body #fx-box > summary > .fx-h,
+#npcore-miniapp body #cd-box > summary > .cd-h{
+  flex:0 0 auto;margin-right:auto;max-width:100%;white-space:normal;overflow-wrap:anywhere;
+}
+#npcore-miniapp body #fx-box > summary > #fx-peek,
+#npcore-miniapp body #cd-box > summary > #cd-peek{
+  flex:0 0 auto;max-width:100%;min-width:0;margin-left:0;padding-left:0;
+  white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;
+}
+#npcore-miniapp body #cd-box > summary > #cd-peek{
+  display:flex;flex-wrap:wrap;align-items:baseline;gap:0 4px;
+}
+#npcore-miniapp body #cd-peek .cd-peek-t{
+  min-width:0;overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:anywhere;
+}
+#npcore-miniapp body #cd-peek .cd-peek-d{flex:0 0 auto;white-space:nowrap;}
 /* Keep Today within the Telegram viewport even when #today-list uses display:contents. */
 #npcore-miniapp{max-width:100%;overflow-x:clip}
 #npcore-miniapp body{width:100%;max-width:100%;min-width:0;overflow-x:clip}
@@ -2621,7 +2642,7 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
   </div>
 </details>
 <details id="fx-box" class="rem-settings-details" style="display:none;" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)">
-  <summary>💱 Конвертер валют<span id="fx-peek" class="fx-peek"></span></summary>
+  <summary><span class="fx-h">💱 Конвертер валют</span><span id="fx-peek" class="fx-peek"></span></summary>
   <div class="fx-body">
     <div class="fx-row">
       <input id="fx-amount" class="fx-amount" type="text" inputmode="decimal" autocomplete="off" value="100" placeholder="Сумма">
