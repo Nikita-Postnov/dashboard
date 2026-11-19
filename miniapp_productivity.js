@@ -520,8 +520,10 @@
     '.np-productivity-field{display:flex;flex:1 1 155px;flex-direction:column;gap:4px;min-width:0}'+
     '.np-productivity-label{font-size:13px;font-weight:650}'+
     '.np-productivity-hint{font-size:11px;line-height:1.35;color:var(--hint);overflow-wrap:anywhere}'+
-    '.np-productivity-field input,.np-productivity-field select{'+
-    'width:100%;box-sizing:border-box;flex:none;max-width:100%}'+
+    '.np-productivity-field input:not([type=checkbox]),.np-productivity-field select{'+
+    'width:100%;box-sizing:border-box;flex:none;max-width:100%;'+
+    'height:36px!important;min-height:36px!important;max-height:36px!important;'+
+    'padding:2px 8px!important;line-height:normal!important;font-size:14px}'+
     '.np-productivity-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}'+
     '.np-productivity input,.np-productivity select{min-width:0;max-width:100%;'+
     'padding:8px;flex:1 1 120px;background:var(--bg);color:var(--text);'+
