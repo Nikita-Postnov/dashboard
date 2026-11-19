@@ -50,7 +50,7 @@
     retry.type = 'button';
     retry.textContent = '↻ Восстановить ответ';
     retry.hidden = true;
-    retry.style.cssText = 'display:block;margin:8px 0;padding:8px 11px;min-height:40px;border:1px solid var(--sep,#444);border-radius:9px;background:var(--card);color:var(--text);cursor:pointer;';
+    retry.style.cssText = 'margin:8px 0;padding:8px 11px;min-height:40px;border:1px solid var(--sep,#444);border-radius:9px;background:var(--card);color:var(--text);cursor:pointer;';
     retry.onclick = function () { if (interrupted) run(interrupted); };
     var parent = container.parentNode;
     if (parent) parent.insertBefore(retry, container.nextSibling);
@@ -102,7 +102,7 @@
     var id = window._gptActiveId;
     _gptRender();
     return {id:uuid(), chatId:id, index:history.length - 1, payload:payload,
-            model:window._gptModel || '', acc:'', lastSeq:0, done:false,
+            model:window._gptModel || '', acc:'', lastSeq:0, started:false, done:false,
             cancelled:false, controller:null, modelUsed:'', elapsed:0, error:''};
   }
   function parseEvent(session, item) {
@@ -145,12 +145,15 @@
     }
     touch();
     try {
+      var resumeOnly = session.started === true;
+      session.started = true;
       var response = await fetch('/api/gpt/live', {
         method:'POST',
         headers:{'Content-Type':'application/json'},
         signal:controller.signal,
         body:JSON.stringify({request_id:session.id, messages:session.payload,
-                             model:session.model, after:session.lastSeq})
+                             model:session.model, after:session.lastSeq,
+                             resume_only:resumeOnly})
       });
       if (!response.ok || !response.body) {
         var details = await response.json().catch(function () { return {}; });
