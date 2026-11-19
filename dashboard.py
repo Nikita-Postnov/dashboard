@@ -8226,6 +8226,17 @@ async def miniapp_resilience(request: Request):
     )
 
 
+@app.get("/miniapp/gpt-runtime.js")
+async def miniapp_gpt_runtime_script(request: Request):
+    return _app_html_response(
+        request,
+        os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                     "miniapp_gpt_runtime.js"),
+        media_type="application/javascript; charset=utf-8",
+        cache="no-cache",
+    )
+
+
 @app.get("/miniapp/productivity.js")
 async def miniapp_productivity_script(request: Request):
     """Five optional personal planning modules, served with the existing cache policy."""
@@ -12131,3 +12142,8 @@ miniapp_delivery_status.register(app, DB_PATH)
 # Optional productivity metadata: reuses existing account gate and record models.
 import miniapp_productivity
 miniapp_productivity.register(app, globals())
+
+# Account-scoped live GPT stream with reconnection; legacy endpoints remain intact.
+import miniapp_gpt_stream
+miniapp_gpt_stream.register(app, _GROQ_KEY_PATH, _groq_proxy_url)
+
