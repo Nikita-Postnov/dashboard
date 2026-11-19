@@ -6,6 +6,7 @@ on:
       - miniapp.html
       - miniapp_workspace.js
       - miniapp_resilience.js
+      - test_miniapp_telegram_web_layout.cjs
       - dashboard.py
       - test_resilience.cjs
       - test_workspace.cjs
@@ -45,6 +46,8 @@ jobs:
           python -m py_compile dashboard.py
       - name: New resilience scenarios
         run: node --test --test-concurrency=1 test_resilience.cjs
+      - name: Telegram Web MiniApp layout regression
+        run: node --test test_miniapp_telegram_web_layout.cjs test_miniapp_keyboard_layout.cjs
       - name: Existing map and shared widgets
         run: |
           node --test --test-concurrency=2 \

@@ -2438,6 +2438,29 @@ html#npcore-miniapp body #sp-in::placeholder { color:#202020 !important; opacity
   font-size:13px;line-height:1;cursor:pointer;">\u26f6</button>
 <div id="conn-badge" onclick="_connTogglePop()"><span id="conn-dot"></span><span id="conn-label"></span></div>
 <div id="conn-pop"></div>
+<style id="npcore-telegram-web-layout">
+/* Telegram Web K/A overlays a 44px MiniApp titlebar without reporting it as a safe-area inset. */
+html#npcore-miniapp,
+html#npcore-miniapp body {
+  scrollbar-color: var(--overlay-strong) var(--bg);
+  scrollbar-width: thin;
+}
+html#npcore-miniapp::-webkit-scrollbar,
+html#npcore-miniapp body::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+html#npcore-miniapp::-webkit-scrollbar-track,
+html#npcore-miniapp body::-webkit-scrollbar-track {
+  background: var(--bg);
+}
+html#npcore-miniapp::-webkit-scrollbar-thumb,
+html#npcore-miniapp body::-webkit-scrollbar-thumb {
+  background: var(--overlay-strong);
+  border: 2px solid var(--bg);
+  border-radius: 8px;
+}
+</style>
 <style id="npcore-tab-search-style">
 /* НП: Поиск по существующим вкладкам — компактный элемент навигации. */
 #npcore-miniapp body .np-tab-search {display:flex;align-items:center;gap:9px;min-height:44px;padding:0 12px;border:1px solid var(--border);border-radius:12px;background:var(--secondary);color:var(--hint);box-sizing:border-box;margin:12px 0 0}
@@ -3991,7 +4014,9 @@ function _applySafeTop() {
     if (!tg) return;
     var c = (tg.contentSafeAreaInset && tg.contentSafeAreaInset.top) || 0;
     var s = (tg.safeAreaInset && tg.safeAreaInset.top) || 0;
-    var top = c + s;
+    var platform = String(tg.platform || '').toLowerCase();
+    var webTop = (platform === 'web' || platform === 'weba' || platform === 'webk') ? 44 : 0;
+    var top = Math.max(c + s, webTop);
     document.body.style.setProperty('--safe-top', top > 0 ? top + 'px' : '');
   } catch (e) {}
 }
