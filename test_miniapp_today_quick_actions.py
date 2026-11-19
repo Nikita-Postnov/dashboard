@@ -23,11 +23,12 @@ def test_floating_capture_supports_both_voice_and_text():
     assert 'id="qadd-in"' in HTML
 
 
-def test_overview_and_action_menu_still_have_their_mount_point():
+def test_action_menu_keeps_its_mount_point_without_duplicate_focus():
     assert HTML.count('id="today-quick-entry"') == 1
     assert 'aria-label="Важное и действия на сегодня"' in HTML
     assert "document.getElementById('today-quick-entry')" in OVERVIEW
-    assert "host.insertBefore(focusHost, host.firstChild);" in OVERVIEW
+    assert "np-overview-focus" not in OVERVIEW
+    assert "focusHost" not in OVERVIEW
     assert "addQuickCenter(host);" in OVERVIEW
     assert "host.appendChild(trigger);" in OVERVIEW
     assert "host.appendChild(menu);" in OVERVIEW
