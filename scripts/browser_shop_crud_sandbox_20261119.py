@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""Offline Chromium UI CRUD audit: actual MiniApp shop forms, synthetic API only.
+
+No requests reach the VPS, Internet, bot, or production database. Every browser
+request is either served from source files, routed to an in-memory test API, or
+aborted. The test never calls a live MiniApp API. Use a disposable browser profile.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import traceback
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from playwright.sync_api import sync_playwright, expect
+
+ORIGIN = "http://miniapp.qa.invalid"
+SDK = r"""
+(() => {
+  const zero = () => ({top:0,bottom:0,left:0,right:0});
+  const button = {show(){},hide(){},enable(){},disable(){},onClick(){},offClick(){},
+    setText(){},setParams(){},showProgress(){},hideProgress(){}};
+  const webApp = {
+    initData:"qa-owner",
+    initDataUnsafe:{user:{id:507121583,first_name:"QA",language_code:"ru"}},
+    version:"8.0",platform:"android",colorScheme:"light",themeParams:{},
+    isExpanded:true,isFullscreen:false,isActive:true,
+    viewportHeight:844,viewportStableHeight:844,
+    safeAreaInset:zero(),contentSafeAreaInset:zero(),
+    BackButton:{...button},MainButton:{...button},SecondaryButton:{...button},
+    SettingsButton:{...button},HapticFeedback:{impactOccurred(){},notificationOccurred(){},selectionChanged(){}},
+    ready(){},expand(){},close(){},enableClosingConfirmation(){},
+    disableClosingConfirmation(){},setHeaderColor(){},setBackgroundColor(){},
+    setBottomBarColor(){},onEvent(){},offEvent(){},openLink(){},openTelegramLink(){},
+    showAlert(m,cb){if(cb)cb();},showConfirm(m,cb){if(cb)cb(false);},
+    showPopup(p,cb){if(cb)cb("cancel");},requestFullscreen(){},
+    CloudStorage:{getItem(k,cb){if(cb)cb(null,null);},setItem(k,v,cb){if(cb)cb(null,true);}},
+  };
+  window.Telegram={WebApp:webApp};
+  window._tgInitData="qa-owner";
+})();
+"""
+
+SCRIPTS = {
+    "/miniapp/workspace.js": "miniapp_workspace.js",
+    "/miniapp/records.js": "miniapp_records.js",
+    "/miniapp/shared-images.js": "miniapp_shared_images.js",
+    "/miniapp/today-shared-widget.js": "miniapp_today_shared_widget.js",
+    "/miniapp/calculator.js": "miniapp_calculator.js",
+    "/miniapp/voice-silence.js": "miniapp_voice_silence.js",
+    "/miniapp/record-edit.js": "miniapp_record_edit.js",
+    "/miniapp/resilience.js": "miniapp_resilience.js",
+    "/miniapp/overview.js": "miniapp_overview.js",
+    "/miniapp/productivity.js": "miniapp_productivity.js",
+    "/miniapp/next.js": "miniapp_next.js",
+}
+
+class FakeShoppingAPI:
+    def __init__(self):
+        self.items = []
+        self.next_id = 1
+        self.calls = []
+        self.denied = []
+
+    def request(self, method, path, request):
+        if not (path == "/api/shop" or re.fullmatch(r"/api/shop/\d+", path)):
+            self.denied.append(method + " " + path)
+            return 404, {"ok": False, "error": "This endpoint is not part of the isolated test"}
+        payload = None
+        try:
+            if request.post_data:
+                payload = json.loads(request.post_data)
+        except (ValueError, TypeError):
+            return 400, {"ok": False, "error": "Invalid JSON"}
+        self.calls.append({"method": method, "path": path, "payload": payload})
+        if path == "/api/shop" and method == "GET":
+            active = [x for x in self.items if not x["done"]]
+            done = [x for x in self.items if x["done"]]
+            return 200, {"ok": True, "items": active+done,
+                         "active": len(active), "done": len(done)}
+        if path == "/api/shop" and method == "POST":
+            value = str((payload or {}).get("text") or "").strip()
+            if not value:
+                return 200, {"ok": False, "error": "empty text"}
+            identifier = self.next_id
+            self.next_id += 1
+            self.items.append({"id": identifier, "text": value, "done": False,
+                               "user_id": 507121583})
+            return 200, {"ok": True, "id": identifier}
+        match = re.fullmatch(r"/api/shop/(\d+)", path)
+        if match:
+            identifier = int(match.group(1))
+            item = next((x for x in self.items if x["id"] == identifier), None)
+            if item is None:
+                return 200, {"ok": False, "error": "not found"}
+            if method == "PATCH":
+                if payload and "text" in payload:
+                    value = str(payload["text"]).strip()
+                    if not value:
+                        return 200, {"ok": False, "error": "empty text"}
+                    item["text"] = value
+                else:
+                    item["done"] = not item["done"]
+                return 200, {"ok": True, "done": item["done"]}
+            if method == "DELETE":
+                self.items = [x for x in self.items if x["id"] != identifier]
+                return 200, {"ok": True}
+        return 405, {"ok": False, "error": "method not allowed"}
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--source", required=True)
+    parser.add_argument("--out", required=True)
+    args = parser.parse_args()
+    source = Path(args.source).resolve()
+    out = Path(args.out).resolve()
+    shots = out / "screenshots"
+    shots.mkdir(parents=True, exist_ok=True)
+
+    if not (source / "miniapp.html").is_file():
+        raise RuntimeError("miniapp.html is not present in isolated source")
+    for target in SCRIPTS.values():
+        if not (source / target).is_file():
+            raise RuntimeError("Required local JS module missing: "+target)
+
+    fake = FakeShoppingAPI()
+    browser_errors = []
+    warnings = []
+    phases = []
+    result = {
+        "scope": "Shopping tab, real browser form and JavaScript, simulated backend",
+        "network": "fully intercepted; no live APIs or external websites",
+        "phases": phases,
+        "requests": fake.calls,
+        "blocked_api": fake.denied,
+        "page_errors": browser_errors,
+        "warnings": warnings,
+        "passed": False,
+    }
+
+    def route_handler(route):
+        req = route.request
+        parsed = urlsplit(req.url)
+        path = parsed.path
+        if (parsed.scheme+"://"+parsed.netloc) != ORIGIN:
+            route.abort()
+            return
+        if path == "/miniapp" and req.method == "GET":
+            route.fulfill(status=200, body=(source / "miniapp.html").read_bytes(),
+                          content_type="text/html; charset=utf-8")
+            return
+        if path == "/telegram-web-app.js":
+            route.fulfill(status=200, body="/* synthetic SDK injected via init_script */",
+                          content_type="application/javascript")
+            return
+        if path in SCRIPTS:
+            route.fulfill(status=200, body=(source / SCRIPTS[path]).read_bytes(),
+                          content_type="application/javascript; charset=utf-8")
+            return
+        if path == "/miniapp/version":
+            route.fulfill(status=200, body=json.dumps({"v":"qa-snapshot"}),
+                          content_type="application/json")
+            return
+        if path.startswith("/api/"):
+            if path.startswith("/api/shop"):
+                status, payload = fake.request(req.method, path, req)
+                route.fulfill(status=status, body=json.dumps(payload, ensure_ascii=False),
+                              content_type="application/json",
+                              headers={"Cache-Control":"no-store"})
+                return
+            # All other app APIs are isolated: allow read-only empty responses
+            # to keep unrelated UI sections from causing real requests.
+            if req.method != "GET":
+                fake.denied.append(req.method+" "+path)
+                route.fulfill(status=403, body='{"ok":false,"error":"Blocked by sandbox"}',
+                              content_type="application/json")
+                return
+            route.fulfill(status=200,
+                          body='{"ok":true,"items":[],"pages":[],"lists":[],"invites":[],"tab_order":[],"details":{}}',
+                          content_type="application/json")
+            return
+        if path.endswith((".js", ".css", ".svg", ".png", ".webp", ".ico", ".woff2")):
+            route.fulfill(status=404, body="")
+            return
+        route.fulfill(status=404, body="")
+
+    def checkpoint(page, label):
+        filename = shots / (f"{len(phases)+1:02d}_{label}.png")
+        page.screenshot(path=str(filename), full_page=False)
+        phases.append({"phase":label,"status":"PASS","screenshot":str(filename)})
+
+    def open_shop(page):
+        expect(page.locator("#np-next-menu-button")).to_be_visible(timeout=12000)
+        page.locator("#np-next-menu-button").click()
+        expect(page.locator('.tab[data-tab="shop"]')).to_be_visible(timeout=6000)
+        page.locator('.tab[data-tab="shop"]').click()
+        expect(page.locator("#shop-in")).to_be_visible(timeout=12000)
+
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(
+                headless=True, executable_path="/usr/bin/chromium",
+                args=["--no-sandbox","--disable-dev-shm-usage",
+                      "--disable-background-networking", "--no-first-run"],
+            )
+            context = browser.new_context(
+                viewport={"width":390,"height":844}, is_mobile=True,
+                has_touch=True, device_scale_factor=1,
+                locale="ru-RU", service_workers="block",
+            )
+            context.add_init_script(SDK)
+            context.route("**/*", route_handler)
+            page = context.new_page()
+            page.on("pageerror", lambda error: browser_errors.append(str(error)[:500]))
+            page.set_default_timeout(10000)
+            page.goto(ORIGIN+"/miniapp", wait_until="domcontentloaded", timeout=30000)
+            open_shop(page)
+            checkpoint(page, "opened")
+
+            page.locator("#shop-in").fill("QA тестовый товар")
+            page.locator("#shop-list .shop-add button").click()
+            expect(page.locator("#shop-1 .shop-text")).to_have_text("QA тестовый товар")
+            assert fake.items == [{"id":1,"text":"QA тестовый товар","done":False,
+                                   "user_id":507121583}], fake.items
+            checkpoint(page, "created")
+
+            page.locator('#shop-1 button[title="Изменить покупку"]').click()
+            expect(page.locator("#shop-edit-overlay")).to_have_class(re.compile("show"))
+            page.locator("#shop-edit-text").fill("QA товар изменён")
+            page.locator("#shop-edit-save").click()
+            expect(page.locator("#shop-1 .shop-text")).to_have_text("QA товар изменён")
+            assert fake.items[0]["text"] == "QA товар изменён"
+            checkpoint(page, "edited")
+
+            page.reload(wait_until="domcontentloaded", timeout=30000)
+            open_shop(page)
+            expect(page.locator("#shop-1 .shop-text")).to_have_text("QA товар изменён")
+            checkpoint(page, "persisted_after_reload")
+
+            page.locator("#shop-1 .shop-check").click()
+            expect(page.locator("#shop-1")).to_have_class(re.compile("done"))
+            assert fake.items[0]["done"] is True
+            checkpoint(page, "marked_done")
+
+            page.locator("#shop-1 button.del").click()
+            expect(page.locator("#shop-1")).to_have_count(0)
+            assert fake.items == [], fake.items
+            checkpoint(page, "deleted")
+
+            methods = [(x["method"], x["path"]) for x in fake.calls]
+            assert ("POST","/api/shop") in methods, methods
+            assert ("PATCH","/api/shop/1") in methods, methods
+            assert ("DELETE","/api/shop/1") in methods, methods
+            assert len([x for x in fake.calls if x["method"]=="PATCH"]) >= 2, methods
+            if browser_errors:
+                warnings.append("Browser JavaScript reported errors; inspect page_errors")
+            result["passed"] = True
+            context.close()
+            browser.close()
+    except Exception as exc:
+        result["error"] = type(exc).__name__+": "+str(exc)
+        result["traceback"] = traceback.format_exc(limit=8)
+        print(result["traceback"],file=sys.stderr)
+    finally:
+        (out/"report.json").write_text(
+            json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
+        print("UI_SHOP="+("PASS" if result["passed"] else "FAIL"))
+        print("PHASES="+str(len(phases)))
+        print("API_CALLS="+str(len(fake.calls)))
+        print("SCREENSHOTS="+str(shots))
+        print("REPORT="+str(out/"report.json"))
+        if result.get("error"):
+            print("ERROR="+result["error"])
+    return 0 if result["passed"] else 1
+
+if __name__ == "__main__":
+    sys.exit(main())
