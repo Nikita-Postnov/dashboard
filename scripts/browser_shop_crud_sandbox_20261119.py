@@ -139,6 +139,8 @@ def main():
         "missing_resources": [],
         "page_errors": browser_errors,
         "warnings": warnings,
+        "browser_context": {"fake_workspace_preferences": True,
+                            "fake_user_preferences": True},
         "passed": False,
     }
 
@@ -166,6 +168,27 @@ def main():
                           content_type="application/json")
             return
         if path.startswith("/api/"):
+            if path == "/api/workspace/preferences" and req.method == "GET":
+                # The real workspace module expects a fully typed preferences
+                # envelope. A generic {"ok": true} crashes applyToday().
+                route.fulfill(status=200,
+                              body=json.dumps({
+                                  "ok": True,
+                                  "today": {"order": [], "hidden": [], "compact": False},
+                                  "version": "qa-isolated-snapshot",
+                              }),
+                              content_type="application/json",
+                              headers={"Cache-Control": "no-store"})
+                return
+            if path == "/api/ui_prefs" and req.method == "GET":
+                route.fulfill(status=200,
+                              body=json.dumps({
+                                  "ok": True, "tab_order": [], "details": {},
+                                  "fx": {}, "vault": {}, "personal": {},
+                              }),
+                              content_type="application/json",
+                              headers={"Cache-Control": "no-store"})
+                return
             if path.startswith("/api/shop"):
                 status, payload = fake.request(req.method, path, req)
                 route.fulfill(status=status, body=json.dumps(payload, ensure_ascii=False),
@@ -201,6 +224,8 @@ def main():
         expect(page.locator('.tab[data-tab="shop"]')).to_be_visible(timeout=6000)
         page.locator('.tab[data-tab="shop"]').click()
         expect(page.locator("#shop-in")).to_be_visible(timeout=12000)
+        actual_tab = page.evaluate("document.body.dataset.npView || ''")
+        assert actual_tab == "shop", "Expected shop tab, got "+repr(actual_tab)
 
     try:
         with sync_playwright() as p:
@@ -218,7 +243,7 @@ def main():
             context.add_init_script(SDK)
             context.route("**/*", route_handler)
             page = context.new_page()
-            page.on("pageerror", lambda error: browser_errors.append(str(error)[:500]))
+            page.on("pageerror", lambda error: browser_errors.append(str(error)[:1200]))
             page.set_default_timeout(10000)
             page.goto(ORIGIN+"/miniapp", wait_until="domcontentloaded", timeout=30000)
             open_shop(page)
