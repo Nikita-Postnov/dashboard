@@ -2461,25 +2461,6 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
   border-radius: 8px;
 }
 </style>
-<style id="npcore-tab-search-style">
-/* НП: Поиск по существующим вкладкам — компактный элемент навигации. */
-#npcore-miniapp body .np-tab-search {display:flex;align-items:center;gap:9px;min-height:44px;padding:0 12px;border:1px solid var(--border);border-radius:12px;background:var(--secondary);color:var(--hint);box-sizing:border-box;margin:12px 0 0}
-#npcore-miniapp body .np-tab-search:focus-within {border-color:var(--btn);box-shadow:0 0 0 1px var(--btn)}
-#npcore-miniapp body .np-tab-search-icon {font-size:18px;flex:none}
-#npcore-miniapp body #np-tab-search-input {flex:1;min-width:0;width:100%;height:42px;min-height:42px;padding:0!important;margin:0!important;border:0!important;outline:0!important;box-shadow:none!important;background:transparent!important;color:var(--text)!important;font:inherit!important;font-size:15px!important}
-#npcore-miniapp body #np-tab-search-input::placeholder {color:var(--hint)!important;opacity:1}
-#npcore-miniapp body #np-tab-search-clear {flex:none;display:none;align-items:center;justify-content:center;min-width:32px;min-height:36px;padding:0!important;border:0;background:transparent;color:var(--hint);font-size:23px;cursor:pointer}
-#npcore-miniapp body .np-tab-search.has-query #np-tab-search-clear {display:flex}
-#npcore-miniapp body #np-tab-search-empty {margin:8px 0 10px;padding:10px 12px;border:1px dashed var(--border);border-radius:10px;color:var(--hint);font-size:13px;text-align:center}
-#npcore-miniapp body #np-tab-search-empty[hidden],#npcore-miniapp body .tabs > .tab.np-tab-search-filtered {display:none!important}
-#npcore-miniapp body .np-tab-search + .tabs {margin-top:8px!important}
-</style>
-<div class="np-tab-search" role="search" aria-label="Поиск по вкладкам">
-  <span class="np-tab-search-icon" aria-hidden="true">⌕</span>
-  <input id="np-tab-search-input" type="search" placeholder="Найти вкладку…" aria-label="Найти вкладку" autocomplete="off" spellcheck="false" maxlength="60">
-  <button id="np-tab-search-clear" type="button" aria-label="Очистить поиск" title="Очистить поиск">×</button>
-</div>
-<div id="np-tab-search-empty" role="status" hidden>Вкладка не найдена. Скрытые вкладки можно включить в «Система → Мои вкладки».</div>
 <div class="tabs">
   <button class="tab active" data-tab="today" onclick="showTab('today')"><span class="tab-icon" aria-hidden="true">☀️</span>
     <span class="tab-label">Сегодня</span><span class="counter" id="today-count"></span></button>
@@ -2543,53 +2524,6 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
   <button class="tab" data-tab="game" onclick="openGame()"><span class="tab-icon" aria-hidden="true">🎮</span>
     <span class="tab-label">Игра</span></button>
 </div>
-<script id="npcore-tab-search-script">
-/* NPCORE-TAB-SEARCH: search only currently available navigation tabs. */
-(function () {
-  'use strict';
-  var input = document.getElementById('np-tab-search-input');
-  var clear = document.getElementById('np-tab-search-clear');
-  var empty = document.getElementById('np-tab-search-empty');
-  var wrapper = document.querySelector('.np-tab-search');
-  var bar = document.querySelector('.tabs');
-  if (!input || !clear || !empty || !bar) return;
-  function tabs() { return Array.prototype.slice.call(bar.querySelectorAll(':scope > .tab')); }
-  function normalize(value) { return String(value || '').trim().toLocaleLowerCase('ru'); }
-  function apply() {
-    var query = normalize(input.value);
-    var count = 0;
-    tabs().forEach(function (tab) {
-      var unavailable = tab.hidden || tab.classList.contains('np-tab-hidden') ||
-        (tab.style.display === 'none');
-      var label = tab.querySelector('.tab-label');
-      var found = !query || normalize(label && label.textContent).includes(query);
-      tab.classList.toggle('np-tab-search-filtered', !!query && (!found || unavailable));
-      if (!unavailable && found) count++;
-    });
-    wrapper.classList.toggle('has-query', !!query);
-    empty.hidden = !query || count > 0;
-  }
-  function reset() { input.value = ''; apply(); }
-  input.addEventListener('input', apply);
-  input.addEventListener('keydown', function (event) {
-    if (event.key === 'Escape') { reset(); input.blur(); }
-    if (event.key === 'Enter' && normalize(input.value)) {
-      var first = tabs().find(function (tab) {
-        return !tab.classList.contains('np-tab-search-filtered') &&
-          !tab.classList.contains('np-tab-hidden') && !tab.hidden &&
-          tab.style.display !== 'none';
-      });
-      if (first) { event.preventDefault(); first.click(); }
-    }
-  });
-  clear.addEventListener('click', function () { reset(); input.focus(); });
-  bar.addEventListener('click', function (event) {
-    if (event.target.closest('.tab')) reset();
-  });
-  window.NPTabSearch = { apply: apply, reset: reset };
-  apply();
-})();
-</script>
 <script>
 /* TAB-LAST-SINGLE: respect hidden and rearranged navigation buttons. */
 (function () {
@@ -22554,7 +22488,7 @@ window.loadDev = async function _devLazy () {
 <script src="/miniapp/record-edit.js" defer></script>
 <script src="/miniapp/resilience.js" defer></script>
 <script src="/miniapp/overview.js" defer></script>
-<script src="/miniapp/productivity.js" defer></script> <script src="/miniapp/next.js?v=20261119-unified-tabs1" defer></script>
+<script src="/miniapp/productivity.js" defer></script> <script src="/miniapp/next.js?v=20261119-clean-nav1" defer></script>
 </body>
 </html>
 

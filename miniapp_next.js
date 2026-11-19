@@ -27,7 +27,7 @@
       '#np-next-toolbar button{flex:1 1 0;min-width:0;min-height:56px;border:2px solid var(--border);border-radius:14px;background:var(--secondary);color:var(--text);padding:12px 14px;font:inherit;font-size:16px;font-weight:750;line-height:1.2;letter-spacing:.01em;white-space:nowrap;box-shadow:0 3px 10px rgba(0,0,0,.18);cursor:pointer}',
       '#np-next-toolbar button:focus-visible{outline:3px solid var(--link);outline-offset:2px}',
       '#np-next-actions button{border:1px solid var(--border);border-radius:10px;background:var(--secondary);color:var(--text);padding:9px 10px;min-height:40px;font-size:13px}',
-      '#npcore-miniapp body.np-next-compact:not(.np-next-nav-open) .np-tab-search ~ .tabs,#npcore-miniapp body.np-next-compact:not(.np-next-nav-open) .np-tab-search,#npcore-miniapp body.np-next-compact:not(.np-next-nav-open) #np-tab-search-empty{display:none!important}',
+      '#npcore-miniapp body.np-next-compact:not(.np-next-nav-open) .tabs{display:none!important}',
       '#np-next-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}#np-next-actions[hidden]{display:none!important}',
       '#np-next-actions span{font-size:12px;color:var(--hint)}',
       '#np-next-panel[hidden]{display:none!important}',
@@ -61,9 +61,8 @@
 
   function buildToolbar() {
     if (toolbar) return;
-    const navSearch = document.querySelector('.np-tab-search');
     const tabsMenu = document.querySelector('.tabs');
-    if (!navSearch || !tabsMenu) return;
+    if (!tabsMenu || !tabsMenu.parentNode) return;
     if (!tabsMenu.id) tabsMenu.id = 'np-next-tab-menu';
     compact = window.matchMedia?.('(max-width:768px)').matches ?? true;
     const saved = store()?.getItem('np-next-compact-v1');
@@ -87,7 +86,7 @@
     search.id='np-next-search-button';
     search.type='button';search.onclick=()=>N.openSearch();
     toolbar.append(navBtn,search);
-    navSearch.parentNode.insertBefore(toolbar,navSearch);
+    tabsMenu.parentNode.insertBefore(toolbar,tabsMenu);
     contextBar=make('div');contextBar.id='np-next-actions';contextBar.hidden=true;
     const caption=make('span','GPT с данными');caption.className='np-next-context';
     const ai=make('button','✨ GPT-действия');ai.type='button';
@@ -95,7 +94,7 @@
     contextBar.append(caption,ai);
     const before=document.getElementById('today-list');
     if (before?.parentNode) before.parentNode.insertBefore(contextBar,before);
-    else navSearch.parentNode.insertBefore(contextBar,navSearch);
+    else tabsMenu.parentNode.insertBefore(contextBar,tabsMenu);
     N.onTab(document.body.dataset.npView||'today');
   }
 
@@ -207,7 +206,6 @@
         if(tab.hidden||tab.classList.contains('np-tab-hidden')||
            tab.style.display==='none')return;
         N.closeSearch();
-        window.NPTabSearch?.reset?.();
         tab.click();
       };
       grid.append(nav);

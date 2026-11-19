@@ -105,8 +105,7 @@ function mountNavigation() {
   }
   const menu = element('div');
   const parent = {insertBefore(node) { changed.add(node); }};
-  const tabSearch = element('div');
-  tabSearch.parentNode = parent;
+  menu.parentNode = parent;
   let style;
   const body = element('body');
   body.dataset.npView = 'today';
@@ -117,7 +116,6 @@ function mountNavigation() {
     createElement: element,
     querySelector(selector) {
       if (selector === '.tabs') return menu;
-      if (selector === '.np-tab-search') return tabSearch;
       return null;
     },
     getElementById() {return null;},
@@ -255,9 +253,8 @@ function tabSearchFixture() {
   addTab('gpt','GPT','💬');
   addTab('secret','Скрытая вкладка','🔐',{hiddenClass:true});
   addTab('other-hidden','Скрытая заметка','📝',{displayNone:true});
-  const navSearch=makeElement('div');
   const inserts=[];
-  navSearch.parentNode={insertBefore(node){inserts.push(node);}};
+  menu.parentNode={insertBefore(node){inserts.push(node);}};
   const body=makeElement('body');
   body.dataset.npView='today';
   body.appendChild=node=>inserts.push(node);
@@ -268,16 +265,13 @@ function tabSearchFixture() {
     createTextNode:text=>({textContent:String(text),children:[]}),
     querySelector(sel){
       if(sel==='.tabs')return menu;
-      if(sel==='.np-tab-search')return navSearch;
       return null;
     },
     getElementById(id){return byId.get(id)||null;},
     addEventListener(type,handler){listeners[type]=handler;}
   };
-  let resets=0;
   const window={
     NPNextPersonalStorage:{getItem(){return null;},setItem(){}},
-    NPTabSearch:{reset(){resets++;}},
     matchMedia:()=>({matches:true}),
     addEventListener(){}
   };
@@ -291,8 +285,7 @@ function tabSearchFixture() {
   const suggestions=byId.get('np-next-tabs');
   const results=byId.get('np-next-results');
   function change(value){field.value=value;field.oninput();}
-  return {api,field,suggestions,results,change,opened,
-    get resets(){return resets;},tabs:tabButtons};
+  return {api,field,suggestions,results,change,opened,tabs:tabButtons};
 }
 
 test('unified search suggests real Calendar tab without matching records',()=>{
@@ -306,7 +299,7 @@ test('unified search suggests real Calendar tab without matching records',()=>{
   assert.equal(button.children[1].textContent,'Календарь');
   button.onclick();
   assert.deepEqual(f.opened,['calendar']);
-  assert.equal(f.resets,1);
+  assert.equal(f.api.matchingTabs('Календарь').length,1);
 });
 
 test('unified search hides suggestions for empty and unmatched queries',()=>{
@@ -347,4 +340,28 @@ test('navigation suggestion uses text nodes, not raw user-controlled HTML',()=>{
   assert.equal(f.suggestions.hidden,true);
   assert.match(code,/tabResults\.append\(title,grid\)/);
   assert.doesNotMatch(code,/tabResults\.innerHTML/);
+});
+
+
+test('compact navigation works without legacy tab-search widget', () => {
+  const {toolbar,body,menu} = mountNavigation();
+  assert.equal(toolbar.children.length, 2);
+  assert.equal(menu.id, 'np-next-tab-menu');
+  assert.match(code, /tabsMenu\.parentNode\.insertBefore\(toolbar,tabsMenu\)/);
+  assert.doesNotMatch(code, /np-tab-search|NPTabSearch/);
+  assert.equal(body.classList.contains('np-next-compact'), true);
+  toolbar.children[0].onclick();
+  assert.equal(body.classList.contains('np-next-nav-open'), true);
+});
+
+test('only unified search is offered, legacy field and handlers are absent', () => {
+  const html = fs.readFileSync(require('node:path').join(__dirname,'miniapp.html'),'utf8');
+  assert.doesNotMatch(html, /id="np-tab-search-input"|class="np-tab-search"|npcore-tab-search-script/);
+  assert.doesNotMatch(html, /np-tab-search-empty|npcore-tab-search-style|NPTabSearch/);
+  assert.match(html, /<div class="tabs">/);
+  assert.match(html, /src="\/miniapp\/next\.js\?v=20261119-clean-nav1"/);
+  const {toolbar,api} = mountNavigation();
+  assert.equal(toolbar.children.length, 2);
+  assert.equal(toolbar.children[1].textContent,'🔎 Поиск');
+  assert.equal(typeof api.openSearch,'function');
 });
