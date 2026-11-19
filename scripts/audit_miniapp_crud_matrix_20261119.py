@@ -31,6 +31,7 @@ SUITES = [
     "test_yandex_disk.py",
     "test_meme_search.py",
     "test_screenshot_bridge.py",
+    "test_miniapp_audit_missing_crud.py",
 ]
 
 # Every entry is a named, real UI tab. Modules are representative test evidence,
@@ -41,11 +42,11 @@ TABS = [
     ("notes", "Заметки", ["test_creation_attachments.py", "test_workspace_api.py", "test_record_features.py"]),
     ("memes", "Мемы", ["test_meme_search.py"]),
     ("todos", "Задачи", ["test_creation_attachments.py", "test_workspace_api.py", "test_record_features.py"]),
-    ("map", "Карта", []),
+    ("map", "Карта", ["test_miniapp_audit_missing_crud.py"]),
     ("shop", "Купить", ["test_shop.py"]),
-    ("subs", "Подписки", []),
+    ("subs", "Подписки", ["test_miniapp_audit_missing_crud.py"]),
     ("expenses", "Расходы", ["test_receipt_expenses.py"]),
-    ("meters", "Счётчики", []),
+    ("meters", "Счётчики", ["test_miniapp_audit_missing_crud.py"]),
     ("calculator", "Калькулятор", []),
     ("colleagues", "Коллеги", ["test_colleagues.py"]),
     ("shared", "Общие", ["test_shared_api.py", "test_shared_widget_integration.py"]),
@@ -71,6 +72,24 @@ TABS = [
 # Each listed test has been reviewed for the specific operation shown.
 # Four green checks here mean an API/logic cycle only, not a browser E2E cycle.
 CRUD = {
+    "map": {
+        "create": ["test_map_create_read_edit_delete_and_other_user_isolation"],
+        "read": ["test_map_create_read_edit_delete_and_other_user_isolation"],
+        "edit": ["test_map_create_read_edit_delete_and_other_user_isolation"],
+        "delete": ["test_map_create_read_edit_delete_and_other_user_isolation"],
+    },
+    "meters": {
+        "create": ["test_meter_create_read_edit_reading_delete_and_scope"],
+        "read": ["test_meter_create_read_edit_reading_delete_and_scope"],
+        "edit": ["test_meter_create_read_edit_reading_delete_and_scope"],
+        "delete": ["test_meter_create_read_edit_reading_delete_and_scope"],
+    },
+    "subs": {
+        "create": ["test_subscription_create_read_edit_delete_and_isolation"],
+        "read": ["test_subscription_create_read_edit_delete_and_isolation"],
+        "edit": ["test_subscription_create_read_edit_delete_and_isolation"],
+        "delete": ["test_subscription_create_read_edit_delete_and_isolation"],
+    },
     "shop": {
         "create": ["test_create_and_list"],
         "read": ["test_create_and_list"],
@@ -161,7 +180,7 @@ def main():
         passed = sum(t["status"] == "passed" for t in collected)
         if failures:
             mark = "FAIL"
-        elif not collected:
+        elif passed == 0:
             mark = "NOT_COVERED"
         else:
             mark = "PARTIAL"  # Passing module tests alone never prove full UI/CRUD.
