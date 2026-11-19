@@ -9992,7 +9992,7 @@ async function loadUsers() {
     var h = '';
     h += items.length
       ? items.map(function (u) {
-          var roleLbl = u.role === 'owner' ? '👨‍💻 \u0432\u043b\u0430\u0434\u0435\u043b\u0435\u0446' : '\u0430\u0434\u043c\u0438\u043d';
+          var roleLbl = u.role === 'owner' ? '👨‍💻 \u0432\u043b\u0430\u0434\u0435\u043b\u0435\u0446' : 'Пользователь';
           var statLbl = u.active ? '\u2705' : '\u23f3 \u0436\u0434\u0451\u0442';
           var nm = u.name ? (escHtml(u.name) + ' \u00b7 ') : '';
           var delBtn = u.role === 'owner' ? ''
