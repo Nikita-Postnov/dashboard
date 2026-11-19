@@ -67,7 +67,8 @@ test('unified search exposes an explicit open control and GPT action',()=>{
 test('compact navigation has a reversible user preference',()=>{
   assert.match(code,/np-next-compact-v1/);
   assert.match(code,/np-next-nav-open/);
-  assert.match(code,/data-tab/);
+  assert.match(code,/aria-controls/);
+  assert.match(code,/aria-expanded/);
 });
 
 
