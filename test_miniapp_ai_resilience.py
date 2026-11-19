@@ -171,7 +171,9 @@ class MiniappAPITest(unittest.TestCase):
                 if part.startswith("data: "):
                     out.append(json.loads(part.removeprefix("data: ").strip()))
             return out
-        with patch.object(R, "ask", return_value=reply) as fn:
+        stream = [{"delta": reply["content"]},
+                  {"done": True, "model": reply["model"]}]
+        with patch.object(R, "stream_answer", return_value=iter(stream)) as fn:
             events = asyncio.run(read())
         self.assertEqual(events[0]["status"], "processing")
         self.assertEqual(events[1]["delta"], "Проверенный текст")
@@ -187,7 +189,7 @@ class MiniappAPITest(unittest.TestCase):
                 if part.startswith("data: "):
                     out.append(json.loads(part.removeprefix("data: ").strip()))
             return out
-        with patch.object(R, "ask", side_effect=R.AIUnavailable("Резерв недоступен")):
+        with patch.object(R, "stream_answer", side_effect=R.AIUnavailable("Резерв недоступен")):
             events = asyncio.run(read())
         self.assertEqual(events[0]["status"], "processing")
         self.assertEqual(events[1]["error"], "Резерв недоступен")
@@ -199,8 +201,8 @@ class MiniappAPITest(unittest.TestCase):
 
         def slow_answer(*args, **kwargs):
             time.sleep(0.09)
-            return {"content": "Ответ после ожидания",
-                    "model": "free-test", "provider": "openrouter"}
+            yield {"delta": "Ответ после ожидания"}
+            yield {"done": True, "model": "free-test"}
 
         async def read():
             generator = D._gpt_stream_gen([{"role": "user", "content": "Привет"}])
@@ -213,7 +215,7 @@ class MiniappAPITest(unittest.TestCase):
             return initial_delay, parts
 
         with patch.object(D, "_GPT_STREAM_HEARTBEAT_SECONDS", 0.02), \
-             patch.object(R, "ask", side_effect=slow_answer):
+             patch.object(R, "stream_answer", side_effect=slow_answer):
             initial_delay, parts = asyncio.run(read())
         self.assertLess(initial_delay, 0.5)
         self.assertIn('"status": "processing"', parts[0])
@@ -229,7 +231,7 @@ class MiniappAPITest(unittest.TestCase):
                 if part.startswith("data: "):
                     out.append(json.loads(part.removeprefix("data: ").strip()))
             return out
-        with patch.object(R, "ask", side_effect=RuntimeError("internal private details")):
+        with patch.object(R, "stream_answer", side_effect=RuntimeError("internal private details")):
             events = asyncio.run(read())
         self.assertEqual(events[0]["status"], "processing")
         self.assertIn("временно недоступен", events[1]["error"])

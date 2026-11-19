@@ -1363,47 +1363,77 @@ _GPT_STREAM_HEARTBEAT_SECONDS = 3.0
 
 
 async def _gpt_stream_gen(messages: list, model: str = ""):
-    """SSE-ответ MiniApp с немедленным началом и keepalive при переключении ИИ."""
+    """Real token streaming through a worker queue with SSE heartbeats."""
     import json as _json
     import time as _t
+    import queue as _queue
+    import threading as _threading
     import miniapp_ai_resilience as _mai
 
     def _pack(obj):
         return "data: " + _json.dumps(obj, ensure_ascii=False) + "\n\n"
 
     started = _t.monotonic()
-    # Постнов Никита
-    # Заголовки и первое событие уходят сразу, даже когда резервный ИИ отвечает долго.
-    # Каждые 3 секунды отправляем SSE-комментарий, исключая неактивное соединение.
-    job = asyncio.create_task(asyncio.to_thread(
-        _mai.ask, messages, model, groq_key_path=_GROQ_KEY_PATH,
-        proxy=_groq_proxy_url()))
-    try:
-        yield _pack({"status": "processing"})
-        while not job.done():
-            complete, _ = await asyncio.wait({job}, timeout=_GPT_STREAM_HEARTBEAT_SECONDS)
-            if not complete:
-                yield ": keepalive\n\n"
+    events = _queue.Queue(maxsize=128)
+    cancelled = _threading.Event()
+    sentinel = object()
+
+    def worker():
         try:
-            res = await job
+            for event in _mai.stream_answer(
+                    messages, model, groq_key_path=_GROQ_KEY_PATH,
+                    proxy=_groq_proxy_url(), cancel=cancelled):
+                if cancelled.is_set():
+                    break
+                while not cancelled.is_set():
+                    try:
+                        events.put(event, timeout=0.2)
+                        break
+                    except _queue.Full:
+                        continue
         except _mai.AIUnavailable as exc:
-            # Постнов Никита
-            # Одно событие error+done корректно обрабатывается существующим клиентом MiniApp.
-            yield _pack({"error": str(exc), "done": True, "model": "",
-                         "elapsed": round(_t.monotonic() - started, 1)})
-            return
+            if not cancelled.is_set():
+                events.put({"error": str(exc)})
         except Exception as exc:
             log.warning("MiniApp GPT stream error: %s", type(exc).__name__)
-            yield _pack({"error": "Сервис ИИ временно недоступен. Повтори запрос позже.",
-                         "done": True, "model": "",
-                         "elapsed": round(_t.monotonic() - started, 1)})
-            return
-        yield _pack({"delta": res["content"]})
-        yield _pack({"done": True, "model": res["model"],
-                     "elapsed": round(_t.monotonic() - started, 1)})
+            if not cancelled.is_set():
+                events.put({"error": "Сервис ИИ временно недоступен. Повтори запрос позже."})
+        finally:
+            # Queue may be full after client cancellation: never block a worker forever.
+            while not cancelled.is_set():
+                try:
+                    events.put(sentinel, timeout=0.2)
+                    break
+                except _queue.Full:
+                    continue
+
+    thread = _threading.Thread(target=worker, daemon=True, name="npcore-gpt-stream")
+    thread.start()
+    try:
+        yield _pack({"status": "processing"})
+        while True:
+            try:
+                event = await asyncio.to_thread(
+                    events.get, True, _GPT_STREAM_HEARTBEAT_SECONDS)
+            except _queue.Empty:
+                yield ": keepalive\n\n"
+                continue
+            if event is sentinel:
+                break
+            if "error" in event:
+                yield _pack({"error": event["error"], "done": True,
+                             "model": "", "elapsed": round(_t.monotonic()-started, 1)})
+                return
+            if "delta" in event:
+                yield _pack({"delta": event["delta"]})
+            if event.get("done"):
+                yield _pack({"done": True, "model": event.get("model", ""),
+                             "elapsed": round(_t.monotonic()-started, 1)})
+                return
+        yield _pack({"error": "Поток завершился без результата", "done": True,
+                     "model": "", "elapsed": round(_t.monotonic()-started, 1)})
     finally:
-        if not job.done():
-            job.cancel()
+        cancelled.set()
 
 
 

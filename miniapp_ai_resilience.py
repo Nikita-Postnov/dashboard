@@ -173,3 +173,100 @@ def ask(messages, model="", *, groq_key_path="/root/telegram_bot/Data/groq_key.t
                             "Попробуй немного позже.")
     finally:
         _LIMIT.release()
+
+
+def stream_answer(messages, model="", *, groq_key_path="/root/telegram_bot/Data/groq_key.txt",
+                  proxy=None, key_paths=OPENROUTER_KEYS, client_factory=httpx.Client,
+                  cancel=None):
+    """Yield real provider deltas; fallback is allowed only before any text is emitted.
+
+    Formatting-sensitive prompts are buffered until apply_reply_format completes,
+    so no provisional text contradicts a final one-sentence/brief response.
+    """
+    import json
+    from miniapp_answer_format import _mode
+
+    if not _LIMIT.acquire(blocking=False):
+        raise AIUnavailable("ИИ обрабатывает другие запросы. Повтори через несколько секунд.")
+    try:
+        full = prepare_messages(messages)
+        sensitive = any(_mode(messages)[:3])
+        requested = str(model or "").strip()
+        deadline = time.monotonic() + 38.0
+        groq_key = _key((groq_key_path,))
+        or_key = _key(key_paths)
+        choices = []
+        if requested != "openrouter" and groq_key and not _wait_seconds("groq"):
+            choices.append((GROQ_URL,"groq",groq_key,requested or GROQ_DEFAULT_MODEL,True))
+        if or_key:
+            choices.extend((OPENROUTER_URL,m,or_key,m,False)
+                           for m in FREE_MODELS if not _wait_seconds(m))
+        if not choices:
+            raise AIUnavailable("ИИ временно недоступен или не настроен.")
+        for url, provider, key, selected, direct in choices:
+            if cancel is not None and cancel.is_set():
+                return
+            remaining = deadline - time.monotonic()
+            if remaining < 3:
+                break
+            headers = {"Authorization":"Bearer " + key,
+                       "Content-Type":"application/json"}
+            body = {"model":selected,"messages":full,"max_tokens":2048,"stream":True}
+            if direct:
+                headers["X-NPCore-Direct-AI"] = "1"
+                body["temperature"] = 0.6
+            parts = []
+            emitted = False
+            actual_model = selected
+            try:
+                with client_factory(proxy=proxy, timeout=min(10.0,remaining)) as client:
+                    with client.stream("POST",url,headers=headers,json=body) as response:
+                        if response.status_code != 200:
+                            _block(provider,response.status_code,response.headers.get("retry-after",""))
+                            raise AIUnavailable("HTTP " + str(response.status_code))
+                        ended = False
+                        for line in response.iter_lines():
+                            if cancel is not None and cancel.is_set():
+                                return
+                            if not line.startswith('data:'):
+                                continue
+                            raw = line[5:].strip()
+                            if raw == '[DONE]':
+                                ended = True
+                                break
+                            try:
+                                packet = json.loads(raw)
+                            except (ValueError, TypeError):
+                                continue
+                            if packet.get('error'):
+                                raise AIUnavailable('Ошибка потокового ответа модели')
+                            if packet.get('model'):
+                                actual_model = str(packet['model'])
+                            for choice in packet.get('choices') or []:
+                                delta = (choice.get('delta') or {}).get('content')
+                                if isinstance(delta, str) and delta:
+                                    parts.append(delta)
+                                    if not sensitive:
+                                        emitted = True
+                                        yield {"delta": delta}
+                        if not ended:
+                            raise AIUnavailable("Незавершённый поток модели")
+                content = ''.join(parts).strip()
+                if not content:
+                    raise AIUnavailable("Пустой ответ модели")
+                _success(provider)
+                formatted = apply_reply_format(
+                    {"content":content,"model":actual_model,"provider":provider},messages)
+                if sensitive:
+                    yield {"delta":formatted["content"]}
+                yield {"done":True,"model":actual_model}
+                return
+            except (httpx.HTTPError,OSError,AIUnavailable,ValueError,KeyError,TypeError) as exc:
+                if emitted:
+                    raise AIUnavailable("Поток модели прервался. Частичный ответ сохранён.") from None
+                if isinstance(exc,(httpx.HTTPError,OSError)):
+                    _block(provider)
+                continue
+        raise AIUnavailable("ИИ временно недоступен. Бесплатные модели ограничены или не отвечают.")
+    finally:
+        _LIMIT.release()
