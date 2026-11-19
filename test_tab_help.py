@@ -65,3 +65,14 @@ def test_qadd_fab_draggable():
     assert "touch-action:none" in h[h.index("#qadd-fab {"):h.index("#qadd-fab {") + 400]
     assert "перетаскиваю пальцем" in h
 
+
+
+def test_productivity_and_navigation_help_current():
+    block = HTML[HTML.index('window._TAB_HELP = ['):HTML.index('window._tabHelpHtml')]
+    for text in ('Планирование и цели', 'Финансовые цели', 'Контроль и уведомления',
+                 'Подбор не добавляет их в календарь автоматически',
+                 'Единый поиск также подсказывает вкладки',
+                 'Скрытые вкладки не предлагаются'):
+        assert text in block, text
+    assert block.count("['↕ Порядок вкладок'") == 2
+    assert 'Система и Сегодня всегда доступны' in HTML
