@@ -76,3 +76,16 @@ def test_productivity_and_navigation_help_current():
         assert text in block, text
     assert block.count("['↕ Порядок вкладок'") == 2
     assert 'Система и Сегодня всегда доступны' in HTML
+
+
+def test_help_filters_inaccessible_and_hidden_tabs():
+    block = HTML[HTML.index("window._tabHelpHtml ="):HTML.index("</script>", HTML.index("window._tabHelpHtml ="))]
+    assert "var owner = uid === 507121583" in block
+    assert "var owner = true" not in block
+    assert "(h[3] && !owner)" in block
+    assert "t.hidden" in block
+    assert "t.classList.contains('np-tab-hidden')" in block
+    assert "window.getComputedStyle(t).display === 'none'" in block
+    assert "order.push(h[0])" not in block
+    assert "['vault', '🔐 Пароли'" in HTML
+    assert re.search(r"\['vault', '🔐 Пароли', .*?, 1\]", HTML)
