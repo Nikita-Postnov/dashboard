@@ -185,6 +185,16 @@ test('Search button uses the existing unified search dialog', () => {
 });
 
 
+test('search dialog reserves independent space for tab matches, filters and scrolling results', () => {
+  const {style} = mountNavigation();
+  const css = style.textContent;
+  assert.match(css, /#np-next-dialog\{[^}]*min-height:0;display:flex;flex-direction:column/);
+  assert.match(css, /#np-next-tabs\{flex:0 0 auto;min-height:0;[^}]*max-height:29dvh;overflow-y:auto/);
+  assert.match(css, /#np-next-filters\{display:flex;flex:0 0 auto;/);
+  assert.match(css, /#np-next-results\{flex:1 1 auto;min-height:0;overflow-y:auto/);
+  assert.match(css, /#np-next-tabs\[hidden\]\{display:none!important\}/);
+});
+
 function tabSearchFixture() {
   const listeners = {};
   const opened = [];
