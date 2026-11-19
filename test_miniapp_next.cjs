@@ -316,6 +316,26 @@ test('unified search suggests real Calendar tab without matching records',()=>{
   assert.equal(f.api.matchingTabs('Календарь').length,1);
 });
 
+test('unified search suggests tabs with mistyped words and wrong layout',()=>{
+  const f=tabSearchFixture();
+  for(const value of ['hfc[jls','расхолы']){
+    f.change(value);
+    assert.equal(f.suggestions.hidden,false,value);
+    assert.equal(f.suggestions.querySelector('button[data-np-nav-tab]').dataset.npNavTab,
+      'expenses',value);
+  }
+  for(const value of ['rfktylfhm','rjktylfhm','колендарь']){
+    f.change(value);
+    assert.equal(f.suggestions.hidden,false,value);
+    assert.equal(f.suggestions.querySelector('button[data-np-nav-tab]').dataset.npNavTab,
+      'calendar',value);
+  }
+  f.change('gpt');
+  assert.equal(f.suggestions.querySelector('button[data-np-nav-tab]').dataset.npNavTab,'gpt');
+  f.change('x');
+  assert.equal(f.suggestions.hidden,true);
+});
+
 test('unified search hides suggestions for empty and unmatched queries',()=>{
   const f=tabSearchFixture();
   assert.equal(f.suggestions.hidden,true);
@@ -373,7 +393,7 @@ test('only unified search is offered, legacy field and handlers are absent', () 
   assert.doesNotMatch(html, /id="np-tab-search-input"|class="np-tab-search"|npcore-tab-search-script/);
   assert.doesNotMatch(html, /np-tab-search-empty|npcore-tab-search-style|NPTabSearch/);
   assert.match(html, /<div class="tabs">/);
-  assert.match(html, /src="\/miniapp\/next\.js\?v=20261119-search-flex1"/);
+  assert.match(html, /src="\/miniapp\/next\.js\?v=20261119-search-fuzzy-layout1"/);
   const {toolbar,api} = mountNavigation();
   assert.equal(toolbar.children.length, 2);
   assert.equal(toolbar.children[1].textContent,'🔎 Поиск');
@@ -392,7 +412,7 @@ test('first paint hides tabs before deferred scripts and toolbar initialization'
   const style = html.slice(critical,closeHead);
   assert.match(style,/body\.np-next-compact:not\(\.np-next-nav-open\) \.tabs/);
   assert.match(style,/display:\s*none\s*!important/);
-  assert.match(html,/src="\/miniapp\/next\.js\?v=20261119-search-flex1"/);
+  assert.match(html,/src="\/miniapp\/next\.js\?v=20261119-search-fuzzy-layout1"/);
 });
 
 test('desktop and old expanded preference cannot open menu on startup', () => {
