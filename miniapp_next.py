@@ -164,7 +164,7 @@ _EN_KEYS = "qwertyuiop[]asdfghjkl;'zxcvbnm,."
 _RU_KEYS = "йцукенгшщзхъфывапролджэячсмитьбю"
 _EN_TO_RU = str.maketrans(_EN_KEYS, _RU_KEYS)
 _RU_TO_EN = str.maketrans(_RU_KEYS, _EN_KEYS)
-_WORDS = re.compile(r"[^\\W_]+", re.UNICODE)
+_WORDS = re.compile(r"[^\W_]+", re.UNICODE)
 
 
 def _query_forms(query):
