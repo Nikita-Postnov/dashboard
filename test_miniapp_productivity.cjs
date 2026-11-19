@@ -21,6 +21,11 @@ function fixture(changes={}) {
     plan:{ok:true,items:[{todo_id:4,text:'Задача <script>unsafe</script>',
       time:'10:30',duration:30,reason:'Высокая важность'}]},
     projects:{ok:true,items:[]},
+    candidates:{ok:true,items:[
+      {id:4,type:'todo',text:'Подготовить отчет <script>не код</script>',done:false},
+      {id:8,type:'note',text:'Заметка про отпуск',done:false},
+      {id:9,type:'reminder',text:'Напоминание о встрече',done:false}
+    ]},
     budgets:{ok:true,items:[],categories:['all','food']},
     goals:{ok:true,items:[]},
     rules:{ok:true,rules:[],events:[]},
@@ -37,6 +42,7 @@ function fixture(changes={}) {
     sent.push(entry);
     const api=url.startsWith('/api/productivity/plan?')?'plan':
       url==='/api/productivity/projects'?'projects':
+      url==='/api/records/candidates'?'candidates':
       url.startsWith('/api/productivity/budgets?')?'budgets':
       url==='/api/productivity/goals'?'goals':
       url==='/api/productivity/rules'?'rules':
@@ -64,13 +70,23 @@ function fixture(changes={}) {
   return {w,dom,root,sent,open};
 }
 
-test('single compact panel, unchanged quick buttons, all five categories',async()=>{
+test('six clearly named tools, descriptions, unchanged quick buttons',async()=>{
   const f=fixture();
   try {
     assert.ok(html.includes('/miniapp/productivity.js'));
     assert.equal(f.w.document.querySelectorAll('#np-productivity').length,1);
     assert.equal(f.w.document.getElementById('today-quick-voice').textContent,'Голос');
-    assert.equal(f.root.querySelectorAll('[data-productivity-page]').length,5);
+    assert.equal(f.root.querySelectorAll('[data-productivity-page]').length,6);
+    const categories=[...f.root.querySelectorAll('[data-productivity-page]')];
+    assert.deepEqual(categories.map(btn=>btn.textContent),[
+      'План дня','Проекты','Бюджеты','Финансовые цели',
+      'Контроль и уведомления','Ответственные'
+    ]);
+    for(const page of ['plan','projects','budgets','goals','rules','assignments']){
+      await f.open(page);
+      assert.match(f.root.textContent,/Для чего нужен:/);
+      assert.ok(f.root.querySelector('.np-productivity-guide'));
+    }
     assert.doesNotMatch(f.root.textContent,/без новых вкладок/i);
     f.w.NPProductivity.onTab('notes');
     assert.equal(f.root.style.display,'none');
@@ -95,11 +111,14 @@ test('plan GET is read-only; booking uses explicit POST and literal text',async(
   }finally{f.dom.window.close();}
 });
 
-test('financial goals display even with zero budget limits, with stable request key',async()=>{
+test('financial goals are separate from budgets and keep stable request keys',async()=>{
   const f=fixture({goals:{ok:true,items:[{id:5,title:'Цель <b>безопасно</b>',
     target:1000,saved:100,percent:10}]}});
   try {
     await f.open('budgets');
+    assert.doesNotMatch(f.root.textContent,/Цель <b>безопасно/);
+    assert.equal(f.sent.some(x=>x.url==='/api/productivity/goals'),false);
+    await f.open('goals');
     assert.match(f.root.textContent,/Финансовые цели/);
     assert.match(f.root.textContent,/Цель <b>безопасно/);
     assert.equal(f.root.querySelectorAll('.np-productivity-card b').length,0);
@@ -144,5 +163,106 @@ test('assignment panel escapes shared-item text, filters mine using authoritativ
       x.url==='/api/productivity/assignments');
     assert.deepEqual([action.body.list_id,action.body.item_id,action.body.assigned_uid],
       [99,301,20]);
+  }finally{f.dom.window.close();}
+});
+
+
+test('projects offer owner-scoped existing task, note and reminder names instead of numeric entry',async()=>{
+  const f=fixture({
+    projects:{ok:true,items:[{id:7,title:'NPCore',records:[],completed:0,total:0}]}
+  });
+  try{
+    await f.open('projects');
+    assert.ok(f.sent.some(x=>x.url==='/api/records/candidates'&&x.method==='GET'));
+    const fields=[...f.root.querySelectorAll('.np-productivity-field')];
+    assert.equal(fields.some(x=>x.textContent.includes('Номер записи')),false);
+    assert.equal(f.root.querySelectorAll('input[type=number]').length,0);
+    const type=fields.find(x=>x.textContent.includes('Тип записи')).querySelector('select');
+    const query=fields.find(x=>x.textContent.includes('Найти по названию')).querySelector('input');
+    const record=fields.find(x=>x.textContent.includes('Выбери запись')).querySelector('select');
+    assert.ok([...record.options].some(x=>x.textContent.includes('Подготовить отчет')));
+    assert.equal(f.root.querySelectorAll('script').length,0);
+    const add=[...f.root.querySelectorAll('button')].find(x=>x.textContent==='Добавить выбранную запись');
+    add.click();await tick();
+    assert.equal(f.sent.some(x=>x.method==='POST'&&x.url.endsWith('/links')),false);
+    record.value='4';add.click();await tick();await tick();
+    let actions=f.sent.filter(x=>x.url==='/api/productivity/projects/7/links'&&x.method==='POST');
+    assert.equal(actions.length,1);
+    assert.deepEqual(actions[0].body,{type:'todo',id:4});
+
+    await f.open('projects');
+    const fields2=[...f.root.querySelectorAll('.np-productivity-field')];
+    const type2=fields2.find(x=>x.textContent.includes('Тип записи')).querySelector('select');
+    const query2=fields2.find(x=>x.textContent.includes('Найти по названию')).querySelector('input');
+    const record2=fields2.find(x=>x.textContent.includes('Выбери запись')).querySelector('select');
+    type2.value='note';type2.dispatchEvent(new f.w.Event('change'));
+    assert.ok([...record2.options].some(x=>x.textContent.includes('Заметка про отпуск')));
+    assert.equal([...record2.options].some(x=>x.textContent.includes('Подготовить отчет')),false);
+    query2.value='отпуск';query2.dispatchEvent(new f.w.Event('input'));
+    record2.value='8';
+    const add2=[...f.root.querySelectorAll('button')].find(x=>x.textContent==='Добавить выбранную запись');
+    add2.click();await tick();await tick();
+    actions=f.sent.filter(x=>x.url==='/api/productivity/projects/7/links'&&x.method==='POST');
+    assert.equal(actions.length,2);
+    assert.deepEqual(actions[1].body,{type:'note',id:8});
+  }finally{f.dom.window.close();}
+});
+
+test('candidate selector protects against stale selection and escaped text',async()=>{
+  const f=fixture({
+    projects:{ok:true,items:[{id:7,title:'Личный проект',records:[],completed:0,total:0}]}
+  });
+  try{
+    await f.open('projects');
+    assert.equal(f.root.querySelectorAll('script').length,0);
+    const fields=[...f.root.querySelectorAll('.np-productivity-field')];
+    const kind=fields.find(x=>x.textContent.includes('Тип записи')).querySelector('select');
+    const record=fields.find(x=>x.textContent.includes('Выбери запись')).querySelector('select');
+    const search=fields.find(x=>x.textContent.includes('Найти по названию')).querySelector('input');
+    record.value='4';
+    kind.value='note';kind.dispatchEvent(new f.w.Event('change'));
+    assert.equal(record.value,'');
+    search.value='не существует';search.dispatchEvent(new f.w.Event('input'));
+    assert.equal(record.disabled,true);
+    assert.equal(record.value,'');
+    const button=[...f.root.querySelectorAll('button')].find(x=>x.textContent==='Добавить выбранную запись');
+    button.click();await tick();
+    assert.equal(f.sent.some(x=>x.method==='POST'&&x.url.endsWith('/links')),false);
+  }finally{f.dom.window.close();}
+});
+
+test('budget has examples and never loads goals until its own tab is opened',async()=>{
+  const f=fixture();
+  try{
+    await f.open('budgets');
+    assert.match(f.root.textContent,/Например/);
+    assert.match(f.root.textContent,/Категория расходов/);
+    assert.equal(f.sent.some(x=>x.url==='/api/productivity/goals'),false);
+    await f.open('goals');
+    assert.ok(f.sent.some(x=>x.url==='/api/productivity/goals'));
+    assert.match(f.root.textContent,/не переводит деньги/);
+  }finally{f.dom.window.close();}
+});
+
+test('planning date can change when there are no qualifying tasks',async()=>{
+  const f=fixture({plan:{ok:true,items:[]}});
+  try{
+    await f.open('plan');
+    const date=f.root.querySelector('.np-productivity-field input[type=date]');
+    assert.ok(date);
+    date.value='2026-12-02';date.dispatchEvent(new f.w.Event('change'));
+    await tick();await tick();
+    assert.ok(f.sent.some(x=>x.url==='/api/productivity/plan?day=2026-12-02'));
+  }finally{f.dom.window.close();}
+});
+
+test('rules are clearly manual and do not promise automatic notifications',async()=>{
+  const f=fixture();
+  try{
+    await f.open('rules');
+    assert.match(f.root.textContent,/Контроль и уведомления/);
+    assert.match(f.root.textContent,/только после нажатия/);
+    assert.match(f.root.textContent,/push-уведомления не отправляются/);
+    assert.equal(f.sent.filter(x=>x.method!=='GET').length,0);
   }finally{f.dom.window.close();}
 });
