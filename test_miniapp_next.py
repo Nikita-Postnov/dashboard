@@ -94,3 +94,68 @@ def test_unified_search_validates_query(tmp_path):
         N.unified_search(101, " ", {"_record_features": FakeRecords(), "DB_PATH": tmp_path})
     with pytest.raises(ValueError):
         N.unified_search(101, "x" * 151, {"_record_features": FakeRecords(), "DB_PATH": tmp_path})
+
+
+class CollectionRecords:
+    def collection(self, uid, kind):
+        assert uid == 101
+        return {
+            "note": [
+                {"id": 2, "text": "Заметка о встрече"},
+                {"id": 1, "text": "Заметки по проекту"},
+                {"id": 3, "text": "moloko delivery"},
+            ],
+            "todo": [{"id": 4, "text": "Подготовить презентацию"}],
+            "check": [{"id": "список", "text": "Проверить документы",
+                       "list": "Рабочий список"}],
+            "reminder": [{"id": 6, "text": "Запланировать отпуск"}],
+        }.get(kind, [])
+
+
+def _search_fixture(tmp_path):
+    main = tmp_path / "personal.sqlite3"
+    with sqlite3.connect(main) as db:
+        db.execute("CREATE TABLE expenses(id INTEGER,user_id INTEGER,category TEXT,"
+                   "note TEXT,amount REAL,day TEXT)")
+        db.execute("INSERT INTO expenses VALUES(1,101,'Транспорт','Бензин',100,'2026-11-19')")
+        db.execute("INSERT INTO expenses VALUES(2,202,'Секрет','Бензин',200,'2026-11-19')")
+        db.execute("CREATE TABLE np_personal_calendar_events("
+                   "id INTEGER,user_id INTEGER,text TEXT,datetime_local TEXT)")
+        db.execute("INSERT INTO np_personal_calendar_events "
+                   "VALUES(1,101,'Календарь встреч','2026-11-20T10:00')")
+        db.execute("INSERT INTO np_personal_calendar_events "
+                   "VALUES(2,202,'Календарь чужой','2026-11-20T10:00')")
+    chats = tmp_path / "chats.sqlite3"
+    N.sync_store(chats, 101, [chat("cid101", "Планы по переезду")], [])
+    N.sync_store(chats, 202, [chat("cid202", "Планы другого пользователя")], [])
+    return {"DB_PATH": main, "_record_features": CollectionRecords()}, chats
+
+
+@pytest.mark.parametrize("query,kind,rid", [
+    ("pfvtnrb", "notes", 1),
+    ("заметкм", "notes", 1),
+    ("змаетки", "notes", 1),
+    ("ьщдщлщ", "notes", 3),
+    ("ghptynfwb.", "todos", 4),
+    ("ljrevtyns", "checks", "список"),
+    ("jngecr", "reminders", 6),
+    (",typby", "expenses", 1),
+    ("rjktylfhm", "calendar", 1),
+    ("gkfys", "gpt", "cid101"),
+])
+def test_unified_search_recovers_layout_and_typos_in_all_groups(tmp_path, query, kind, rid):
+    env, chats = _search_fixture(tmp_path)
+    result = N.unified_search(101, query, env, path=chats)
+    assert rid in [item["id"] for item in result["groups"][kind]], (query, result)
+    if kind in ("expenses", "calendar", "gpt"):
+        assert all(item["id"] not in (2, "cid202")
+                   for item in result["groups"][kind])
+
+
+def test_unified_search_ranks_exact_above_fuzzy_and_disables_short_fuzz(tmp_path):
+    env, chats = _search_fixture(tmp_path)
+    exact = N.unified_search(101, "заметки", env, path=chats)
+    assert exact["groups"]["notes"][0]["id"] == 1
+    assert not N._near_word("да", "за")
+    assert not N._near_word("1234", "1235")
+    assert not N._near_word("заметки", "транспорт")
