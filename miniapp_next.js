@@ -130,7 +130,7 @@
     heading.append(close);
     queryInput=make('input');queryInput.id='np-next-query';
     queryInput.type='search';queryInput.maxLength=150;
-    queryInput.placeholder='Название вкладки или текст записи…';
+    queryInput.placeholder='Вкладка или запись — можно с опечаткой…';
     queryInput.setAttribute('aria-label','Поиск вкладок и записей');
     tabResults=make('section');tabResults.id='np-next-tabs';tabResults.hidden=true;
     tabResults.setAttribute('aria-label','Найденные вкладки');
@@ -169,22 +169,72 @@
   function searchFold(value){
     return String(value||'').trim().toLocaleLowerCase('ru').replace(/ё/g,'е');
   }
+  const enKeys="qwertyuiop[]asdfghjkl;'zxcvbnm,.";
+  const ruKeys='йцукенгшщзхъфывапролджэячсмитьбю';
+  function searchForms(value){
+    const original=searchFold(value);
+    const latin=(original.match(/[a-z]/g)||[]).length;
+    const russian=(original.match(/[а-я]/g)||[]).length;
+    let converted=original;
+    if(latin>=2&&latin>russian)
+      converted=Array.from(original,ch=>{
+        const at=enKeys.indexOf(ch);return at<0?ch:ruKeys[at];
+      }).join('');
+    else if(russian>=2&&russian>latin)
+      converted=Array.from(original,ch=>{
+        const at=ruKeys.indexOf(ch);return at<0?ch:enKeys[at];
+      }).join('');
+    return converted!==original?[original,converted]:[original];
+  }
+  function nearWord(source,target){
+    if(source.length<4||target.length<4||Math.max(source.length,target.length)>32||
+       !/^[a-zа-я]+$/.test(source)||!/^[a-zа-я]+$/.test(target))return false;
+    const allowed=Math.max(source.length,target.length)<=5?1:2;
+    if(Math.abs(source.length-target.length)>allowed)return false;
+    let previous=Array.from({length:target.length+1},(_,i)=>i);
+    let before=null;
+    for(let i=1;i<=source.length;i++){
+      const current=[i];
+      for(let j=1;j<=target.length;j++){
+        let distance=Math.min(current[j-1]+1,previous[j]+1,
+                              previous[j-1]+Number(source[i-1]!==target[j-1]));
+        if(before&&i>1&&j>1&&source[i-1]===target[j-2]&&source[i-2]===target[j-1])
+          distance=Math.min(distance,before[j-2]+1);
+        current.push(distance);
+      }
+      if(Math.min(...current)>allowed)return false;
+      before=previous;previous=current;
+    }
+    return previous[target.length]<=allowed;
+  }
+  function searchScore(label,forms){
+    const hay=searchFold(label);
+    for(let i=0;i<forms.length;i++)if(hay.includes(forms[i]))return 100-i*10;
+    const words=hay.match(/[a-zа-я0-9]+/g)||[];
+    for(let i=0;i<forms.length;i++){
+      const parts=forms[i].match(/[a-zа-я0-9]+/g)||[];
+      if(parts.length&&parts.every(p=>words.some(word=>word.includes(p))))
+        return 75-i*10;
+    }
+    for(let i=0;i<forms.length;i++){
+      const parts=forms[i].match(/[a-zа-я0-9]+/g)||[];
+      if(parts.length&&parts.every(p=>words.some(word=>word.includes(p)||nearWord(p,word))))
+        return 35-i*5;
+    }
+    return 0;
+  }
   function matchingTabs(query){
-    const needle=searchFold(query);
-    if(!needle)return [];
+    const forms=searchForms(query);
+    if(!forms[0])return [];
     const menu=document.querySelector('.tabs');
     if(!menu)return [];
-    return Array.from(menu.querySelectorAll(':scope > .tab')).filter(button=>{
-      if(button.hidden||button.classList.contains('np-tab-hidden')||
-         button.style.display==='none'||button.getAttribute('aria-hidden')==='true')
-        return false;
-      const label=button.querySelector('.tab-label');
-      return label&&searchFold(label.textContent).includes(needle);
-    }).sort((left,right)=>{
-      const a=searchFold(left.querySelector('.tab-label').textContent);
-      const b=searchFold(right.querySelector('.tab-label').textContent);
-      return Number(!a.startsWith(needle))-Number(!b.startsWith(needle));
-    });
+    return Array.from(menu.querySelectorAll(':scope > .tab')).filter(button=>
+      !button.hidden&&!button.classList.contains('np-tab-hidden')&&
+      button.style.display!=='none'&&button.getAttribute('aria-hidden')!=='true')
+      .map(button=>({button,score:searchScore(button.querySelector('.tab-label')?.textContent||'',forms)}))
+      .filter(item=>item.score>0)
+      .sort((a,b)=>b.score-a.score)
+      .map(item=>item.button);
   }
   function showMatchingTabs(query){
     if(!tabResults)return;
@@ -224,7 +274,7 @@
       b.setAttribute('aria-pressed',String(b.dataset.kind===filter));
     panel.hidden=false;
     showMatchingTabs(queryInput.value);
-    results.replaceChildren(make('span','Введи название вкладки или минимум два символа из записи.'));
+    results.replaceChildren(make('span','Ищу с учетом опечаток и неправильной раскладки. Введи минимум два символа.'));
     queryInput.focus();
     if(queryInput.value.trim().length>=2)runSearch();
   };
