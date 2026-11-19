@@ -9103,16 +9103,6 @@ function vaultLock() {
   renderVaultLock();
 }
 
-let _vaultPressTimer = null;
-function _vaultPressStart(id) {
-  clearTimeout(_vaultPressTimer);
-  _vaultPressTimer = setTimeout(function () { vaultForm(id); }, 600);
-}
-function _vaultPressEnd() {
-  clearTimeout(_vaultPressTimer);
-  _vaultPressTimer = null;
-}
-
 // Возраст записи: created приходит как unix-время в секундах.
 function _vaultAge(ts) {
   if (ts === null || ts === undefined || ts === 0) return '';
@@ -9567,18 +9557,16 @@ function renderVault(keepFocus) {
           : (_m.where.indexOf('login') !== -1
             ? '<span style="' + _bs + '">логин</span>' : ''));
       html += '<div class="vault-item" id="vi-' + it.id + '"'
-        + ' ontouchstart="_vaultPressStart(' + it.id + ')"'
-        + ' ontouchend="_vaultPressEnd()" ontouchmove="_vaultPressEnd()"'
-        + ' oncontextmenu="event.preventDefault();vaultForm(' + it.id + ');return false;">'
+        + ' style="cursor:pointer;" tabindex="0"'
+        + ' onclick="vaultCardClick(event,' + it.id + ')"'
+        + ' onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();vaultCardClick(event,' + it.id + ')}">'
         + '<div style="display:flex;align-items:flex-start;gap:8px;min-width:0;">'
         + (_vaultSelMode
             ? ('<span style="flex:0 0 auto;font-size:18px;cursor:pointer;line-height:1.3;" '
-               + 'onclick="vaultSelToggle(' + it.id + ')">'
+               + 'data-vault-control="selection" onclick="event.stopPropagation();vaultSelToggle(' + it.id + ')">'
                + (_vaultSel.has(it.id) ? '\u2611' : '\u2610') + '</span>')
             : '')
-        + '<div class="vault-title" style="flex:1;cursor:pointer;" title="Тап - копировать"'
-        + ' data-full="' + escHtml(String(it.title || '')) + '"'
-        + ' onclick="copyNoteText(this.dataset.full)">'
+        + '<div class="vault-title" style="flex:1;cursor:pointer;" title="Скопировать пароль или раскрыть запись">'
         + ((it.fav) ? '⭐ ' : '')
         + (_seqOf[it.id] || (idx + 1)) + '. ' + escHtml(_vaultShortTitle(it.title)) + '</div>'
         + _badge
@@ -9608,6 +9596,39 @@ function renderVault(keepFocus) {
   if (keepFocus) {
     const q = document.getElementById('vault-q');
     if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+  }
+}
+
+
+const _vaultCardBusy = new Set();
+async function vaultCardClick(event, id) {
+  if (event && event.target && typeof event.target.closest === 'function'
+      && event.target.closest('button, input, textarea, select, a, [data-vault-control]')) return;
+  if (_vaultSelMode) { vaultSelToggle(id); return; }
+  if (_vaultCardBusy.has(id)) return;
+  const it = _vaultItems.find(function (x) { return x.id === id; });
+  const key = _vaultKey;
+  if (!it || !key) return;
+  _vaultCardBusy.add(id);
+  try {
+    const raw = await _vaultDecrypt(key, _b64ToBytes(it.nonce), _b64ToBytes(it.blob));
+    if (_vaultKey !== key || !_vaultItems.includes(it)) return;
+    const parts = _vaultUnpackPayload(raw).parts;
+    const passwords = [];
+    if (parts.length >= 2 && parts[1].trim()) passwords.push(parts[1]);
+    else if (parts.length === 1 && parts[0].trim()) passwords.push(parts[0]);
+    parts.slice(2).forEach(function (field) {
+      const pair = _vfSplit(field);
+      if (/^(?:пароль|password)(?:\\s*\\d+)?$/i.test(pair.k) && pair.v) {
+        passwords.push(pair.v);
+      }
+    });
+    if (passwords.length === 1) copyNoteText(passwords[0]);
+    else await vaultShow(id);
+  } catch (_) {
+    toast('Не удалось расшифровать');
+  } finally {
+    _vaultCardBusy.delete(id);
   }
 }
 
