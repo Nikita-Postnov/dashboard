@@ -92,7 +92,7 @@ echo "=== BACKUP ==="
 mkdir -p /root/npcore-deploy-backups
 backup=$(mktemp -d /root/npcore-deploy-backups/miniapp-user-role-label-XXXXXXXX)
 cp -a "$marker" "$backup/dashboard.sha"
-for name in miniapp.html test_miniapp_user_role_label.py; do cp -a "$repo/$name" "$backup/$name"; done
+for name in miniapp.html; do cp -a "$repo/$name" "$backup/$name"; done
 git -C "$repo" diff --binary "$base" "$target" > "$backup/revision.patch"
 
 echo "=== FAST FORWARD DEPLOY ==="
