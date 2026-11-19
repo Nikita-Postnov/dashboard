@@ -23,9 +23,10 @@
     const s = document.createElement('style');
     s.id = 'np-next-style';
     s.textContent = [
-      '#np-next-toolbar{position:sticky;top:0;z-index:80;display:flex;gap:6px;align-items:center;padding:7px 2px;background:var(--bg);border-bottom:1px solid var(--border)}',
-      '#np-next-toolbar button,#np-next-actions button{border:1px solid var(--border);border-radius:10px;background:var(--secondary);color:var(--text);padding:9px 10px;min-height:40px;font-size:13px}',
-      '#np-next-current{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;font-size:13px;color:var(--hint)}',
+      '#np-next-toolbar{position:sticky;top:0;z-index:80;display:flex;gap:12px;align-items:stretch;padding:10px 2px 12px;background:var(--bg);border-bottom:1px solid var(--border)}',
+      '#np-next-toolbar button{flex:1 1 0;min-width:0;min-height:56px;border:2px solid var(--border);border-radius:14px;background:var(--secondary);color:var(--text);padding:12px 14px;font:inherit;font-size:16px;font-weight:750;line-height:1.2;letter-spacing:.01em;white-space:nowrap;box-shadow:0 3px 10px rgba(0,0,0,.18);cursor:pointer}',
+      '#np-next-toolbar button:focus-visible{outline:3px solid var(--link);outline-offset:2px}',
+      '#np-next-actions button{border:1px solid var(--border);border-radius:10px;background:var(--secondary);color:var(--text);padding:9px 10px;min-height:40px;font-size:13px}',
       '#npcore-miniapp body.np-next-compact:not(.np-next-nav-open) .np-tab-search ~ .tabs,#npcore-miniapp body.np-next-compact:not(.np-next-nav-open) .np-tab-search,#npcore-miniapp body.np-next-compact:not(.np-next-nav-open) #np-tab-search-empty{display:none!important}',
       '#np-next-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}#np-next-actions[hidden]{display:none!important}',
       '#np-next-actions span{font-size:12px;color:var(--hint)}',
@@ -46,7 +47,7 @@
       '.np-next-controls{display:flex;gap:7px;margin-top:7px}',
       '.np-next-controls button{border:1px solid var(--border);border-radius:9px;background:var(--card);color:var(--text);padding:7px 10px;font-size:12px}',
       '#np-next-sync-status{font-size:11px;color:var(--hint)}',
-      '@media(max-width:380px){#np-next-current{display:none}#np-next-toolbar button{flex:1}}'
+      '@media(max-width:380px){#np-next-toolbar{gap:8px}#np-next-toolbar button{font-size:15px;padding:11px 9px;min-height:52px}}'
     ].join('');
     document.head.appendChild(s);
   }
@@ -54,35 +55,31 @@
   function buildToolbar() {
     if (toolbar) return;
     const navSearch = document.querySelector('.np-tab-search');
-    if (!navSearch || !document.querySelector('.tabs')) return;
+    const tabsMenu = document.querySelector('.tabs');
+    if (!navSearch || !tabsMenu) return;
+    if (!tabsMenu.id) tabsMenu.id = 'np-next-tab-menu';
     compact = window.matchMedia?.('(max-width:768px)').matches ?? true;
     const saved = store()?.getItem('np-next-compact-v1');
     if (saved === '0' || saved === '1') compact = saved === '1';
     document.body.classList.toggle('np-next-compact', compact);
     toolbar = make('div'); toolbar.id = 'np-next-toolbar';
     navBtn = make('button','☰ Разделы'); navBtn.type='button';
+    navBtn.id='np-next-menu-button';
+    navBtn.setAttribute('aria-controls',tabsMenu.id);
+    navBtn.setAttribute('aria-expanded',String(!compact));
     navBtn.onclick = () => {
       if (!compact) compact = true;
       else expanded = !expanded;
       document.body.classList.toggle('np-next-compact',compact);
       document.body.classList.toggle('np-next-nav-open',expanded);
       navBtn.textContent=expanded?'✕ Свернуть':'☰ Разделы';
+      navBtn.setAttribute('aria-expanded',String(!compact||expanded));
       store()?.setItem('np-next-compact-v1',compact?'1':'0');
     };
-    const title = make('span','NPCore'); title.id='np-next-current';
-    const search = make('button','🔎 Везде');
+    const search = make('button','🔎 Поиск');
+    search.id='np-next-search-button';
     search.type='button';search.onclick=()=>N.openSearch();
-    const mode = make('button','▦');
-    mode.type='button';mode.title='Переключить компактный режим';
-    mode.setAttribute('aria-label',mode.title);
-    mode.onclick=()=>{
-      compact=!compact;expanded=false;
-      document.body.classList.toggle('np-next-compact',compact);
-      document.body.classList.remove('np-next-nav-open');
-      store()?.setItem('np-next-compact-v1',compact?'1':'0');
-      navBtn.textContent=compact?'☰ Разделы':'Свернуть вкладки';
-    };
-    toolbar.append(navBtn,title,search,mode);
+    toolbar.append(navBtn,search);
     navSearch.parentNode.insertBefore(toolbar,navSearch);
     contextBar=make('div');contextBar.id='np-next-actions';contextBar.hidden=true;
     const caption=make('span','GPT с данными');caption.className='np-next-context';
@@ -102,9 +99,7 @@
       document.body.classList.remove('np-next-nav-open');
       navBtn.textContent='☰ Разделы';
     }
-    const current=document.getElementById('np-next-current');
-    const active=document.querySelector('.tabs .tab[data-tab="'+tab+'"] .tab-label');
-    if(current)current.textContent=active?.textContent||names[tab]||'NPCore';
+    navBtn.setAttribute('aria-expanded',String(!compact||expanded));
     if(contextBar){
       contextBar.hidden=!['notes','todos','reminders','expenses','calendar'].includes(tab);
       contextBar.dataset.kind=tab;

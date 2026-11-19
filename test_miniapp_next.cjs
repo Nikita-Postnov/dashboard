@@ -69,3 +69,114 @@ test('compact navigation has a reversible user preference',()=>{
   assert.match(code,/np-next-nav-open/);
   assert.match(code,/data-tab/);
 });
+
+
+function mountNavigation() {
+  const callbacks = new Map();
+  const pref = new Map();
+  const changed = new Set();
+  function classes() {
+    const values = new Set();
+    return {
+      contains: name => values.has(name),
+      add: name => values.add(name),
+      remove: name => values.delete(name),
+      toggle(name, force) {
+        const enabled = force === undefined ? !values.has(name) : Boolean(force);
+        if (enabled) values.add(name);
+        else values.delete(name);
+        return enabled;
+      }
+    };
+  }
+  function element(tag) {
+    return {
+      tagName: tag, children: [], dataset: {}, classList: classes(),
+      attrs: {}, textContent: '', id: '', className: '', hidden: false,
+      append(...children) { this.children.push(...children); },
+      setAttribute(key, value) { this.attrs[key] = String(value); },
+      querySelector(selector) {
+        return selector === '.np-next-context'
+          ? this.children.find(x => x.className === 'np-next-context') || null
+          : null;
+      }
+    };
+  }
+  const menu = element('div');
+  const parent = {insertBefore(node) { changed.add(node); }};
+  const tabSearch = element('div');
+  tabSearch.parentNode = parent;
+  let style;
+  const body = element('body');
+  body.dataset.npView = 'today';
+  body.appendChild = () => {};
+  const document = {
+    readyState: 'loading', body,
+    head: {appendChild(node) { style = node; }},
+    createElement: element,
+    querySelector(selector) {
+      if (selector === '.tabs') return menu;
+      if (selector === '.np-tab-search') return tabSearch;
+      return null;
+    },
+    getElementById() {return null;},
+    addEventListener(event, cb) { callbacks.set(event, cb); }
+  };
+  const window = {
+    matchMedia() {return {matches:true};},
+    NPNextPersonalStorage: {
+      getItem(key) {return pref.get(key) || null;},
+      setItem(key, value) {pref.set(key, value);}
+    },
+    addEventListener() {}
+  };
+  vm.runInNewContext(code, {window,document,navigator:{onLine:false},
+    setTimeout() {},clearTimeout() {},console});
+  assert.ok(callbacks.has('DOMContentLoaded'));
+  callbacks.get('DOMContentLoaded')();
+  const toolbar = [...changed].find(node => node.id === 'np-next-toolbar');
+  assert.ok(toolbar, 'navigation is mounted');
+  return {toolbar, body, style, menu, api:window.NPMiniappNext, pref};
+}
+
+test('main navigation has only two equal, large, bold buttons', () => {
+  const {toolbar, style} = mountNavigation();
+  assert.equal(toolbar.children.length, 2);
+  assert.deepEqual(toolbar.children.map(button => button.textContent),
+    ['☰ Разделы', '🔎 Поиск']);
+  assert.match(style.textContent, /flex:1 1 0/);
+  assert.match(style.textContent, /min-height:56px/);
+  assert.match(style.textContent, /font-weight:750/);
+  assert.match(style.textContent, /border:2px solid/);
+  assert.doesNotMatch(code, /const mode = make\('button','▦'\)/);
+});
+
+test('one Sections button expands and collapses the menu', () => {
+  const {toolbar, body, menu, api, pref} = mountNavigation();
+  const [sections] = toolbar.children;
+  assert.equal(menu.id, 'np-next-tab-menu');
+  assert.equal(sections.attrs['aria-controls'], menu.id);
+  assert.equal(sections.attrs['aria-expanded'], 'false');
+  sections.onclick();
+  assert.equal(body.classList.contains('np-next-nav-open'), true);
+  assert.equal(sections.attrs['aria-expanded'], 'true');
+  assert.equal(sections.textContent, '✕ Свернуть');
+  sections.onclick();
+  assert.equal(body.classList.contains('np-next-nav-open'), false);
+  assert.equal(sections.attrs['aria-expanded'], 'false');
+  assert.equal(sections.textContent, '☰ Разделы');
+  sections.onclick();
+  api.onTab('notes');
+  assert.equal(body.classList.contains('np-next-nav-open'), false);
+  assert.equal(sections.attrs['aria-expanded'], 'false');
+  assert.equal(pref.get('np-next-compact-v1'), '1');
+});
+
+test('Search button uses the existing unified search dialog', () => {
+  const {toolbar, api} = mountNavigation();
+  const search = toolbar.children[1];
+  assert.equal(search.id, 'np-next-search-button');
+  assert.equal(typeof search.onclick, 'function');
+  assert.equal(typeof api.openSearch, 'function');
+  assert.match(code, /search\.onclick=\(\)=>N\.openSearch\(\)/);
+});
