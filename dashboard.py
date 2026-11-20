@@ -10860,6 +10860,70 @@ async def api_cd_del(cid: int):
     return {"ok": True, "items": left}
 
 
+# Даты, с которых отсчитывается прошедшее время. Хранение независимо от обратного отсчета.
+_SD_PATH = "/root/telegram_bot/Data/since_dates.json"
+_SD_MAX = 50
+
+
+def _sd_all() -> dict:
+    value = _read_json(_SD_PATH)
+    return value if isinstance(value, dict) else {}
+
+
+def _sd_mine(uid=None) -> list:
+    value = _sd_all().get(str(uid or _cur_uid()))
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _sd_save(items: list, uid=None) -> None:
+    data = _sd_all()
+    data[str(uid or _cur_uid())] = items
+    _write_json(_SD_PATH, data)
+
+
+@app.get("/api/since-dates")
+async def api_sd_list():
+    return {"ok": True, "items": _sd_mine()}
+
+
+@app.post("/api/since-dates")
+async def api_sd_save(body: dict):
+    title = " ".join(str(body.get("title") or "").split())[:80]
+    if not title:
+        return {"ok": False, "error": "Нужно название"}
+    date = str(body.get("date") or "").strip()
+    try:
+        parsed = datetime.strptime(date, "%Y-%m-%d").date()
+    except ValueError:
+        return {"ok": False, "error": "Нужна корректная дата"}
+    if parsed > datetime.now().date():
+        return {"ok": False, "error": "Дата должна быть не позднее сегодняшней"}
+    items = _sd_mine()
+    sid = body.get("id")
+    if sid:
+        item = next((x for x in items if x.get("id") == sid), None)
+        if item is None:
+            return {"ok": False, "error": "Дата не найдена"}
+        item.update({"title": title, "date": date})
+    else:
+        if len(items) >= _SD_MAX:
+            return {"ok": False, "error": f"Не больше {_SD_MAX} дат"}
+        sid = max((int(x.get("id") or 0) for x in items), default=0) + 1
+        items.append({"id": sid, "title": title, "date": date})
+    _sd_save(items)
+    return {"ok": True, "items": items}
+
+
+@app.delete("/api/since-dates/{sid}")
+async def api_sd_delete(sid: int):
+    items = _sd_mine()
+    remaining = [x for x in items if x.get("id") != sid]
+    if len(remaining) == len(items):
+        return {"ok": False, "error": "Дата не найдена"}
+    _sd_save(remaining)
+    return {"ok": True, "items": remaining}
+
+
 _WEATHER_CACHE = {"ts": 0, "data": None}
 
 
