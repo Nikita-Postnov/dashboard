@@ -226,6 +226,13 @@ def main():
         expect(page.locator("#subs-list .subs-sum button")).to_be_visible(timeout=12000)
         assert page.evaluate("document.body.dataset.npView") == "subs"
 
+    def ensure_card_open(page, identifier=1):
+        card = page.locator(f"#subs-{identifier}")
+        expect(card).to_be_visible()
+        if "open" not in (card.get_attribute("class") or "").split():
+            card.locator(".subs-row").click()
+        expect(card.locator(".subs-acts")).to_be_visible()
+
     browser_playwright = None
     try:
         browser_playwright = sync_playwright().start()
@@ -262,6 +269,7 @@ def main():
         assert fake.items[0]["name"] == "QA подписка"
         checkpoint(page, "created")
 
+        ensure_card_open(page)
         page.locator("#subs-1 .subs-acts").get_by_role("button",name="Изменить").click()
         expect(page.locator("#subs-overlay")).to_have_class(re.compile("show"))
         page.locator("#subs-f-name").fill("QA подписка изменена")
@@ -277,19 +285,19 @@ def main():
         expect(page.locator("#subs-1 .subs-name")).to_have_text("QA подписка изменена")
         checkpoint(page, "persisted_after_reload")
 
-        page.locator("#subs-1 .subs-row").click()
+        ensure_card_open(page)
         page.locator("#subs-1 .subs-acts").get_by_role("button",name="Пауза").click()
         expect(page.locator("#subs-1")).to_have_class(re.compile("paused"))
         assert fake.items[0]["status"] == "paused"
         checkpoint(page, "paused")
 
-        page.locator("#subs-1 .subs-row").click()
+        ensure_card_open(page)
         page.locator("#subs-1 .subs-acts").get_by_role("button",name="Возобновить").click()
         expect(page.locator("#subs-1")).not_to_have_class(re.compile("paused"))
         assert fake.items[0]["status"] == "active"
         checkpoint(page, "resumed")
 
-        page.locator("#subs-1 .subs-row").click()
+        ensure_card_open(page)
         page.locator("#subs-1 .subs-acts button").last.click()
         expect(page.locator("#subs-1")).to_have_count(0)
         assert fake.items == []
