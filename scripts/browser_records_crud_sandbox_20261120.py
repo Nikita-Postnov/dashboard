@@ -279,10 +279,19 @@ def main():
         cycle(page,"todos")
         for kind,path,prefix in (("notes","/api/notes","/api/note/"),
                                   ("todos","/api/todos","/api/todo/")):
-            calls=[r for r in store.calls if r["path"]==path or str(r["path"]).startswith(prefix)]
-            assert any(r["method"]=="POST" and r["transport"]=="/api/workspace/create" for r in calls),calls
-            assert any(r["method"]=="PUT" and r["transport"]=="/api/workspace/update" for r in store.calls if
-                       str(r["path"]).startswith("/api/"+kind+"/")),store.calls
+            calls=[r for r in store.calls if r["path"]==path or
+                   str(r["path"]).startswith(prefix) or
+                   str(r["path"]).startswith(path+"/")]
+            assert any(r["method"]=="POST" and r["path"]==path and
+                       r["transport"]=="/api/workspace/create" for r in calls),calls
+            expected_update_transports = (
+                {"/api/notes/1", "/api/workspace/update"} if kind=="notes"
+                else {"/api/workspace/update"}
+            )
+            assert any(r["method"]=="PUT" and r["path"]==path+"/1" and
+                       r["transport"] in expected_update_transports and
+                       r["body"]["text"]==f"QA проверка {kind} — изменить"
+                       for r in calls),calls
             assert any(r["method"]=="DELETE" and r["path"]==prefix+"1" for r in calls),calls
         assert len(phases)==10,phases
         if page_errors:
