@@ -55,6 +55,14 @@ def read(path, default=None, expected_type=None):
     return data
 
 
+def _sync_directory(parent):
+    descriptor = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def write(path, data, *, restored=()):
     path = Path(path).absolute()
     temporary = None
@@ -81,6 +89,13 @@ def write(path, data, *, restored=()):
                     os.fchown(handle.fileno(), metadata.st_uid, metadata.st_gid)
                 os.fsync(handle.fileno())
             os.replace(temporary, path)
+            try:
+                _sync_directory(path.parent)
+            except OSError as failure:
+                raise StorageError(
+                    "Изменения могли сохраниться, но надежная запись на диск не подтверждена. "
+                    "Обнови список перед повтором действия"
+                ) from failure
             _remember(path, payload)
     except StorageError:
         raise
@@ -112,6 +127,13 @@ def allocate_id(records, sequence_path):
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(temporary, path)
+            try:
+                _sync_directory(path.parent)
+            except OSError as failure:
+                raise StorageError(
+                    "Номер записи мог быть зарезервирован, но запись на диск не подтверждена. "
+                    "Обнови список перед повтором действия"
+                ) from failure
             return result
     except (OSError, ValueError) as failure:
         raise StorageError("Не удалось выделить номер записи. Запись не создана") from failure
