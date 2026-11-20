@@ -1253,6 +1253,8 @@ body {
 .cd-row { display:flex; align-items:center; gap:10px; background:var(--bg); border:1px solid var(--border); border-radius:10px;
   padding:9px 11px; margin-bottom:7px; cursor:pointer; }
 .cd-row.past { opacity:.55; }
+#since-box .cd-left {max-width:55%;}
+#since-box .cd-left b {font-size:14px;white-space:normal;line-height:1.25;}
 .cd-row.today { border-color:var(--link); }
 .cd-main { flex:1; min-width:0; }
 .cd-title { font-size:14px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -2605,7 +2607,7 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
     <button type="button" class="cd-add-btn np-action-primary" id="cd-add-btn" onclick="cdForm(0)">+ Событие</button>
     <div id="cd-form"></div></div>
 </details>
-<details id="since-box" class="rem-settings-details" style="display:none;">
+<details id="since-box" class="rem-settings-details" style="display:none;" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)">
   <summary>📆 С даты прошло <span id="since-peek" class="fx-peek"></span></summary>
   <div class="cd-body">
     <div id="since-list"></div>
@@ -12634,7 +12636,7 @@ window._todayDetailsSave = function (el) {
   fetch('/api/ui_prefs/details', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id: el.id, open: !!el.open }) }).catch(function () {});
 };
-window._TODAY_DETAILS = ['quiet-box', 'fx-box', 'cd-box', 'shared-widget', 'personal-tabs-section', 'system-tab-help', 'system-metrics-guide', 'system-aiops', 'system-errors', 'system-cache', 'system-integrity', 'system-monitor', 'system-metrics', 'system-users', 'system-update'];
+window._TODAY_DETAILS = ['quiet-box', 'fx-box', 'cd-box', 'since-box', 'shared-widget', 'personal-tabs-section', 'system-tab-help', 'system-metrics-guide', 'system-aiops', 'system-errors', 'system-cache', 'system-integrity', 'system-monitor', 'system-metrics', 'system-users', 'system-update'];
 window._detApply = function (map) {               // с сервера: {id: true/false}
   Object.keys(map || {}).forEach(function (id) {
     var el = document.getElementById(id);
