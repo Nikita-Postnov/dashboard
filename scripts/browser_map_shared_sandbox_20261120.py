@@ -292,7 +292,7 @@ def main():
         expect(page.locator("#map-saved")).to_contain_text("QA точка")
         assert api.places and api.places[0]["name"]=="QA точка",api.places
         shot(page,"map","saved")
-        page.locator("#map-saved button:has-text('Изменить')").click()
+        page.locator("#map-saved button:has-text('Изменить')").first.click()
         expect(page.locator("#map-saved [data-place-location]")).to_be_visible()
         page.locator('#map-saved input[aria-label="Название места"]').fill("QA место изменено")
         page.locator('#map-saved input[aria-label="Широта"]').fill("59.95")
@@ -304,7 +304,7 @@ def main():
         go(page,"map")
         expect(page.locator("#map-saved")).to_contain_text("QA место изменено")
         shot(page,"map","persisted_after_reload")
-        page.locator("#map-saved button:has-text('Удалить')").click()
+        page.locator("#map-saved button:has-text('Удалить')").first.click()
         expect(page.locator("#map-saved")).to_contain_text("Сохранённых мест пока нет")
         assert not api.places
         shot(page,"map","deleted")
