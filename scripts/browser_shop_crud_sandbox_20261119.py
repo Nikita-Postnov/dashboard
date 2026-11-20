@@ -89,7 +89,7 @@ class FakeShoppingAPI:
             payload = payload.get("body")
             if not isinstance(path, str) or not isinstance(payload, dict):
                 return 422, {"ok": False, "error": "Invalid workspace target"}
-            if path.startswith(("/api/shop", "/api/workspace/create", "/api/workspace/update")):
+            if path.startswith("/api/shop"):
                 if not isinstance(token, str) or not re.fullmatch(r"[a-f0-9]{32}", token):
                     return 422, {"ok": False, "error": "Invalid idempotency key"}
                 if token in self.receipts:
@@ -227,7 +227,7 @@ def main():
                               content_type="application/json",
                               headers={"Cache-Control": "no-store"})
                 return
-            if path.startswith("/api/shop"):
+            if path.startswith("/api/shop") or path in ("/api/workspace/create", "/api/workspace/update"):
                 status, payload = fake.request(req.method, path, req)
                 route.fulfill(status=status, body=json.dumps(payload, ensure_ascii=False),
                               content_type="application/json",
