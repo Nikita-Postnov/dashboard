@@ -1252,8 +1252,7 @@ body {
 .cd-body { margin-top:12px; }
 .cd-row { display:flex; align-items:center; gap:10px; background:var(--bg); border:1px solid var(--border); border-radius:10px;
   padding:9px 11px; margin-bottom:7px; cursor:pointer; }
-.cd-row.past .cd-left b { font-size:14px; max-width:160px; white-space:normal; line-height:1.3; }
-.cd-row.past .cd-left { max-width:165px; }
+.cd-row.past { opacity:.55; }
 .cd-row.today { border-color:var(--link); }
 .cd-main { flex:1; min-width:0; }
 .cd-title { font-size:14px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -2601,10 +2600,18 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
   </div>
 </details>
 <details id="cd-box" class="rem-settings-details" style="display:none;" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)">
-  <summary><span class="cd-h">⏳ Даты и отсчёт</span><span id="cd-peek" class="fx-peek"></span></summary>
+  <summary><span class="cd-h">⏳ Обратный отсчёт</span><span id="cd-peek" class="fx-peek"></span></summary>
   <div class="cd-body"><div id="cd-list"></div>
     <button type="button" class="cd-add-btn np-action-primary" id="cd-add-btn" onclick="cdForm(0)">+ Событие</button>
     <div id="cd-form"></div></div>
+</details>
+<details id="since-box" class="rem-settings-details" style="display:none;">
+  <summary>📆 С даты прошло <span id="since-peek" class="fx-peek"></span></summary>
+  <div class="cd-body">
+    <div id="since-list"></div>
+    <button type="button" class="cd-add-btn np-action-primary" id="since-add" onclick="sinceForm(0)">+ Добавить дату</button>
+    <div id="since-form"></div>
+  </div>
 </details>
 <details id="shared-widget" class="rem-settings-details" open style="display:none;" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)">
   <summary>👥 Общие списки</summary>
@@ -21394,36 +21401,12 @@ window.vaultImportMigration = function (url) {
     }
     return d;
   };
-  function _cdElapsed(from, to) {
-    var a = dayStart(from), b = dayStart(to);
-    var months = (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth();
-    function addMonths(n) {
-      var y = a.getFullYear() + Math.floor((a.getMonth() + n) / 12);
-      var m = (a.getMonth() + n) % 12;
-      return new Date(y, m, Math.min(a.getDate(), new Date(y, m + 1, 0).getDate()));
-    }
-    if (addMonths(months) > b) months--;
-    var cursor = addMonths(months);
-    var total = Math.round((Date.UTC(b.getFullYear(), b.getMonth(), b.getDate()) -
-      Date.UTC(a.getFullYear(), a.getMonth(), a.getDate())) / 86400000);
-    var rest = Math.round((Date.UTC(b.getFullYear(), b.getMonth(), b.getDate()) -
-      Date.UTC(cursor.getFullYear(), cursor.getMonth(), cursor.getDate())) / 86400000);
-    return { years: Math.floor(months / 12), months: months % 12, days: rest, total: total };
-  }
   // → {cls, big, small, sort}
   window._cdLeft = function (it, now) {
     now = now || new Date();
     var d = _cdWhen(it, now);
     var days = Math.round((dayStart(d) - dayStart(now)) / 86400000);
-    if (days < 0) {
-      var elapsed = _cdElapsed(d, now);
-      var parts = [];
-      if (elapsed.years) parts.push(elapsed.years + ' ' + plural(elapsed.years, 'год', 'года', 'лет'));
-      if (elapsed.months) parts.push(elapsed.months + ' ' + plural(elapsed.months, 'месяц', 'месяца', 'месяцев'));
-      if (elapsed.days || !parts.length) parts.push(elapsed.days + ' ' + plural(elapsed.days, 'день', 'дня', 'дней'));
-      return { cls: 'past', big: parts.join(' '), small: 'прошло · ' + elapsed.total + ' ' + plural(elapsed.total, 'день', 'дня', 'дней'),
-        sort: 1e6 - days, days: days };
-    }
+    if (days < 0) return { cls: 'past', big: -days, small: plural(-days, 'день', 'дня', 'дней') + ' назад', sort: 1e6 - days, days: days };
     if (days === 0) {
       if (it.time) {
         var ms = d - now;
@@ -21456,7 +21439,7 @@ window.vaultImportMigration = function (url) {
         + '<div class="cd-main"><div class="cd-title">' + esc((r.it.emoji ? r.it.emoji + ' ' : '') + r.it.title) + '</div>'
         + '<div class="cd-date">' + dateLine(r.it) + '</div></div>'
         + '<div class="cd-left"><b>' + r.l.big + '</b>' + esc(r.l.small) + '</div></div>';
-    }).join('') : '<div style="font-size:13px;color:var(--hint);margin-bottom:8px;">Добавьте дату: покажем, сколько прошло с неё или сколько осталось до неё.</div>';
+    }).join('') : '<div style="font-size:13px;color:var(--hint);margin-bottom:8px;">Добавить отпуск, поездку, день рождения — здесь будет, сколько осталось.</div>';
     var next = rows.filter(function (r) { return r.l.cls !== 'past'; })[0];
     // CDPEEK v1: название целиком, обрезается многоточием только если правда не влезает; срок всегда виден
     $('cd-peek').innerHTML = next ? '<span class="cd-peek-t">' + esc((next.it.emoji ? next.it.emoji + ' ' : '') + next.it.title) + '</span>'
@@ -21481,7 +21464,7 @@ window.vaultImportMigration = function (url) {
     f.dataset.open = String(id || 'new');
     add.style.display = 'none';
     f.innerHTML = '<div class="cd-f">'
-      + '<input type="text" id="cd-title" maxlength="80" placeholder="Событие: знакомство, начало проекта…" value="' + esc(it ? it.title : '') + '">'
+      + '<input type="text" id="cd-title" maxlength="80" placeholder="Что ждём: отпуск, концерт…" value="' + esc(it ? it.title : '') + '">'
       + '<div class="r"><input type="date" id="cd-date" value="' + esc(it ? it.date : '') + '">'
       + '<input type="time" id="cd-time" value="' + esc(it ? it.time : '') + '" title="Время — необязательно"></div>'
       + '<div class="r"><input type="text" id="cd-emoji" maxlength="8" value="' + esc(it ? it.emoji : '') + '"></div>'
@@ -22514,6 +22497,98 @@ window.loadDev = async function _devLazy () {
   document.addEventListener('input', function (event) { normalizeDateYear(event.target, false); }, true);
   document.addEventListener('change', function (event) { normalizeDateYear(event.target, true); }, true);
   document.addEventListener('blur', function (event) { normalizeDateYear(event.target, true); }, true);
+})();
+</script>
+<script>
+(function () {
+  var items = [], loaded = false;
+  function el(id) { return document.getElementById(id); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  }); }
+  function plural(n,a,b,c) { var v = Math.abs(n)%100, t=v%10;
+    return v>10&&v<20?c:t===1?a:t>=2&&t<=4?b:c; }
+  function dateOf(s) {
+    var p=String(s).split('-').map(Number);
+    if(p.length!==3 || !p[0] || !p[1] || !p[2]) return null;
+    var d=new Date(p[0],p[1]-1,p[2]);
+    return d.getFullYear()===p[0]&&d.getMonth()===p[1]-1&&d.getDate()===p[2]?d:null;
+  }
+  function addMonths(a,n) {
+    var month=a.getMonth()+n, y=a.getFullYear()+Math.floor(month/12), m=((month%12)+12)%12;
+    return new Date(y,m,Math.min(a.getDate(),new Date(y,m+1,0).getDate()));
+  }
+  function diff(a,b) {
+    var months=(b.getFullYear()-a.getFullYear())*12+b.getMonth()-a.getMonth();
+    if(addMonths(a,months)>b) months--;
+    var cursor=addMonths(a,months);
+    var days=Math.round((Date.UTC(b.getFullYear(),b.getMonth(),b.getDate())-
+      Date.UTC(cursor.getFullYear(),cursor.getMonth(),cursor.getDate()))/86400000);
+    var total=Math.round((Date.UTC(b.getFullYear(),b.getMonth(),b.getDate())-
+      Date.UTC(a.getFullYear(),a.getMonth(),a.getDate()))/86400000);
+    return {years:Math.floor(months/12),months:months%12,days:days,total:total};
+  }
+  function render() {
+    if(!el('since-list'))return;
+    var today=new Date();today=new Date(today.getFullYear(),today.getMonth(),today.getDate());
+    el('since-list').innerHTML=items.length?items.map(function (it) {
+      var d=dateOf(it.date);if(!d)return '';
+      var result=d>today?null:diff(d,today);
+      var value=result?[result.years&&result.years+' '+plural(result.years,'год','года','лет'),
+          result.months&&result.months+' '+plural(result.months,'месяц','месяца','месяцев'),
+          (result.days||(!result.years&&!result.months))&&result.days+' '+plural(result.days,'день','дня','дней')].filter(Boolean).join(' '):'Дата ещё не наступила';
+      var total=result?'Всего '+result.total+' '+plural(result.total,'день','дня','дней'):'';
+      return '<div class="cd-row" onclick="sinceForm('+it.id+')"><div class="cd-main">'+
+        '<div class="cd-title">'+esc(it.title)+'</div><div class="cd-date">'+
+        esc(d.toLocaleDateString('ru-RU'))+'</div></div><div class="cd-left"><b>'+
+        esc(value)+'</b>'+esc(total)+'</div></div>';
+    }).join(''):'<div style="font-size:13px;color:var(--hint);margin-bottom:8px;">Сохраните дату события — время с неё будет обновляться автоматически.</div>';
+    el('since-peek').textContent=items.length?'· '+items.length:'';
+  }
+  window.sinceLoad=async function () {
+    if(!el('since-box'))return;
+    try { var response=await fetch('/api/since-dates');var data=await response.json();
+      if(data.ok){items=data.items||[];loaded=true;render();} }
+    catch(e){ if(!loaded)el('since-list').textContent='Не удалось загрузить даты'; }
+  };
+  window.sinceForm=function (id) {
+    var it=items.find(function(x){return x.id===id;});
+    var form=el('since-form'), add=el('since-add');
+    if(form.dataset.open===String(id||'new')){form.innerHTML='';form.dataset.open='';add.style.display='';return;}
+    form.dataset.open=String(id||'new');add.style.display='none';
+    form.innerHTML='<div class="cd-f"><input id="since-title" maxlength="80" placeholder="Название события" value="'+esc(it?it.title:'')+'">'+
+      '<input id="since-date" type="date" max="'+new Date().toLocaleDateString('sv-SE')+'" value="'+esc(it?it.date:'')+'">'+
+      '<div class="btns"><button class="np-action-primary" onclick="sinceSave('+id+')">Сохранить</button>'+
+      (it?'<button class="np-action-danger" onclick="sinceDelete('+id+')">Удалить</button>':'')+
+      '<button onclick="sinceForm('+id+')">Отмена</button></div></div>';
+  };
+  window.sinceSave=async function (id) {
+    var body={title:el('since-title').value.trim(),date:el('since-date').value};
+    if(id)body.id=id;
+    if(!body.title||!body.date){toast('Укажите название и дату');return;}
+    try {var r=await fetch('/api/since-dates',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      var d=await r.json();if(!d.ok){toast(d.error||'Не сохранилось');return;}
+      items=d.items;el('since-form').innerHTML='';el('since-form').dataset.open='';el('since-add').style.display='';render();
+    } catch(e){toast('Нет связи с сервером');}
+  };
+  window.sinceDelete=async function (id) {
+    if(!confirm('Удалить дату?'))return;
+    try {var r=await fetch('/api/since-dates/'+id,{method:'DELETE'});var d=await r.json();
+      if(!d.ok){toast(d.error||'Не удалилось');return;}items=d.items;el('since-form').innerHTML='';
+      el('since-form').dataset.open='';el('since-add').style.display='';render();
+    }catch(e){toast('Нет связи с сервером');}
+  };
+  function boot() {
+    var box=el('since-box');if(!box)return;
+    var cd=el('cd-box');
+    var update=function(){if(cd&&getComputedStyle(cd).display!=='none'){box.style.display='';sinceLoad();}
+      else box.style.display='none';};
+    update();
+    if(cd)new MutationObserver(update).observe(cd,{attributes:true,attributeFilter:['style']});
+    document.addEventListener('visibilitychange',function(){if(!document.hidden&&box.style.display!=='none')sinceLoad();});
+    setInterval(function(){if(box.style.display!=='none'){if(loaded)render();else sinceLoad();}},60000);
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
 })();
 </script>
 <script src="/miniapp/record-edit.js" defer></script>
