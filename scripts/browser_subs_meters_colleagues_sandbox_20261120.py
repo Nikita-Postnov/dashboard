@@ -263,7 +263,7 @@ def main():
         expect(element).to_be_visible()
         if "open" not in (element.get_attribute("class") or "").split():
             element.locator(".subs-row").click()
-        expect(element).to_have_class(re.compile(r"\\bopen\\b"))
+        expect(element).to_have_class(re.compile(r"\bopen\b"))
 
     def subs(page):
         go(page,"subs")
