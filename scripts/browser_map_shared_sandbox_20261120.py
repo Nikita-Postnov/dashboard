@@ -343,7 +343,7 @@ def main():
         assert api.lists[0]["items"][0]["text"]=="QA пункт изменён"
         shot(page,"shared","item_edited")
         page.locator("#sh-item-1 .shop-check").click()
-        expect(page.locator("#sh-item-1")).to_have_class(re.compile(r"\\bdone\\b"))
+        expect(page.locator("#sh-item-1")).to_have_class(re.compile(r"\bdone\b"))
         assert api.lists[0]["items"][0]["done"] is True
         shot(page,"shared","marked_done")
         page.reload(wait_until="domcontentloaded",timeout=30000)
