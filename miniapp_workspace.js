@@ -610,7 +610,7 @@
     const show = typeof currentTab === 'undefined' || currentTab === 'today';
     if (host.hidden === show) host.hidden = !show;
     host.classList.toggle('workspace-compact',today.compact);
-    const order = Array.from(new Set([...today.order,...BLOCKS]));
+    const order = Array.from(new Set([...today.order.slice(0, today.order.indexOf('countdown') + 1), ...(!today.order.includes('since') ? ['since'] : []), ...today.order.slice(today.order.indexOf('countdown') + 1), ...BLOCKS]));
     host.querySelectorAll('[data-workspace-block]').forEach(node => {
       const id = node.dataset.workspaceBlock,
         hide = today.hidden.includes(id) ||
@@ -636,7 +636,7 @@
     for (const id of ['separator1','separator2','separator3','separator4','separator5','separator6','separator7','separator8','separator9','separator10','separator11','separator12','separator13']) {
       if (!value.order.includes(id) && !value.hidden.includes(id)) value.hidden.push(id);
     }
-    value.order = Array.from(new Set([...value.order,...BLOCKS]));
+    value.order = Array.from(new Set([...value.order.slice(0, value.order.indexOf('countdown') + 1), ...(!value.order.includes('since') ? ['since'] : []), ...value.order.slice(value.order.indexOf('countdown') + 1), ...BLOCKS]));
     const rows = document.createElement('div'); box.appendChild(rows);
     function draw() { rows.replaceChildren(); value.order.forEach((id,i) => {
       const row = document.createElement('div'); row.className = 'workspace-row'; const label = document.createElement('label'), check = document.createElement('input'); check.type = 'checkbox'; check.checked = !value.hidden.includes(id);
