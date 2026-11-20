@@ -286,7 +286,7 @@ def main():
         expect(page.locator("#wt-1")).to_contain_text("QA веб-страница",timeout=14000)
         assert api.watches[0]["url"]=="https://example.org/qa-page"
         shot(page,"watch","created")
-        page.locator("#wt-1 .wt-top").click()
+        expect(page.locator("#wt-1")).to_have_class(re.compile(r"\\bopen\\b"),timeout=14000)
         page.locator("#wt-1 .wt-acts button:has-text('Пауза')").click()
         expect(page.locator("#wt-1")).to_have_class(re.compile(r"\bpaused\b"),timeout=14000)
         assert api.watches[0]["status"]=="paused"
@@ -308,7 +308,9 @@ def main():
         expect(page.locator("#wt-1")).to_contain_text("QA веб-страница")
         expect(page.locator("#wt-1 select")).to_have_value("15")
         shot(page,"watch","persisted_after_reload")
-        page.locator("#wt-1 .wt-top").click()
+        if "open" not in (page.locator("#wt-1").get_attribute("class") or "").split():
+            page.locator("#wt-1 .wt-top").click()
+        expect(page.locator("#wt-1")).to_have_class(re.compile(r"\\bopen\\b"),timeout=14000)
         page.locator("#wt-1 .wt-acts button:has-text('🗑')").click()
         expect(page.locator("#wt-1")).to_have_count(0,timeout=14000)
         assert not api.watches
