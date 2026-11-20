@@ -28,6 +28,7 @@ class FakeAPI:
         self.next_id = {"subs":1,"meters":1,"colleagues":1}
         self.calls = []
         self.denied = []
+        self.receipts = {}
         self.kinds = [{"id":"cold","title":"Холодная вода","emoji":"💧","unit":"м³"}]
 
     def handle(self, request):
@@ -41,7 +42,22 @@ class FakeAPI:
                 return 400,{"ok":False,"error":"invalid JSON"}
         if not isinstance(body,dict):
             body = {}
-        self.calls.append({"method":method,"path":path,"body":body})
+        transport = path
+        token = None
+        if path == "/api/workspace/create" and method == "POST":
+            token = body.get("request_id")
+            target = body.get("path")
+            data = body.get("body")
+            if (target not in ("/api/subs", "/api/meters") or
+                    not isinstance(data,dict) or
+                    not isinstance(token,str) or
+                    not re.fullmatch(r"[0-9a-f]{32}",token)):
+                return 422,{"ok":False,"error":"Invalid synthetic workspace create envelope"}
+            if token in self.receipts:
+                return 200,dict(self.receipts[token])
+            path = target
+            body = data
+        self.calls.append({"method":method,"path":path,"transport":transport,"body":body})
         if path == "/api/subs" and method=="GET":
             return 200,{"ok":True,"items":[dict(x) for x in self.subs],
                         "active":sum(x["status"]=="active" for x in self.subs),
@@ -61,7 +77,9 @@ class FakeAPI:
                 "anchor_day":body.get("anchor_day") or 20,
                 "anchor_month":body.get("anchor_month") or 12,
             })
-            return 200,{"ok":True,"id":identifier}
+            result={"ok":True,"id":identifier}
+            if token: self.receipts[token]=dict(result)
+            return 200,result
         subscription=re.fullmatch(r"/api/subs/(\d+)(?:/(action))?",path)
         if subscription:
             item=next((x for x in self.subs if x["id"]==int(subscription[1])),None)
@@ -100,7 +118,9 @@ class FakeAPI:
                 "tariff":str(body.get("tariff") or "0"),
                 "last":None,"history":[],"done_this_month":False,
             })
-            return 200,{"ok":True,"id":identifier}
+            result={"ok":True,"id":identifier}
+            if token: self.receipts[token]=dict(result)
+            return 200,result
         meter=re.fullmatch(r"/api/meters/(\d+)",path)
         if meter:
             item=next((x for x in self.meters if x["id"]==int(meter[1])),None)
@@ -209,7 +229,7 @@ def main():
                 payload={"ok":True,"tab_order":[],"details":{},"personal":{},"fx":{},"vault":{}}
                 route.fulfill(status=200,body=json.dumps(payload),
                               content_type="application/json");return
-            if path=="/api/subs" or path.startswith("/api/subs/") or path=="/api/meters" or path.startswith("/api/meters/") or path=="/api/colleagues" or path.startswith("/api/colleagues/"):
+            if path=="/api/workspace/create" or path=="/api/subs" or path.startswith("/api/subs/") or path=="/api/meters" or path.startswith("/api/meters/") or path=="/api/colleagues" or path.startswith("/api/colleagues/"):
                 code,payload=api.handle(request)
                 route.fulfill(status=code,body=json.dumps(payload,ensure_ascii=False),
                               content_type="application/json",
@@ -238,6 +258,13 @@ def main():
         entry.click()
         assert page.evaluate("document.body.dataset.npView")==tab
 
+    def ensure_subs_open(page):
+        element=page.locator("#subs-1")
+        expect(element).to_be_visible()
+        if "open" not in (element.get_attribute("class") or "").split():
+            element.locator(".subs-row").click()
+        expect(element).to_have_class(re.compile(r"\\bopen\\b"))
+
     def subs(page):
         go(page,"subs")
         expect(page.locator("#subs-list .subs-sum")).to_be_visible(timeout=11000)
@@ -250,7 +277,7 @@ def main():
         expect(page.locator("#subs-1 .subs-name")).to_have_text("QA Подписка")
         assert api.subs[0]["amount"]=="299"
         shot(page,"subs","created")
-        page.locator("#subs-1 .subs-row").click()
+        ensure_subs_open(page)
         page.locator("#subs-1 button:has-text('Изменить')").click()
         expect(page.locator("#subs-overlay")).to_have_class(re.compile("show"))
         page.locator("#subs-f-name").fill("QA Подписка изменена")
@@ -263,12 +290,12 @@ def main():
         go(page,"subs")
         expect(page.locator("#subs-1 .subs-name")).to_have_text("QA Подписка изменена")
         shot(page,"subs","persisted_after_reload")
-        page.locator("#subs-1 .subs-row").click()
+        ensure_subs_open(page)
         page.locator("#subs-1 button:has-text('Пауза')").click()
         expect(page.locator("#subs-1")).to_have_class(re.compile("paused"))
         assert api.subs[0]["status"]=="paused"
         shot(page,"subs","paused")
-        page.locator("#subs-1 .subs-row").click()
+        ensure_subs_open(page)
         page.locator("#subs-1 button:has-text('🗑')").click()
         expect(page.locator("#subs-1")).to_have_count(0)
         assert not api.subs
@@ -368,7 +395,10 @@ def main():
         assert len(phases)==18,phases
         for prefix in ("/api/subs","/api/meters","/api/colleagues"):
             calls=[x for x in api.calls if x["path"]==prefix or x["path"].startswith(prefix+"/")]
-            assert any(x["method"]=="POST" for x in calls),(prefix,calls)
+            create_transport = ("/api/workspace/create" if prefix != "/api/colleagues"
+                                else "/api/colleagues")
+            assert any(x["method"]=="POST" and x["path"]==prefix and
+                       x["transport"]==create_transport for x in calls),(prefix,calls)
             assert any(x["method"] in ("PATCH","PUT") for x in calls),(prefix,calls)
             assert any(x["method"]=="DELETE" for x in calls),(prefix,calls)
         assert any(x["path"]=="/api/meters/readings" and x["method"]=="POST" for x in api.calls)
