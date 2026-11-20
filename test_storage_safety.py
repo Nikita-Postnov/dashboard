@@ -73,6 +73,69 @@ def test_successful_write_is_atomic_and_preserves_permissions(tmp_path, monkeypa
     assert stat.S_IMODE(path.stat().st_mode) == 0o640
 
 
+
+def test_json_rename_is_followed_by_directory_sync(tmp_path, monkeypatch):
+    path = tmp_path / "data.json"
+    path.write_text("[]")
+    S.read(path)
+    calls = []
+    real_replace = S.os.replace
+    real_sync = S._sync_directory
+
+    def tracked_replace(source, destination):
+        calls.append("replace")
+        return real_replace(source, destination)
+
+    def tracked_sync(parent):
+        calls.append("directory_sync")
+        assert parent == tmp_path
+        return real_sync(parent)
+
+    monkeypatch.setattr(S.os, "replace", tracked_replace)
+    monkeypatch.setattr(S, "_sync_directory", tracked_sync)
+    S.write(path, [{"id": 1}])
+
+    assert calls == ["replace", "directory_sync"]
+    assert json.loads(path.read_bytes()) == [{"id": 1}]
+
+
+def test_directory_sync_error_reports_uncertain_commit(tmp_path, monkeypatch):
+    path = tmp_path / "data.json"
+    path.write_text("[]")
+    S.read(path)
+
+    def fail_sync(parent):
+        raise OSError("injected directory sync failure")
+
+    monkeypatch.setattr(S, "_sync_directory", fail_sync)
+    with pytest.raises(S.StorageError, match="могли сохраниться"):
+        S.write(path, [{"id": 2}])
+
+    assert json.loads(path.read_bytes()) == [{"id": 2}]
+    assert list(tmp_path.glob(".json-save-*")) == []
+
+
+def test_sequence_rename_is_followed_by_directory_sync(tmp_path, monkeypatch):
+    path = tmp_path / "seq.txt"
+    calls = []
+    real_replace = S.os.replace
+    real_sync = S._sync_directory
+
+    def tracked_replace(source, destination):
+        calls.append("replace")
+        return real_replace(source, destination)
+
+    def tracked_sync(parent):
+        calls.append("directory_sync")
+        assert parent == tmp_path
+        return real_sync(parent)
+
+    monkeypatch.setattr(S.os, "replace", tracked_replace)
+    monkeypatch.setattr(S, "_sync_directory", tracked_sync)
+    assert S.allocate_id([], path) == 1
+    assert calls == ["replace", "directory_sync"]
+
+
 def test_external_edit_cannot_be_overwritten(tmp_path):
     path = tmp_path / "data.json"
     path.write_text('[{"id":1}]')
