@@ -2,6 +2,7 @@
 import asyncio
 from datetime import datetime
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -167,3 +168,40 @@ def test_coverage_reconciles_excluded_backups_and_transient_files(configured, mo
     assert "EXCLUDED_TRANSIENT_FILES= 1" in output
     assert "EXCLUDED_IGNORED_DIRS= 1" in output
     assert "COVERAGE_AUDIT=COMPLETED" in output
+
+
+class _TerminalInput:
+    """Interactive TTY that can deliver undecodable bytes to stdin."""
+    def __init__(self, data):
+        self.buffer = io.BytesIO(data)
+
+    def isatty(self):
+        return True
+
+
+def test_arm_accepts_ascii_even_with_unusual_terminal_locale(configured, monkeypatch):
+    D.READY.unlink()
+    monkeypatch.setattr(sys, "stdin", _TerminalInput(b"YES\n"))
+    D.arm()
+    assert D.is_armed()
+
+
+def test_arm_rejects_undecodable_tty_bytes_without_crashing(configured, monkeypatch):
+    D.READY.unlink()
+    monkeypatch.setattr(sys, "stdin", _TerminalInput(b"\xd0\x81\xff\n"))
+    with pytest.raises(RuntimeError, match="not confirmed"):
+        D.arm()
+    assert not D.READY.exists()
+
+
+def test_arm_cannot_be_confirmed_by_noninteractive_stdin(configured, monkeypatch):
+    D.READY.unlink()
+
+    class _NonInteractive(_TerminalInput):
+        def isatty(self):
+            return False
+
+    monkeypatch.setattr(sys, "stdin", _NonInteractive(b"YES\n"))
+    with pytest.raises(RuntimeError, match="interactive terminal"):
+        D.arm()
+    assert not D.READY.exists()
