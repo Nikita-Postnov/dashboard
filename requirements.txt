@@ -18,3 +18,6 @@ google-auth[requests]==2.61.0
 # Colleague spreadsheet import.
 openpyxl==3.1.5
 xlrd==2.0.1
+
+# Authenticated encryption for verified offsite backup archives.
+cryptography>=44,<47
