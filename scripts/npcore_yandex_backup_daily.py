@@ -94,8 +94,12 @@ def arm():
     print('Encryption key fingerprint:', fingerprint)
     print('Copy the ORIGINAL 32-byte encryption key to storage outside VPS and Yandex Disk.')
     print('Do NOT paste the key into this terminal or into chat.')
-    answer = input('If an independent copy is securely saved, enter СОХРАНЁН: ').strip()
-    if answer != 'СОХРАНЁН':
+    # Read raw ASCII confirmation. Some remote TTYs/proxy wrappers corrupt
+    # multibyte UTF-8 input and Python's input() raises UnicodeDecodeError.
+    # Raw bytes avoid a locale-dependent decoder and do not reveal the key.
+    print('If an independent copy is securely saved, enter YES: ', end='', flush=True)
+    answer = sys.stdin.buffer.readline(128).strip()
+    if answer != b'YES':
         raise RuntimeError('Key export not confirmed; scheduled backups remain disarmed')
     READY.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd = os.open(READY, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0), 0o600)
