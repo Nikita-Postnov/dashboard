@@ -6,6 +6,8 @@ import json
 import os
 import sqlite3
 import stat
+import subprocess
+import sys
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -124,3 +126,12 @@ def test_backup_does_not_modify_live_data(data, tmp_path, monkeypatch):
     assert len(seen) == 1
     status = json.loads((tmp_path / "backup-status.json").read_text(encoding="utf-8"))
     assert status["ok"] is True and status["path"] == seen[0]
+
+
+def test_cli_direct_launch_from_other_working_directory(tmp_path):
+    result = subprocess.run(
+        [sys.executable, str(Path(B.__file__).resolve()), '--help'],
+        cwd=tmp_path, capture_output=True, text=True, timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    assert '--init-folders' in result.stdout
