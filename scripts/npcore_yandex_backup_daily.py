@@ -232,17 +232,57 @@ def status():
     print('CLOUD_RETENTION=NO_DELETIONS')
 
 
+
+def coverage():
+    """Privacy-safe audit of live files included and deliberately skipped."""
+    totals = {
+        'all_regular': 0, 'eligible': 0, 'old_backups': 0,
+        'temporary': 0, 'ignored_dirs': 0, 'symlinks': 0,
+    }
+    for path in B.DATA.rglob('*'):
+        if path.is_symlink():
+            totals['symlinks'] += 1
+            continue
+        if not path.is_file():
+            continue
+        totals['all_regular'] += 1
+        rel = path.relative_to(B.DATA)
+        if rel.parts[0] == 'backups':
+            totals['old_backups'] += 1
+        elif any(part in B.SKIP_DIRS for part in rel.parts[:-1]):
+            totals['ignored_dirs'] += 1
+        elif (path.name in B.SKIP_FILES
+              or path.name.endswith(('-wal', '-shm', '-journal', '.quick.lock'))
+              or path.name.startswith(('.json-save-', '.id-save-'))):
+            totals['temporary'] += 1
+        else:
+            totals['eligible'] += 1
+    if totals['all_regular'] != sum(totals[k] for k in (
+            'eligible', 'old_backups', 'temporary', 'ignored_dirs')):
+        raise RuntimeError('Backup coverage accounting does not balance')
+    print('DATA_FILES=', totals['all_regular'])
+    print('BACKUP_ELIGIBLE_FILES=', totals['eligible'])
+    print('EXCLUDED_PRIOR_BACKUPS=', totals['old_backups'])
+    print('EXCLUDED_TRANSIENT_FILES=', totals['temporary'])
+    print('EXCLUDED_IGNORED_DIRS=', totals['ignored_dirs'])
+    print('EXCLUDED_SYMLINKS=', totals['symlinks'])
+    print('COVERAGE_AUDIT=COMPLETED')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     options = parser.add_mutually_exclusive_group(required=True)
     options.add_argument('--run', action='store_true')
     options.add_argument('--status', action='store_true')
     options.add_argument('--arm', action='store_true')
+    options.add_argument('--coverage', action='store_true')
     args = parser.parse_args()
     if args.arm:
         arm()
     elif args.status:
         status()
+    elif args.coverage:
+        coverage()
     else:
         try:
             asyncio.run(run())
