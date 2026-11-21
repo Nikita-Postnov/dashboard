@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import sys
 import shutil
 import sqlite3
 import stat
@@ -21,6 +22,11 @@ import tarfile
 import tempfile
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
+
+# Allow both 'python3 -m scripts.npcore_yandex_offsite' and direct script execution.
+# The Yandex Disk integration lives one directory above this standalone CLI.
+if __package__ in (None, ''):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import yandex_disk as Y
 
