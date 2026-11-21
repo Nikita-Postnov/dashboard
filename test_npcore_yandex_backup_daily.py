@@ -145,3 +145,25 @@ def test_systemd_retry_schedule_and_no_automatic_deletion():
     assert "Europe/Moscow" in timer.read_text(encoding="utf-8")
     assert "03,09,15,21:30:00" in timer.read_text(encoding="utf-8")
     assert "--run" in service.read_text(encoding="utf-8")
+
+
+def test_coverage_reconciles_excluded_backups_and_transient_files(configured, monkeypatch, capsys):
+    base, _ = configured
+    data = base / "Data"
+    data.mkdir()
+    (data / "notes.json").write_text("[]", encoding="utf-8")
+    (data / "reminders.db").write_bytes(b"fixture")
+    (data / "reminders.db-wal").write_bytes(b"journal")
+    (data / "backups" / "year").mkdir(parents=True)
+    (data / "backups" / "year" / "old.json").write_text("[]")
+    (data / "__pycache__").mkdir()
+    (data / "__pycache__" / "compiled.pyc").write_bytes(b"cache")
+    monkeypatch.setattr(D.B, "DATA", data)
+    D.coverage()
+    output = capsys.readouterr().out
+    assert "DATA_FILES= 5" in output
+    assert "BACKUP_ELIGIBLE_FILES= 2" in output
+    assert "EXCLUDED_PRIOR_BACKUPS= 1" in output
+    assert "EXCLUDED_TRANSIENT_FILES= 1" in output
+    assert "EXCLUDED_IGNORED_DIRS= 1" in output
+    assert "COVERAGE_AUDIT=COMPLETED" in output
