@@ -347,6 +347,88 @@ async def backup():
         print('BACKUP=COMPLETE')
 
 
+def restore_check(targz, destination, expected_count):
+    """Restore into disposable scratch space, then validate JSON and SQLite."""
+    root = destination.resolve()
+    count = 0
+    with tarfile.open(targz, 'r:gz') as archive:
+        for item in archive:
+            path = Path(item.name)
+            if (item.name.startswith('/') or '..' in path.parts
+                    or not (item.isfile() or item.isdir())
+                    or path.parts[:2] != ('telegram_bot', 'Data')):
+                raise RuntimeError('Archive contains an unsafe path or entry')
+            target = destination.joinpath(*path.parts)
+            if not target.resolve().is_relative_to(root):
+                raise RuntimeError('Unsafe restore target')
+            if item.isdir():
+                target.mkdir(mode=0o700, parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                with archive.extractfile(item) as source, target.open('xb') as output:
+                    shutil.copyfileobj(source, output, 1024 * 1024)
+                os.chmod(target, 0o600)
+                count += 1
+    if count != expected_count:
+        raise RuntimeError('Restore count differs from snapshot manifest')
+    data = destination / 'telegram_bot' / 'Data'
+    json_ok, db_ok = 0, 0
+    for path in data.rglob('*'):
+        if not path.is_file():
+            continue
+        if path.suffix == '.json':
+            with path.open(encoding='utf-8') as f:
+                json.load(f)
+            json_ok += 1
+        if path.suffix.lower() in DB_EXT and _is_sqlite(path):
+            with sqlite3.connect('file:' + quote(str(path), safe='/') + '?mode=ro', uri=True) as db:
+                if db.execute('PRAGMA quick_check(1)').fetchone() != ('ok',):
+                    raise RuntimeError('Restored SQLite failed quick_check')
+            db_ok += 1
+    print('RESTORED_FILES=', count)
+    print('RESTORED_JSON_OK=', json_ok)
+    print('RESTORED_SQLITE_OK=', db_ok)
+
+
+async def verify_remote(rel):
+    """Download remote ciphertext and manifest and test restoration in /var/tmp."""
+    Y.relative(rel)
+    if not rel.startswith(ROOT + '/'):
+        raise RuntimeError('Only NPCore backup folders can be restored')
+    key = key_read()
+    token = Y.load_config()
+    if not token:
+        raise RuntimeError('Yandex Disk is not connected')
+    async with Y.client() as http:
+        disk = BackupDisk(token, http)
+        with tempfile.TemporaryDirectory(prefix='npcore-restore-test-', dir='/var/tmp') as temp:
+            temporary = Path(temp)
+            for name in ('manifest.json', 'npcore-data.tar.gz.enc'):
+                metadata, response = await disk.download(rel + '/' + name)
+                target = temporary / name
+                try:
+                    with target.open('xb') as dst:
+                        async for chunk in response.aiter_raw():
+                            dst.write(chunk)
+                finally:
+                    await response.aclose()
+                if target.stat().st_size != metadata.get('size') or digest(target) != metadata.get('sha256'):
+                    raise RuntimeError('Downloaded copy differs from Yandex Disk metadata')
+            manifest = json.loads((temporary / 'manifest.json').read_text(encoding='utf-8'))
+            encrypted = temporary / 'npcore-data.tar.gz.enc'
+            if (manifest.get('sha256') != digest(encrypted)
+                    or manifest.get('key_fingerprint') != hashlib.sha256(key).hexdigest()[:16]):
+                raise RuntimeError('Backup manifest or decryption key does not match')
+            plain = temporary / 'restored.tar.gz'
+            members = decrypt_and_verify(encrypted, key, plain)
+            if members != manifest.get('snapshot', {}).get('files'):
+                raise RuntimeError('Archive and manifest file counts differ')
+            recovered = temporary / 'recovered'
+            recovered.mkdir(mode=0o700)
+            restore_check(plain, recovered, members)
+    print('REMOTE_RESTORE_TEST=PASS')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -354,6 +436,7 @@ def main():
     mode.add_argument('--init-key', action='store_true', help='Create private 256-bit key, never print it')
     mode.add_argument('--init-folders', action='store_true', help='Create organized backup directories')
     mode.add_argument('--backup', action='store_true', help='Create, encrypt and upload a verified snapshot')
+    mode.add_argument('--verify-remote', metavar='FOLDER', help='Download a remote backup and test restore safely')
     args = parser.parse_args()
     if args.init_key:
         init_key()
@@ -361,6 +444,8 @@ def main():
         asyncio.run(doctor())
     elif args.init_folders:
         asyncio.run(create_folders())
+    elif args.verify_remote:
+        asyncio.run(verify_remote(args.verify_remote))
     else:
         asyncio.run(backup())
 
