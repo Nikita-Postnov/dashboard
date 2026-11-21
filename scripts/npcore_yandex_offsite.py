@@ -30,7 +30,7 @@ STATUS = Path('/root/ai_ops/yandex_backup_status.json')
 ROOT = 'NPCore'
 KINDS = ('01_Ежедневные', '02_Еженедельные', '03_Ежемесячные')
 MAGIC = b'NPCORE-AES256-GCM-v1\0'
-SKIP_DIRS = {'backups', '__pycache__', '.git'}
+SKIP_DIRS = {'__pycache__', '.git'}
 SKIP_FILES = {'.DS_Store'}
 DB_EXT = {'.db', '.sqlite', '.sqlite3'}
 TZ = ZoneInfo('Europe/Moscow')
@@ -83,7 +83,7 @@ def snapshot_data(destination):
     for base, dirs, names in os.walk(DATA, followlinks=False):
         source_dir = Path(base)
         rel_dir = source_dir.relative_to(DATA)
-        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not (source_dir / d).is_symlink()]
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not (source_dir == DATA and d == 'backups') and not (source_dir / d).is_symlink()]
         for name in sorted(names):
             source = source_dir / name
             if (name in SKIP_FILES or name.endswith(('-wal', '-shm', '-journal', '.quick.lock'))
@@ -301,9 +301,28 @@ async def create_folders():
         raise RuntimeError('Yandex Disk is not connected')
     async with Y.client() as http:
         disk = BackupDisk(token, http)
+        help_folder = ROOT + '/00_Инструкция'
+        await ensure_dir(disk, help_folder)
+        guide_name = 'README.txt'
+        existing = await disk.optional_meta(disk.path(help_folder + '/' + guide_name))
+        if existing is None:
+            guide = (
+                'NPCore — зашифрованные резервные копии\n\n'
+                '01_Ежедневные / 02_Еженедельные / 03_Ежемесячные\n'
+                'Внутри: ГОД/МЕСЯЦ/ДАТА_ВРЕМЯ_MSK_КОД\n'
+                'npcore-data.tar.gz.enc — AES-256-GCM, manifest.json — контроль SHA-256.\n'
+                'Ключ расшифровки хранится отдельно от Яндекс Диска и VPS.\n'
+                'Восстановление: scripts/npcore_yandex_offsite.py --verify-remote ПУТЬ\n'
+                'Никогда не удаляйте последнюю проверенную копию.\n'
+            ).encode('utf-8')
+            with tempfile.TemporaryDirectory(prefix='npcore-readme-', dir='/var/tmp') as temp:
+                path = Path(temp) / guide_name
+                path.write_bytes(guide)
+                with path.open('rb') as stream:
+                    await disk.upload(help_folder, guide_name, AsyncReader(stream), len(guide))
         for kind in KINDS:
             await ensure_dir(disk, ROOT + '/' + kind)
-    print('FOLDERS_CREATED=3')
+    print('FOLDERS_CREATED=4')
 
 
 async def backup():
