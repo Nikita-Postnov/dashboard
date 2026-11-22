@@ -144,3 +144,51 @@ test('MiniApp creates Ozon watches with an explicit price type and shows queued 
     await w.wtBrowserRevoke();assert.equal(secret.value,'');
   }finally {w.close();}
 });
+
+
+test('unexpected Ozon tab closure retries once without a premature failed observation',async()=>{
+  const w=worker();
+  await w.send({type:'sync'});
+  assert.equal(w.tabs.length,1);
+  const closeResult=w.listeners.removed(10);
+  await closeResult;
+  assert.equal(w.tabs.length,2,'one retry opens one new background tab');
+  assert.equal(w.tabs[1].active,false);
+  assert.equal(w.requests.filter(r=>r.url.endsWith('/observe')).length,0,
+    'first unexpected close must not record failed price');
+  assert.equal(w.store.jobs['10'],undefined);
+  assert.equal(w.store.jobs['11'].closeRetried,true);
+  assert.match(w.store.notice,/повторяю/i);
+  const delivered=await w.send({type:'capture',
+    value:{product_id:'1658345589',title:'Мой товар',regular:2874,card:2589}},
+    {tab:{id:11},frameId:0,url});
+  assert.equal(delivered.ok,true);
+  assert.equal(w.requests.filter(r=>r.url.endsWith('/observe')).length,1);
+  assert.deepEqual(w.removed,[11]);
+  assert.deepEqual(w.store.jobs,{});
+});
+
+test('second unexpected Ozon tab closure reports one actionable error and never loops',async()=>{
+  const w=worker();
+  await w.send({type:'sync'});
+  await w.listeners.removed(10);
+  await w.listeners.removed(11);
+  assert.equal(w.tabs.length,2);
+  assert.equal(w.requests.filter(r=>r.url.endsWith('/observe')).length,1);
+  const body=JSON.parse(w.requests.find(r=>r.url.endsWith('/observe')).options.body);
+  assert.equal(body.price,undefined);
+  assert.match(body.error,/закрылась повторно/);
+  assert.deepEqual(w.store.jobs,{});
+});
+
+test('own tab closure after successful capture never causes a retry or an error',async()=>{
+  const w=worker();
+  await w.send({type:'sync'});
+  await w.send({type:'capture',
+    value:{product_id:'1658345589',title:'Мой товар',regular:2874}},
+    {tab:{id:10},frameId:0,url});
+  await w.listeners.removed(10);
+  assert.equal(w.tabs.length,1);
+  assert.equal(w.requests.filter(r=>r.url.endsWith('/observe')).length,1);
+  assert.equal(w.store.jobs['10'],undefined);
+});
