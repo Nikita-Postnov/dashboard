@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "NPCore · Слежение за Ozon",
   "description": "Передаёт выбранную цену моих товаров в NPCore, пока работает браузер.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "minimum_chrome_version": "120",
   "permissions": ["storage", "alarms"],
   "host_permissions": ["https://www.ozon.ru/*", "https://ozon.ru/*"],
