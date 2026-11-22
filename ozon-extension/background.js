@@ -40,11 +40,33 @@ async function clearJobs(s) {
   await chrome.storage.local.set({ jobs: {} });
   for (const id of Object.keys(s.jobs || {})) await chrome.tabs.remove(Number(id)).catch(() => {});
 }
-async function finish(id, capture, error) {
+async function finish(id, capture, error, tabWasRemoved = false) {
   const s = await state(), job = (s.jobs || {})[id];
   if (!job) return;
+  // Remove the completed job BEFORE closing any tab. Our own successful close
+  // also fires onRemoved, which must not generate a second error observation.
   delete s.jobs[id];
   await chrome.storage.local.set({ jobs: s.jobs });
+
+  if (tabWasRemoved) {
+    // A background tab may be discarded or closed before the content script
+    // reports its first capture. Reopen it AT MOST ONCE, without recording a
+    // failure or changing the watched product. A second close is a real error.
+    if (!job.closeRetried && s.server && s.token) {
+      try {
+        const tab = await chrome.tabs.create({ url: job.watch.url, active: false });
+        s.jobs[String(tab.id)] = { watch: job.watch, expires: Date.now() + 60000, closeRetried: true };
+        await chrome.storage.local.set({ jobs: s.jobs });
+        await notice('Вкладка Ozon закрылась до получения цены — повторяю проверку один раз');
+        return;
+      } catch (_) {
+        error = 'Не удалось повторно открыть вкладку Ozon. Проверь разрешения расширения.';
+      }
+    } else {
+      error = 'Вкладка Ozon закрылась повторно. Проверь, открывается ли товар в Chrome/Edge.';
+    }
+  }
+
   try {
     const w = job.watch;
     const price = capture && capture.product_id === w.product_id ? capture[w.price_kind] : null;
@@ -64,7 +86,7 @@ async function finish(id, capture, error) {
       if (e.status === 403) await chrome.storage.local.remove('token');
     }
   } finally {
-    await chrome.tabs.remove(Number(id)).catch(() => {});
+    if (!tabWasRemoved) await chrome.tabs.remove(Number(id)).catch(() => {});
   }
   await poll();
 }
@@ -98,7 +120,7 @@ chrome.alarms.onAlarm.addListener(a => { if (a.name === 'npcore-ozon') enqueue(p
 chrome.runtime.onStartup.addListener(() => enqueue(async () => { await ensureAlarm(); await poll(); }));
 chrome.runtime.onInstalled.addListener(() => enqueue(async () => { await ensureAlarm(); await poll(); }));
 chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
-chrome.tabs.onRemoved.addListener(id => enqueue(() => finish(String(id), null, 'Вкладка проверки была закрыта')));
+chrome.tabs.onRemoved.addListener(id => enqueue(() => finish(String(id), null, 'Вкладка проверки была закрыта', true)));
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   const task = enqueue(async () => {
     if (message.type === 'capture') {
