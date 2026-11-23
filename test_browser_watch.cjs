@@ -268,14 +268,14 @@ test('Yandex Android: content script accepts a stable single price after 5 secon
   const d=page('<div data-widget="webPrice"><div><span>2 874 ₽</span><span>С другими банками</span></div></div>');
   const script=fs.readFileSync(__dirname+'/ozon-extension/content.js','utf8');
   try {
-    let ticker;
+    let ticker, active=true;
     const sent=[];
     d.window.setInterval=fn=>{ticker=fn;return 1;};
-    d.window.clearInterval=()=>{};
+    d.window.clearInterval=()=>{active=false;};
     d.window.chrome={runtime:{sendMessage:async msg=>sent.push(msg)}};
     d.window.eval(script);
     assert.equal(typeof ticker,'function');
-    for(let i=0;i<12;i++)ticker();
+    for(let i=0;i<12;i++)if(active)ticker();
     assert.equal(sent.length,1);
     assert.equal(sent[0].type,'capture');
     assert.equal(sent[0].value.regular,2874);
