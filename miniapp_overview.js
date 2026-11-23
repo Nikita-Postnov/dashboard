@@ -400,6 +400,7 @@
 
   api.onTab = function (tab) {
     if (tab !== 'today') closeActions();
+    else if (actionMenu && !actionMenu.hidden) renderActions();
     if (deliveryHost) {
       deliveryHost.style.display = tab === 'reminders' ? '' : 'none';
       if (deliveryOwner !== ownerId()) {
