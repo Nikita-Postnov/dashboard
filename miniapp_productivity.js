@@ -457,7 +457,19 @@
     content.replaceChildren($('div','Загрузка…','np-productivity-muted'));
     const host = $('div',null,'np-productivity-body');
     try {
-      host.appendChild($('p', pages[name][2].replace(/^Для чего нужен:\\s*/, ''), 'np-productivity-guide'));
+      host.appendChild($('p', pages[name][2].replace(/^Для чего нужен:\s*/, ''), 'np-productivity-guide'));
+      const instructions = {
+        plan:['Выбери день','Посмотри предложенное время','Добавь подходящее в календарь'],
+        projects:['Создай проект','Найди существующую запись','Добавь её в проект'],
+        budgets:['Выбери месяц и категорию','Установи предел расходов','Следи за использованием лимита'],
+        goals:['Назови цель и сумму','Учитывай отложенные деньги','Следи за прогрессом'],
+        rules:['Выбери условие контроля','Добавь правило','Нажми «Проверить условия»'],
+        assignments:['Выбери общий список','Укажи исполнителя и срок','Сохрани назначение']
+      };
+      const steps = $('div',null,'np-productivity-steps');
+      steps.setAttribute('aria-label','Порядок действий');
+      instructions[name].forEach((step,i)=>steps.appendChild($('span',(i+1)+'. '+step)));
+      host.appendChild(steps);
       await pages[name][1](host,identity);
       if (identity !== requests || owner !== currentUser() || active !== name || !root?.open) return;
       content.replaceChildren(host);
@@ -794,7 +806,7 @@
     '.np-productivity-dialog:not([open]){display:none!important}',
     '.np-productivity-dialog [hidden]{display:none!important}',
     '.np-productivity-dialog[open]{position:fixed;inset:0;z-index:1190;',
-    'overflow:auto;background:var(--bg);color:var(--text);padding:12px 14px;',
+    'overflow:auto;background:var(--bg);color:var(--text);font-size:14px;padding:12px 14px;',
     'box-sizing:border-box;overscroll-behavior:contain}',
     '.np-productivity-dialog .np-productivity-close{cursor:pointer;',
     'padding:8px 10px;border:1px solid var(--border);border-radius:9px;',
@@ -818,7 +830,10 @@
     '.np-productivity-content{max-width:850px;margin:auto;padding-bottom:24px}',
     '.np-productivity-body h4{font-size:15px;line-height:1.3;margin:13px 0 8px}',
     '.np-productivity-body p{margin:7px 0;line-height:1.4}',
-    '.np-productivity-guide{font-size:12px;line-height:1.4;margin:0 0 10px!important}',
+    '.np-productivity-guide{font-size:12px;line-height:1.4;margin:0 0 8px!important}',
+    '.np-productivity-steps{display:flex;flex-direction:column;gap:3px;',
+    'border-left:2px solid var(--link);padding:4px 0 4px 10px;',
+    'margin-bottom:10px;font-size:12px;line-height:1.35;color:var(--text)}',
     '.np-productivity-row{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin:6px 0}',
     '.np-productivity-field{display:flex;flex-direction:column;gap:5px;',
     'flex:1 1 160px;min-width:0;margin:3px 0;font-size:13px}',
