@@ -1,6 +1,7 @@
 # Постнов Никита
 # Проверяем автоочистку на временных файлах без доступа к рабочим данным.
 import json
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -53,7 +54,7 @@ def test_same_id_other_owner_survives(storage):
     data, attachments, backups = storage
 
     old = task(5, "2020-01-01 10:00")
-    recent = task(5, "2026-10-22 10:00")
+    recent = task(5, (datetime.now(M.MSK) - timedelta(days=1)).strftime(M.FMT))
 
     save(data, {
         "111": {"default": [old]},
@@ -120,7 +121,7 @@ def test_failed_save_preserves_original(storage, monkeypatch):
 def test_no_expired_tasks_keeps_files(storage):
     data, attachments, backups = storage
 
-    recent = task(10, "2026-10-22 10:00")
+    recent = task(10, (datetime.now(M.MSK) - timedelta(days=1)).strftime(M.FMT))
     save(data, {"111": {"default": [recent]}})
 
     assert M.main() == 0
