@@ -30,5 +30,6 @@ def test_action_menu_keeps_its_mount_point_without_duplicate_focus():
     assert "np-overview-focus" not in OVERVIEW
     assert "focusHost" not in OVERVIEW
     assert "addQuickCenter(host);" in OVERVIEW
-    assert "host.appendChild(trigger);" in OVERVIEW
-    assert "host.appendChild(menu);" in OVERVIEW
+    assert "host.append(actionTrigger,actionMenu);" in OVERVIEW
+    assert "host.appendChild(trigger);" not in OVERVIEW
+    assert "host.appendChild(menu);" not in OVERVIEW
