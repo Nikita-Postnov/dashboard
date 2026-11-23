@@ -193,8 +193,13 @@ test('hidden and unavailable tabs cannot be searched or launched', async () => {
   assert.deepEqual(f.created,[]);
   nav.querySelector('[data-tab="notes"]').classList.remove('np-tab-hidden');
   await new Promise(resolve=>f.window.setTimeout(resolve,0));
-  assert.equal(menu.querySelectorAll('[data-action-id]').length,34);
-  assert.equal(f.window.NPMiniappOverview.listActions().some(a=>a.id==='note'),true);
+  const restored = f.window.NPMiniappOverview.listActions().map(a=>a.id);
+  assert.equal(menu.querySelectorAll('[data-action-id]').length,33);
+  assert.equal(restored.length,33);
+  assert.equal(restored.includes('tab:notes'),true);
+  assert.equal(restored.includes('note'),true);
+  for (const id of ['tab:expenses','expense','tab:spell'])
+    assert.equal(restored.includes(id),false,id);
 });
 
 test('favorites persist per Telegram identity and star never executes navigation', () => {
