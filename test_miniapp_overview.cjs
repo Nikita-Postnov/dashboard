@@ -24,6 +24,7 @@ function fixture(payload, navigation = '') {
   window.qaddOpen = opts => voice.push(opts);
   window.openCreateModal = () => created.push('reminder');
   window.qcOpen = mode => created.push(mode);
+  window.expEdit = id => created.push('expense:' + id);
   window.fetch = async url => {
     requests.push(url);
     return {ok:true, json:async () => ({
@@ -132,7 +133,7 @@ function openCenter(window) {
   return window.document.getElementById('np-actions-menu');
 }
 
-test('all 30 real MiniApp navigation sections and five creation commands appear', () => {
+test('all 30 real MiniApp navigation sections and six creation commands appear', () => {
   const f = fixture(null, navigationMarkup());
   const actual = f.window.NPMiniappOverview.listActions();
   const paths = actual.filter(item=>item.id.startsWith('tab:'));
@@ -140,35 +141,38 @@ test('all 30 real MiniApp navigation sections and five creation commands appear'
   assert.deepEqual(Array.from(paths, item=>item.id), sampleNav.map(row=>'tab:'+row[0]));
   const create = actual.filter(item=>!item.id.startsWith('tab:'));
   assert.deepEqual(Array.from(create, item=>item.id),
-    ['voice','text','reminder','todo','note']);
+    ['voice','text','reminder','todo','note','expense']);
   assert.equal(actual.some(item => item.id === 'tab:memes'), true,
     'the existing Memes section must remain available');
   assert.equal(actual.some(item => item.id === 'meme'), false,
     'the New meme quick action must not be shown');
   const menu = openCenter(f.window);
   assert.equal(menu.hidden,false);
-  assert.equal(menu.querySelectorAll('[data-action-id]').length,35);
+  assert.equal(menu.querySelectorAll('[data-action-id]').length,36);
   assert.match(menu.textContent,/Создать и добавить/);
   assert.match(menu.textContent,/Финансы и покупки/);
   assert.match(menu.textContent,/Система и настройки/);
   assert.doesNotMatch(menu.textContent,/99/,'navigation counters must not become titles');
 });
 
-test('search filters across categories and routes to actual section handlers', () => {
+test('All Actions opens the shared search and routes real creation handlers', () => {
   const f = fixture(null,navigationMarkup());
+  const opened = [];
+  f.window.NPMiniappNext = {openSearch: (...args) => opened.push(args)};
   const menu = openCenter(f.window);
   const search = menu.querySelector('.np-action-search');
-  search.value = 'расхо';
-  search.dispatchEvent(new f.window.Event('input',{bubbles:true}));
-  const entries = [...menu.querySelectorAll('[data-action-id]')];
-  assert.deepEqual(entries.map(node=>node.dataset.actionId),['tab:expenses']);
-  entries[0].click();
-  assert.deepEqual(f.navigation,[['expenses',undefined]]);
-  assert.equal(menu.hidden,true);
+  assert.equal(search.tagName,'BUTTON');
+  search.click();
+  assert.deepEqual(opened,[[]]);
+  assert.equal(menu.hidden,true,'only the unified search should remain open');
   assert.equal(f.window.document.getElementById('np-actions-trigger').getAttribute('aria-expanded'),'false');
   openCenter(f.window);
-  assert.equal(menu.querySelectorAll('[data-action-id]').length,35,'search resets on reopening');
+  assert.equal(menu.querySelectorAll('[data-action-id]').length,36);
 
+  menu.querySelector('[data-action-id="expense"]').click();
+  assert.deepEqual(f.navigation,[['expenses',undefined]]);
+  assert.deepEqual(f.created,['expense:null']);
+  openCenter(f.window);
   menu.querySelector('[data-action-id="tab:game"]').click();
   assert.deepEqual(f.games,['game'],'game uses its own handler, not showTab');
 });
@@ -182,18 +186,15 @@ test('hidden and unavailable tabs cannot be searched or launched', async () => {
   nav.querySelector('[data-tab="spell"]').style.display = 'none';
   const menu = openCenter(f.window);
   const actions = f.window.NPMiniappOverview.listActions().map(a=>a.id);
-  for (const id of ['tab:notes','note','tab:expenses','tab:spell'])
+  for (const id of ['tab:notes','note','tab:expenses','expense','tab:spell'])
     assert.equal(actions.includes(id),false,id);
   assert.equal(f.window.NPMiniappOverview.action('note'),false);
+  assert.equal(f.window.NPMiniappOverview.action('expense'),false);
   assert.deepEqual(f.created,[]);
-  const search = menu.querySelector('.np-action-search');
-  search.value = 'замет';
-  search.dispatchEvent(new f.window.Event('input',{bubbles:true}));
-  assert.equal(menu.querySelectorAll('[data-action-id]').length,0);
   nav.querySelector('[data-tab="notes"]').classList.remove('np-tab-hidden');
   await new Promise(resolve=>f.window.setTimeout(resolve,0));
-  assert.equal(menu.querySelectorAll('[data-action-id]').length,2,
-    'restored tab and New note must immediately return to the search');
+  assert.equal(menu.querySelectorAll('[data-action-id]').length,34);
+  assert.equal(f.window.NPMiniappOverview.listActions().some(a=>a.id==='note'),true);
 });
 
 test('favorites persist per Telegram identity and star never executes navigation', () => {
@@ -233,7 +234,7 @@ test('newly added sections appear automatically and favorites are removed when h
   assert.equal(window.NPMiniappOverview.listActions().some(a=>a.id==='tab:new-module'),false);
 });
 
-test('Escape closes the action center and returns focus to trigger', () => {
+test('Escape closes the compact action center and returns focus to trigger', () => {
   const f=fixture(null,navigationMarkup());
   const {window}=f;
   const menu=openCenter(window);
@@ -255,4 +256,24 @@ test('action list matches the real MiniApp navigation markup, including game', (
   const available = f.window.NPMiniappOverview.listActions()
     .filter(item=>item.id.startsWith('tab:'));
   assert.deepEqual(Array.from(available, x=>x.id),tabButtons.map(x=>'tab:'+x.dataset.tab));
+});
+
+
+test('mobile action rows keep favorite on the right and categories collapse independently', () => {
+  const f=fixture(null,navigationMarkup());
+  const {window}=f;
+  const menu=openCenter(window);
+  const groups=[...menu.querySelectorAll('details.np-action-section')];
+  assert.equal(groups.length,6);
+  const create=groups.find(x=>x.dataset.group==='create');
+  const finances=groups.find(x=>x.dataset.group==='finance');
+  assert.equal(create.open,true);
+  assert.equal(finances.open,false);
+  assert.equal(create.querySelectorAll('[data-action-id]').length,6);
+  finances.open=true;
+  assert.equal(finances.querySelectorAll('.np-action-item').length,4);
+  const style=window.document.querySelector('style').textContent;
+  assert.match(style,/grid-template-columns:minmax\(0,1fr\) 40px/);
+  assert.match(style,/grid-template-columns:minmax\(0,1fr\);gap:5px/);
+  assert.match(style,/@media\(min-width:580px\)/);
 });
