@@ -90,6 +90,16 @@ async function finish(id, capture, error, tabWasRemoved = false) {
   }
   await poll();
 }
+
+async function androidBrowser() {
+  try {
+    return (await chrome.runtime.getPlatformInfo()).os === 'android';
+  } catch (_) {
+    // On older compatible browsers this API may not be implemented.
+    return /\bAndroid\b/i.test(globalThis.navigator?.userAgent || '');
+  }
+}
+
 async function poll() {
   const s = await state();
   if (!s.token || !s.server || (s.retryAfter || 0) > Date.now()) return;
@@ -103,6 +113,15 @@ async function poll() {
     const d = await api(s, 'feed');
     const w = d.items.find(w => w.due && NPCoreOzon.productId(w.url) === w.product_id && ['card', 'regular'].includes(w.price_kind));
     if (!w) return;
+    if (await androidBrowser()) {
+      // Yandex Browser on Android can close or suspend background tabs. Do not
+      // create an unstable automatic job or eventually pause a valid watcher.
+      // Open the watched product from this extension's options in a normal tab.
+      const hint = 'На телефоне: открой товар Ozon № ' + w.product_id +
+                   ' через «Показать товары для проверки».';
+      if (s.notice !== hint) await notice(hint);
+      return;
+    }
     const tab = await chrome.tabs.create({ url: w.url, active: false });
     jobs[tab.id] = { watch: w, expires: Date.now() + 60000 };
     await chrome.storage.local.set({ jobs });
