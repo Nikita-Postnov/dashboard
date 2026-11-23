@@ -20,58 +20,298 @@
     return element;
   }
 
-  api.action = function (type) {
-    var menu = document.getElementById('np-actions-menu');
-    if (menu) menu.hidden = true;
-    if (type === 'voice' || type === 'text') {
-      if (typeof window.qaddOpen === 'function')
-        window.qaddOpen(type === 'text' ? {autoVoice:false} : undefined);
+  // Все доступные разделы берутся из реальных кнопок навигации, а не из
+  // вручную поддерживаемого списка из шести пунктов. Это учитывает порядок,
+  // новые вкладки и настройку скрытых вкладок в «Системе».
+  var actionTrigger = null, actionMenu = null, actionSearch = null;
+  var actionResults = null, actionCount = null;
+  var actionUsage = {favorites:[],hits:{}}, actionOwner = null;
+
+  var actionGroups = [
+    ['create', 'Создать и добавить'],
+    ['organize', 'Организация и планы'],
+    ['finance', 'Финансы и покупки'],
+    ['tools', 'Инструменты'],
+    ['personal', 'Личное и общение'],
+    ['system', 'Система и настройки']
+  ];
+  var tabGroups = {
+    today:'organize', reminders:'organize', notes:'organize',
+    todos:'organize', shared:'organize', calendar:'organize',
+    search:'tools', shop:'finance', subs:'finance',
+    expenses:'finance', meters:'finance', calculator:'tools',
+    map:'tools', watch:'tools', words:'tools', spell:'tools',
+    translator:'tools', checks:'personal', checks2:'organize',
+    birthdays:'personal', colleagues:'personal',
+    memes:'personal', gpt:'personal', game:'personal',
+    help:'system', qa:'system', dev:'system', system:'system',
+    vault:'system', storage:'system'
+  };
+  var createActions = [
+    {id:'voice', title:'🎙 Голосовой ввод', group:'create', handler:'qaddOpen',
+      keywords:'диктовка микрофон быстрое добавление'},
+    {id:'text', title:'✍️ Текстовый ввод', group:'create', handler:'qaddOpen',
+      keywords:'быстро добавить распознать текст'},
+    {id:'reminder', title:'🔔 Новое напоминание', group:'create',
+      tab:'reminders', handler:'openCreateModal'},
+    {id:'todo', title:'✅ Новая задача', group:'create',
+      tab:'todos', handler:'qcOpen'},
+    {id:'note', title:'📝 Новая заметка', group:'create',
+      tab:'notes', handler:'qcOpen'},
+    {id:'meme', title:'😂 Новый мем', group:'create',
+      tab:'memes', handler:'qcOpen'}
+  ];
+
+  function userActionKey() {
+    var id = ownerId();
+    return id ? 'npcore-actions-v1:' + id : '';
+  }
+  function loadActionUsage() {
+    var owner = userActionKey();
+    if (owner === actionOwner) return;
+    actionOwner = owner;
+    actionUsage = {favorites:[],hits:{}};
+    if (!owner) return;  // Без Telegram-идентичности не смешиваем аккаунты.
+    try {
+      var parsed = JSON.parse(window.localStorage.getItem(owner) || '{}');
+      if (!parsed || typeof parsed !== 'object') return;
+      var favorites = Array.isArray(parsed.favorites) ? parsed.favorites : [];
+      actionUsage.favorites = favorites.filter(function (v) {
+        return typeof v === 'string' && v.length < 80;
+      }).slice(0,80);
+      if (parsed.hits && typeof parsed.hits === 'object' &&
+          !Array.isArray(parsed.hits)) {
+        Object.keys(parsed.hits).slice(0,120).forEach(function (key) {
+          var value = parsed.hits[key];
+          if (key.length < 80 && Number.isSafeInteger(value) && value > 0)
+            actionUsage.hits[key] = Math.min(1000, value);
+        });
+      }
+    } catch (_) { /* Private mode, damaged cache or storage denied. */ }
+  }
+  function saveActionUsage() {
+    if (!actionOwner) return;
+    try {
+      window.localStorage.setItem(actionOwner, JSON.stringify(actionUsage));
+    } catch (_) { /* The menu still works without localStorage. */ }
+  }
+  function visibleTab(element) {
+    return !!(element && !element.hidden && !element.disabled &&
+      !element.classList.contains('np-tab-hidden') &&
+      window.getComputedStyle(element).display !== 'none' &&
+      window.getComputedStyle(element).visibility !== 'hidden');
+  }
+  function navTabs() {
+    return Array.from(document.querySelectorAll('.tabs > .tab[data-tab]'));
+  }
+  function availableActions() {
+    var nav = navTabs(), allowed = new Map();
+    nav.forEach(function (el) {
+      if (visibleTab(el)) allowed.set(el.dataset.tab, el);
+    });
+    var actions = [];
+    createActions.forEach(function (item) {
+      if (item.tab && !allowed.has(item.tab)) return;
+      if (typeof window[item.handler] !== 'function') return;
+      actions.push({
+        id:item.id, title:item.title, group:item.group,
+        search:item.title + ' ' + item.keywords
+      });
+    });
+    nav.forEach(function (el) {
+      var id = el.dataset.tab;
+      if (!allowed.has(id)) return;
+      if (id === 'game' ? typeof window.openGame !== 'function' :
+          typeof window.showTab !== 'function') return;
+      var label = el.querySelector('.tab-label');
+      if (!label) return;
+      var icon = el.querySelector('.tab-icon');
+      var title = ((icon ? icon.textContent.trim() + ' ' : '') +
+                   label.textContent.trim()).trim();
+      actions.push({
+        id:'tab:' + id, title:title,
+        group:tabGroups[id] || 'tools',
+        search:title + ' раздел вкладка ' + id
+      });
+    });
+    return actions;
+  }
+  function normalizeActionQuery(value) {
+    return String(value || '').toLocaleLowerCase('ru-RU')
+      .replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+  }
+  function actionMatches(item, query) {
+    if (!query) return true;
+    var group = actionGroups.find(function (entry) {
+      return entry[0] === item.group;
+    });
+    var haystack = normalizeActionQuery(item.search + ' ' + (group ? group[1] : ''));
+    return query.split(' ').every(function (token) {
+      return haystack.includes(token);
+    });
+  }
+  function sortActions(items) {
+    return items.sort(function (a, b) {
+      var n = (actionUsage.hits[b.id] || 0) - (actionUsage.hits[a.id] || 0);
+      return n || a.order - b.order;
+    });
+  }
+  function closeActions() {
+    if (actionMenu) actionMenu.hidden = true;
+    if (actionTrigger) actionTrigger.setAttribute('aria-expanded', 'false');
+  }
+  function rememberAction(id) {
+    loadActionUsage();
+    actionUsage.hits[id] = Math.min(1000, (actionUsage.hits[id] || 0) + 1);
+    saveActionUsage();
+  }
+  function toggleFavorite(id) {
+    loadActionUsage();
+    var i = actionUsage.favorites.indexOf(id);
+    if (i >= 0) actionUsage.favorites.splice(i, 1);
+    else actionUsage.favorites.push(id);
+    saveActionUsage();
+    renderActions();
+  }
+  function addActionSection(title, items) {
+    if (!items.length || !actionResults) return;
+    var section = create('section', 'np-action-section');
+    var heading = create('h4', 'np-action-heading', title);
+    var grid = create('div', 'np-action-grid');
+    items.forEach(function (item) {
+      var row = create('div', 'np-action-item');
+      var button = create('button', 'np-overview-action', item.title);
+      button.type = 'button';
+      button.dataset.actionId = item.id;
+      button.addEventListener('click', function () {
+        api.action(item.id);
+      });
+      var favorite = actionUsage.favorites.includes(item.id);
+      var star = create('button', 'np-action-favorite', favorite ? '★' : '☆');
+      star.type = 'button';
+      star.setAttribute('aria-label',
+        (favorite ? 'Убрать из избранного: ' : 'В избранное: ') + item.title);
+      star.setAttribute('aria-pressed', String(favorite));
+      star.addEventListener('click', function () {
+        toggleFavorite(item.id);
+      });
+      row.append(button, star);
+      grid.appendChild(row);
+    });
+    section.append(heading, grid);
+    actionResults.appendChild(section);
+  }
+  function renderActions() {
+    if (!actionResults) return;
+    loadActionUsage();
+    var query = normalizeActionQuery(actionSearch ? actionSearch.value : '');
+    var matches = availableActions().filter(function (item) {
+      return actionMatches(item, query);
+    });
+    matches.forEach(function (item, index) { item.order = index; });
+    actionResults.replaceChildren();
+    if (actionCount) actionCount.textContent = 'Доступно: ' + matches.length;
+    if (!matches.length) {
+      actionResults.appendChild(create('p', 'np-overview-muted',
+        'Ничего не найдено. Измени поисковый запрос или проверь скрытые вкладки в «Системе».'));
       return;
     }
-    var tabs = {
-      reminder:'reminders', todo:'todos', note:'notes',
-      shared:'shared', search:'search', calendar:'calendar'
-    };
-    var tab = tabs[type];
-    if (!tab || typeof window.showTab !== 'function') return;
-    window.showTab(tab);
-    if (type === 'reminder' && typeof window.openCreateModal === 'function')
-      window.openCreateModal();
-    if ((type === 'todo' || type === 'note') &&
-        typeof window.qcOpen === 'function')
-      window.qcOpen(type);
+    var pinned = matches.filter(function (item) {
+      return actionUsage.favorites.includes(item.id);
+    });
+    if (pinned.length) addActionSection('★ Избранное',sortActions(pinned));
+    actionGroups.forEach(function (group) {
+      var grouped = matches.filter(function (item) {
+        return item.group === group[0] && !actionUsage.favorites.includes(item.id);
+      });
+      addActionSection(group[1],sortActions(grouped));
+    });
+  }
+
+  api.action = function (type) {
+    var actions = availableActions();
+    var match = actions.find(function (item) { return item.id === type; });
+    // Older direct callers may use the existing action names in standalone views.
+    if (!match && navTabs().length) return false;
+    var tab = type.startsWith('tab:') ? type.slice(4) : null;
+    if (tab === 'game') {
+      if (typeof window.openGame !== 'function') return false;
+      closeActions();
+      window.openGame();
+    } else if (tab) {
+      if (typeof window.showTab !== 'function') return false;
+      closeActions();
+      window.showTab(tab);
+    } else if (type === 'voice' || type === 'text') {
+      if (typeof window.qaddOpen !== 'function') return false;
+      closeActions();
+      window.qaddOpen(type === 'text' ? {autoVoice:false} : undefined);
+    } else {
+      var create = createActions.find(function (item) { return item.id === type; });
+      if (!create) return false;
+      if (typeof window.showTab !== 'function') return false;
+      if (typeof window[create.handler] !== 'function') return false;
+      closeActions();
+      window.showTab(create.tab);
+      if (type === 'reminder') window.openCreateModal();
+      else window.qcOpen(type === 'meme' ? 'meme' : type);
+    }
+    rememberAction(type);
+    return true;
+  };
+  api.listActions = function () {
+    return availableActions().map(function (item) {
+      return {id:item.id, title:item.title, category:item.group};
+    });
   };
 
   function addQuickCenter(host) {
     if (document.getElementById('np-actions-trigger')) return;
-    var trigger = create('button', '', '⚡ Все действия');
-    trigger.id = 'np-actions-trigger';
-    trigger.type = 'button';
-    trigger.setAttribute('aria-expanded', 'false');
-    trigger.setAttribute('aria-controls', 'np-actions-menu');
-    trigger.style.gridColumn = '1 / -1';
-    var menu = create('div', 'np-overview-actions');
-    menu.id = 'np-actions-menu';
-    menu.hidden = true;
-    [
-      ['reminder', '🔔 Напоминание'], ['todo', '✅ Новая задача'],
-      ['note', '📝 Новая заметка'], ['shared', '👥 Общие списки'],
-      ['search', '🔎 Поиск'], ['calendar', '📅 Календарь']
-    ].forEach(function (entry) {
-      var button = create('button', 'np-overview-action', entry[1]);
-      button.type = 'button';
-      button.addEventListener('click', function () {
-        api.action(entry[0]);
-        trigger.setAttribute('aria-expanded', 'false');
-      });
-      menu.appendChild(button);
+    actionTrigger = create('button', '', '⚡ Все действия');
+    actionTrigger.id = 'np-actions-trigger';
+    actionTrigger.type = 'button';
+    actionTrigger.setAttribute('aria-expanded', 'false');
+    actionTrigger.setAttribute('aria-controls', 'np-actions-menu');
+    actionTrigger.style.gridColumn = '1 / -1';
+    actionMenu = create('div', 'np-overview-actions');
+    actionMenu.id = 'np-actions-menu';
+    actionMenu.hidden = true;
+    var top = create('div', 'np-action-searchbar');
+    actionSearch = create('input', 'np-action-search');
+    actionSearch.type = 'search';
+    actionSearch.placeholder = 'Найти действие или раздел';
+    actionSearch.setAttribute('aria-label', 'Поиск по всем действиям');
+    actionSearch.setAttribute('autocomplete', 'off');
+    actionSearch.addEventListener('input', renderActions);
+    actionCount = create('span', 'np-overview-muted');
+    top.append(actionSearch, actionCount);
+    actionResults = create('div', 'np-action-results');
+    actionResults.setAttribute('aria-live', 'polite');
+    actionMenu.append(top,actionResults);
+    actionTrigger.addEventListener('click', function () {
+      if (actionMenu.hidden) {
+        actionSearch.value = '';
+        renderActions();
+        actionMenu.hidden = false;
+      } else closeActions();
+      actionTrigger.setAttribute('aria-expanded', String(!actionMenu.hidden));
     });
-    trigger.addEventListener('click', function () {
-      menu.hidden = !menu.hidden;
-      trigger.setAttribute('aria-expanded', String(!menu.hidden));
+    actionMenu.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeActions();
+        actionTrigger.focus();
+      }
     });
-    host.appendChild(trigger);
-    host.appendChild(menu);
+    // Скрытие вкладки в системных настройках должно сразу менять меню.
+    var nav = document.querySelector('.tabs');
+    if (nav && typeof window.MutationObserver === 'function') {
+      new window.MutationObserver(function () {
+        if (actionMenu && !actionMenu.hidden) renderActions();
+      }).observe(nav,{subtree:true,childList:true,
+                     attributes:true,attributeFilter:['class','style','hidden','disabled']});
+    }
+    host.append(actionTrigger,actionMenu);
   }
 
   var tgLabels = {
@@ -159,6 +399,7 @@
   };
 
   api.onTab = function (tab) {
+    if (tab !== 'today') closeActions();
     if (deliveryHost) {
       deliveryHost.style.display = tab === 'reminders' ? '' : 'none';
       if (deliveryOwner !== ownerId()) {
@@ -204,7 +445,25 @@
   css.textContent =
     '.np-overview-muted{font-size:12px;opacity:.78;overflow-wrap:anywhere}' +
     '#np-actions-menu[hidden],#np-delivery-history[hidden]{display:none!important}' +
-    '#np-actions-menu{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}' +
+    '#np-actions-menu{grid-column:1/-1;display:block;min-width:0;max-height:min(65vh,560px);' +
+    'overflow-y:auto;overscroll-behavior:contain;padding:10px;border:1px solid var(--border);' +
+    'border-radius:12px;background:var(--bg)}' +
+    '.np-action-searchbar{display:flex;flex-wrap:wrap;align-items:center;gap:7px;' +
+    'position:sticky;top:-10px;padding:4px 0 10px;background:var(--bg);z-index:1}' +
+    '.np-action-search{flex:1 1 175px;min-width:0;min-height:40px;' +
+    'border:1px solid var(--border);border-radius:9px;padding:8px 11px;' +
+    'background:var(--secondary);color:var(--text);font:inherit;font-size:14px}' +
+    '.np-action-searchbar .np-overview-muted{white-space:nowrap}' +
+    '.np-action-section{margin:0 0 12px}' +
+    '.np-action-heading{font-size:13px;font-weight:700;margin:4px 0 7px;color:var(--text)}' +
+    '.np-action-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}' +
+    '.np-action-item{display:flex;align-items:stretch;min-width:0;border:1px solid var(--border);' +
+    'border-radius:9px;overflow:hidden;background:var(--secondary)}' +
+    '.np-action-item .np-overview-action{flex:1 1 auto;min-width:0;min-height:44px;' +
+    'text-align:left;border:0;border-radius:0;overflow-wrap:anywhere}' +
+    '.np-action-favorite{flex:0 0 33px;border:0;border-left:1px solid var(--border);' +
+    'background:transparent;color:var(--text);font:inherit;font-size:19px;cursor:pointer}' +
+    '.np-action-favorite[aria-pressed=true]{color:var(--link)}' +
     '.np-overview-action,.np-overview-refresh{min-height:42px;cursor:pointer;' +
     'border:1px solid var(--border);border-radius:9px;padding:8px;' +
     'background:var(--secondary);color:var(--text);font:inherit;font-size:13px}' +
