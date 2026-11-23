@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {JSDOM}=require('jsdom');
 const html=fs.readFileSync(__dirname+'/miniapp.html','utf8');
+const finance=fs.readFileSync(__dirname+'/miniapp_finance.js','utf8');
 const source=fs.readFileSync(__dirname+'/miniapp_receipts.js','utf8');
 const base=()=>({merchant:'Магазин',note:'Покупка',day:'2026-10-10',amount:'100',currency:'RUB',category:'food',items:[{name:'Молоко',quantity:'2',price:'50',amount:'100'}],warnings:[],text:'<img src=x onerror="window.attacked=true">',file_hash:'a'.repeat(64)});
 function fixture({uid=111,storage={},legacyCamera=false}={}){
@@ -19,8 +20,8 @@ function fixture({uid=111,storage={},legacyCamera=false}={}){
   w.URL.createObjectURL=()=> 'blob:receipt-test';w.URL.revokeObjectURL=url=>revoked.push(url);
   w.fetch=async(url,opt={})=>{requests.push([url,opt]);if(url.includes('/recognize'))return new Response(JSON.stringify({ok:true,receipt:base()}));return new Response(JSON.stringify({ok:true,id:1,receipt:{...base(),id:Number(url.split('/').at(-1)),version:1}}));};
   const storageScript=w.document.createElement('script');storageScript.textContent='const _CACHE_UID='+JSON.stringify(uid)+';'+html.slice(html.indexOf('function _accountStorage('),html.indexOf('function _cacheSet('));w.document.head.appendChild(storageScript);
-  const exp=html.indexOf('// ─────── EXPENSES v1:');
-  w.eval(html.slice(exp,html.indexOf('// ─────── METERS v1:',exp)));
+  const exp=finance.indexOf('// ─────── EXPENSES v1:');
+  w.eval(finance.slice(exp,finance.indexOf('// ─────── METERS v1:',exp)));
   w.eval(html.slice(html.indexOf('function _focusField('),html.indexOf('function _kbReset(')));
   w.eval(source);
   const $=id=>w.document.getElementById(id);
