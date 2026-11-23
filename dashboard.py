@@ -8290,6 +8290,39 @@ async def miniapp_aiops_status_script(request: Request):
     )
 
 
+@app.get("/miniapp/spell.js")
+async def miniapp_spell_script(request: Request):
+    """Optional spelling module, loaded only when the tab is opened."""
+    return _app_html_response(
+        request,
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp_spell.js"),
+        media_type="application/javascript; charset=utf-8",
+        cache="no-cache",
+    )
+
+
+@app.get("/miniapp/finance.js")
+async def miniapp_finance_script(request: Request):
+    """Optional expenses and meters, loaded once when needed."""
+    return _app_html_response(
+        request,
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp_finance.js"),
+        media_type="application/javascript; charset=utf-8",
+        cache="no-cache",
+    )
+
+
+@app.get("/miniapp/performance.js")
+async def miniapp_performance_script(request: Request):
+    """Read-only client startup metrics; no telemetry is sent to the server."""
+    return _app_html_response(
+        request,
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp_performance.js"),
+        media_type="application/javascript; charset=utf-8",
+        cache="no-cache",
+    )
+
+
 @app.get("/miniapp/overview.js")
 async def miniapp_overview_script(request: Request):
     """Today priorities, action navigation and delivery evidence view."""
