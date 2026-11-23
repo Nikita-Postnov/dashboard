@@ -9833,7 +9833,8 @@ desk_link.install(app, lambda: desk_link.Store(Path(_NOTES_PATH).parent / "desk_
                   quick={"parse": _desk_quick_parse, "note": _desk_quick_note,
                          "reminder": _desk_quick_reminder},
                   weather=lambda: _fetch_weather(),
-                  translate=_desk_translate)
+                  translate=_desk_translate,
+                  cleanup_delivery=_tg_cleanup_rem_msgs)
 
 # Николас: задачи пользователя и существующий ИИ MiniApp, доступ только по ключу конкретного ПК.
 import desk_companion
