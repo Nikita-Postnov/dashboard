@@ -581,6 +581,8 @@ class Store:
             raise Conflict("Задача уже выполнена")
         begin_minutes = hh * 60 + mm
         for reminder in self.env["_record_features"].collection(uid, "reminder"):
+            if reminder.get("status") == "paused":
+                continue
             when = str(reminder.get("datetime_local") or "")
             if when[:10] != day or len(when) < 16:
                 continue
