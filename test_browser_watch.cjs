@@ -192,3 +192,93 @@ test('own tab closure after successful capture never causes a retry or an error'
   assert.equal(w.requests.filter(r=>r.url.endsWith('/observe')).length,1);
   assert.equal(w.store.jobs['10'],undefined);
 });
+
+
+test('Yandex Android: ordinary opened Ozon tab reports due price without being closed',async()=>{
+  const w=worker();
+  const sender={tab:{id:44},frameId:0,url};
+  const v={product_id:'1658345589',title:'Мой товар',regular:2874,card:2589};
+  const result=await w.send({type:'capture',value:v},sender);
+  assert.equal(result.ok,true);
+  assert.equal(result.updated,1);
+  assert.deepEqual(w.removed,[]);
+  assert.equal(w.tabs.length,0);
+  const req=w.requests.find(r=>r.url.endsWith('/observe'));
+  assert.ok(req);
+  const data=JSON.parse(req.options.body);
+  assert.equal(data.price,2874);
+  assert.equal(data.card,undefined);
+  assert.equal(data.price_kind,'regular');
+  assert.equal(req.options.headers.Authorization,'Bearer token');
+  const second=await w.send({type:'capture',value:v},sender);
+  assert.equal(second.updated,0,'not-due price does not create repeat observations');
+  assert.equal(w.requests.filter(r=>r.url.endsWith('/observe')).length,1);
+});
+
+test('Yandex Android: one missing selected price keeps watch due and explains problem',async()=>{
+  const w=worker();
+  const sender={tab:{id:44},frameId:0,url};
+  const result=await w.send({type:'capture',value:{
+    product_id:'1658345589',title:'Мой товар',regular:null,card:2589}},sender);
+  assert.equal(result.ok,true);
+  assert.equal(result.updated,0);
+  assert.equal(result.skipped,1);
+  assert.equal(w.item.due,true);
+  assert.equal(w.requests.filter(r=>r.url.endsWith('/observe')).length,0);
+  assert.match(w.store.notice,/Не нашёл выбранную цену/);
+});
+
+test('Yandex Android: missing page capture gives an actionable notice, no false failed observation',async()=>{
+  const w=worker();
+  const result=await w.send({type:'capture',value:null},{tab:{id:44},frameId:0,url});
+  assert.equal(result.ok,true);
+  assert.equal(result.skipped,1);
+  assert.match(w.store.notice,/20 секунд/);
+  assert.equal(w.requests.filter(r=>r.url.endsWith('/observe')).length,0);
+});
+
+test('Yandex Android: no price read from unrelated or nested-frame pages',async()=>{
+  const w=worker();
+  const v={product_id:'1658345589',title:'Мой товар',regular:2874};
+  for(const sender of [
+    {tab:{id:44},frameId:1,url},
+    {tab:{id:44},frameId:0,url:'https://fake-ozon.ru/product/1658345589/'},
+    {tab:{id:44},frameId:0,url:'https://ozon.ru.evil.test/product/1658345589/'},
+    {tab:{id:44},frameId:0,url:'https://www.ozon.ru/product/999999/'},
+    {frameId:0,url}
+  ]) {
+    assert.equal((await w.send({type:'capture',value:v},sender)).ok,false);
+  }
+  assert.equal(w.requests.filter(r=>r.url.endsWith('/observe')).length,0);
+});
+
+test('Yandex Android: product links are available only from extension settings',async()=>{
+  const w=worker();
+  const sender={url:'chrome-extension://test/options.html'};
+  const d=await w.send({type:'products'},sender);
+  assert.equal(d.ok,true);
+  assert.equal(d.items.length,1);
+  assert.deepEqual(Object.keys(d.items[0]).sort(),['due','price_kind','product_id','url']);
+  assert.equal(d.items[0].url,url);
+  assert.equal((await w.send({type:'products'},{tab:{id:2},frameId:0,url})).ok,false);
+  assert.equal((await w.send({type:'products'},{url:'https://evil.test/options.html'})).ok,false);
+});
+
+test('Yandex Android: content script accepts a stable single price after 5 seconds',async()=>{
+  const d=page('<div data-widget="webPrice"><div><span>2 874 ₽</span><span>С другими банками</span></div></div>');
+  const script=fs.readFileSync(__dirname+'/ozon-extension/content.js','utf8');
+  try {
+    let ticker;
+    const sent=[];
+    d.window.setInterval=fn=>{ticker=fn;return 1;};
+    d.window.clearInterval=()=>{};
+    d.window.chrome={runtime:{sendMessage:async msg=>sent.push(msg)}};
+    d.window.eval(script);
+    assert.equal(typeof ticker,'function');
+    for(let i=0;i<12;i++)ticker();
+    assert.equal(sent.length,1);
+    assert.equal(sent[0].type,'capture');
+    assert.equal(sent[0].value.regular,2874);
+    assert.equal(sent[0].value.card,null);
+  } finally {d.window.close();}
+});
