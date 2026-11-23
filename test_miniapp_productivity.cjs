@@ -134,6 +134,28 @@ test('home displays six compact action cards and avoids loading APIs until selec
   }finally{f.dom.window.close();}
 });
 
+test('already scheduled reminders are visible even without new task suggestions',async()=>{
+  const f=fixture({plan:{ok:true,items:[],scheduled:[
+    {kind:'reminder',time:'10:00',text:'Позвонить врачу'},
+    {kind:'reminder',time:'14:30',text:'<script>не исполнять</script>'},
+    {kind:'calendar',time:'16:00',text:'Встреча по проекту'}
+  ],reminder_count:2,calendar_count:1}});
+  try{
+    await f.open('plan');
+    assert.match(f.root.textContent,/2 напоминания/);
+    assert.match(f.root.textContent,/1 событие календаря/);
+    const scheduled=f.root.querySelectorAll('.np-productivity-scheduled');
+    assert.equal(scheduled.length,3);
+    assert.match(scheduled[0].textContent,/10:00 · Напоминание/);
+    assert.match(scheduled[1].textContent,/14:30 · Напоминание/);
+    assert.match(scheduled[1].textContent,/<script>не исполнять<\/script>/);
+    assert.equal(f.root.querySelectorAll('script').length,0);
+    assert.match(f.root.textContent,/Новых задач для расписания нет/);
+    assert.equal(f.sent.filter(req=>req.method!=='GET').length,0,
+      'viewing reminders must not create duplicate calendar entries');
+  }finally{f.dom.window.close();}
+});
+
 test('plan GET is read-only; booking uses explicit POST and literal text',async()=>{
   const f=fixture();
   try {
@@ -310,12 +332,12 @@ test('plan action confirms a completed empty selection instead of silently refre
   const f=fixture({plan:{ok:true,items:[]}});
   try {
     await f.open('plan');
-    assert.match(f.root.textContent,/Нет предложений для планирования/);
-    const pick=[...f.root.querySelectorAll('button')].find(e=>e.textContent==='Подобрать время');
+    assert.match(f.root.textContent,/Новых задач для расписания нет/);
+    const pick=[...f.root.querySelectorAll('button')].find(e=>e.textContent==='Предложить расписание');
     assert.ok(pick);
     const n=f.sent.filter(x=>x.url.startsWith('/api/productivity/plan?')).length;
     pick.click();await tick();await tick();
-    assert.match(f.root.textContent,/Подбор выполнен: предложений нет/);
+    assert.match(f.root.textContent,/Подбор выполнен: новых задач нет/);
     assert.match(f.root.textContent,/свободные интервалы заняты/);
     assert.ok(f.sent.filter(x=>x.url.startsWith('/api/productivity/plan?')).length>n);
   }finally{f.dom.window.close();}
