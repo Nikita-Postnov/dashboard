@@ -477,7 +477,7 @@
   // The large planning accordion no longer belongs on Today. Its data and
   // server APIs remain intact; assignment editing lives inside each shared list.
   let sharedObserver = null;
-  let sharedSignature = '', sharedData = null, sharedPending = '', sharedError = '';
+  let sharedSignature = '', sharedIdentity = '', sharedData = null, sharedPending = '', sharedError = '';
   let sharedGeneration = 0, sharedScheduled = false;
   const assignmentEdits = new Map();
 
@@ -522,6 +522,8 @@
       const people = ctx.box.querySelector('.sh-people');
       (people || ctx.box.querySelector('.sh-head')).insertAdjacentElement('afterend',banner);
     }
+    if (banner.dataset.assignmentError === error) return;
+    banner.dataset.assignmentError = error;
     banner.replaceChildren($('span','Не удалось загрузить ответственных: '+error+' '),
       assignButton('Повторить', () => {
         sharedError = '';
@@ -604,17 +606,20 @@
             assignmentEdits.delete(key);
             bar.querySelector('.np-sh-assignment-editor')?.remove();
           } else {
+            const latest = bar._npAssignmentItem;
             assignmentEdits.set(key,{
-              who: item.assigned_uid == null ? '' : String(item.assigned_uid),
-              due: item.due_on || ''
+              who: latest.assigned_uid == null ? '' : String(latest.assigned_uid),
+              due: latest.due_on || ''
             });
-            addEditor(bar,item,members,key);
+            addEditor(bar,latest,bar._npAssignmentMembers,key);
           }
         });
         toggle.dataset.npAssignmentToggle = '';
         bar.append(summary,toggle);
         entry.appendChild(bar);
       }
+      bar._npAssignmentItem = item;
+      bar._npAssignmentMembers = members;
       const summary = bar.querySelector('.np-sh-assignment-summary');
       const title = assignedTitle(item,members);
       if (summary.textContent !== title) summary.textContent = title;
@@ -629,11 +634,15 @@
     const ctx = sharedContext();
     if (!ctx) return;
     if (ctx.signature !== sharedSignature) {
+      const identity = currentUser() + ':' + ctx.id;
+      if (identity !== sharedIdentity) {
+        sharedIdentity = identity;
+        assignmentEdits.clear();
+      }
       sharedSignature = ctx.signature;
       sharedData = null;
       sharedPending = '';
       sharedError = '';
-      assignmentEdits.clear();
       sharedGeneration++;
     }
     if (sharedData) {renderSharedAssignments(ctx);return;}
@@ -644,8 +653,11 @@
     try {
       const data = await call('/api/productivity/assignments?list_id='+ctx.id);
       if (generation !== sharedGeneration || sharedSignature !== key) return;
-      sharedData = data;
-      renderSharedAssignments(sharedContext() || ctx);
+      const current = sharedContext();
+      if (current && current.signature === key) {
+        sharedData = data;
+        renderSharedAssignments(current);
+      }
     } catch (error) {
       if (generation !== sharedGeneration || sharedSignature !== key) return;
       sharedError = error.message || 'Ошибка соединения';
