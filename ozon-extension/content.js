@@ -8,7 +8,10 @@
     const key = JSON.stringify(value);
     stable = key === previous ? stable + 1 : 0;
     previous = key;
-    if ((value && value.regular && value.card && stable >= 3 && attempts >= 10) || attempts >= 40) {
+    // Mobile Ozon may expose only one price type. Send a stable partial
+    // observation; the background worker selects the user's requested type.
+    const anyPrice = value && (Number.isFinite(value.regular) || Number.isFinite(value.card));
+    if ((anyPrice && stable >= 3 && attempts >= 10) || attempts >= 40) {
       clearInterval(timer);
       chrome.runtime.sendMessage({ type: 'capture', value }).catch(() => {});
     }
