@@ -764,8 +764,9 @@
     };
     launch.addEventListener('click',show);
     dialog.addEventListener('toggle',()=>{
-      if (dialog.open) showHub();
-      else { ++requests; active = null; }
+      // Native toggle is queued asynchronously. Opening the dialog is already
+      // handled by the launch button; a late toggle must not erase an active tool.
+      if (!dialog.open) { ++requests; active = null; }
     });
     dialog.addEventListener('keydown',e=>{
       if (e.key === 'Escape') {
