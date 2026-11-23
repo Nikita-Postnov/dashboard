@@ -63,7 +63,7 @@ async function finish(id, capture, error, tabWasRemoved = false) {
         error = 'Не удалось повторно открыть вкладку Ozon. Проверь разрешения расширения.';
       }
     } else {
-      error = 'Вкладка Ozon закрылась повторно. Проверь, открывается ли товар в Chrome/Edge.';
+      error = 'Вкладка Ozon закрылась повторно. Открой товар вручную в этом браузере.';
     }
   }
 
@@ -113,6 +113,48 @@ async function poll() {
     if (e.status === 403) await chrome.storage.local.remove('token');
   }
 }
+
+// Mobile Yandex Browser may close background tabs. A product opened by the user
+// in a normal browser tab can still submit its selected price. This path never
+// closes that tab, never exposes the pairing token to the site, and only accepts
+// already-due watches for the authenticated owner.
+async function observeOpenProduct(s, sender, capture) {
+  const productId = NPCoreOzon.productId(sender.url);
+  if (!s.token || !s.server || !sender.tab || sender.frameId !== 0 ||
+      !productId || !capture || Array.isArray(capture) ||
+      typeof capture !== 'object' || capture.product_id !== productId ||
+      typeof capture.title !== 'string' || capture.title.length > 120) {
+    return { ok: false };
+  }
+  const feed = await api(s, 'feed');
+  const watches = feed.items.filter(w =>
+    w.due && w.product_id === productId && ['regular', 'card'].includes(w.price_kind));
+  if (!watches.length) return { ok: true, updated: 0 };
+  let updated = 0, skipped = 0;
+  for (const w of watches) {
+    const price = capture[w.price_kind];
+    if (!Number.isFinite(price) || price <= 0) {
+      skipped++;
+      continue;
+    }
+    const body = { id: w.id, product_id: productId, price_kind: w.price_kind,
+                   last_check: w.last_check, browser_requested_at: w.browser_requested_at,
+                   price, title: capture.title };
+    try {
+      await api(s, 'observe', body);
+      updated++;
+    } catch (e) {
+      // Another tab or worker may have already observed this exact version.
+      if (e.status !== 409 && e.status !== 404) throw e;
+    }
+  }
+  if (updated) await notice('Цена Ozon передана из открытой вкладки · ' +
+                            new Date().toLocaleTimeString());
+  else if (skipped) await notice('Не нашёл выбранную цену Ozon на открытой карточке. ' +
+                                'Проверь доступ и вид цены.');
+  return { ok: true, updated, skipped };
+}
+
 async function ensureAlarm() {
   if (!await chrome.alarms.get('npcore-ozon')) await chrome.alarms.create('npcore-ozon', { periodInMinutes: 1 });
 }
@@ -125,11 +167,19 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   const task = enqueue(async () => {
     if (message.type === 'capture') {
       const s = await state(), id = sender.tab && String(sender.tab.id), job = id && (s.jobs || {})[id];
-      if (!job || sender.frameId !== 0 || NPCoreOzon.productId(sender.url) !== job.watch.product_id) return { ok: false };
+      if (sender.frameId !== 0 || !sender.tab || !NPCoreOzon.productId(sender.url)) return { ok: false };
       const v = message.value;
-      if (v && (typeof v !== 'object' || v.product_id !== job.watch.product_id || typeof v.title !== 'string' || v.title.length > 120)) return { ok: false };
-      await finish(id, v, null);
-      return { ok: true };
+      if (job) {
+        if (NPCoreOzon.productId(sender.url) !== job.watch.product_id) return { ok: false };
+        if (v && (typeof v !== 'object' || Array.isArray(v) ||
+                  v.product_id !== job.watch.product_id ||
+                  typeof v.title !== 'string' || v.title.length > 120)) return { ok: false };
+        await finish(id, v, null);
+        return { ok: true };
+      }
+      // A real user-opened Ozon tab is not a disposable background job.
+      // In particular, NEVER close it after the capture.
+      return await observeOpenProduct(s, sender, v);
     }
     if (sender.url !== OPTIONS) return { ok: false, error: 'Нет доступа' };
     if (message.type === 'status') {
@@ -146,6 +196,15 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       await notice('Браузер подключён');
       await ensureAlarm(); await poll();
       return { ok: true };
+    }
+    if (message.type === 'products') {
+      const s = await state();
+      if (!s.token || !s.server) return { ok: false, error: 'Сначала подключи браузер' };
+      const feed = await api(s, 'feed');
+      return { ok: true, items: feed.items.filter(w =>
+        NPCoreOzon.productId(w.url) === w.product_id).map(w => ({
+          url: w.url, product_id: w.product_id, price_kind: w.price_kind, due: !!w.due
+        })) };
     }
     if (message.type === 'sync') { await poll(); return { ok: true }; }
     if (message.type === 'disconnect') {
