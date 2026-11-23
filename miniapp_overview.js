@@ -229,6 +229,9 @@
   }
 
   api.action = function (type) {
+    // Compatibility with earlier integrations that called the old six-link menu.
+    if (type === 'shared' || type === 'search' || type === 'calendar')
+      type = 'tab:' + type;
     var actions = availableActions();
     var match = actions.find(function (item) { return item.id === type; });
     // Older direct callers may use the existing action names in standalone views.
@@ -285,8 +288,8 @@
     actionSearch.addEventListener('input', renderActions);
     actionCount = create('span', 'np-overview-muted');
     top.append(actionSearch, actionCount);
+    actionCount.setAttribute('aria-live', 'polite');
     actionResults = create('div', 'np-action-results');
-    actionResults.setAttribute('aria-live', 'polite');
     actionMenu.append(top,actionResults);
     actionTrigger.addEventListener('click', function () {
       if (actionMenu.hidden) {
@@ -302,6 +305,11 @@
         closeActions();
         actionTrigger.focus();
       }
+    });
+    document.addEventListener('pointerdown', function (event) {
+      if (actionMenu.hidden || actionMenu.contains(event.target) ||
+          actionTrigger.contains(event.target)) return;
+      closeActions();
     });
     // Скрытие вкладки в системных настройках должно сразу менять меню.
     var nav = document.querySelector('.tabs');
