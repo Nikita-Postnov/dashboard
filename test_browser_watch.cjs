@@ -52,7 +52,7 @@ function worker(saved = {}) {
     get:async keys=>Object.fromEntries(keys.filter(k=>k in store).map(k=>[k,structuredClone(store[k])])),
     set:async values=>Object.assign(store,structuredClone(values)),
     remove:async keys=>{for(const k of [].concat(keys))delete store[k];}
-  }},runtime:{getURL:path=>'chrome-extension://test/'+path,onStartup:on('startup'),onInstalled:on('installed'),onMessage:on('message'),openOptionsPage:async()=>{}},
+  }},runtime:{getURL:path=>'chrome-extension://test/'+path,getPlatformInfo:async()=>({os:saved.__platform||'linux'}),onStartup:on('startup'),onInstalled:on('installed'),onMessage:on('message'),openOptionsPage:async()=>{}},
   action:{onClicked:on('clicked')},alarms:{get:async()=>null,create:async()=>{},onAlarm:on('alarm')},
   tabs:{create:async args=>{const id=tabs.length+10;tabs.push({...args,id});return{id};},remove:async id=>removed.push(id),onRemoved:on('removed')}};
   let failures={};
@@ -281,4 +281,20 @@ test('Yandex Android: content script accepts a stable single price after 5 secon
     assert.equal(sent[0].value.regular,2874);
     assert.equal(sent[0].value.card,null);
   } finally {d.window.close();}
+});
+
+
+test('Yandex Android does not create fragile background tabs and keeps queued check',async()=>{
+  const w=worker({__platform:'android'});
+  await w.send({type:'sync'});
+  assert.equal(w.tabs.length,0,'Android uses manually opened regular Ozon tabs');
+  assert.equal(w.item.due,true,'scheduled job remains due until a user opens Ozon');
+  assert.match(w.store.notice,/На телефоне/);
+  assert.equal(w.requests.filter(r=>r.url.endsWith('/observe')).length,0);
+  await w.send({type:'capture',value:{
+    product_id:'1658345589',title:'Мой товар',regular:2874}},
+    {tab:{id:44},frameId:0,url});
+  assert.equal(w.item.due,false);
+  assert.equal(w.requests.filter(r=>r.url.endsWith('/observe')).length,1);
+  assert.deepEqual(w.removed,[]);
 });
