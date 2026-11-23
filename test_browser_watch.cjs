@@ -298,3 +298,25 @@ test('Yandex Android does not create fragile background tabs and keeps queued ch
   assert.equal(w.requests.filter(r=>r.url.endsWith('/observe')).length,1);
   assert.deepEqual(w.removed,[]);
 });
+
+
+test('MiniApp watch setup distinguishes connected browser from recently active browser',()=>{
+  const d=new JSDOM('<div id="watch-list"></div><span id="watch-count"></span>',
+    {url:'https://miniapp.test',runScripts:'outside-only'});
+  const w=d.window;
+  w.escHtml=x=>String(x ?? '');
+  w._qrAny=()=>false;
+  w._keepScroll=()=>{};
+  w.eval(html.slice(html.indexOf('var _wtOpen ='),html.indexOf('// ─────── RECALL v1')));
+  try{
+    const box=w.document.getElementById('watch-list');
+    const base={browser_supported:true,items:[],intervals:[{value:180,label:'3 ч'}],default_interval:180};
+    w._wtRender(box,{...base,browser_status:{connected:true,last_seen:Date.now()/1000-50}});
+    assert.match(box.textContent,/Браузер на связи/);
+    assert.match(box.textContent,/Яндекс Браузер Android/);
+    w._wtRender(box,{...base,browser_status:{connected:true,last_seen:Date.now()/1000-600}});
+    assert.match(box.textContent,/не на связи/);
+    w._wtRender(box,{...base,browser_status:{connected:false,last_seen:0}});
+    assert.match(box.textContent,/Браузер не подключён/);
+  }finally{d.window.close();}
+});
