@@ -25,3 +25,33 @@ document.getElementById('connect').onclick = async function () {
 document.getElementById('sync').onclick = () => send({ type: 'sync' }).then(refresh).catch(e => { status.textContent = e.message; });
 document.getElementById('disconnect').onclick = () => send({ type: 'disconnect' }).then(refresh).catch(e => { status.textContent = e.message; });
 refresh().catch(e => { status.textContent = e.message; });
+
+async function showProducts() {
+  const box = document.getElementById('products');
+  box.textContent = 'Получаю список товаров…';
+  try {
+    const result = await send({ type: 'products' });
+    box.replaceChildren();
+    if (!result.items.length) {
+      box.textContent = 'Активных товаров нет. Добавь товар в NPCore → Слежение.';
+      return;
+    }
+    for (const item of result.items) {
+      const u = new URL(item.url);
+      if (u.protocol !== 'https:' || !['ozon.ru', 'www.ozon.ru'].includes(u.hostname) ||
+          !/^\/product\//.test(u.pathname)) continue;
+      const a = document.createElement('a');
+      a.href = u.href;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      const label = item.price_kind === 'card' ? 'с банками-партнёрами' : 'с другими банками';
+      a.textContent = 'Ozon № ' + item.product_id + ' · ' + label +
+        (item.due ? ' · нужна проверка' : ' · проверка по расписанию');
+      box.appendChild(a);
+    }
+    if (!box.children.length) box.textContent = 'Товары для проверки не найдены.';
+  } catch (e) {
+    box.textContent = e.message;
+  }
+}
+document.getElementById('products-refresh').onclick = showProducts;
