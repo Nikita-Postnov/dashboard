@@ -132,7 +132,7 @@ function openCenter(window) {
   return window.document.getElementById('np-actions-menu');
 }
 
-test('all 30 real MiniApp navigation sections and six creation commands appear', () => {
+test('all 30 real MiniApp navigation sections and five creation commands appear', () => {
   const f = fixture(null, navigationMarkup());
   const actual = f.window.NPMiniappOverview.listActions();
   const paths = actual.filter(item=>item.id.startsWith('tab:'));
@@ -140,10 +140,14 @@ test('all 30 real MiniApp navigation sections and six creation commands appear',
   assert.deepEqual(Array.from(paths, item=>item.id), sampleNav.map(row=>'tab:'+row[0]));
   const create = actual.filter(item=>!item.id.startsWith('tab:'));
   assert.deepEqual(Array.from(create, item=>item.id),
-    ['voice','text','reminder','todo','note','meme']);
+    ['voice','text','reminder','todo','note']);
+  assert.equal(actual.some(item => item.id === 'tab:memes'), true,
+    'the existing Memes section must remain available');
+  assert.equal(actual.some(item => item.id === 'meme'), false,
+    'the New meme quick action must not be shown');
   const menu = openCenter(f.window);
   assert.equal(menu.hidden,false);
-  assert.equal(menu.querySelectorAll('[data-action-id]').length,36);
+  assert.equal(menu.querySelectorAll('[data-action-id]').length,35);
   assert.match(menu.textContent,/Создать и добавить/);
   assert.match(menu.textContent,/Финансы и покупки/);
   assert.match(menu.textContent,/Система и настройки/);
@@ -163,7 +167,7 @@ test('search filters across categories and routes to actual section handlers', (
   assert.equal(menu.hidden,true);
   assert.equal(f.window.document.getElementById('np-actions-trigger').getAttribute('aria-expanded'),'false');
   openCenter(f.window);
-  assert.equal(menu.querySelectorAll('[data-action-id]').length,36,'search resets on reopening');
+  assert.equal(menu.querySelectorAll('[data-action-id]').length,35,'search resets on reopening');
 
   menu.querySelector('[data-action-id="tab:game"]').click();
   assert.deepEqual(f.games,['game'],'game uses its own handler, not showTab');
