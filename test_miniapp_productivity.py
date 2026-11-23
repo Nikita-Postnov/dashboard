@@ -179,6 +179,9 @@ def test_day_plan_overview_shows_existing_reminders_and_calendar_without_writing
     other = store.plan_overview(20, "2026-11-23")
     assert other["reminder_count"] == 1 and other["calendar_count"] == 1
     assert "Моя запись" not in str(other["scheduled"])
+    # A paused reminder at 15:00 must not block booking an actual task.
+    booked = store.book(10, "2026-11-23", 4, "15:00")
+    assert booked["existing"] is False
 
 
 def test_booking_is_idempotent_and_owner_scoped(store):
