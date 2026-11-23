@@ -137,9 +137,9 @@ test('all 30 real MiniApp navigation sections and six creation commands appear',
   const actual = f.window.NPMiniappOverview.listActions();
   const paths = actual.filter(item=>item.id.startsWith('tab:'));
   assert.equal(paths.length, sampleNav.length);
-  assert.deepEqual(paths.map(item=>item.id), sampleNav.map(row=>'tab:'+row[0]));
+  assert.deepEqual(Array.from(paths, item=>item.id), sampleNav.map(row=>'tab:'+row[0]));
   const create = actual.filter(item=>!item.id.startsWith('tab:'));
-  assert.deepEqual(create.map(item=>item.id),
+  assert.deepEqual(Array.from(create, item=>item.id),
     ['voice','text','reminder','todo','note','meme']);
   const menu = openCenter(f.window);
   assert.equal(menu.hidden,false);
@@ -250,5 +250,5 @@ test('action list matches the real MiniApp navigation markup, including game', (
   assert.ok(tabButtons.length >= 30);
   const available = f.window.NPMiniappOverview.listActions()
     .filter(item=>item.id.startsWith('tab:'));
-  assert.deepEqual(available.map(x=>x.id),tabButtons.map(x=>'tab:'+x.dataset.tab));
+  assert.deepEqual(Array.from(available, x=>x.id),tabButtons.map(x=>'tab:'+x.dataset.tab));
 });
