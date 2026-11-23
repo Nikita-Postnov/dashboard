@@ -140,6 +140,50 @@ def test_day_planner_avoids_busy_calendar_windows():
     assert out[0]["time"] == "10:30"
 
 
+def test_day_plan_overview_shows_existing_reminders_and_calendar_without_writing(tmp_path):
+    import personal_calendar
+
+    class DayRecords(Records):
+        def collection(self, uid, kind):
+            if kind == "reminder":
+                if uid == 20:
+                    return [{"id": 99, "text": "Чужое напоминание",
+                             "datetime_local": "2026-11-23T12:00", "status": "active"}]
+                return [
+                    {"id": 1, "text": "Встреча", "datetime_local": "2026-11-23T10:00",
+                     "status": "active"},
+                    {"id": 2, "text": "<script>не исполнять</script>",
+                     "datetime_local": "2026-11-23T14:30", "status": "active"},
+                    {"id": 3, "text": "На паузе",
+                     "datetime_local": "2026-11-23T15:00", "status": "paused"},
+                    {"id": 4, "text": "На другой день",
+                     "datetime_local": "2026-11-24T09:00", "status": "active"},
+                ]
+            return super().collection(uid, kind)
+
+    path = tmp_path / "reminders.db"
+    personal_calendar.create(path, 10, "Моя запись", "2026-11-23T16:00")
+    personal_calendar.create(path, 20, "Чужое событие", "2026-11-23T17:00")
+    store = Store(path, {"_record_features": DayRecords()})
+    result = store.plan_overview(10, "2026-11-23")
+    assert result["reminder_count"] == 2
+    assert result["calendar_count"] == 1
+    assert [(item["kind"], item["time"]) for item in result["scheduled"]] == [
+        ("reminder", "10:00"), ("reminder", "14:30"), ("calendar", "16:00")]
+    assert all("Чужое" not in item["text"] and "паузе" not in item["text"]
+               for item in result["scheduled"])
+    assert store.plan(10, "2026-11-23") == result["items"]
+    with sqlite3.connect(path) as connection:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM np_personal_calendar_events").fetchone()[0] == 2
+    other = store.plan_overview(20, "2026-11-23")
+    assert other["reminder_count"] == 1 and other["calendar_count"] == 1
+    assert "Моя запись" not in str(other["scheduled"])
+    # A paused reminder at 15:00 must not block booking an actual task.
+    booked = store.book(10, "2026-11-23", 4, "15:00")
+    assert booked["existing"] is False
+
+
 def test_booking_is_idempotent_and_owner_scoped(store):
     first = store.book(10, "2026-11-19", 4, "09:30")
     assert first["existing"] is False

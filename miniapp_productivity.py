@@ -508,26 +508,62 @@ class Store:
                         (list_id, item_id, assignee, due_on, uid, int(time.time())))
 
     def plan(self, uid, day):
+        """Backward-compatible list of suggested tasks."""
+        return self.plan_overview(uid, day)["items"]
+
+    def plan_overview(self, uid, day):
+        """Read-only overview of scheduled reminders/events and task suggestions.
+
+        Reminders are existing commitments, not new tasks to book. Only active
+        reminders reserve 15 minutes. Calendar events reserve one hour.
+        """
         day = valid_day(day)
+        iso_day = day.isoformat()
         tasks = self.env["_record_features"].collection(uid, "todo")
         import personal_calendar
         events = personal_calendar.list_month(self.path, uid, day.year, day.month)
         busy = []
+        scheduled = []
         for event in events:
-            if event["datetime"][:10] == day.isoformat():
-                hour, minute = map(int, event["datetime"][11:16].split(":"))
-                busy.append((hour * 60 + minute, 60))
+            when = str(event.get("datetime") or "")
+            if when[:10] != iso_day or len(when) < 16:
+                continue
+            try:
+                hour, minute = map(int, when[11:16].split(":"))
+            except ValueError:
+                continue
+            if not (0 <= hour <= 23 and 0 <= minute <= 59):
+                continue
+            busy.append((hour * 60 + minute, 60))
+            scheduled.append({"kind": "calendar", "time": f"{hour:02d}:{minute:02d}",
+                              "text": str(event.get("text") or "Событие")[:180]})
         with closing(self.connect()) as c:
             existing = [r["todo_id"] for r in c.execute(
                 "SELECT todo_id FROM np_plan_bookings WHERE uid=? AND day=?",
-                (uid, day.isoformat()))]
+                (uid, iso_day))]
         reminders = self.env["_record_features"].collection(uid, "reminder")
         for rem in reminders:
+            if rem.get("status") == "paused":
+                continue
             when = str(rem.get("datetime_local") or "")
-            if when[:10] == day.isoformat() and len(when) >= 16:
+            if when[:10] != iso_day or len(when) < 16:
+                continue
+            try:
                 hour, minute = map(int, when[11:16].split(":"))
-                busy.append((hour * 60 + minute, 15))
-        return day_plan(tasks, busy, day.isoformat(), already=existing)
+            except ValueError:
+                continue
+            if not (0 <= hour <= 23 and 0 <= minute <= 59):
+                continue
+            busy.append((hour * 60 + minute, 15))
+            scheduled.append({"kind": "reminder", "time": f"{hour:02d}:{minute:02d}",
+                              "text": str(rem.get("text") or "Напоминание")[:180]})
+        scheduled.sort(key=lambda item: (item["time"], item["kind"], item["text"]))
+        return {
+            "items": day_plan(tasks, busy, iso_day, already=existing),
+            "scheduled": scheduled,
+            "reminder_count": sum(item["kind"] == "reminder" for item in scheduled),
+            "calendar_count": sum(item["kind"] == "calendar" for item in scheduled),
+        }
 
     def book(self, uid, day, todo_id, start_time):
         day = valid_day(day).isoformat()
@@ -545,6 +581,8 @@ class Store:
             raise Conflict("Задача уже выполнена")
         begin_minutes = hh * 60 + mm
         for reminder in self.env["_record_features"].collection(uid, "reminder"):
+            if reminder.get("status") == "paused":
+                continue
             when = str(reminder.get("datetime_local") or "")
             if when[:10] != day or len(when) < 16:
                 continue
@@ -756,7 +794,7 @@ def register(app, env):
     async def plan(request: Request, day: str):
         user = uid(request)
         try:
-            return {"ok": True, "items": store.plan(user, day)}
+            return {"ok": True, **store.plan_overview(user, day)}
         except ValueError as exc:
             return fail(exc)
 
