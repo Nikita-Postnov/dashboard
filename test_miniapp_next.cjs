@@ -195,9 +195,9 @@ test('search dialog reserves independent space for tab matches, filters and scro
   assert.match(css, /#np-next-tabs\[hidden\]\{display:none!important\}/);
 });
 
-function tabSearchFixture() {
+function tabSearchFixture(options = {}) {
   const listeners = {};
-  const opened = [];
+  const opened = [], actionsUsed = [];
   const byId = new Map();
   const tabButtons = [];
   const makeElement = tag => {
@@ -214,11 +214,12 @@ function tabSearchFixture() {
         if(selector==='.tab-label')return this.children.find(x=>x.className==='tab-label')||null;
         if(selector==='.tab-icon')return this.children.find(x=>x.className==='tab-icon')||null;
         if(selector==='.np-next-context')return this.children.find(x=>x.className==='np-next-context')||null;
-        if(selector==='button[data-np-nav-tab]'){
+        if(selector==='button[data-np-nav-tab]'||selector==='button[data-np-action]'){
+          const key=selector==='button[data-np-action]'?'npAction':'npNavTab';
           const queue=[...this.children];
           while(queue.length){
             const item=queue.shift();
-            if(item.attrs['data-np-nav-tab'])return item;
+            if(item.dataset[key])return item;
             queue.push(...item.children);
           }
         }
@@ -289,6 +290,10 @@ function tabSearchFixture() {
     matchMedia:()=>({matches:true}),
     addEventListener(){}
   };
+  if (options.actions) window.NPMiniappOverview = {
+    listActions:()=>options.actions,
+    action:id=>{actionsUsed.push(id);return true;}
+  };
   vm.runInNewContext(code,{window,document,navigator:{onLine:false},
     setTimeout(){return 1;},clearTimeout(){},console,
     fetch:async()=>({ok:true,json:async()=>({groups:{}})})});
@@ -297,9 +302,10 @@ function tabSearchFixture() {
   api.openSearch();
   const field=byId.get('np-next-query');
   const suggestions=byId.get('np-next-tabs');
+  const commands=byId.get('np-next-commands');
   const results=byId.get('np-next-results');
   function change(value){field.value=value;field.oninput();}
-  return {api,field,suggestions,results,change,opened,tabs:tabButtons};
+  return {api,field,suggestions,commands,results,change,opened,actionsUsed,tabs:tabButtons};
 }
 
 test('unified search suggests real Calendar tab without matching records',()=>{
@@ -434,4 +440,33 @@ test('restored page begins with collapsed menu after pageshow', () => {
   assert.equal(fixture.body.classList.contains('np-next-nav-open'),false);
   assert.equal(toggle.attrs['aria-expanded'],'false');
   assert.equal(toggle.textContent,'☰ Разделы');
+});
+
+
+test('unified search offers both create-expense command and Expenses section', () => {
+  const f=tabSearchFixture({actions:[
+    {id:'expense',title:'💸 Новый расход',category:'create'},
+    {id:'todo',title:'✅ Новая задача',category:'create'},
+    {id:'tab:expenses',title:'💸 Расходы',category:'finance'}
+  ]});
+  f.change('расход');
+  assert.equal(f.commands.hidden,false);
+  assert.equal(f.suggestions.hidden,false);
+  assert.deepEqual(Array.from(f.api.matchingCommands('расход'),x=>x.id),['expense']);
+  const button=f.commands.querySelector('button[data-np-action]');
+  assert.equal(button.dataset.npAction,'expense');
+  button.onclick();
+  assert.deepEqual(f.actionsUsed,['expense']);
+  assert.equal(f.api.matchingTabs('расход')[0].dataset.tab,'expenses');
+  f.api.openSearch('','задача');
+  assert.equal(f.field.value,'задача');
+  assert.equal(f.api.matchingCommands('задача')[0].id,'todo');
+});
+
+test('unified action search does not offer removed New meme command', () => {
+  const overview=fs.readFileSync(require('node:path').join(__dirname,'miniapp_overview.js'),'utf8');
+  assert.doesNotMatch(overview,/id:'meme', title:'😂 Новый мем'/);
+  assert.match(code,/N\.matchingCommands=matchingCommands/);
+  assert.match(code,/showMatchingTabs\(q\)/);
+  assert.match(code,/miniapp\/unified-search/);
 });
