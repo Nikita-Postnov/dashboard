@@ -239,3 +239,16 @@ test('Escape closes the action center and returns focus to trigger', () => {
   assert.equal(menu.hidden,true);
   assert.equal(window.document.activeElement.id,'np-actions-trigger');
 });
+
+
+test('action list matches the real MiniApp navigation markup, including game', () => {
+  const html = fs.readFileSync(path.join(__dirname,'miniapp.html'),'utf8');
+  const nav = html.match(/<div class="tabs">[\s\S]*?<\/div>/);
+  assert.ok(nav,'real MiniApp navigation exists');
+  const f = fixture(null,nav[0]);
+  const tabButtons = [...f.window.document.querySelectorAll('.tabs > .tab[data-tab]')];
+  assert.ok(tabButtons.length >= 30);
+  const available = f.window.NPMiniappOverview.listActions()
+    .filter(item=>item.id.startsWith('tab:'));
+  assert.deepEqual(available.map(x=>x.id),tabButtons.map(x=>'tab:'+x.dataset.tab));
+});
