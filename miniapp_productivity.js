@@ -92,13 +92,12 @@
   }
 
   async function renderPlan(host, identity) {
-    host.appendChild($('h4','Планирование дня'));
     const day=input('date',api.day||dayNow());
     day.addEventListener('change',()=>{api.day=day.value;render();});
     host.appendChild(row(
       field('На какой день составить план',day,
-        'Например, на завтра: выбери дату в календаре.'),
-      button('Подобрать время',()=>{api.day=day.value;api.planRequestedDay=day.value;render();})
+        'Выбери сегодня или другую дату.'),
+      button('Предложить расписание',()=>{api.day=day.value;api.planRequestedDay=day.value;render();})
     ));
     const stamp=day.value;
     api.day=stamp;
@@ -106,19 +105,57 @@
     try{data=await call('/api/productivity/plan?day='+encodeURIComponent(stamp));}
     catch(e){host.appendChild(card('Не удалось получить план',e.message));return;}
     if(identity!==requests)return;
+
+    // Existing commitments are not new tasks and must never be booked twice.
+    const scheduled=Array.isArray(data.scheduled)?data.scheduled:[];
+    const reminders=scheduled.filter(item=>item.kind==='reminder').length;
+    const calendar=scheduled.filter(item=>item.kind==='calendar').length;
+    host.appendChild($('h4','Уже запланировано'));
+    const noun=(count,one,few,many)=>{
+      const n=count%100,k=count%10;
+      return count+' '+(n>=11&&n<=14?many:k===1?one:k>=2&&k<=4?few:many);
+    };
     host.appendChild($('p',
-      'NPCore предлагает 30-минутные интервалы для просроченных, срочных и важных задач '+
-      'с учетом занятых часов. Календарь меняется только после нажатия «Добавить в календарь».',
+      noun(reminders,'напоминание','напоминания','напоминаний')+' · '+
+      noun(calendar,'событие календаря','события календаря','событий календаря'),
       'np-productivity-muted'));
-    if(!data.items.length){
-      host.appendChild(card(api.planRequestedDay===stamp ? 'Подбор выполнен: предложений нет' : 'Нет предложений для планирования',
-        'Подходящих незавершенных задач нет либо свободные интервалы заняты. Подбор учитывает просроченные задачи, задачи со сроком на выбранный день и задачи с высоким приоритетом. Проверь срок и важность задач или выбери другой день.'));
+    if(scheduled.length){
+      const timeline=$('div',null,'np-productivity-schedule');
+      for(const item of scheduled){
+        if(!['reminder','calendar'].includes(item.kind))continue;
+        const entry=$('div',null,'np-productivity-scheduled');
+        entry.append($('strong',String(item.time||'')+' · '+
+          (item.kind==='reminder'?'Напоминание':'Календарь')),
+          $('span',String(item.text||'')));
+        timeline.appendChild(entry);
+      }
+      host.appendChild(timeline);
+    }else{
+      host.appendChild($('p','На выбранный день пока нет запланированных напоминаний или событий.',
+        'np-productivity-muted'));
+    }
+    host.appendChild($('p',
+      'Напоминания и события выше уже есть в расписании. Новые записи для них не создаются.',
+      'np-productivity-muted'));
+
+    host.appendChild($('h4','Новые задачи для распределения'));
+    host.appendChild($('p',
+      'NPCore предлагает свободные 30-минутные интервалы для просроченных, '+
+      'срочных и важных незавершённых задач. Добавление в календарь — только по твоему нажатию.',
+      'np-productivity-muted'));
+    const suggestions=Array.isArray(data.items)?data.items:[];
+    if(!suggestions.length){
+      host.appendChild(card(
+        api.planRequestedDay===stamp?'Подбор выполнен: новых задач нет':'Новых задач для расписания нет',
+        'Напоминания уже показаны выше. Новых предложений нет: подходящих незавершённых задач нет '+
+        'либо свободные интервалы заняты. Подбор учитывает просроченные задачи, задачи со сроком на выбранный день '+
+        'и задачи с высоким приоритетом. Проверь сроки и важность задач или выбери другой день.'));
       return;
     }
     if(api.planRequestedDay===stamp){
-      host.appendChild($('p','Подбор выполнен: предложено интервалов — '+data.items.length+'.', 'np-productivity-muted'));
+      host.appendChild($('p','Подбор выполнен: предложено интервалов — '+suggestions.length+'.', 'np-productivity-muted'));
     }
-    for(const item of data.items){
+    for(const item of suggestions){
       const el=card(item.text||'Задача #'+item.todo_id,item.reason);
       const time=input('time',item.time);
       const add=button('Добавить в календарь',()=>perform(async()=>{
@@ -459,7 +496,7 @@
     try {
       host.appendChild($('p', pages[name][2].replace(/^Для чего нужен:\s*/, ''), 'np-productivity-guide'));
       const instructions = {
-        plan:['Выбери день','Посмотри предложенное время','Добавь подходящее в календарь'],
+        plan:['Выбери день','Посмотри напоминания и задачи','Добавь нужные задачи в календарь'],
         projects:['Создай проект','Найди существующую запись','Добавь её в проект'],
         budgets:['Выбери месяц и категорию','Установи предел расходов','Следи за использованием лимита'],
         goals:['Назови цель и сумму','Учитывай отложенные деньги','Следи за прогрессом'],
@@ -738,7 +775,7 @@
     navigation.setAttribute('aria-label','Инструменты планирования');
     navigation.appendChild($('p','Выбери, что хочешь сделать:','np-productivity-intro'));
     const descriptions = {
-      plan:'Найти время для важных задач',
+      plan:'Посмотреть дела и распределить задачи',
       projects:'Объединить задачи и заметки',
       budgets:'Ограничить расходы за месяц',
       goals:'Следить за накоплениями',
@@ -844,6 +881,12 @@
     '.np-productivity-button{font:inherit;font-size:13px;min-height:36px;padding:7px 10px;',
     'border:1px solid var(--border);border-radius:8px;',
     'background:var(--secondary);color:var(--text)}',
+    '.np-productivity-schedule{display:grid;gap:5px;margin:6px 0 10px}',
+    '.np-productivity-scheduled{display:flex;flex-direction:column;gap:2px;',
+    'padding:8px 10px;border:1px solid var(--border);border-radius:8px;',
+    'background:var(--secondary);overflow-wrap:anywhere}',
+    '.np-productivity-scheduled strong{font-size:12px;font-weight:650}',
+    '.np-productivity-scheduled span{font-size:13px;line-height:1.35}',
     '.np-productivity-card{padding:10px;margin:7px 0;border:1px solid var(--border);',
     'border-radius:10px;overflow-wrap:anywhere}',
     '.np-productivity-muted,.np-productivity-guide,.np-productivity-hint{color:var(--hint)}',
