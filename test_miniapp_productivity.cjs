@@ -117,6 +117,11 @@ test('home displays six compact action cards and avoids loading APIs until selec
     await tick();await tick();
     assert.equal(nav.hidden,true);
     assert.match(f.root.querySelector('#np-productivity-content').textContent,/Мои проекты/);
+    // A queued native open-toggle must not switch back to the card home.
+    f.root.dispatchEvent(new f.w.Event('toggle'));
+    await tick();
+    assert.equal(nav.hidden,true);
+    assert.match(f.root.querySelector('#np-productivity-content').textContent,/Мои проекты/);
     f.root.querySelector('.np-productivity-back').click();
     assert.equal(nav.hidden,false);
     assert.equal(f.root.querySelector('#np-productivity-content').hidden,true);
