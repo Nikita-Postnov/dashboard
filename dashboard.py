@@ -8179,12 +8179,35 @@ _APP_HTML_CACHE = {}
 def _app_html_entry(path):
     import gzip as _gz
     import hashlib as _hl
+    import re as _re
+
     st = os.stat(path)
-    key = (path, st.st_mtime_ns, st.st_size)
+    miniapp = path == _MINIAPP_HTML
+    asset_files = (
+        "miniapp_workspace.js", "miniapp_records.js", "miniapp_devtools.js",
+        "miniapp_qa_tools.js", "miniapp_receipts.js", "miniapp_shared_images.js",
+        "miniapp_calculator.js", "miniapp_today_shared_widget.js",
+    )
+    asset_dir = os.path.dirname(os.path.abspath(__file__))
+    asset_paths = [os.path.join(asset_dir, name) for name in asset_files] if miniapp else []
+    # A module-only deployment must invalidate the HTML ETag and /miniapp/version.
+    asset_stats = tuple(
+        (os.stat(name).st_mtime_ns, os.stat(name).st_size) for name in asset_paths
+    )
+    key = (path, st.st_mtime_ns, st.st_size, asset_stats)
     ent = _APP_HTML_CACHE.get(path)
     if not ent or ent["key"] != key:
         raw = open(path, "rb").read()
-        if path == _MINIAPP_HTML:
+        if miniapp:
+            asset_hash = _hl.sha256()
+            for name, asset_path in zip(asset_files, asset_paths):
+                asset_hash.update(name.encode("utf-8"))
+                with open(asset_path, "rb") as source:
+                    asset_hash.update(source.read())
+            marker = b"WORKSPACE-ASSETS:" + asset_hash.hexdigest().encode("ascii")
+            raw, count = _re.subn(rb"WORKSPACE-ASSETS:[a-f0-9]{64}", marker, raw)
+            if count != 1:
+                raise ValueError("miniapp.html: expected one WORKSPACE-ASSETS marker")
             script = b'<script defer src="/miniapp/aiops-status.js"></script>'
             if script not in raw:
                 closing_body = raw.lower().rfind(b"</body>")
@@ -8195,7 +8218,6 @@ def _app_html_entry(path):
                "etag": '"' + _hl.sha1(raw).hexdigest()[:20] + '"'}
         _APP_HTML_CACHE[path] = ent
     return ent
-
 
 def _app_html_response(request, path, media_type="text/html; charset=utf-8", cache="no-cache"):
     from fastapi.responses import Response
