@@ -7856,6 +7856,15 @@ function _wtRender(box, d) {
   var keep = {};
   ['wt-url', 'wt-cond', 'wt-kind', 'wt-int'].forEach(function (id) { var el = document.getElementById(id); if (el) keep[id] = el.value; });
   var browserOpen = document.getElementById('wt-browser')?.open || false;
+  var browser = d.browser_status || {};
+  var browserAge = browser.last_seen ? Math.max(0, Math.floor(Date.now() / 1000 - browser.last_seen)) : null;
+  var browserLabel = !browser.connected
+    ? '⛔ Браузер не подключён — установи расширение на компьютере или в Яндекс Браузере Android'
+    : browserAge === null
+      ? '🟠 Браузер привязан, но ещё не обращался к NPCore'
+      : browserAge <= 300
+        ? '🟢 Браузер на связи · последний контакт ' + Math.floor(browserAge / 60) + ' мин назад'
+        : '🟠 Браузер привязан, но не на связи · последний контакт ' + Math.floor(browserAge / 60) + ' мин назад';
   var items = d.items || [];
   var cnt = document.getElementById('watch-count');
   if (cnt) {
@@ -7874,8 +7883,9 @@ function _wtRender(box, d) {
       '<div class="row"><button onclick="wtBrowserCode()">Получить код</button><button onclick="wtBrowserRevoke()">Отключить браузер</button></div>' +
       '<div id="wt-browser-config"' + (_wtBrowserConfig ? '' : ' hidden') + '><input id="wt-browser-secret" type="password" readonly autocomplete="off" value="' + escHtml(_wtBrowserConfig) + '">' +
       '<button onclick="wtBrowserCopy()">Копировать подключение</button><p>Код действует 10 минут.</p></div>' +
-      '<p>' + (d.browser_status?.connected ? 'Браузер подключён' : 'Браузер ещё не подключён') + '</p>' +
-      '<p>Проверки идут, пока включены компьютер и браузер. Товар добавляю ниже; выбираю нужную цену.</p></details>' : '') +
+      '<p>' + escHtml(browserLabel) + '</p>' +
+      '<p>📱 Яндекс Браузер Android: установи расширение через browser://extensions, подключи его и в настройках нажми «Показать товары для проверки». Открой товар в обычной вкладке Яндекс Браузера. При закрытом браузере проверки на телефоне не выполняются.</p>' +
+      '<p>На компьютере фоновая проверка работает при открытом браузере. Товар добавляю ниже; выбираю нужную цену.</p></details>' : '') +
     '<div class="wt-form">' +
       (_qrAny() ? '<div class="row" style="margin-top:0"><input id="wt-url" inputmode="url" placeholder="Ссылка на товар или страницу" onkeydown="if(event.key===\'Enter\')wtAdd()"><button class="qr-btn" title="Сканировать QR-код" onclick="qrScan(function(t){var u=document.getElementById(\'wt-url\');u.value=t;u.focus();})">📷 QR</button></div>' : '') +
       (_qrAny() ? '' : '<input id="wt-url" inputmode="url" placeholder="Ссылка на товар или страницу" ' +
@@ -7967,6 +7977,7 @@ function _wtCard(w) {
     '<div class="wt-meta">' +
       (w.op ? '<span>🎯 ' + (w.op === '<' ? 'ниже ' : 'выше ') + escHtml(w.threshold_label) + '</span>' : '') +
       (w.provider === 'browser' ? '<span>Ozon · ' + (w.price_kind === 'card' ? 'с банками-партнёрами' : 'с другими банками') + ' · мой браузер</span>' : '') +
+      (w.provider === 'browser' && /Android/i.test(navigator.userAgent) ? '<span>📱 Открой товар в Яндекс Браузере для проверки цены</span>' : '') +
       '<span>🔁 ' + escHtml(w.interval_label) + '</span>' +
       '<span>проверено ' + escHtml(w.checked) + '</span>' +
       (w.changed ? '<span>менялось ' + escHtml(w.changed) + '</span>' : '') +
