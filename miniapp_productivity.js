@@ -474,74 +474,263 @@
     });
     render();
   }
+  // The large planning accordion no longer belongs on Today. Its data and
+  // server APIs remain intact; assignment editing lives inside each shared list.
+  let sharedObserver = null;
+  let sharedSignature = '', sharedIdentity = '', sharedData = null, sharedPending = '', sharedError = '';
+  let sharedGeneration = 0, sharedScheduled = false;
+  const assignmentEdits = new Map();
+
+  function sharedContext() {
+    const box = document.getElementById('shared-list');
+    const detail = window._shCurrentDetail;
+    if (!box || document.body?.dataset.npView !== 'shared' ||
+        !box.querySelector('.sh-head') || !detail) return null;
+    const id = Number(detail.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return null;
+    return {box, id, detail, signature: currentUser() + ':' + id + ':' + detail.rev};
+  }
+
+  function scheduleShared() {
+    if (sharedScheduled) return;
+    sharedScheduled = true;
+    Promise.resolve().then(() => {
+      sharedScheduled = false;
+      syncShared();
+    });
+  }
+
+  function assignButton(label, fn, primary) {
+    const el = $('button',label,'np-sh-assignment-button'+(primary?' primary':''));
+    el.type = 'button';
+    el.addEventListener('click',fn);
+    return el;
+  }
+
+  function assignedTitle(item, members) {
+    const assigned = members.find(m => Number(m.uid) === Number(item.assigned_uid));
+    if (!assigned) return '👤 Ответственный не назначен';
+    const due = item.due_on ? ' · до ' + String(item.due_on).split('-').reverse().join('.') : '';
+    return '👤 ' + assigned.name + due;
+  }
+
+  function showSharedError(ctx, error) {
+    let banner = ctx.box.querySelector('#np-sh-assignment-error');
+    if (!banner) {
+      banner = $('div',null,'np-sh-assignment-error');
+      banner.id = 'np-sh-assignment-error';
+      const people = ctx.box.querySelector('.sh-people');
+      (people || ctx.box.querySelector('.sh-head')).insertAdjacentElement('afterend',banner);
+    }
+    if (banner.dataset.assignmentError === error) return;
+    banner.dataset.assignmentError = error;
+    banner.replaceChildren($('span','Не удалось загрузить ответственных: '+error+' '),
+      assignButton('Повторить', () => {
+        sharedError = '';
+        scheduleShared();
+      }));
+  }
+
+  function addEditor(bar, item, members, key) {
+    const draft = assignmentEdits.get(key);
+    if (!draft || bar.querySelector('.np-sh-assignment-editor')) return;
+    const editor = $('div',null,'np-sh-assignment-editor');
+    const who = select([['','Без ответственного'],...members.map(m =>
+      [String(m.uid),m.name+(m.me?' (я)':'')])],draft.who);
+    who.setAttribute('aria-label','Ответственный за «'+item.text+'»');
+    const due = input('date',draft.due);
+    due.setAttribute('aria-label','Срок выполнения «'+item.text+'»');
+    due.disabled = !who.value;
+    who.addEventListener('change',()=>{
+      draft.who=who.value;
+      due.disabled = !who.value;
+      if (!who.value) {due.value='';draft.due='';}
+    });
+    due.addEventListener('change',()=>{draft.due=due.value;});
+
+    const status = $('div','', 'np-sh-assignment-status');
+    status.setAttribute('role','status');
+    const save = assignButton('Сохранить',async()=>{
+      if (save.disabled) return;
+      save.disabled = cancel.disabled = true;
+      status.textContent = 'Сохраняется…';
+      try {
+        await call('/api/productivity/assignments','PUT',{
+          list_id: Number(key.split(':')[0]), item_id: item.id,
+          assigned_uid: draft.who ? Number(draft.who) : null,
+          due_on: draft.who && draft.due ? draft.due : null
+        });
+        assignmentEdits.delete(key);
+        bar.querySelector('.np-sh-assignment-editor')?.remove();
+        sharedData = null;
+        sharedPending = '';
+        sharedError = '';
+        sharedGeneration++;
+        scheduleShared();
+      } catch (error) {
+        status.textContent = error.message || 'Не удалось сохранить. Повтори попытку.';
+        status.dataset.error = 'true';
+      } finally {
+        save.disabled = cancel.disabled = false;
+      }
+    },true);
+    const cancel = assignButton('Отмена',()=>{
+      assignmentEdits.delete(key);
+      editor.remove();
+    });
+    editor.append(
+      field('Кто отвечает',who,'Выбери участника этого списка.'),
+      field('Срок',due,'Необязательно. Срок сохраняется вместе с ответственным.'),
+      row(save,cancel),status
+    );
+    bar.appendChild(editor);
+  }
+
+  function renderSharedAssignments(ctx) {
+    if (!sharedData || Number(sharedData.id)!==ctx.id) return;
+    ctx.box.querySelector('#np-sh-assignment-error')?.remove();
+    const members = (sharedData.members || []).filter(m=>m && m.uid!=null);
+    for (const item of sharedData.items || []) {
+      const id = Number(item.id);
+      if (!Number.isSafeInteger(id) || id <= 0) continue;
+      const entry = ctx.box.querySelector('#sh-item-'+id)?.closest('.sh-task-entry,.sh-shop-entry');
+      if (!entry) continue;
+      const key = String(ctx.id)+':'+id;
+      let bar = entry.querySelector('.np-sh-assignment');
+      if (!bar) {
+        bar = $('div',null,'np-sh-assignment');
+        bar.dataset.npAssignmentItem = String(id);
+        const summary = $('span',null,'np-sh-assignment-summary');
+        const toggle = assignButton('Назначить',()=>{
+          if (assignmentEdits.has(key)) {
+            assignmentEdits.delete(key);
+            bar.querySelector('.np-sh-assignment-editor')?.remove();
+          } else {
+            const latest = bar._npAssignmentItem;
+            assignmentEdits.set(key,{
+              who: latest.assigned_uid == null ? '' : String(latest.assigned_uid),
+              due: latest.due_on || ''
+            });
+            addEditor(bar,latest,bar._npAssignmentMembers,key);
+          }
+        });
+        toggle.dataset.npAssignmentToggle = '';
+        bar.append(summary,toggle);
+        entry.appendChild(bar);
+      }
+      bar._npAssignmentItem = item;
+      bar._npAssignmentMembers = members;
+      const summary = bar.querySelector('.np-sh-assignment-summary');
+      const title = assignedTitle(item,members);
+      if (summary.textContent !== title) summary.textContent = title;
+      const toggle = bar.querySelector('[data-np-assignment-toggle]');
+      const label = item.assigned_uid == null ? 'Назначить' : 'Изменить';
+      if (toggle && toggle.textContent !== label) toggle.textContent = label;
+      addEditor(bar,item,members,key);
+    }
+  }
+
+  async function syncShared() {
+    const ctx = sharedContext();
+    if (!ctx) return;
+    if (ctx.signature !== sharedSignature) {
+      const identity = currentUser() + ':' + ctx.id;
+      if (identity !== sharedIdentity) {
+        sharedIdentity = identity;
+        assignmentEdits.clear();
+      }
+      sharedSignature = ctx.signature;
+      sharedData = null;
+      sharedPending = '';
+      sharedError = '';
+      sharedGeneration++;
+    }
+    if (sharedData) {renderSharedAssignments(ctx);return;}
+    if (sharedError) {showSharedError(ctx,sharedError);return;}
+    if (sharedPending === ctx.signature) return;
+    const key = ctx.signature, generation = ++sharedGeneration;
+    sharedPending = key;
+    try {
+      const data = await call('/api/productivity/assignments?list_id='+ctx.id);
+      if (generation !== sharedGeneration || sharedSignature !== key) return;
+      const current = sharedContext();
+      if (current && current.signature === key) {
+        sharedData = data;
+        renderSharedAssignments(current);
+      }
+    } catch (error) {
+      if (generation !== sharedGeneration || sharedSignature !== key) return;
+      sharedError = error.message || 'Ошибка соединения';
+      const current = sharedContext();
+      if (current) showSharedError(current,sharedError);
+    } finally {
+      if (sharedPending === key) sharedPending = '';
+    }
+  }
+
   api.onTab = function (tab) {
-    if (!root) return;
-    root.style.display = tab === 'today' ? '' : 'none';
-    if (mountedOwner !== currentUser()) {
-      mountedOwner = currentUser();
-      requests++;
-      content.replaceChildren();
-      if (root.open) render();
+    if (tab === 'shared') {
+      sharedData = null;
+      sharedPending = '';
+      sharedError = '';
+      sharedGeneration++;
+      scheduleShared();
     }
   };
+  api.refreshSharedAssignments = function () {
+    sharedData = null;
+    sharedPending = '';
+    sharedError = '';
+    sharedGeneration++;
+    scheduleShared();
+  };
+
   function init() {
-    const anchor = document.getElementById('today-quick-entry');
-    if (!anchor || document.getElementById('np-productivity')) return;
-    root = $('details',null,'np-productivity');
-    root.id='np-productivity';
-    root.appendChild($('summary','🗓 Планирование и цели'));
-    const nav = $('nav',null,'np-productivity-nav');
-    nav.setAttribute('aria-label','Инструменты планирования и целей');
-    for (const [id, values] of Object.entries(pages)) {
-      const btn = button(values[0],() => activate(id));
-      btn.dataset.productivityPage=id;
-      btn.setAttribute('aria-pressed',String(active===id));
-      nav.appendChild(btn);
-    }
-    root.appendChild(nav);
-    const status = $('div','', 'np-productivity-muted');
-    status.id = 'np-productivity-status';
-    status.setAttribute('role','status');
-    root.appendChild(status);
-    content=$('section');
-    root.appendChild(content);
-    anchor.parentNode.insertBefore(root,anchor);
-    mountedOwner=currentUser();
-    root.addEventListener('toggle',()=>{if(root.open)render();});
-    api.onTab(document.body.dataset.npView || 'today');
+    // Never insert the former "Планирование и цели" details into Today.
+    document.getElementById('np-productivity')?.remove();
+    const box = document.getElementById('shared-list');
+    if (!box) return;
+    sharedObserver = new MutationObserver(scheduleShared);
+    sharedObserver.observe(box,{childList:true,subtree:true});
+    document.addEventListener('visibilitychange',()=>{
+      if (!document.hidden && sharedContext()) api.refreshSharedAssignments();
+    });
+    window.addEventListener('online',()=>{
+      if (sharedContext()) api.refreshSharedAssignments();
+    });
+    // Assignment changes do not update the shared list revision; refresh
+    // independently so another participant's edits appear without navigation.
+    window.setInterval(()=>{
+      if (!document.hidden && sharedContext()) api.refreshSharedAssignments();
+    },45000);
+    scheduleShared();
   }
+
   const css = $('style');
-  css.textContent = '.np-productivity{margin:8px 0 12px;padding:12px;'+
-    'border:1px solid var(--border);border-radius:12px;background:var(--secondary)}'+
-    '.np-productivity summary{cursor:pointer;font-size:15px;font-weight:700}'+
-    '.np-productivity h4{font-size:14px;margin:10px 0}'+
-    '.np-productivity-nav{display:flex;gap:6px;padding:8px 0;flex-wrap:wrap!important}'+
-    '.np-productivity-nav button{white-space:normal;flex:1 1 calc(50% - 6px);'+
-    'min-width:0;min-height:44px;overflow-wrap:anywhere}'+
-    '.np-productivity-guide{margin:10px 0;padding:10px 12px;border-left:3px solid var(--link);'+
-    'border-radius:7px;background:var(--bg);font-size:13px;line-height:1.45}'+
-    '.np-productivity-field{display:flex;flex:1 1 155px;flex-direction:column;gap:4px;min-width:0}'+
-    '.np-productivity-label{font-size:13px;font-weight:650}'+
-    '.np-productivity-hint{font-size:11px;line-height:1.35;color:var(--hint);overflow-wrap:anywhere}'+
-    '.np-productivity-field input:not([type=checkbox]),.np-productivity-field select{'+
-    'width:100%;box-sizing:border-box;flex:none;max-width:100%;'+
-    'height:36px!important;min-height:36px!important;max-height:36px!important;'+
-    'padding:2px 8px!important;line-height:normal!important;font-size:14px}'+
-    '.np-productivity-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}'+
-    '.np-productivity input,.np-productivity select{min-width:0;max-width:100%;'+
-    'padding:8px;flex:1 1 120px;background:var(--bg);color:var(--text);'+
-    'border:1px solid var(--border);border-radius:8px}'+
-    '.np-productivity input[type=checkbox]{flex:none;width:17px;height:17px}'+
-    '.np-productivity-button{min-height:40px;padding:8px 10px;border-radius:8px;'+
-    'background:var(--bg);color:var(--text);border:1px solid var(--border);'+
-    'cursor:pointer;font:inherit;font-size:13px}'+
-    '.np-productivity-button.primary,.np-productivity-button[aria-pressed=true]{'+
-    'background:var(--btn);color:var(--btn-text)}'+
-    '.np-productivity-card{padding:10px;margin:8px 0;display:grid;gap:6px;'+
-    'background:var(--bg);border:1px solid var(--border);border-radius:10px;overflow-wrap:anywhere}'+
-    '.np-productivity-muted{font-size:12px;opacity:.8;overflow-wrap:anywhere}'+
-    '.np-productivity-card progress{width:100%;height:12px}'+
-    '#np-productivity-status[data-error=true]{color:var(--danger,#f66)}';
+  css.textContent = [
+    '.np-sh-assignment{padding:8px 10px 10px;border-top:1px solid var(--border);',
+    'display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0}',
+    '.np-sh-assignment-summary{font-size:12px;color:var(--text);',
+    'overflow-wrap:anywhere;flex:1 1 150px;min-width:0}',
+    '.np-sh-assignment-button{font:inherit;font-size:12px;cursor:pointer;',
+    'min-height:34px;padding:6px 10px;background:var(--bg);color:var(--text);',
+    'border:1px solid var(--border);border-radius:8px}',
+    '.np-sh-assignment-button.primary{background:var(--btn);color:var(--btn-text)}',
+    '.np-sh-assignment-editor{display:flex;flex-wrap:wrap;gap:8px;',
+    'width:100%;align-items:end;padding:6px 0 0}',
+    '.np-sh-assignment-editor .np-productivity-field{display:flex;flex:1 1 140px;',
+    'min-width:0;flex-direction:column;gap:5px;font-size:12px}',
+    '.np-sh-assignment-editor input,.np-sh-assignment-editor select{font:inherit;',
+    'height:40px;max-width:100%;box-sizing:border-box;border:1px solid var(--border);',
+    'border-radius:8px;background:var(--bg);color:var(--text);padding:6px}',
+    '.np-sh-assignment-editor .np-productivity-row{display:flex;gap:7px;flex-wrap:wrap}',
+    '.np-sh-assignment-editor .np-productivity-label{font-weight:650}',
+    '.np-sh-assignment-editor .np-productivity-hint{font-size:11px;opacity:.8}',
+    '.np-sh-assignment-status{width:100%;font-size:12px}',
+    '.np-sh-assignment-status[data-error=true],.np-sh-assignment-error{color:var(--danger,#e66)}',
+    '.np-sh-assignment-error{padding:8px 12px;display:flex;align-items:center;',
+    'gap:8px;flex-wrap:wrap;font-size:12px}'
+  ].join('');
   document.head.appendChild(css);
   if (document.readyState === 'loading')
     document.addEventListener('DOMContentLoaded',init,{once:true});
