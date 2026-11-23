@@ -7,18 +7,20 @@ const { JSDOM } = require('jsdom');
 
 const source = fs.readFileSync(path.join(__dirname, 'miniapp_overview.js'), 'utf8');
 
-function fixture(payload) {
+function fixture(payload, navigation = '') {
   const dom = new JSDOM(
     '<!doctype html><html><head></head><body data-np-view="today">' +
+    navigation +
     '<div id="today-quick-entry"></div>' +
     '<div id="reminders-list"></div></body></html>',
     {url:'https://npcore.example', runScripts:'outside-only'}
   );
   const {window} = dom;
-  const navigation = [], voice = [], created = [], requests = [];
+  const visited = [], voice = [], created = [], requests = [], games = [];
   window.currentTab = 'today';
   window._npcoreTodayPayload = payload;
-  window.showTab = (tab, id) => { navigation.push([tab, id]); };
+  window.showTab = (tab, id) => { visited.push([tab, id]); };
+  window.openGame = () => games.push('game');
   window.qaddOpen = opts => voice.push(opts);
   window.openCreateModal = () => created.push('reminder');
   window.qcOpen = mode => created.push(mode);
@@ -34,7 +36,7 @@ function fixture(payload) {
   window.eval(source);
   if (window.document.readyState === 'loading')
     window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
-  return {window, navigation, voice, created, requests, dom};
+  return {window, navigation:visited, voice, created, requests, games, dom};
 }
 
 test('Today mounts action center without duplicate focus cards', () => {
@@ -96,4 +98,144 @@ test('Switching Telegram accounts keeps action center intact without showing cac
   assert.equal(f.window.document.getElementById('np-overview-focus'), null);
   assert.ok(f.window.document.getElementById('np-actions-trigger'));
   assert.doesNotMatch(f.window.document.body.textContent,/Private account A task/);
+});
+
+
+const sampleNav = [
+  ['today','☀️','Сегодня'], ['reminders','🔔','Напоминания'],
+  ['notes','📝','Заметки'], ['memes','😂','Мемы'],
+  ['todos','✅','Задачи'], ['map','🗺️','Карта'],
+  ['shop','🛒','Купить'], ['subs','💳','Подписки'],
+  ['expenses','💸','Расходы'], ['meters','🧮','Счётчики'],
+  ['calculator','📐','Калькулятор'], ['colleagues','👔','Коллеги'],
+  ['shared','👥','Общие'], ['watch','👁','Слежение'],
+  ['words','📚','Словарь'], ['spell','✍️','Правописание'],
+  ['translator','🌐','Переводчик'], ['checks','🏋️','Тренировка'],
+  ['checks2','📋','Чек-лист'], ['calendar','📅','Календарь'],
+  ['birthdays','🎂','Дни рождения'], ['search','🔍','Поиск'],
+  ['help','📖','Команды'], ['qa','🧪','Тестирование'],
+  ['dev','🛠','Разработка'], ['system','🖥️','Система'],
+  ['vault','🔐','Пароли'], ['gpt','💬','GPT'],
+  ['storage','📁','Хранилище'], ['game','🎮','Игра']
+];
+function navigationMarkup(entries = sampleNav) {
+  return '<div class="tabs">' + entries.map(([id,icon,title]) =>
+    '<button class="tab" data-tab="' + id + '">' +
+      '<span class="tab-icon">' + icon + '</span>' +
+      '<span class="tab-label">' + title + '</span>' +
+      '<span class="counter">99</span></button>'
+  ).join('') + '</div>';
+}
+function openCenter(window) {
+  const trigger = window.document.getElementById('np-actions-trigger');
+  if (trigger.getAttribute('aria-expanded') === 'false') trigger.click();
+  return window.document.getElementById('np-actions-menu');
+}
+
+test('all 30 real MiniApp navigation sections and six creation commands appear', () => {
+  const f = fixture(null, navigationMarkup());
+  const actual = f.window.NPMiniappOverview.listActions();
+  const paths = actual.filter(item=>item.id.startsWith('tab:'));
+  assert.equal(paths.length, sampleNav.length);
+  assert.deepEqual(paths.map(item=>item.id), sampleNav.map(row=>'tab:'+row[0]));
+  const create = actual.filter(item=>!item.id.startsWith('tab:'));
+  assert.deepEqual(create.map(item=>item.id),
+    ['voice','text','reminder','todo','note','meme']);
+  const menu = openCenter(f.window);
+  assert.equal(menu.hidden,false);
+  assert.equal(menu.querySelectorAll('[data-action-id]').length,36);
+  assert.match(menu.textContent,/Создать и добавить/);
+  assert.match(menu.textContent,/Финансы и покупки/);
+  assert.match(menu.textContent,/Система и настройки/);
+  assert.doesNotMatch(menu.textContent,/99/,'navigation counters must not become titles');
+});
+
+test('search filters across categories and routes to actual section handlers', () => {
+  const f = fixture(null,navigationMarkup());
+  const menu = openCenter(f.window);
+  const search = menu.querySelector('.np-action-search');
+  search.value = 'расхо';
+  search.dispatchEvent(new f.window.Event('input',{bubbles:true}));
+  const entries = [...menu.querySelectorAll('[data-action-id]')];
+  assert.deepEqual(entries.map(node=>node.dataset.actionId),['tab:expenses']);
+  entries[0].click();
+  assert.deepEqual(f.navigation,[['expenses',undefined]]);
+  assert.equal(menu.hidden,true);
+  assert.equal(f.window.document.getElementById('np-actions-trigger').getAttribute('aria-expanded'),'false');
+  openCenter(f.window);
+  assert.equal(menu.querySelectorAll('[data-action-id]').length,36,'search resets on reopening');
+
+  menu.querySelector('[data-action-id="tab:game"]').click();
+  assert.deepEqual(f.games,['game'],'game uses its own handler, not showTab');
+});
+
+test('hidden and unavailable tabs cannot be searched or launched', async () => {
+  const f = fixture(null,navigationMarkup());
+  const doc = f.window.document;
+  const nav = doc.querySelector('.tabs');
+  nav.querySelector('[data-tab="notes"]').classList.add('np-tab-hidden');
+  nav.querySelector('[data-tab="expenses"]').hidden = true;
+  nav.querySelector('[data-tab="spell"]').style.display = 'none';
+  const menu = openCenter(f.window);
+  const actions = f.window.NPMiniappOverview.listActions().map(a=>a.id);
+  for (const id of ['tab:notes','note','tab:expenses','tab:spell'])
+    assert.equal(actions.includes(id),false,id);
+  assert.equal(f.window.NPMiniappOverview.action('note'),false);
+  assert.deepEqual(f.created,[]);
+  const search = menu.querySelector('.np-action-search');
+  search.value = 'замет';
+  search.dispatchEvent(new f.window.Event('input',{bubbles:true}));
+  assert.equal(menu.querySelectorAll('[data-action-id]').length,0);
+  nav.querySelector('[data-tab="notes"]').classList.remove('np-tab-hidden');
+  await new Promise(resolve=>f.window.setTimeout(resolve,0));
+  assert.equal(menu.querySelectorAll('[data-action-id]').length,2,
+    'restored tab and New note must immediately return to the search');
+});
+
+test('favorites persist per Telegram identity and star never executes navigation', () => {
+  const f = fixture(null,navigationMarkup());
+  const {window, navigation} = f;
+  window.Telegram={WebApp:{initDataUnsafe:{user:{id:111}}}};
+  let menu=openCenter(window);
+  const row = menu.querySelector('[data-action-id="tab:expenses"]').parentElement;
+  const star = row.querySelector('.np-action-favorite');
+  star.click();
+  assert.deepEqual(navigation,[]);
+  assert.equal(window.document.getElementById('np-actions-trigger').getAttribute('aria-expanded'),'true');
+  assert.ok(menu.querySelector('[data-action-id="tab:expenses"]'));
+  assert.match(menu.textContent,/Избранное/);
+  assert.equal(JSON.parse(window.localStorage.getItem('npcore-actions-v1:111')).favorites[0],'tab:expenses');
+  window.Telegram={WebApp:{initDataUnsafe:{user:{id:222}}}};
+  f.window.NPMiniappOverview.onTab('today');
+  menu=openCenter(window); // close and reopen
+  assert.doesNotMatch(menu.textContent,/Избранное/);
+  assert.equal(window.localStorage.getItem('npcore-actions-v1:222'),null);
+  window.Telegram={WebApp:{initDataUnsafe:{user:{id:111}}}};
+  f.window.document.getElementById('np-actions-trigger').click();
+  menu=openCenter(window);
+  assert.match(menu.textContent,/Избранное/);
+});
+
+test('newly added sections appear automatically and favorites are removed when hidden', () => {
+  const f=fixture(null,navigationMarkup());
+  const {window}=f,doc=window.document;
+  openCenter(window);
+  const extra=doc.createElement('button');
+  extra.className='tab';extra.dataset.tab='new-module';
+  extra.innerHTML='<span class="tab-icon">🆕</span><span class="tab-label">Новый раздел</span>';
+  doc.querySelector('.tabs').appendChild(extra);
+  assert.ok(window.NPMiniappOverview.listActions().some(a=>a.id==='tab:new-module'));
+  extra.classList.add('np-tab-hidden');
+  assert.equal(window.NPMiniappOverview.listActions().some(a=>a.id==='tab:new-module'),false);
+});
+
+test('Escape closes the action center and returns focus to trigger', () => {
+  const f=fixture(null,navigationMarkup());
+  const {window}=f;
+  const menu=openCenter(window);
+  const search=menu.querySelector('.np-action-search');
+  search.focus();
+  search.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  assert.equal(menu.hidden,true);
+  assert.equal(window.document.activeElement.id,'np-actions-trigger');
 });
