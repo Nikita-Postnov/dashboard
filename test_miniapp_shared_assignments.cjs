@@ -53,7 +53,8 @@ class Element {
     return selector.split(',').some(part=>{
       part=part.trim();
       if (part[0]==='#') return this.id===part.slice(1);
-      if (part[0]==='.') return this.className.split(/\s+/).includes(part.slice(1));
+      if (part[0]==='.') return part.slice(1).split('.').every(name=>
+        this.className.split(/\s+/).includes(name));
       if (part==='[data-np-assignment-toggle]')
         return Object.prototype.hasOwnProperty.call(this.dataset,'npAssignmentToggle');
       return this.tagName.toLowerCase()===part;
