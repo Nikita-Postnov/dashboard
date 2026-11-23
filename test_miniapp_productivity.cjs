@@ -56,6 +56,8 @@ function fixture(changes={}) {
   if(w.document.readyState==='loading')w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
   const root=w.document.getElementById('np-productivity');
   assert.ok(root);
+  assert.equal(root.open,false,'planning workspace stays closed on Today');
+  assert.ok(w.document.getElementById('np-productivity-launch'));
   const open=async (tab)=>{
     root.open=true;
     root.dispatchEvent(new w.Event('toggle'));

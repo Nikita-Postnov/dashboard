@@ -1,5 +1,6 @@
 """✍️ Правописание: /api/spell — ИИ + Яндекс.Спеллер; нецензурные слова проверяются как обычные."""
 import os
+from pathlib import Path
 import sys
 
 import pytest
@@ -100,7 +101,7 @@ def test_prompt_allows_obscene():
 
 
 def test_no_hint_line_and_short_placeholder():
-    html = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    html = (Path(__file__).with_name("miniapp.html").read_text(encoding="utf-8") + "\n" + Path(__file__).with_name("miniapp_spell.js").read_text(encoding="utf-8"))
     assert "Проверяю любые слова" not in html and "sp-hint" not in html      # подпись убрана по просьбе
     assert 'placeholder="Слово, фраза или предложение"' in html
 
@@ -142,7 +143,7 @@ def test_old_answer_without_meanings_ok(cl, monkeypatch):
 
 
 def test_meanings_block_in_miniapp():
-    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    h = (Path(__file__).with_name("miniapp.html").read_text(encoding="utf-8") + "\n" + Path(__file__).with_name("miniapp_spell.js").read_text(encoding="utf-8"))
     for s in ("📖 Зависит от значения", "class=\"sp-mean", "пишется по-разному в зависимости от значения",
               "«в течение дня» / «в течении реки»"):
         assert s in h, s
@@ -353,7 +354,7 @@ def test_cards_only_when_pair_switched_and_minimal_edits(cl, monkeypatch):
 
 
 def test_result_scrolls_into_view():
-    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    h = (Path(__file__).with_name("miniapp.html").read_text(encoding="utf-8") + "\n" + Path(__file__).with_name("miniapp_spell.js").read_text(encoding="utf-8"))
     assert "SPELLSCROLL v2" in h and "setTimeout(go, kb ? 380 : 0)" in h
 
 
@@ -404,5 +405,5 @@ def test_conjunction_rewrite_replaced_by_minimal_comma(cl, monkeypatch):
 
 def test_history_single_delete():
     """SPELLHISTDEL v1: у каждой записи в «Недавних» свой ✕, удаляет только её."""
-    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    h = (Path(__file__).with_name("miniapp.html").read_text(encoding="utf-8") + "\n" + Path(__file__).with_name("miniapp_spell.js").read_text(encoding="utf-8"))
     assert "window.spellDelHist" in h and "event.stopPropagation();spellDelHist(" in h and "sp-hist-x" in h

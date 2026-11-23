@@ -20715,124 +20715,70 @@ window.wdOwnSave = async function () {
 })();
 </script>
 <script>
-// ─────── SPELLTAB v1: «✍️ Правописание» — проверка слова (мат тоже), ИИ + Яндекс.Спеллер ───────
+/* Отложенная загрузка: Правописание и Финансы не нужны на первом экране. */
 (function () {
-  var HK = 'spell_hist_v1', busy = false;
-  function esc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
-  function hist() { try { return JSON.parse(localStorage.getItem(HK) || '[]'); } catch (e) { return []; } }
-  function saveHist(h) { try { localStorage.setItem(HK, JSON.stringify(h.slice(0, 20))); } catch (e) {} }
-  function renderHist() {
-    var box = document.getElementById('sp-hist-box'); if (!box) return;
-    var h = hist();
-    box.innerHTML = !h.length ? '' :
-      '<div class="sp-hist-h"><span>Недавние</span><button onclick="spellClearHist()">Очистить</button></div>' +
-      '<div class="sp-hist">' + h.map(function (x, i) {
-        var mark=x.status==='variant'?'≈':x.status==='slang'?'📖':x.status==='correct'?'✅':x.status==='incorrect'?'❌':'↻';
-        return '<div class="sp-hist-entry"><button onclick="spellAgain(this)" data-w="' + esc(x.t) + '" title="Проверить снова">' + mark + ' ' + esc(x.t) + '</button>' +
-          '<button class="sp-hist-x" title="Удалить" onclick="event.stopPropagation();spellDelHist(' + i + ')">✕</button></div>';
-      }).join('') + '</div>';
+  'use strict';
+  var jobs = Object.create(null);
+  var config = {
+    spell: {url:'/miniapp/spell.js?v=20261123-lazy1',tab:'spell',label:'Правописание'},
+    finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'}
+  };
+  function errorView(which, retry) {
+    var tab = which === 'spell' ? 'spell' : document.body.dataset.npView;
+    var host = document.getElementById(tab + '-list');
+    if (!host || document.body.dataset.npView !== tab) return;
+    var box = document.createElement('div');
+    box.className = 'empty';
+    box.textContent = 'Не удалось загрузить модуль. Проверь соединение.';
+    var button = document.createElement('button');
+    button.type = 'button'; button.textContent = 'Повторить загрузку';
+    button.onclick = retry;
+    box.appendChild(button);
+    host.replaceChildren(box);
   }
-  window.spellResize = function (el) {
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = Math.min(200, Math.max(64, el.scrollHeight)) + 'px';
-  };
+  function ensure(which) {
+    var item = config[which];
+    if (!item) return Promise.reject(Error('Unknown module'));
+    if (jobs[which]) return jobs[which];
+    var started = performance.now();
+    jobs[which] = new Promise(function (resolve, reject) {
+      var script = document.createElement('script');
+      script.src = item.url;
+      script.onload = function () {
+        window.NPMiniappPerformance?.moduleLoaded(item.label,performance.now()-started);
+        resolve();
+      };
+      script.onerror = function () {
+        script.remove();
+        reject(Error('Не удалось загрузить ' + item.label));
+      };
+      document.head.appendChild(script);
+    }).catch(function (err) {
+      jobs[which] = null; // Следующая попытка не заблокирована.
+      throw err;
+    });
+    return jobs[which];
+  }
+  window.NPLazyModules = {ensure:ensure};
   window.loadSpell = function () {
-    var box = document.getElementById('spell-list'); if (!box) return;
-    if (!document.getElementById('sp-in')) {
-      box.innerHTML =
-        '<div class="sp-form"><textarea id="sp-in" rows="2" maxlength="500" placeholder="Слово, фраза или предложение" autocomplete="off" ' +
-        'autocapitalize="off" autocorrect="off" spellcheck="false" ' +
-        'style="flex:1;min-width:0;min-height:64px;max-height:200px;box-sizing:border-box;resize:none;overflow-y:auto;" ' +
-        'oninput="spellResize(this)"></textarea>' +
-      '<button id="sp-btn" onclick="spellCheck()">Проверить</button></div>' +
-        '<div id="sp-res"></div><div id="sp-hist-box"></div>';
-    }
-    renderHist();
+    return ensure('spell').then(function () {
+      if (document.body.dataset.npView === 'spell') return window.loadSpell();
+    }).catch(function () { errorView('spell',window.loadSpell); });
   };
-  window.spellAgain = function (el) { var i = document.getElementById('sp-in'); i.value = el.getAttribute('data-w'); spellResize(i); spellCheck(); };
-  window.spellClearHist = function () { saveHist([]); renderHist(); };
-  window.spellDelHist = function (i) {         // SPELLHISTDEL v1: удалить одну запись из «Недавних»
-    var h = hist(); if (i < 0 || i >= h.length) return;
-    h.splice(i, 1); saveHist(h); renderHist();
+  window.loadExpenses = function () {
+    return ensure('finance').then(function () {
+      if (document.body.dataset.npView === 'expenses') return window.loadExpenses();
+    }).catch(function () { errorView('finance',window.loadExpenses); });
   };
-  window.spellCopy = function (el) {
-    var w = el.getAttribute('data-w');
-    try { navigator.clipboard.writeText(w).then(function () { toast('Скопировано: ' + w); }, function () { toast(w); }); } catch (e) { toast(w); }
-    try { Telegram.WebApp.HapticFeedback.selectionChanged(); } catch (e) {}
+  window.loadMeters = function () {
+    return ensure('finance').then(function () {
+      if (document.body.dataset.npView === 'meters') return window.loadMeters();
+    }).catch(function () { errorView('finance',window.loadMeters); });
   };
-  window.spellCheck = async function () {
-    var inp = document.getElementById('sp-in'), btn = document.getElementById('sp-btn'), res = document.getElementById('sp-res');
-    var t = (inp.value || '').trim().replace(/\s+/g, ' ');
-    if (!t || busy) { if (!t) inp.focus(); return; }
-    busy = true; btn.disabled = true; btn.textContent = '…';
-    res.innerHTML = '<div class="sp-card"><div class="loading" style="padding:4px 0;">Проверяю «' + esc(t) + '»…</div></div>';
-    try {
-      var r = await fetch('/api/spell', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: t }) });
-      var d = await r.json();
-      if (!d || !d.ok) { res.innerHTML = '<div class="sp-card"><div class="sp-head">⚠️ ' + esc((d && (d.error || d.detail)) || 'Не получилось') + '</div></div>'; return; }
-      var head = d.partial
-      ? (d.correct
-        ? '⚠️ <span class="w">«' + esc(d.text) + '»</span> — проверка неполная: ошибок не обнаружено'
-        : '⚠️ <span class="w">«' + esc(d.text) + '»</span> — проверка неполная: возможны ошибки')
-      : d.correct
-        ? (d.meanings && d.meanings.length
-          ? '⚖️ <span class="w">«' + esc(d.text) + '»</span> — пишется по-разному в зависимости от значения'
-          : '✅ <span class="w">«' + esc(d.text) + '»</span> — ошибок не найдено')
-        : '❌ <span class="w">«' + esc(d.text) + '»</span> — ' + (d.variants.length || (d.meanings && d.meanings.length) ? 'ошибка' : 'похоже, такого слова нет');
-      if(d.status==='variant')head='≈ <span class="w">«'+esc(d.text)+'»</span> — жаргонный вариант';
-      else if(d.status==='slang')head='📖 <span class="w">«'+esc(d.text)+'»</span> — основное жаргонное написание';
-      if (d.obscene) head += ' <span class="sp-badge">🔞 нецензурное</span>';
-      var shownVariants=(d.variants || []).slice();
-      if(d.status==='variant' && d.preferred)shownVariants.unshift({word:d.preferred,note:'Основное написание в словарной статье'});
-      var vars = shownVariants.map(function (v) {
-        return '<div class="sp-var" onclick="spellCopy(this)" data-w="' + esc(v.word) + '"><b>' + esc(v.word) + '</b>' +
-          (v.note ? '<span>' + esc(v.note) + '</span>' : '') + '</div>';
-      }).join('');
-      var means = (d.meanings || []).map(function (m, i, all) {
-        var ex = esc(m.example || '');
-        if (ex && m.word) {                       // само написание в примере — выделить
-          var wq = esc(m.word).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          ex = ex.replace(new RegExp('(' + wq + ')', 'i'), '<mark>$1</mark>');
-        }
-        var gs = i > 0 && m.g != null && m.g !== all[i - 1].g;   // вторая пара — с отступом
-        return '<div class="sp-mean' + (gs ? ' gs' : '') + '" onclick="spellCopy(this)" data-w="' + esc(m.word) + '"><b>' + esc(m.word) + '</b>' +
-          (m.when ? '<div class="wh">' + esc(m.when) + '</div>' : '') +
-          (ex ? '<div class="ex">' + ex + '</div>' : '') + '</div>';
-      }).join('');
-      var meta = esc(d.source || '');
-      if(d.dictionary_url && d.dictionary_url.indexOf('https://ru.wiktionary.org/wiki/')===0)meta += ' · <a href="'+esc(d.dictionary_url)+'" target="_blank" rel="noopener noreferrer">Словарная статья</a>';
-      if (d.correct && d.speller && d.speller.length && !d.partial)
-        meta += ' · Спеллер не знает этого слова (предлагал: ' + esc(d.speller.slice(0, 3).join(', ')) + ') — для мата и редких слов это нормально';
-      res.innerHTML = '<div class="sp-card"><div class="sp-head">' + head + '</div>' +
-        (vars ? '<div class="sp-vars">' + vars + '</div>' : '') +
-        (means ? '<div class="sp-mean-h">📖 Зависит от значения</div>' + means : '') +
-        (d.comment ? '<div class="sp-comment">' + esc(d.comment) + '</div>' : '') +
-        '<div class="sp-meta">' + meta + '</div></div>';
-      try { Telegram.WebApp.HapticFeedback.notificationOccurred(d.correct && d.status!=='variant' ? 'success' : 'warning'); } catch (e) {}
-      try {                                   // SPELLSCROLL v2: ответ ушёл ниже экрана — показать его
-        // Сначала убрать клавиатуру и дождаться, пока она закроется: на телефоне экран в это время
-        // меняет высоту и сбивает прокрутку, начатую сразу (v1 так и не доезжала до ответа).
-        var kb = document.activeElement === inp;
-        if (kb) inp.blur();
-        var card = res.firstChild, tries = 0;
-        var go = function () {
-          if (!card.isConnected) return;
-          var rc = card.getBoundingClientRect();
-          if (rc.top < 0 || rc.top > window.innerHeight * 0.35) {
-            window.scrollTo({ top: Math.max(0, window.scrollY + rc.top - 8), behavior: 'smooth' });
-            if (++tries < 3) setTimeout(go, 450);   // экран ещё менял высоту — догоняем
-          }
-        };
-        setTimeout(go, kb ? 380 : 0);
-      } catch (e) {}
-      if (!d.partial) {
-        var h = hist().filter(function (x) { return x.t.toLowerCase() !== d.text.toLowerCase(); });
-        h.unshift({ t: d.text, ok: !!d.correct, status:d.status || (d.correct?'correct':'incorrect') }); saveHist(h); renderHist();
-      }
-    } catch (e) {
-      res.innerHTML = '<div class="sp-card"><div class="sp-head">⚠️ Нет связи с сервером</div></div>';
-    } finally { busy = false; btn.disabled = false; btn.textContent = 'Проверить'; }
+  window.expEdit = function (id) {
+    return ensure('finance').then(function () {
+      if (document.body.dataset.npView === 'expenses') return window.expEdit(id);
+    }).catch(function () { errorView('finance',function () { window.expEdit(id); }); });
   };
 })();
 </script>
@@ -21565,365 +21511,6 @@ window.vaultImportMigration = function (url) {
 })();
 </script>
 <script>
-// ─────── EXPENSES v1: 💸 расходы ───────
-// Категории — те же, что в dashboard.py _EXP_CATS (тест сверяет).
-var _EXP_CATS = [['food', '🍎', 'Продукты'], ['cafe', '🍽', 'Кафе и еда'], ['transport', '🚕', 'Транспорт'],
-  ['home', '🏠', 'Дом и ЖКХ'], ['connect', '📱', 'Связь и подписки'], ['health', '💊', 'Здоровье'],
-  ['clothes', '👕', 'Одежда'], ['gifts', '🎁', 'Подарки'], ['fun', '🎮', 'Развлечения'], ['other', '📦', 'Другое']];
-var _expMonth = null, _expData = null, _expCat = null, _expEditId = null;
-var _receiptScript = null;
-window.expReceiptOpen = async function (id) {
-  if (typeof hideFabPopover === 'function') hideFabPopover();
-  try {
-    if (!window.NPReceipts) {
-      if (!_receiptScript) _receiptScript = new Promise(function (resolve, reject) {
-        var script = document.createElement('script'); script.src = '/miniapp/receipts.js';
-        script.onload = resolve;
-        script.onerror = function () { _receiptScript = null; script.remove(); reject(Error('Не удалось загрузить чеки. Повторить')); };
-        document.head.appendChild(script);
-      });
-      await _receiptScript;
-    }
-    await window.NPReceipts.open(id);
-  } catch (error) { toast(error.message || 'Не удалось открыть чек'); }
-};
-function _expCatOpts(sel) {
-  return _EXP_CATS.map(function (c) {
-    return '<option value="' + c[0] + '"' + (c[0] === sel ? ' selected' : '') + '>' + c[1] + ' ' + c[2] + '</option>';
-  }).join('');
-}
-window._expCatOpts = _expCatOpts;
-function _expDay(iso) {
-  var p = String(iso || '').split('-');
-  return p.length === 3 ? (p[2] + '.' + p[1]) : '';
-}
-window.loadExpenses = loadExpenses;
-async function loadExpenses() {
-  var box = document.getElementById('expenses-list');
-  if (!box) return;
-  _keepScroll('expenses-list');
-  if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.exp-sum')) box.innerHTML = '<div class="loading">Загрузка...</div>';
-  try {
-    var d = await _cachedJson('/api/expenses' + (_expMonth ? '?month=' + encodeURIComponent(_expMonth) : ''));
-    if (window.NPWorkspace?.deferRender('expenses')) return;
-    if (!d || !d.ok) throw new Error('bad');
-    _expData = d;
-    _expRender(box, d);
-  } catch (e) {
-    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing()) box.innerHTML = '<div class="empty">Ошибка загрузки</div>';
-  }
-}
-function _expRender(box, d) {
-  var cats = (d.categories || []).map(function (c) {
-    return '<div class="exp-cat' + (_expCat === c.category ? ' sel' : '') + '" onclick="expFilter(\'' + c.category + '\')">' +
-      '<div class="r"><span>' + c.emoji + ' ' + escHtml(c.title) + '</span><span>' + escHtml(c.label) + ' · ' + c.pct + '%</span></div>' +
-      '<div class="bar"><i style="width:' + Math.max(2, c.pct) + '%"></i></div></div>';
-  }).join('');
-  var html = '<div class="exp-sum">' +
-    '<div class="exp-nav">' +
-      '<button ' + (d.prev_month ? 'onclick="expMonth(\'' + d.prev_month + '\')"' : 'disabled') + ' aria-label="Прошлый месяц">‹</button>' +
-      '<span>' + escHtml(d.month_label) + '</span>' +
-      '<button ' + (d.next_month ? 'onclick="expMonth(\'' + d.next_month + '\')"' : 'disabled') + ' aria-label="Следующий месяц">›</button>' +
-    '</div>' +
-    '<div class="big">' + escHtml(d.total_label) + '</div>' +
-    '<div class="sub">' + (d.count ? escHtml(d.cmp_label || (d.count + ' ' + _expWord(d.count))) : 'трат нет') + '</div>' +
-    (cats ? '<div class="exp-cats">' + cats + '</div>' : '') +
-  '</div>' +
-  '<div class="receipt-toolbar"><button class="btn-secondary" onclick="expReceiptOpen()">' +
-    (_personalLocal.getItem('expense_receipt_draft_v1:new') ? '🧾 Продолжить чек' : '🧾 Чек') + '</button>' +
-    '<button class="btn-primary" onclick="expEdit(null)">＋ Трата</button></div>' +
-  '<div class="subs-quick">' +
-    '<input id="exp-in" placeholder="такси 450 · вчера кофе 220" enterkeyhint="done" ' +
-      'onkeydown="if(event.key===\'Enter\')expQuick()">' +
-    '<button onclick="expQuick()" aria-label="Записать">＋</button>' +
-  '</div>';
-  if (_expCat) {
-    var cc = _EXP_CATS.filter(function (c) { return c[0] === _expCat; })[0] || ['', '', ''];
-    html += '<div class="exp-filter">Только ' + cc[1] + ' ' + escHtml(cc[2]) +
-      ' <button onclick="expFilter(null)" aria-label="Показать все">✕</button></div>';
-  }
-  var days = (d.days || []).map(function (day) {
-    var its = day.items.filter(function (it) { return !_expCat || it.category === _expCat; });
-    if (!its.length) return '';
-    var tot = _expCat ? its.reduce(function (s, it) { return s + it.amount; }, 0) : null;
-    return '<div class="exp-day"><div class="exp-dh"><span>' + escHtml(day.label) + '</span><span>' +
-      escHtml(tot === null ? day.total_label : _expMoney(tot)) + '</span></div>' +
-      its.map(function (it) {
-        return '<div class="exp-row" onclick="expEdit(' + it.id + ')"><span class="e">' + it.emoji + '</span>' +
-          '<span class="n">' + (it.receipt ? '🧾 ' : '') + escHtml(it.note) + '</span><span class="a">' + escHtml(it.amount_label) + '</span></div>';
-      }).join('') + '</div>';
-  }).join('');
-  html += days || ('<div class="empty">' + (d.is_current ? 'Записать первую трату: «такси 450»' : 'В этом месяце трат нет') + '</div>');
-  box.innerHTML = html;
-}
-function _expWord(n) {
-  var a = n % 100, b = n % 10;
-  if (a > 10 && a < 20) return 'трат';
-  return b === 1 ? 'трата' : (b >= 2 && b <= 4) ? 'траты' : 'трат';
-}
-function _expMoney(v) {
-  var s = (Math.round(v * 100) / 100).toFixed(2).replace(/\.?0+$/, '');
-  var p = s.split('.');
-  return p[0].replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + (p[1] ? ',' + p[1] : '') + ' ₽';
-}
-window.expMonth = function (m) { _expMonth = m; _expCat = null; loadExpenses(); };
-window.expFilter = function (cat) {
-  _expCat = (cat && _expCat !== cat) ? cat : null;
-  if (_expData) _expRender(document.getElementById('expenses-list'), _expData);
-};
-window.expQuick = async function () {
-  var inp = document.getElementById('exp-in');
-  var v = inp ? (inp.value || '').trim() : '';
-  if (!v) { expEdit(null); return; }
-  try {
-    var r = await fetch('/api/expenses', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                           body: JSON.stringify({ text: v }) });
-    var d = await r.json();
-    if (!d.ok) { toast(d.error || 'Не понял'); return; }
-    inp.value = '';
-    var today = _expData && _expData.today;
-    toast('💸 ' + d.items.map(function (it) {
-      return it.emoji + ' ' + it.note + ' · ' + it.amount_label + (it.day !== today ? ' · ' + _expDay(it.day) : '');
-    }).join(', '));
-    _expMonth = null;
-    loadExpenses();
-  } catch (e) { toast('Нет связи'); }
-};
-window.expEdit = function (id) {
-  var it = null;
-  if (id && _expData) (_expData.days || []).forEach(function (d) { d.items.forEach(function (x) { if (x.id === id) it = x; }); });
-  if (it && it.receipt) { expReceiptOpen(it.id); return; }
-  _expEditId = it ? it.id : null;
-  var today = (_expData && _expData.today) || new Date().toISOString().slice(0, 10);
-  document.getElementById('exp-f-title').textContent = it ? 'Трата' : 'Новая трата';
-  document.getElementById('exp-f-amount').value = it ? String(it.amount).replace('.', ',') : '';
-  document.getElementById('exp-f-cat').innerHTML = _expCatOpts(it ? it.category : 'other');
-  document.getElementById('exp-f-note').value = it ? it.note : '';
-  var dt = document.getElementById('exp-f-day');
-  dt.value = it ? it.day : today; dt.max = today;
-  document.getElementById('exp-f-del').style.display = it ? '' : 'none';
-  document.getElementById('exp-overlay').classList.add('show'); window.NPWorkspace?.formOpened("exp-overlay");
-  if (!it) _focusField('exp-f-amount');
-};
-window.expClose = function () { document.getElementById('exp-overlay').classList.remove('show'); };
-window.expSave = async function () {
-  var body = { amount: document.getElementById('exp-f-amount').value, category: document.getElementById('exp-f-cat').value,
-               note: document.getElementById('exp-f-note').value, day: document.getElementById('exp-f-day').value };
-  try {
-    var r = await fetch(_expEditId ? '/api/expenses/' + _expEditId : '/api/expenses', {
-      method: _expEditId ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    var d = await r.json();
-    if (!d.ok) { toast(d.error || 'Ошибка'); return; }
-    expClose();
-    toast(_expEditId ? '✅ Изменено' : '✅ Записано');
-    loadExpenses();
-  } catch (e) { toast('Нет связи'); }
-};
-window.expDel = async function () {
-  if (!_expEditId || !confirm('Удалить трату?')) return;
-  try {
-    var d = await (await fetch('/api/expenses/' + _expEditId, { method: 'DELETE' })).json();
-    if (!d.ok) { toast(d.error || 'Ошибка'); return; }
-    expClose(); toast('Удалено'); loadExpenses();
-  } catch (e) { toast('Нет связи'); }
-};
-
-// ─────── METERS v1: 🧮 показания счётчиков ───────
-var _mtrData = null, _mtrOpen = null, _mtrEditId = null;
-window.loadMeters = loadMeters;
-async function loadMeters() {
-  var box = document.getElementById('meters-list');
-  if (!box) return;
-  _keepScroll('meters-list');
-  if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.mtr-card, .mtr-empty')) box.innerHTML = '<div class="loading">Загрузка...</div>';
-  try {
-    var d = await _cachedJson('/api/meters');
-    if (window.NPWorkspace?.deferRender('meters')) return;
-    if (!d || !d.ok) throw new Error('bad');
-    _mtrData = d;
-    _mtrRender(box, d);
-  } catch (e) {
-    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing()) box.innerHTML = '<div class="empty">Ошибка загрузки</div>';
-  }
-}
-function _mtrRender(box, d) {
-  var ms = d.meters || [];
-  var html = '';
-  if (!ms.length) {
-    box.innerHTML = '<div class="mtr-empty"><div class="t">Счётчиков пока нет</div>' +
-      '<div class="h">Добавить воду, свет или газ — потом раз в месяц вносишь цифры, а расход и сравнение с прошлым разом считаются сами.</div>' +
-      '<div class="mtr-presets">' +
-        '<button onclick="mtrPreset([\'cold\',\'hot\'])">💧🔥 Вода: холодная и горячая</button>' +
-        '<button onclick="mtrPreset([\'elec\'])">⚡ Электричество</button>' +
-        '<button onclick="mtrPreset([\'elec_day\',\'elec_night\'])">☀️🌙 Свет день/ночь</button>' +
-        '<button onclick="mtrPreset([\'gas\'])">🔵 Газ</button>' +
-        '<button class="np-action-primary" onclick="mtrAddOpen()">＋ Другой</button>' +
-      '</div></div>';
-    return;
-  }
-  if (d.due) html += '<div class="mtr-due">📅 Пора передать показания за этот месяц</div>';
-  html += '<div class="mtr-acts"><button class="pri" onclick="mtrEnter()">📝 Внести показания</button>' +
-    '<button onclick="mtrCopy()" ' + (d.copy_text ? '' : 'disabled') + '>📋 Для УК</button></div>';
-  html += ms.map(_mtrCard).join('');
-  var days = '<option value="">выкл.</option>';
-  for (var i = 1; i <= 28; i++) days += '<option value="' + i + '"' + (d.prefs.day === i ? ' selected' : '') + '>' + i + '-го</option>';
-  html += '<button class="mtr-add np-action-primary" onclick="mtrAddOpen()">＋ Добавить счётчик</button>' +
-    '<div class="mtr-set"><span>🔔 Напоминать каждый месяц</span>' +
-      '<select id="mtr-p-day" onchange="mtrPrefs()">' + days + '</select>' +
-      '<input id="mtr-p-time" type="time" value="' + escHtml(d.prefs.hhmm || '10:00') + '" onchange="mtrPrefs()"' +
-        (d.prefs.day ? '' : ' style="display:none"') + '></div>';
-  box.innerHTML = html;
-}
-function _mtrCard(m) {
-  var last = m.last;
-  var meta = [];
-  if (m.reset) meta.push('новый отсчёт (меньше прошлого)');
-  if (m.usage_label) meta.push('расход ' + m.usage_label + (m.unit ? ' ' + escHtml(m.unit) : ''));
-  if (m.cost_label) meta.push('≈ ' + m.cost_label);
-  if (typeof m.trend === 'number') meta.push((m.trend > 0 ? '↑ ' : m.trend < 0 ? '↓ ' : '= ') + Math.abs(m.trend) + '% к прошлому');
-  if (last) meta.push((m.done_this_month ? '✅ ' : '') + _expDay(last.day));
-  var hist = (m.history || []).map(function (h) {
-    return '<div class="mtr-hr"><span>' + _expDay(h.day) + '</span><span class="v">' + h.value_label + '</span>' +
-      '<span class="u">' + escHtml(h.usage_label || '') + '</span>' +
-      '<button class="np-danger-icon" onclick="mtrDelReading(' + h.id + ')" aria-label="Удалить">✕</button></div>';
-  }).join('');
-  return '<div class="mtr-card' + (_mtrOpen === m.id ? ' open' : '') + '" id="mtr-' + m.id + '">' +
-    '<div class="mtr-h" onclick="mtrToggle(' + m.id + ')"><span class="e">' + m.emoji + '</span>' +
-      '<span class="n">' + escHtml(m.name) + '</span>' +
-      '<span class="v">' + (last ? last.value_label + (m.unit ? ' <small>' + escHtml(m.unit) + '</small>' : '') : '—') + '</span></div>' +
-    '<div class="mtr-m">' + (meta.length ? meta.join(' · ') : 'показаний ещё нет') + '</div>' +
-    '<div class="mtr-more">' + (hist ? '<div class="mtr-hist">' + hist + '</div>' : '') +
-      '<div class="subs-acts" style="display:flex"><button onclick="mtrAddOpen(' + m.id + ')">✏️ Изменить</button>' +
-      '<button class="np-action-danger" onclick="mtrDel(' + m.id + ')">🗑 Удалить счётчик</button></div></div>' +
-  '</div>';
-}
-window.mtrToggle = function (id) {
-  _mtrOpen = _mtrOpen === id ? null : id;
-  document.querySelectorAll('#meters-list .mtr-card').forEach(function (el) {
-    el.classList.toggle('open', el.id === 'mtr-' + _mtrOpen);
-  });
-};
-async function _mtrPost(url, body, method) {
-  var r = await fetch(url, { method: method || 'POST', headers: { 'Content-Type': 'application/json' },
-                             body: body ? JSON.stringify(body) : undefined });
-  return await r.json();
-}
-window.mtrPreset = async function (kinds) {
-  try {
-    for (var i = 0; i < kinds.length; i++) {
-      var d = await _mtrPost('/api/meters', { kind: kinds[i] });
-      if (!d.ok) { toast(d.error || 'Ошибка'); break; }
-    }
-    await loadMeters();
-    if (_mtrData && _mtrData.meters.length) mtrEnter();
-  } catch (e) { toast('Нет связи'); }
-};
-window.mtrAddOpen = function (id) {
-  var m = null;
-  if (id && _mtrData) m = _mtrData.meters.filter(function (x) { return x.id === id; })[0] || null;
-  _mtrEditId = m ? m.id : null;
-  var kinds = (_mtrData && _mtrData.kinds) || [];
-  var sel = document.getElementById('mtr-a-kind');
-  sel.innerHTML = kinds.map(function (k) {
-    return '<option value="' + k.id + '"' + ((m ? m.kind : 'cold') === k.id ? ' selected' : '') + '>' + k.emoji + ' ' + escHtml(k.title) + '</option>';
-  }).join('');
-  document.getElementById('mtr-a-title').textContent = m ? 'Счётчик' : 'Новый счётчик';
-  document.getElementById('mtr-a-name').value = m ? m.name : '';
-  document.getElementById('mtr-a-unit').value = m ? m.unit : '';
-  document.getElementById('mtr-a-tariff').value = m && m.tariff != null ? String(m.tariff).replace('.', ',') : '';
-  document.getElementById('mtr-a-init').value = '';
-  document.getElementById('mtr-a-init-box').style.display = m ? 'none' : '';
-  if (!m) mtrKindSync();
-  document.getElementById('mtr-add-overlay').classList.add('show'); window.NPWorkspace?.formOpened("mtr-add-overlay");
-  _kbReset();
-  _focusField('mtr-a-name');
-};
-window.mtrKindSync = function () {
-  var k = document.getElementById('mtr-a-kind').value;
-  var info = ((_mtrData && _mtrData.kinds) || []).filter(function (x) { return x.id === k; })[0];
-  if (!info) return;
-  document.getElementById('mtr-a-name').placeholder = info.title;
-  document.getElementById('mtr-a-unit').value = info.unit;
-};
-window.mtrAddClose = function () { document.getElementById('mtr-add-overlay').classList.remove('show'); };
-window.mtrAddSave = async function () {
-  var body = { kind: document.getElementById('mtr-a-kind').value, name: document.getElementById('mtr-a-name').value.trim(),
-               unit: document.getElementById('mtr-a-unit').value.trim(), tariff: document.getElementById('mtr-a-tariff').value.trim() };
-  if (!_mtrEditId) body.initial = document.getElementById('mtr-a-init').value.trim();
-  try {
-    var d = await _mtrPost(_mtrEditId ? '/api/meters/' + _mtrEditId : '/api/meters', body, _mtrEditId ? 'PATCH' : 'POST');
-    if (!d.ok) { toast(d.error || 'Ошибка'); return; }
-    mtrAddClose(); toast(_mtrEditId ? '✅ Сохранено' : '✅ Счётчик добавлен'); loadMeters();
-  } catch (e) { toast('Нет связи'); }
-};
-window.mtrDel = async function (id) {
-  var m = _mtrData && _mtrData.meters.filter(function (x) { return x.id === id; })[0];
-  if (!m || !confirm('Удалить счётчик «' + m.name + '» со всеми показаниями?')) return;
-  try {
-    var d = await _mtrPost('/api/meters/' + id, null, 'DELETE');
-    if (!d.ok) { toast(d.error || 'Ошибка'); return; }
-    _mtrOpen = null; toast('Удалено'); loadMeters();
-  } catch (e) { toast('Нет связи'); }
-};
-window.mtrDelReading = async function (rid) {
-  if (!confirm('Удалить это показание?')) return;
-  try {
-    var d = await _mtrPost('/api/meters/readings/' + rid, null, 'DELETE');
-    if (!d.ok) { toast(d.error || 'Ошибка'); return; }
-    loadMeters();
-  } catch (e) { toast('Нет связи'); }
-};
-window.mtrEnter = function () {
-  if (!_mtrData) return;
-  var today = _mtrData.today;
-  var dt = document.getElementById('mtr-r-day');
-  dt.value = today; dt.max = today;
-  document.getElementById('mtr-r-rows').innerHTML = _mtrData.meters.map(function (m) {
-    var was = m.last ? 'было ' + m.last.value_label + ' · ' + _expDay(m.last.day) : 'первое показание';
-    return '<label for="mtr-r-' + m.id + '">' + m.emoji + ' ' + escHtml(m.name) + (m.unit ? ', ' + escHtml(m.unit) : '') +
-      ' <span class="mtr-was">' + was + '</span></label>' +
-      '<input id="mtr-r-' + m.id + '" data-mid="' + m.id + '" inputmode="decimal" autocomplete="off" placeholder="' +
-        (m.last ? escHtml(m.last.value_label) : '0') + '">';
-  }).join('');
-  document.getElementById('mtr-overlay').classList.add('show'); window.NPWorkspace?.formOpened("mtr-overlay");
-  _focusField(document.querySelector('#mtr-r-rows input'));
-};
-window.mtrEnterClose = function () { document.getElementById('mtr-overlay').classList.remove('show'); };
-window.mtrEnterSave = async function (force) {
-  var items = [];
-  document.querySelectorAll('#mtr-r-rows input').forEach(function (i) {
-    if (i.value.trim()) items.push({ meter_id: Number(i.dataset.mid), value: i.value.trim() });
-  });
-  if (!items.length) { toast('Впиши хотя бы одно показание'); return; }
-  try {
-    var d = await _mtrPost('/api/meters/readings', { day: document.getElementById('mtr-r-day').value, items: items, force: !!force });
-    if (!d.ok && d.need_force) {
-      if (confirm(d.error)) return mtrEnterSave(true);
-      return;
-    }
-    if (!d.ok) { toast(d.error || 'Ошибка'); return; }
-    mtrEnterClose(); toast('✅ Сохранено показаний: ' + d.saved); loadMeters();
-  } catch (e) { toast('Нет связи'); }
-};
-window.mtrCopy = function () {
-  var t = _mtrData && _mtrData.copy_text;
-  if (!t) return;
-  var ok = function () { toast('📋 Скопировано — вставить в сообщение УК'); };
-  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(ok, function () { _copyFallback(t, ok); });
-  else _copyFallback(t, ok);
-};
-window.mtrPrefs = async function () {
-  var day = document.getElementById('mtr-p-day').value;
-  var tm = document.getElementById('mtr-p-time');
-  tm.style.display = day ? '' : 'none';
-  try {
-    var d = await _mtrPost('/api/meters/prefs', { day: day ? Number(day) : null, hhmm: tm.value || '10:00' });
-    if (!d.ok) { toast(d.error || 'Ошибка'); return; }
-    toast(d.day ? '🔔 Напомню ' + d.day + '-го числа в ' + d.hhmm : '🔕 Напоминание выключено');
-    loadMeters();
-  } catch (e) { toast('Нет связи'); }
-};
-
 // ─────── BDAYGIFT v1: идеи подарков ───────
 window.bdayGiftIdeas = async function () {
   if (_editingBdayIdx === null) return;
@@ -22651,6 +22238,7 @@ window.loadDev = async function _devLazy () {
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
 })();
 </script>
+<script src="/miniapp/performance.js?v=20261123-lazy1" defer></script>
 <script src="/miniapp/record-edit.js" defer></script>
 <script src="/miniapp/resilience.js" defer></script>
 <script src="/miniapp/overview.js?v=20261119-focus-dedup1" defer></script>

@@ -186,12 +186,16 @@ def test_public_modules_have_etags_and_gzip(workspace,name):
     assert client.get(url,headers={'If-None-Match':response.headers['etag']}).status_code == 304
 
 
-def test_module_hash_is_part_of_html_version():
+def test_module_hash_is_part_of_html_version(monkeypatch):
     root = Path(__file__).parent
     value = hashlib.sha256()
     for name in ('miniapp_workspace.js','miniapp_records.js','miniapp_devtools.js','miniapp_qa_tools.js','miniapp_receipts.js','miniapp_shared_images.js','miniapp_calculator.js','miniapp_today_shared_widget.js'):
         value.update(name.encode()); value.update((root/name).read_bytes())
-    html = (root/'miniapp.html').read_text()
+    html_path = str(root/'miniapp.html')
+    monkeypatch.setattr(D, '_MINIAPP_HTML', html_path)
+    # The served page, not the static source, carries the current module hash.
+    entry = D._app_html_entry(html_path)
+    html = entry['raw'].decode('utf-8')
     assert 'WORKSPACE-ASSETS:'+value.hexdigest() in html
     assert '/miniapp/today-shared-widget.js' in html
 

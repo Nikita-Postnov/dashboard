@@ -26,6 +26,7 @@
   var actionTrigger = null, actionMenu = null, actionSearch = null;
   var actionResults = null, actionCount = null;
   var actionUsage = {favorites:[],hits:{}}, actionOwner = null;
+  var expandedGroups = Object.create(null);
 
   var actionGroups = [
     ['create', 'Создать и добавить'],
@@ -57,7 +58,9 @@
     {id:'todo', title:'✅ Новая задача', group:'create',
       tab:'todos', handler:'qcOpen'},
     {id:'note', title:'📝 Новая заметка', group:'create',
-      tab:'notes', handler:'qcOpen'}
+      tab:'notes', handler:'qcOpen'},
+    {id:'expense', title:'💸 Новый расход', group:'create',
+      tab:'expenses', handler:'expEdit', keywords:'трата покупка деньги сумма'}
   ];
 
   function userActionKey() {
@@ -113,7 +116,7 @@
       if (typeof window[item.handler] !== 'function') return;
       actions.push({
         id:item.id, title:item.title, group:item.group,
-        search:item.title + ' ' + item.keywords
+        search:item.title + ' ' + (item.keywords || '')
       });
     });
     nav.forEach(function (el) {
@@ -171,10 +174,16 @@
     saveActionUsage();
     renderActions();
   }
-  function addActionSection(title, items) {
+  function addActionSection(groupId, title, items) {
     if (!items.length || !actionResults) return;
-    var section = create('section', 'np-action-section');
-    var heading = create('h4', 'np-action-heading', title);
+    var section = create('details', 'np-action-section');
+    section.dataset.group = groupId;
+    section.open = Object.prototype.hasOwnProperty.call(expandedGroups, groupId)
+      ? expandedGroups[groupId] : (groupId === 'create' || groupId === 'favorites');
+    var heading = create('summary', 'np-action-heading', title + ' · ' + items.length);
+    section.addEventListener('toggle', function () {
+      expandedGroups[groupId] = section.open;
+    });
     var grid = create('div', 'np-action-grid');
     items.forEach(function (item) {
       var row = create('div', 'np-action-item');
@@ -202,27 +211,24 @@
   function renderActions() {
     if (!actionResults) return;
     loadActionUsage();
-    var query = normalizeActionQuery(actionSearch ? actionSearch.value : '');
-    var matches = availableActions().filter(function (item) {
-      return actionMatches(item, query);
-    });
+    var matches = availableActions();
     matches.forEach(function (item, index) { item.order = index; });
     actionResults.replaceChildren();
     if (actionCount) actionCount.textContent = 'Доступно: ' + matches.length;
     if (!matches.length) {
       actionResults.appendChild(create('p', 'np-overview-muted',
-        'Ничего не найдено. Измени поисковый запрос или проверь скрытые вкладки в «Системе».'));
+        'Нет доступных действий. Проверь скрытые вкладки в «Системе».'));
       return;
     }
     var pinned = matches.filter(function (item) {
       return actionUsage.favorites.includes(item.id);
     });
-    if (pinned.length) addActionSection('★ Избранное',sortActions(pinned));
+    if (pinned.length) addActionSection('favorites','★ Избранное',sortActions(pinned));
     actionGroups.forEach(function (group) {
       var grouped = matches.filter(function (item) {
         return item.group === group[0] && !actionUsage.favorites.includes(item.id);
       });
-      addActionSection(group[1],sortActions(grouped));
+      addActionSection(group[0],group[1],sortActions(grouped));
     });
   }
 
@@ -255,6 +261,7 @@
       closeActions();
       window.showTab(create.tab);
       if (type === 'reminder') window.openCreateModal();
+      else if (type === 'expense') window.expEdit(null);
       else window.qcOpen(type);
     }
     rememberAction(type);
@@ -278,12 +285,19 @@
     actionMenu.id = 'np-actions-menu';
     actionMenu.hidden = true;
     var top = create('div', 'np-action-searchbar');
-    actionSearch = create('input', 'np-action-search');
-    actionSearch.type = 'search';
-    actionSearch.placeholder = 'Найти действие или раздел';
-    actionSearch.setAttribute('aria-label', 'Поиск по всем действиям');
-    actionSearch.setAttribute('autocomplete', 'off');
-    actionSearch.addEventListener('input', renderActions);
+    actionSearch = create('button', 'np-action-search', '🔎 Найти действие или запись');
+    actionSearch.type = 'button';
+    actionSearch.setAttribute('aria-label', 'Единый поиск по командам, разделам и записям');
+    actionSearch.addEventListener('click', function () {
+      if (typeof window.NPMiniappNext?.openSearch !== 'function') {
+        if (typeof window.showTab === 'function') {
+          closeActions(); window.showTab('search');
+        }
+        return;
+      }
+      closeActions();
+      window.NPMiniappNext.openSearch();
+    });
     actionCount = create('span', 'np-overview-muted');
     top.append(actionSearch, actionCount);
     actionCount.setAttribute('aria-live', 'polite');
@@ -291,7 +305,6 @@
     actionMenu.append(top,actionResults);
     actionTrigger.addEventListener('click', function () {
       if (actionMenu.hidden) {
-        actionSearch.value = '';
         renderActions();
         actionMenu.hidden = false;
       } else closeActions();
@@ -459,18 +472,27 @@
     'position:sticky;top:-10px;padding:4px 0 10px;background:var(--bg);z-index:1}' +
     '.np-action-search{flex:1 1 175px;min-width:0;min-height:40px;' +
     'border:1px solid var(--border);border-radius:9px;padding:8px 11px;' +
-    'background:var(--secondary);color:var(--text);font:inherit;font-size:14px}' +
+    'background:var(--secondary);color:var(--text);font:inherit;font-size:13px;' +
+    'text-align:left;cursor:pointer}' +
     '.np-action-searchbar .np-overview-muted{white-space:nowrap}' +
-    '.np-action-section{margin:0 0 12px}' +
-    '.np-action-heading{font-size:13px;font-weight:700;margin:4px 0 7px;color:var(--text)}' +
-    '.np-action-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}' +
-    '.np-action-item{display:flex;align-items:stretch;min-width:0;border:1px solid var(--border);' +
+    '.np-action-section{margin:0 0 8px;border-bottom:1px solid var(--border);padding:0 0 5px}' +
+    '.np-action-heading{font-size:13px;font-weight:700;min-height:34px;padding:7px 3px;' +
+    'cursor:pointer;color:var(--text);list-style-position:inside}' +
+    '.np-action-section:not([open]) .np-action-heading{opacity:.84}' +
+    '.np-action-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:5px}' +
+    '.np-action-item{display:grid!important;grid-template-columns:minmax(0,1fr) 40px;' +
+    'min-height:40px;min-width:0;align-items:stretch;border:1px solid var(--border);' +
     'border-radius:9px;overflow:hidden;background:var(--secondary)}' +
-    '.np-action-item .np-overview-action{flex:1 1 auto;min-width:0;min-height:44px;' +
-    'text-align:left;border:0;border-radius:0;overflow-wrap:anywhere}' +
-    '.np-action-favorite{flex:0 0 33px;border:0;border-left:1px solid var(--border);' +
-    'background:transparent;color:var(--text);font:inherit;font-size:19px;cursor:pointer}' +
+    '.np-action-item .np-overview-action{display:block!important;width:100%;height:auto;' +
+    'box-sizing:border-box;min-width:0!important;min-height:40px!important;padding:7px 9px!important;' +
+    'text-align:left;border:0!important;border-radius:0!important;font-size:13px!important;' +
+    'line-height:1.2;overflow-wrap:anywhere;white-space:normal}' +
+    '.np-action-item .np-action-favorite{display:flex!important;align-items:center;' +
+    'justify-content:center;min-width:40px;min-height:40px;padding:0!important;' +
+    'border:0;border-left:1px solid var(--border);border-radius:0!important;' +
+    'background:transparent;color:var(--text);font:inherit;font-size:18px;cursor:pointer}' +
     '.np-action-favorite[aria-pressed=true]{color:var(--link)}' +
+    '@media(min-width:580px){.np-action-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}' +
     '.np-overview-action,.np-overview-refresh{min-height:42px;cursor:pointer;' +
     'border:1px solid var(--border);border-radius:9px;padding:8px;' +
     'background:var(--secondary);color:var(--text);font:inherit;font-size:13px}' +

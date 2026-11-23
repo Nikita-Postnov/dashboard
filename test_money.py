@@ -81,8 +81,9 @@ def test_parse_several_and_nothing():
 
 
 def test_cat_lists_match_frontend():
-    html = open(os.path.join(os.path.dirname(D.__file__), "miniapp.html"), encoding="utf-8").read()
-    js = re.findall(r"\['(\w+)', '([^']+)', '([^']+)'\]", html.split("var _EXP_CATS = ", 1)[1].split(";", 1)[0])
+    finance_js = open(os.path.join(os.path.dirname(D.__file__), "miniapp_finance.js"), encoding="utf-8").read()
+    assert "var _EXP_CATS = " in finance_js
+    js = re.findall(r"\['(\w+)', '([^']+)', '([^']+)'\]", finance_js.split("var _EXP_CATS = ", 1)[1].split(";", 1)[0])
     assert [tuple(x) for x in js] == [tuple(c) for c in D._EXP_CATS]
 
 

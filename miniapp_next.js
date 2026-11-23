@@ -16,7 +16,7 @@
   const store = () => window.NPNextPersonalStorage || null;
   const notify = s => { if (typeof window.toast === 'function') window.toast(s); };
   let toolbar, navBtn, contextBar, expanded = false;
-  let panel, queryInput, tabResults, results, filter = '', timer, controller;
+  let panel, queryInput, tabResults, commandResults, results, filter = '', timer, controller;
   let syncEnabled = false, syncBusy = false, syncTimer, dirty = 0, retry = false, applying = false;
 
   function css() {
@@ -38,6 +38,13 @@
       '#np-next-filters{display:flex;flex:0 0 auto;gap:6px;overflow-x:auto;padding:0 10px 8px}',
       '#np-next-filters button{flex:none;font-size:12px;border-radius:15px;padding:7px 9px;background:var(--secondary);color:var(--text);border:1px solid var(--border)}',
       '#np-next-filters button[aria-pressed=true]{border-color:var(--link);color:var(--link)}',
+      '#np-next-commands[hidden]{display:none!important}',
+      '#np-next-commands{flex:0 0 auto;padding:0 12px 8px;min-height:0;max-height:26dvh;overflow-y:auto}',
+      '#np-next-command-title{font-size:13px;font-weight:700;color:var(--hint);margin:3px 0 7px}',
+      '#np-next-command-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}',
+      '#np-next-command-grid button{min-width:0;min-height:43px;padding:8px 9px;text-align:left;' +
+      'border-radius:9px;background:var(--secondary);border:1px solid var(--border);' +
+      'color:var(--text);font:inherit;font-size:13px;overflow-wrap:anywhere;cursor:pointer}',
       '#np-next-tabs[hidden]{display:none!important}',
       '#np-next-tabs{flex:0 0 auto;min-height:0;padding:3px 12px 12px;max-height:29dvh;overflow-y:auto;overscroll-behavior:contain}',
       '#np-next-tab-title{font-size:13px;font-weight:700;color:var(--hint);margin:0 0 9px}',
@@ -124,14 +131,16 @@
     panel.setAttribute('aria-label','Единый поиск NPCore');
     const box=make('div');box.id='np-next-dialog';
     const heading=make('div');heading.id='np-next-head';
-    heading.append(make('strong','🔎 Поиск по вкладкам и данным'));
+    heading.append(make('strong','🔎 Поиск по действиям и записям'));
     const close=make('button','×');close.type='button';
     close.setAttribute('aria-label','Закрыть поиск');close.onclick=()=>N.closeSearch();
     heading.append(close);
     queryInput=make('input');queryInput.id='np-next-query';
     queryInput.type='search';queryInput.maxLength=150;
-    queryInput.placeholder='Вкладка или запись — можно с опечаткой…';
-    queryInput.setAttribute('aria-label','Поиск вкладок и записей');
+    queryInput.placeholder='Например: расход, новая задача, встреча…';
+    queryInput.setAttribute('aria-label','Единый поиск по действиям, разделам и записям');
+    commandResults=make('section');commandResults.id='np-next-commands';commandResults.hidden=true;
+    commandResults.setAttribute('aria-label','Действия по запросу');
     tabResults=make('section');tabResults.id='np-next-tabs';tabResults.hidden=true;
     tabResults.setAttribute('aria-label','Найденные вкладки');
     const categories=make('div');categories.id='np-next-filters';
@@ -149,18 +158,20 @@
     results=make('div');results.id='np-next-results';
     queryInput.oninput=()=>{
       clearTimeout(timer);controller?.abort();
+      showMatchingCommands(queryInput.value);
       showMatchingTabs(queryInput.value);
       timer=setTimeout(runSearch,300);
     };
     queryInput.addEventListener('keydown',event=>{
       if(event.key!=='Enter')return;
-      const first=tabResults.querySelector('button[data-np-nav-tab]');
+      const first=commandResults.querySelector('button[data-np-action]') ||
+        tabResults.querySelector('button[data-np-nav-tab]');
       if(first){
         event.preventDefault();
         first.click();
       }
     });
-    box.append(heading,queryInput,tabResults,categories,results);panel.append(box);
+    box.append(heading,queryInput,commandResults,tabResults,categories,results);panel.append(box);
     panel.onclick=e=>{if(e.target===panel)N.closeSearch();};
     document.body.appendChild(panel);
   }
@@ -267,12 +278,52 @@
       tabResults.append(make('div','Показаны первые 12 вкладок. Уточни название.'));
   }
   N.matchingTabs=matchingTabs;
+  // The same search engine is now used by the top toolbar and All Actions.
+  // Commands are real available actions, not a second hard-coded catalogue.
+  function matchingCommands(query) {
+    const forms=searchForms(query);
+    const api=window.NPMiniappOverview;
+    if(!forms[0]||!api||typeof api.listActions!=='function')return [];
+    return api.listActions()
+      .filter(item=>!item.id.startsWith('tab:'))
+      .map(item=>({item,score:searchScore(item.title,forms)}))
+      .filter(entry=>entry.score>0)
+      .sort((a,b)=>b.score-a.score)
+      .map(entry=>entry.item);
+  }
+  function showMatchingCommands(query) {
+    if(!commandResults)return;
+    const found=matchingCommands(query);
+    commandResults.replaceChildren();
+    commandResults.hidden=!found.length;
+    if(!found.length)return;
+    const heading=make('div','Действия · '+found.length);
+    heading.id='np-next-command-title';
+    const grid=make('div');grid.id='np-next-command-grid';
+    for(const item of found.slice(0,12)){
+      const button=make('button',item.title);
+      button.type='button';
+      button.dataset.npAction=item.id;
+      button.onclick=()=>{
+        if(window.NPMiniappOverview?.action(item.id)){
+          N.closeSearch();
+        }
+      };
+      grid.append(button);
+    }
+    commandResults.append(heading,grid);
+    if(found.length>12)
+      commandResults.append(make('div','Показаны первые 12 действий. Уточни запрос.'));
+  }
+  N.matchingCommands=matchingCommands;
 
-  N.openSearch=function(kind=''){
+  N.openSearch=function(kind='',initialQuery){
     modal();filter=kinds.includes(kind)?kind:'';
+    if(typeof initialQuery==='string')queryInput.value=initialQuery.slice(0,150);
     for(const b of panel.querySelectorAll('#np-next-filters button'))
       b.setAttribute('aria-pressed',String(b.dataset.kind===filter));
     panel.hidden=false;
+    showMatchingCommands(queryInput.value);
     showMatchingTabs(queryInput.value);
     results.replaceChildren(make('span','Ищу с учетом опечаток и неправильной раскладки. Введи минимум два символа.'));
     queryInput.focus();
@@ -349,6 +400,7 @@
   async function runSearch(){
     if(!panel||panel.hidden)return;
     const q=queryInput.value.trim();
+    showMatchingCommands(q);
     showMatchingTabs(q);
     if(q.length<2){results.replaceChildren(make('span','Для поиска записей введи минимум два символа.'));return;}
     controller?.abort();
