@@ -57,9 +57,7 @@
     {id:'todo', title:'✅ Новая задача', group:'create',
       tab:'todos', handler:'qcOpen'},
     {id:'note', title:'📝 Новая заметка', group:'create',
-      tab:'notes', handler:'qcOpen'},
-    {id:'meme', title:'😂 Новый мем', group:'create',
-      tab:'memes', handler:'qcOpen'}
+      tab:'notes', handler:'qcOpen'}
   ];
 
   function userActionKey() {
@@ -257,7 +255,7 @@
       closeActions();
       window.showTab(create.tab);
       if (type === 'reminder') window.openCreateModal();
-      else window.qcOpen(type === 'meme' ? 'meme' : type);
+      else window.qcOpen(type);
     }
     rememberAction(type);
     return true;
