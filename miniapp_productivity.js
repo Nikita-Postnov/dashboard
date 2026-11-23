@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const api = window.NPProductivity = {};
-  let active = 'plan', root = null, content = null;
+  let active = null, root = null, content = null, navigation = null, backButton = null, titleNode = null;
   let requests = 0, mountedOwner = '';
   const $ = (tag, text, className) => {
     const node = document.createElement(tag);
@@ -452,27 +452,40 @@
       'Для чего нужен: назначать участников и сроки пунктам общих списков.']
   };
   async function render() {
-    if (!content) return;
-    const identity = ++requests, owner = currentUser();
+    if (!content || !active || !root?.open) return;
+    const name = active, identity = ++requests, owner = currentUser();
     content.replaceChildren($('div','Загрузка…','np-productivity-muted'));
     const host = $('div',null,'np-productivity-body');
     try {
-      host.appendChild($('p', pages[active][2], 'np-productivity-guide'));
-      await pages[active][1](host,identity);
-      if (identity !== requests || owner !== currentUser()) return;
+      host.appendChild($('p', pages[name][2].replace(/^Для чего нужен:\\s*/, ''), 'np-productivity-guide'));
+      await pages[name][1](host,identity);
+      if (identity !== requests || owner !== currentUser() || active !== name || !root?.open) return;
       content.replaceChildren(host);
     } catch (e) {
-      if (identity !== requests) return;
+      if (identity !== requests || active !== name || !root?.open) return;
       content.replaceChildren(card('Не удалось загрузить', e.message || 'Ошибка'));
     }
   }
+  function showHub() {
+    ++requests; // Discard asynchronous responses from a previously opened tool.
+    active = null;
+    if (!content || !navigation) return;
+    content.replaceChildren();
+    content.hidden = true;
+    navigation.hidden = false;
+    backButton.hidden = true;
+    titleNode.textContent = 'Планирование и цели';
+  }
   function activate(name) {
-    if (!pages[name]) return;
+    if (!pages[name] || !root?.open) return;
     active = name;
-    root.querySelectorAll('[data-productivity-page]').forEach(btn => {
-      btn.setAttribute('aria-pressed', String(btn.dataset.productivityPage === name));
-    });
+    navigation.hidden = true;
+    content.hidden = false;
+    backButton.hidden = false;
+    titleNode.textContent = pages[name][0];
+    content.replaceChildren();
     render();
+    root.scrollTop = 0;
   }
   // The large planning accordion no longer belongs on Today. Its data and
   // server APIs remain intact; assignment editing lives inside each shared list.
@@ -702,30 +715,45 @@
     const dialog = $('details',null,'np-productivity-dialog');
     dialog.id = 'np-productivity';
     dialog.setAttribute('aria-label','Планирование и цели');
-    const heading = $('summary','✕ Закрыть планирование');
-    heading.className = 'np-productivity-close';
-    const title = $('h3','Планирование и цели');
-    const navigation = $('nav',null,'np-productivity-pages');
+    const heading = $('summary','✕ Закрыть','np-productivity-close');
+    const toolbar = $('div',null,'np-productivity-toolbar');
+    backButton = button('← Назад к инструментам',showHub);
+    backButton.className = 'np-productivity-back';
+    backButton.hidden = true;
+    titleNode = $('h3','Планирование и цели');
+    toolbar.append(backButton,titleNode);
+    navigation = $('nav',null,'np-productivity-pages');
     navigation.setAttribute('aria-label','Инструменты планирования');
+    navigation.appendChild($('p','Выбери, что хочешь сделать:','np-productivity-intro'));
+    const descriptions = {
+      plan:'Найти время для важных задач',
+      projects:'Объединить задачи и заметки',
+      budgets:'Ограничить расходы за месяц',
+      goals:'Следить за накоплениями',
+      rules:'Проверить лимиты и просрочки',
+      assignments:'Назначить исполнителей'
+    };
     for (const [name, page] of Object.entries(pages)) {
-      const item = $('button',page[0],'np-productivity-page');
+      const item = $('button',null,'np-productivity-page');
       item.type = 'button';
       item.dataset.productivityPage = name;
+      item.append($('strong',page[0]),$('small',descriptions[name]));
       item.addEventListener('click',()=>activate(name));
       navigation.appendChild(item);
     }
     content = $('div',null,'np-productivity-content');
     content.id = 'np-productivity-content';
-    dialog.append(heading,title,navigation,content);
+    content.hidden = true;
+    dialog.append(heading,toolbar,navigation,content);
     const show = () => {
       dialog.style.display = '';
       dialog.open = true;
-      activate(active);
+      showHub();
     };
     launch.addEventListener('click',show);
     dialog.addEventListener('toggle',()=>{
-      if (dialog.open) activate(active);
-      else ++requests;
+      if (dialog.open) showHub();
+      else { ++requests; active = null; }
     });
     dialog.addEventListener('keydown',e=>{
       if (e.key === 'Escape') {
@@ -764,31 +792,47 @@
     '.np-productivity-launch{min-height:40px;padding:9px 12px;border:1px solid var(--border);',
     'border-radius:10px;background:var(--secondary);color:var(--text);font:inherit;cursor:pointer}',
     '.np-productivity-dialog:not([open]){display:none!important}',
+    '.np-productivity-dialog [hidden]{display:none!important}',
     '.np-productivity-dialog[open]{position:fixed;inset:0;z-index:1190;',
-    'overflow:auto;background:var(--bg);color:var(--text);padding:16px;',
+    'overflow:auto;background:var(--bg);color:var(--text);padding:12px 14px;',
     'box-sizing:border-box;overscroll-behavior:contain}',
     '.np-productivity-dialog .np-productivity-close{cursor:pointer;',
-    'padding:10px 12px;border:1px solid var(--border);border-radius:9px;',
-    'background:var(--secondary);list-style:none}',
-    '.np-productivity-pages{display:flex;gap:8px;overflow-x:auto;padding:12px 0;',
-    'flex-wrap:wrap}',
-    '.np-productivity-page{font:inherit;cursor:pointer;min-height:40px;',
-    'border:1px solid var(--border);border-radius:9px;padding:8px 10px;',
-    'background:var(--secondary);color:var(--text)}',
-    '.np-productivity-page[aria-pressed=true]{border-color:var(--link);color:var(--link)}',
-    '.np-productivity-content{max-width:900px;margin:auto;padding-bottom:60px}',
-    '.np-productivity-row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}',
+    'padding:8px 10px;border:1px solid var(--border);border-radius:9px;',
+    'font-size:13px;background:var(--secondary);list-style:none}',
+    '.np-productivity-toolbar{display:flex;flex-wrap:wrap;align-items:center;',
+    'gap:7px;margin:10px 0}',
+    '.np-productivity-toolbar h3{margin:0;font-size:18px;line-height:1.25}',
+    '.np-productivity-back{font:inherit;font-size:12px;color:var(--text);',
+    'background:var(--secondary);border:1px solid var(--border);border-radius:8px;',
+    'padding:7px 10px;cursor:pointer;min-height:34px}',
+    '.np-productivity-pages{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));',
+    'gap:8px;max-width:850px;margin:0 auto}',
+    '.np-productivity-intro{grid-column:1/-1;font-size:13px;opacity:.75;margin:0 0 3px}',
+    '.np-productivity-page{font:inherit;cursor:pointer;min-height:76px;',
+    'border:1px solid var(--border);border-radius:11px;padding:10px;',
+    'display:flex;flex-direction:column;align-items:flex-start;justify-content:center;',
+    'text-align:left;gap:5px;background:var(--secondary);color:var(--text);min-width:0}',
+    '.np-productivity-page strong{font-size:13px;line-height:1.2;font-weight:650}',
+    '.np-productivity-page small{font-size:11px;line-height:1.25;color:var(--hint)}',
+    '.np-productivity-page:focus-visible,.np-productivity-back:focus-visible{outline:2px solid var(--link)}',
+    '.np-productivity-content{max-width:850px;margin:auto;padding-bottom:24px}',
+    '.np-productivity-body h4{font-size:15px;line-height:1.3;margin:13px 0 8px}',
+    '.np-productivity-body p{margin:7px 0;line-height:1.4}',
+    '.np-productivity-guide{font-size:12px;line-height:1.4;margin:0 0 10px!important}',
+    '.np-productivity-row{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin:6px 0}',
     '.np-productivity-field{display:flex;flex-direction:column;gap:5px;',
-    'flex:1 1 160px;min-width:0;margin:6px 0}',
+    'flex:1 1 160px;min-width:0;margin:3px 0;font-size:13px}',
     '.np-productivity-field input,.np-productivity-field select{font:inherit;',
     'min-height:38px;max-width:100%;background:var(--secondary);color:var(--text);',
-    'border:1px solid var(--border);border-radius:7px;padding:6px}',
-    '.np-productivity-button{font:inherit;min-height:38px;padding:8px;',
+    'border:1px solid var(--border);border-radius:7px;padding:6px;font-size:14px}',
+    '.np-productivity-button{font:inherit;font-size:13px;min-height:36px;padding:7px 10px;',
     'border:1px solid var(--border);border-radius:8px;',
     'background:var(--secondary);color:var(--text)}',
-    '.np-productivity-card{padding:12px;margin:10px 0;border:1px solid var(--border);',
+    '.np-productivity-card{padding:10px;margin:7px 0;border:1px solid var(--border);',
     'border-radius:10px;overflow-wrap:anywhere}',
     '.np-productivity-muted,.np-productivity-guide,.np-productivity-hint{color:var(--hint)}',
+    '.np-productivity-hint{font-size:11px;line-height:1.3}',
+    '@media(max-width:380px){.np-productivity-page{padding:8px;min-height:82px}}',
     '.np-sh-assignment{padding:8px 10px 10px;border-top:1px solid var(--border);',
     'display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0}',
     '.np-sh-assignment-summary{font-size:12px;color:var(--text);',
