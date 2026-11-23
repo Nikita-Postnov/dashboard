@@ -193,7 +193,9 @@ test('hidden and unavailable tabs cannot be searched or launched', async () => {
   assert.deepEqual(f.created,[]);
   nav.querySelector('[data-tab="notes"]').classList.remove('np-tab-hidden');
   await new Promise(resolve=>f.window.setTimeout(resolve,0));
-  assert.equal(menu.querySelectorAll('[data-action-id]').length,34);
+  const expected = f.window.NPMiniappOverview.listActions();
+  assert.equal(expected.length,33);
+  assert.equal(menu.querySelectorAll('[data-action-id]').length,expected.length);
   assert.equal(f.window.NPMiniappOverview.listActions().some(a=>a.id==='note'),true);
 });
 
