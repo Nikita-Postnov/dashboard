@@ -112,6 +112,74 @@ def test_upcoming_reads_only_own_active_timed_reminders(tmp_path):
                                                                  "ts": now + 3600}
 
 
+
+def test_upcoming_replays_latest_unacknowledged_delivery_after_bot_reschedules(tmp_path):
+    now = 1_800_000_000
+    db = reminders_db(tmp_path / "delivered.db", [
+        (1, 100, OWNER, "ТЕСТ", "once", None, now + 600, 1),
+        (2, 200, OTHER, "Чужое", "once", None, now + 600, 1),
+        (3, 100, OWNER, "Уже сделано в Telegram", "once", None, now + 600, 1),
+        (4, 100, OWNER, "Уже сделано в MiniApp", "once", None, now + 600, 1),
+        (5, 100, OWNER, "Отключено", "once", None, now - 600, 0),
+        (6, 100, OWNER, "Древнее сообщение", "once", None, now + 600, 1),
+    ])
+    with sqlite3.connect(db) as c:
+        c.execute("CREATE TABLE reminder_delivery_attempts "
+                  "(reminder_id INTEGER, scheduled_ts INTEGER, state TEXT, "
+                  "completed_ts INTEGER, telegram_message_id INTEGER)")
+        c.execute("CREATE TABLE rem_msgs "
+                  "(rem_id INTEGER, chat_id INTEGER, msg_id INTEGER, ts INTEGER)")
+        c.execute("CREATE TABLE fired_action_claims "
+                  "(rem_id INTEGER, chat_id INTEGER, msg_id INTEGER)")
+        sends = [
+            (1, now - 700, now - 660, 101),
+            (1, now - 30, now - 20, 102),  # latest escalation: only this one
+            (2, now - 60, now - 55, 201),
+            (3, now - 60, now - 55, 301),
+            (4, now - 60, now - 55, 401),
+            (5, now - 60, now - 55, 501),
+            (6, now - 7200, now - 7100, 601),
+        ]
+        for rid, scheduled, sent, mid in sends:
+            c.execute("INSERT INTO reminder_delivery_attempts VALUES(?,?,?,?,?)",
+                      (rid, scheduled, "sent", sent, mid))
+            if rid != 4:  # MiniApp completion removes Telegram tracking
+                c.execute("INSERT INTO rem_msgs VALUES(?,?,?,?)",
+                          (rid, 200 if rid == 2 else 100, mid, sent))
+        c.execute("INSERT INTO fired_action_claims VALUES(3,100,301)")
+
+    own = K.upcoming(db, OWNER, now)
+    due = [item for item in own if item["ts"] <= now]
+    assert due == [{"id": 1, "text": "ТЕСТ", "kind": "once", "ts": now - 30}]
+    assert [(item["id"], item["ts"]) for item in own if item["id"] == 1] == [
+        (1, now - 30), (1, now + 600),
+    ]
+    assert all(item["id"] != 2 for item in own)
+    assert all(item["id"] != 5 for item in own)
+
+
+def test_upcoming_never_replays_unsent_or_untracked_attempts(tmp_path):
+    now = 1_800_000_000
+    db = reminders_db(tmp_path / "uncertain.db", [
+        (1, 100, OWNER, "Без подтверждения отправки", "once", None, now + 600, 1),
+    ])
+    with sqlite3.connect(db) as c:
+        c.execute("CREATE TABLE reminder_delivery_attempts "
+                  "(reminder_id INTEGER, scheduled_ts INTEGER, state TEXT, "
+                  "completed_ts INTEGER, telegram_message_id INTEGER)")
+        c.execute("CREATE TABLE rem_msgs "
+                  "(rem_id INTEGER, chat_id INTEGER, msg_id INTEGER, ts INTEGER)")
+        c.execute("CREATE TABLE fired_action_claims "
+                  "(rem_id INTEGER, chat_id INTEGER, msg_id INTEGER)")
+        c.execute("INSERT INTO reminder_delivery_attempts VALUES(?,?,?,?,?)",
+                  (1, now - 10, "uncertain", now - 9, 100))
+        c.execute("INSERT INTO rem_msgs VALUES(1,100,100,?)", (now - 9,))
+    assert K.upcoming(db, OWNER, now) == [
+        {"id": 1, "text": "Без подтверждения отправки",
+         "kind": "once", "ts": now + 600}
+    ]
+
+
 @pytest.fixture
 def app(monkeypatch, tmp_path):
     users = tmp_path / "users.json"
