@@ -201,14 +201,55 @@ def disconnect(store, token, allowed, now=None):
 
 
 def upcoming(reminders_db, uid, now=None):
-    """Active timed reminders of this user only: id, text, kind, due time (UTC seconds)."""
+    """Upcoming reminders plus recent *unacknowledged Telegram deliveries*.
+
+    The bot advances next_run_utc_ts immediately after sending (or disables a
+    one-off reminder when escalation is off). Reading only the current schedule
+    makes a short-lived reminder disappear between Nicholas's polls. Replay the
+    latest sent occurrence for each still-active reminder from the delivery
+    journal; never replay confirmed/acted-on Telegram messages.
+    """
     now = int(time.time() if now is None else now)
     with closing(sqlite3.connect(f"file:{reminders_db}?mode=ro", uri=True, timeout=5)) as c:
         rows = c.execute("SELECT id, text, kind, next_run_utc_ts FROM reminders WHERE user_id=? AND enabled=1 "
                          "AND kind!='geo' AND next_run_utc_ts BETWEEN ? AND ? "
                          "ORDER BY next_run_utc_ts, id LIMIT ?",
                          (uid, now - BEHIND, now + AHEAD, MAX_ITEMS)).fetchall()
-    return [{"id": r[0], "text": (r[1] or "")[:TEXT_LEN], "kind": r[2], "ts": int(r[3])} for r in rows]
+        # Older databases do not have the bot's delivery journal. Keep their
+        # existing schedule-only behavior without writing/migrating the DB.
+        tables = {r[0] for r in c.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name IN "
+            "('reminder_delivery_attempts','rem_msgs','fired_action_claims')")}
+        recent = []
+        if len(tables) == 3:
+            recent = c.execute(
+                "SELECT r.id, r.text, r.kind, a.scheduled_ts "
+                "FROM reminders AS r "
+                "JOIN reminder_delivery_attempts AS a ON a.reminder_id=r.id "
+                "JOIN rem_msgs AS m ON m.rem_id=r.id AND m.chat_id=r.chat_id "
+                "AND m.msg_id=a.telegram_message_id "
+                "WHERE r.user_id=? AND r.enabled=1 AND r.kind!='geo' "
+                "AND a.state='sent' AND a.completed_ts BETWEEN ? AND ? "
+                "AND a.scheduled_ts <= ? "
+                "AND NOT EXISTS (SELECT 1 FROM fired_action_claims AS f "
+                "WHERE f.rem_id=m.rem_id AND f.chat_id=m.chat_id AND f.msg_id=m.msg_id) "
+                "ORDER BY a.completed_ts DESC LIMIT ?",
+                (uid, now - BEHIND, now, now, MAX_ITEMS * 3),
+            ).fetchall()
+
+    def item(row):
+        return {"id": row[0], "text": (row[1] or "")[:TEXT_LEN],
+                "kind": row[2], "ts": int(row[3])}
+
+    # Keep only the most recently sent occurrence of each reminder, avoiding
+    # a burst of every 10-minute escalation after Nicholas starts up.
+    latest = {}
+    for row in recent:
+        latest.setdefault(row[0], item(row))
+    merged = {(int(r[0]), int(r[3])): item(r) for r in rows}
+    for it in latest.values():
+        merged.setdefault((it["id"], it["ts"]), it)
+    return sorted(merged.values(), key=lambda it: (it["ts"], it["id"]))[:MAX_ITEMS]
 
 
 def quick_text(value):
