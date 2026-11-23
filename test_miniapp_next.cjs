@@ -295,7 +295,7 @@ function tabSearchFixture(options = {}) {
     action:id=>{actionsUsed.push(id);return true;}
   };
   vm.runInNewContext(code,{window,document,navigator:{onLine:false},
-    setTimeout(){return 1;},clearTimeout(){},console,
+    setTimeout(){return 1;},clearTimeout(){},console,AbortController,
     fetch:async()=>({ok:true,json:async()=>({groups:{}})})});
   listeners.DOMContentLoaded();
   const api=window.NPMiniappNext;
