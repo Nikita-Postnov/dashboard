@@ -669,6 +669,10 @@
   }
 
   api.onTab = function (tab) {
+    if (root) {
+      root.style.display = tab === 'today' ? '' : 'none';
+      if (tab !== 'today') { root.open = false; ++requests; }
+    }
     if (tab === 'shared') {
       sharedData = null;
       sharedPending = '';
@@ -685,9 +689,58 @@
     scheduleShared();
   };
 
+  function mountPlanningWorkspace() {
+    // Keep Today concise: planning tools open in their own dialog only on demand.
+    const old = document.getElementById('np-productivity');
+    if (old) old.remove();
+    const host = document.getElementById('today-quick-entry') ||
+      document.getElementById('workspace-today');
+    if (!host) return;
+    const launch = $('button','📅 Планирование и цели','np-productivity-launch');
+    launch.type = 'button';
+    launch.id = 'np-productivity-launch';
+    const dialog = $('details',null,'np-productivity-dialog');
+    dialog.id = 'np-productivity';
+    dialog.setAttribute('aria-label','Планирование и цели');
+    const heading = $('summary','✕ Закрыть планирование');
+    heading.className = 'np-productivity-close';
+    const title = $('h3','Планирование и цели');
+    const navigation = $('nav',null,'np-productivity-pages');
+    navigation.setAttribute('aria-label','Инструменты планирования');
+    for (const [name, page] of Object.entries(pages)) {
+      const item = $('button',page[0],'np-productivity-page');
+      item.type = 'button';
+      item.dataset.productivityPage = name;
+      item.addEventListener('click',()=>activate(name));
+      navigation.appendChild(item);
+    }
+    content = $('div',null,'np-productivity-content');
+    content.id = 'np-productivity-content';
+    dialog.append(heading,title,navigation,content);
+    const show = () => {
+      dialog.style.display = '';
+      dialog.open = true;
+      activate(active);
+    };
+    launch.addEventListener('click',show);
+    dialog.addEventListener('toggle',()=>{
+      if (dialog.open) activate(active);
+      else ++requests;
+    });
+    dialog.addEventListener('keydown',e=>{
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        dialog.open = false;
+        launch.focus();
+      }
+    });
+    document.body.appendChild(dialog);
+    host.appendChild(launch);
+    root = dialog;
+  }
+
   function init() {
-    // Never insert the former "Планирование и цели" details into Today.
-    document.getElementById('np-productivity')?.remove();
+    mountPlanningWorkspace();
     const box = document.getElementById('shared-list');
     if (!box) return;
     sharedObserver = new MutationObserver(scheduleShared);
@@ -708,6 +761,34 @@
 
   const css = $('style');
   css.textContent = [
+    '.np-productivity-launch{min-height:40px;padding:9px 12px;border:1px solid var(--border);',
+    'border-radius:10px;background:var(--secondary);color:var(--text);font:inherit;cursor:pointer}',
+    '.np-productivity-dialog:not([open]){display:none!important}',
+    '.np-productivity-dialog[open]{position:fixed;inset:0;z-index:1190;',
+    'overflow:auto;background:var(--bg);color:var(--text);padding:16px;',
+    'box-sizing:border-box;overscroll-behavior:contain}',
+    '.np-productivity-dialog .np-productivity-close{cursor:pointer;',
+    'padding:10px 12px;border:1px solid var(--border);border-radius:9px;',
+    'background:var(--secondary);list-style:none}',
+    '.np-productivity-pages{display:flex;gap:8px;overflow-x:auto;padding:12px 0;',
+    'flex-wrap:wrap}',
+    '.np-productivity-page{font:inherit;cursor:pointer;min-height:40px;',
+    'border:1px solid var(--border);border-radius:9px;padding:8px 10px;',
+    'background:var(--secondary);color:var(--text)}',
+    '.np-productivity-page[aria-pressed=true]{border-color:var(--link);color:var(--link)}',
+    '.np-productivity-content{max-width:900px;margin:auto;padding-bottom:60px}',
+    '.np-productivity-row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}',
+    '.np-productivity-field{display:flex;flex-direction:column;gap:5px;',
+    'flex:1 1 160px;min-width:0;margin:6px 0}',
+    '.np-productivity-field input,.np-productivity-field select{font:inherit;',
+    'min-height:38px;max-width:100%;background:var(--secondary);color:var(--text);',
+    'border:1px solid var(--border);border-radius:7px;padding:6px}',
+    '.np-productivity-button{font:inherit;min-height:38px;padding:8px;',
+    'border:1px solid var(--border);border-radius:8px;',
+    'background:var(--secondary);color:var(--text)}',
+    '.np-productivity-card{padding:12px;margin:10px 0;border:1px solid var(--border);',
+    'border-radius:10px;overflow-wrap:anywhere}',
+    '.np-productivity-muted,.np-productivity-guide,.np-productivity-hint{color:var(--hint)}',
     '.np-sh-assignment{padding:8px 10px 10px;border-top:1px solid var(--border);',
     'display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0}',
     '.np-sh-assignment-summary{font-size:12px;color:var(--text);',
