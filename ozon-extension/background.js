@@ -121,15 +121,20 @@ async function poll() {
 async function observeOpenProduct(s, sender, capture) {
   const productId = NPCoreOzon.productId(sender.url);
   if (!s.token || !s.server || !sender.tab || sender.frameId !== 0 ||
-      !productId || !capture || Array.isArray(capture) ||
+      !productId || (capture !== null && (Array.isArray(capture) ||
       typeof capture !== 'object' || capture.product_id !== productId ||
-      typeof capture.title !== 'string' || capture.title.length > 120) {
+      typeof capture.title !== 'string' || capture.title.length > 120))) {
     return { ok: false };
   }
   const feed = await api(s, 'feed');
   const watches = feed.items.filter(w =>
     w.due && w.product_id === productId && ['regular', 'card'].includes(w.price_kind));
   if (!watches.length) return { ok: true, updated: 0 };
+  if (!capture) {
+    await notice('Открылся Ozon, но цена не появилась за 20 секунд. ' +
+                 'Проверь доступ к товару в Яндекс Браузере.');
+    return { ok: true, updated: 0, skipped: watches.length };
+  }
   let updated = 0, skipped = 0;
   for (const w of watches) {
     const price = capture[w.price_kind];
