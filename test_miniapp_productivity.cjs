@@ -80,20 +80,52 @@ test('six clearly named tools, descriptions, unchanged quick buttons',async()=>{
     assert.equal(f.w.document.getElementById('today-quick-voice').textContent,'Голос');
     assert.equal(f.root.querySelectorAll('[data-productivity-page]').length,6);
     const categories=[...f.root.querySelectorAll('[data-productivity-page]')];
-    assert.deepEqual(categories.map(btn=>btn.textContent),[
+    assert.deepEqual(categories.map(btn=>btn.querySelector('strong').textContent),[
       'План дня','Проекты','Бюджеты','Финансовые цели',
       'Контроль и уведомления','Ответственные'
     ]);
+    assert.ok(categories.every(btn=>btn.querySelector('small')?.textContent));
     for(const page of ['plan','projects','budgets','goals','rules','assignments']){
       await f.open(page);
-      assert.match(f.root.textContent,/Для чего нужен:/);
       assert.ok(f.root.querySelector('.np-productivity-guide'));
+      assert.equal(f.root.querySelectorAll('.np-productivity-steps span').length,3);
+      assert.equal(f.root.querySelector('.np-productivity-pages').hidden,true);
+      assert.equal(f.root.querySelector('#np-productivity-content').hidden,false);
+      assert.equal(f.root.querySelector('.np-productivity-back').hidden,false);
     }
     assert.doesNotMatch(f.root.textContent,/без новых вкладок/i);
     f.w.NPProductivity.onTab('notes');
     assert.equal(f.root.style.display,'none');
     f.w.NPProductivity.onTab('today');
     assert.notEqual(f.root.style.display,'none');
+  }finally{f.dom.window.close();}
+});
+
+test('home displays six compact action cards and avoids loading APIs until selection',async()=>{
+  const f=fixture();
+  try{
+    f.root.open=true;
+    f.root.dispatchEvent(new f.w.Event('toggle'));
+    await tick();await tick();
+    const nav=f.root.querySelector('.np-productivity-pages');
+    assert.equal(nav.hidden,false);
+    assert.equal(f.root.querySelector('#np-productivity-content').hidden,true);
+    assert.equal(f.root.querySelector('.np-productivity-back').hidden,true);
+    assert.equal(nav.querySelectorAll('.np-productivity-page').length,6);
+    assert.equal(f.sent.length,0,'home should not load unrelated planning APIs');
+    nav.querySelector('[data-productivity-page="projects"]').click();
+    await tick();await tick();
+    assert.equal(nav.hidden,true);
+    assert.match(f.root.querySelector('#np-productivity-content').textContent,/Мои проекты/);
+    f.root.querySelector('.np-productivity-back').click();
+    assert.equal(nav.hidden,false);
+    assert.equal(f.root.querySelector('#np-productivity-content').hidden,true);
+    assert.equal(f.root.querySelector('.np-productivity-back').hidden,true);
+    f.root.open=false;
+    f.root.dispatchEvent(new f.w.Event('toggle'));
+    f.w.document.getElementById('np-productivity-launch').click();
+    await tick();await tick();
+    assert.equal(nav.hidden,false,'reopening should always show the card home');
   }finally{f.dom.window.close();}
 });
 
