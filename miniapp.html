@@ -8049,7 +8049,9 @@ window.wtAdd = async function () {
 window.wtCheck = async function (id) {
   toast('Проверяю…');
   var d = await _wtReq('/api/watch/' + id + '/check', 'POST');
-  if (d) toast(d.queued ? d.note : (d.changed ? 'Изменилось: ' + d.value : 'Без изменений'));
+  if (d) toast(d.queued && /Android/i.test(navigator.userAgent)
+    ? 'Задание в очереди · открой товар в Яндекс Браузере на телефоне'
+    : (d.queued ? d.note : (d.changed ? 'Изменилось: ' + d.value : 'Без изменений')));
   loadWatch();
 };
 
