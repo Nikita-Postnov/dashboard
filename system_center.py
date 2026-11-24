@@ -223,7 +223,7 @@ def verify_restore_sample(backup_dir=BACKUPS):
 
 def service_events(hours=48):
     """Только события управления unit; не возвращаем произвольный текст журналов."""
-    names = ("dashboard", "united_bot", "adguardvpn")
+    names = ("dashboard", "united_bot", "npcore-browsec-proxy")
     cmd = ["journalctl"]
     for name in names:
         cmd.extend(["-u", name + ".service"])
@@ -300,7 +300,7 @@ def overview(services, heartbeats, backup, releases):
     dashboard = by_name.get("dashboard", {}).get("active") is True
     bot = by_name.get("united_bot", {}).get("active") is True
     heartbeat = heartbeats.get("tg", {}).get("ok") is True
-    vpn = by_name.get("adguardvpn", {}).get("active") is True
+    vpn = by_name.get("npcore-browsec-proxy", {}).get("active") is True
     cron = by_name.get("cron", {}).get("active") is True
     states = [
         {"key": "server", "label": "Dashboard",
@@ -310,7 +310,7 @@ def overview(services, heartbeats, backup, releases):
          "state": "ok" if bot and heartbeat else "error",
          "detail": "Сервис и heartbeat" if bot and heartbeat
                    else "Проверить сервис и heartbeat"},
-        {"key": "vpn", "label": "AdGuard VPN",
+        {"key": "vpn", "label": "Browsec VPN",
          "state": "ok" if vpn else "warning",
          "detail": "Сервис активен" if vpn else "Статус сервиса требует проверки"},
         {"key": "cron", "label": "Расписание",
