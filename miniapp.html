@@ -14885,7 +14885,7 @@ function openCreateModal() {
   window.NPRecords?.clearReminderLink();
   editingRemId = null;
   window._remNewClear?.();
-  document.getElementById('rem-new-attachments').hidden = false;
+  if (document.getElementById('rem-new-attachments')) document.getElementById('rem-new-attachments').hidden = false;
   var _ras = document.getElementById('rem-attach-sec');
   if (_ras) _ras.style.display = 'none';
   document.getElementById('modal-title').textContent = 'Новое напоминание';
@@ -14930,7 +14930,7 @@ function openEditModal(r) {
   window.NPRecords?.clearReminderLink();
   editingRemId = Number(r.id);
   window._remNewClear?.();
-  document.getElementById('rem-new-attachments').hidden = true;
+  if (document.getElementById('rem-new-attachments')) document.getElementById('rem-new-attachments').hidden = true;
   document.getElementById('modal-title').textContent = 'Изменить';
   if (window._stHide) window._stHide();
   document.getElementById('rem-text').value = r.text;
@@ -15282,7 +15282,7 @@ async function saveReminder() {
   const text = document.getElementById('rem-text').value.trim();
   const dt = document.getElementById('rem-datetime').value;
   const hasNewFiles = !editingRemId && (window._remNewFiles?.length || 0) > 0;
-  const hasExistingFiles = !!(editingRemId && _remCur()?.attachments?.length);
+  const hasExistingFiles = !!(editingRemId && typeof window._remCur === 'function' && window._remCur()?.attachments?.length);
   if (!dt || (!text && !hasNewFiles && !hasExistingFiles)) {
     toast('Укажи время и добавь текст или хотя бы один файл');
     return;
