@@ -14507,6 +14507,12 @@ async function loadReminders() {
         hour: '2-digit', minute: '2-digit',
       });
       const _isTpl = !!r.tpl;
+      const _remFiles = Array.isArray(r.attachments) ? r.attachments : [];
+      const _remFirst = _remFiles[0];
+      const _remDisplay = String(r.text || '').trim() || (_remFirst
+        ? ((_remFirst.mime || '').startsWith('image/') ? '📷 Фото: ' : '📎 Файл: ')
+          + (_remFirst.name || 'вложение') + (_remFiles.length > 1 ? ' (+' + (_remFiles.length - 1) + ')' : '')
+        : 'Напоминание без текста');
       const pauseExpiry = r.pause_until_utc_ts ? new Date(r.pause_until_utc_ts * 1000).toLocaleString('ru-RU', {timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}) : '';
       const _advanceMarked = Number(r.precompleted_due_ts) > Date.now() / 1000;
       const statusLabel = _isTpl ? 'шаблон'
@@ -14553,7 +14559,7 @@ async function loadReminders() {
           <button class="icon-btn" title="Перенести" onclick="convertRecord('reminder',${r.id})">${_icon('convert')}</button>
           <button class="icon-btn del" title="Удалить" onclick="delRem(${r.id})">${_icon('trash')}</button>
         </div>
-        <div class="text" style="cursor:pointer" onclick="openEditModal(${Number(r.id)})">${escHtml(r.text)}</div>
+        <div class="text" style="cursor:pointer" onclick="openEditModal(${Number(r.id)})">${escHtml(_remDisplay)}</div>
         ${_advanceCheck}
         <button class="record-link-btn" onclick="NPRecords.open('reminder',${r.id})">🔗 Связанные записи</button>
         ${_noteAttachPreview(r, '/api/reminders')}
