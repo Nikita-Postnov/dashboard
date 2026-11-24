@@ -24,7 +24,7 @@ def net(monkeypatch, tmp_path):
     (tmp_path / "groq.txt").write_text("GROQ-KEY")
     monkeypatch.setattr(D, "_OR_KEY_PATH", str(tmp_path / "or.txt"))
     monkeypatch.setattr(D, "_GROQ_KEY_PATH", str(tmp_path / "groq.txt"))
-    monkeypatch.setattr(D, "_groq_proxy_url", lambda: None)
+    monkeypatch.setattr(D, "_groq_proxy_url", lambda: "http://127.0.0.1:1086")
     st = {"groq": (403, {"error": {"message": "Access denied. Please check your network settings."}}),
           "or": [(200, _ok("ответ OpenRouter"))], "log": []}
 
@@ -138,3 +138,57 @@ def test_real_miniapp_functions_survive_groq_403(net):
     net["or"] = [(200, _ok('{"exists": true, "definition": "кратковременный", "example": "", "synonyms": []}'))]
     assert D._word_explain_ai("эфемерный")["definition"] == "кратковременный"
     assert D._GROQ_FB_STATS["ok"] >= 2 and "HTTP 403" in D._GROQ_FB_STATS["last"]
+
+def test_browsec_missing_proxy_never_attempts_direct_connection(monkeypatch):
+    """OpenRouter fallback must fail closed when the VPN proxy is unconfigured."""
+    import asyncio
+    monkeypatch.setattr(D, "_groq_proxy_url", lambda: None)
+    monkeypatch.setattr(D, "_groq_fb_requests",
+                        lambda _body: [(b'{"messages":[]}', {})])
+
+    def forbid_client(*args, **kwargs):
+        raise AssertionError("HTTPX client must not be constructed without proxy")
+
+    monkeypatch.setattr(httpx, "Client", forbid_client)
+    monkeypatch.setattr(httpx, "AsyncClient", forbid_client)
+    assert D._groq_fb_sync({}, "vpn unavailable") is None
+    assert asyncio.run(D._groq_fb_async({}, "vpn unavailable")) is None
+
+
+def test_browsec_failed_proxy_is_not_retried_directly(monkeypatch):
+    """A failed SOCKS5 hop must never be replaced with a direct HTTPX client."""
+    import asyncio
+    proxy_url = "socks5://127.0.0.1:1086"
+    monkeypatch.setattr(D, "_groq_proxy_url", lambda: proxy_url)
+    monkeypatch.setattr(D, "_groq_fb_requests",
+                        lambda _body: [(b'{"messages":[]}', {})])
+    created = []
+
+    class SyncClient:
+        def __init__(self, **kwargs):
+            created.append(("sync", kwargs))
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+        def post(self, *args, **kwargs):
+            raise httpx.ConnectError("Browsec unavailable")
+
+    class AsyncClient:
+        def __init__(self, **kwargs):
+            created.append(("async", kwargs))
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        async def post(self, *args, **kwargs):
+            raise httpx.ConnectError("Browsec unavailable")
+
+    monkeypatch.setattr(httpx, "Client", SyncClient)
+    monkeypatch.setattr(httpx, "AsyncClient", AsyncClient)
+    assert D._groq_fb_sync({}, "vpn unavailable") is None
+    assert asyncio.run(D._groq_fb_async({}, "vpn unavailable")) is None
+    assert [name for name, _ in created] == ["sync", "async"]
+    assert all(kwargs["proxy"] == proxy_url and
+               kwargs["trust_env"] is False
+               for _, kwargs in created)
