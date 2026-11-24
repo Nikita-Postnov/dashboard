@@ -66,6 +66,20 @@ test('named custom fields copy their values, unnamed fields are unchanged', asyn
     'login | password | Восстановление: recovery-code | https://service.test/path | Token: a:b:c');
 });
 
+test('named primary password copies its value but All intentionally keeps the label', async () => {
+  const { context, box } = fixture('user | My service: secret-123');
+  await context.vaultShow(7);
+  const values = buttonValues(box.innerHTML);
+  assert.deepEqual(values, ['user', 'secret-123', 'user | My service: secret-123']);
+});
+
+test('legacy single named password has a value-only copy button', async () => {
+  const { context, box } = fixture('Service: secret-123');
+  await context.vaultShow(7);
+  const values = buttonValues(box.innerHTML);
+  assert.deepEqual(values, ['secret-123', 'Service: secret-123']);
+});
+
 test('empty named fields never create copy buttons', async () => {
   const { context, box } = fixture('login | password | Пароль: ');
   await context.vaultShow(7);
