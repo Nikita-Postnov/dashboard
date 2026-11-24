@@ -2291,10 +2291,14 @@ async def api_record_with_attachments(request: Request):
                 files.append({"name": _safe_filename(upload.filename), "mime": upload.content_type or "application/octet-stream", "raw": raw})
         created_at = datetime.now(MSK).strftime("%Y-%m-%d %H:%M")
         if record["type"] == "reminder":
+            # Preserve record links when using the atomic multipart path.
+            link_to = _record_features.validate_source(uid, original_record.get("link_to"))
             next_ts = int(record["at_ts"]) if record["at_ts"] is not None else (int(datetime.strptime(record["datetime"], "%Y-%m-%dT%H:%M").replace(tzinfo=_quick_user_tz(uid)).timestamp()) if original_record.get("quick_time") is True else _rem_local_to_utc_ts(record["datetime"]))
             chat_id, thread_id = _user_chat_thread(uid)
             result = await asyncio.to_thread(record_attachments.create_reminder, DB_PATH, _ATTACH_DIR, uid,
                                              record, files, created_at, chat_id, thread_id, next_ts)
+            if link_to:
+                _record_features.link(uid, link_to, {"type": "reminder", "id": result["id"]})
             if not result.get("duplicate"):
                 _wake_bot()
             return result
