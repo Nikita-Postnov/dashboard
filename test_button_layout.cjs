@@ -1,5 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),{JSDOM}=require('jsdom');
 const html=fs.readFileSync(__dirname+'/miniapp.html','utf8');
+// Finance buttons are rendered from a lazily loaded module, not inline HTML.
+const actionMarkup=html+'\n'+fs.readFileSync(__dirname+'/miniapp_finance.js','utf8');
 const source=html.slice(html.indexOf('(function floatingControlLayout()'),html.indexOf('</script>',html.indexOf('(function floatingControlLayout()')));
 function fixture(width,height){
  const d=new JSDOM('<body><button id="qadd-fab"></button><button id="fab"></button><button id="scroll-top"></button><div id="sel-bar"></div><div id="undo-bar"></div></body>',{runScripts:'outside-only'}),w=d.window;
@@ -273,7 +275,7 @@ test('dangerous commands and add actions are explicitly tagged in their tab mark
   'class="np-danger-icon" onclick="mtrDelReading(',
   'class="np-action-danger" onclick="mtrDel(',
   'class="np-action-danger" onclick="cdDel('
- ])assert.ok(html.includes(snippet),'Missing semantic action: '+snippet);
+ ])assert.ok(actionMarkup.includes(snippet),'Missing semantic action: '+snippet);
 });
 
 test('all major create, save and delete actions share semantic classes',()=>{
@@ -291,7 +293,7 @@ test('all major create, save and delete actions share semantic classes',()=>{
   'class="np-action-danger" onclick="shClear(',
   'class="np-action-danger" onclick="shLeave(',
   'class="np-action-danger" onclick="mtrDel('
- ])assert.ok(html.includes(literal),'Expected unified action: '+literal);
+ ])assert.ok(actionMarkup.includes(literal),'Expected unified action: '+literal);
  for(const literal of [
   "removeDraft.className='np-action-danger'",
   "removeQueued.className='np-action-danger'",
