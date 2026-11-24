@@ -2291,10 +2291,14 @@ async def api_record_with_attachments(request: Request):
                 files.append({"name": _safe_filename(upload.filename), "mime": upload.content_type or "application/octet-stream", "raw": raw})
         created_at = datetime.now(MSK).strftime("%Y-%m-%d %H:%M")
         if record["type"] == "reminder":
+            # Preserve record links when using the atomic multipart path.
+            link_to = _record_features.validate_source(uid, original_record.get("link_to"))
             next_ts = int(record["at_ts"]) if record["at_ts"] is not None else (int(datetime.strptime(record["datetime"], "%Y-%m-%dT%H:%M").replace(tzinfo=_quick_user_tz(uid)).timestamp()) if original_record.get("quick_time") is True else _rem_local_to_utc_ts(record["datetime"]))
             chat_id, thread_id = _user_chat_thread(uid)
             result = await asyncio.to_thread(record_attachments.create_reminder, DB_PATH, _ATTACH_DIR, uid,
                                              record, files, created_at, chat_id, thread_id, next_ts)
+            if link_to:
+                _record_features.link(uid, link_to, {"type": "reminder", "id": result["id"]})
             if not result.get("duplicate"):
                 _wake_bot()
             return result
@@ -2433,6 +2437,14 @@ async def api_rem_attach_del(rem_id: int, att_id: str):
     meta = next((a for a in atts if a.get("id") == att_id), None)
     if meta is None:
         return {"ok": False, "error": "not found"}
+    if len(atts) == 1:
+        with sqlite3.connect(DB_PATH) as conn:
+            row = conn.execute(
+                "SELECT text FROM reminders WHERE id=? AND user_id=?",
+                (rem_id, _cur_uid()),
+            ).fetchone()
+        if row and not (row[0] or "").strip():
+            return {"ok": False, "error": "Сначала добавь текст: нельзя удалить последнее вложение напоминания без текста"}
     path = os.path.join(_attach_rem_dir(rem_id),
                         att_id + "_" + _safe_filename(meta.get("name", "file")))
     _rem_atts_write(rem_id, [a for a in atts if a.get("id") != att_id])
@@ -9480,6 +9492,14 @@ async def api_reminders_patch(rid: int, body: _RemPatchBody, request: Request = 
     _uid = getattr(request.state, "uid", ADMIN_USER_ID_FOR_REMINDERS) if request is not None else ADMIN_USER_ID_FOR_REMINDERS
     sets = []
     params = []
+    if body.text is not None and not body.text.strip():
+        with sqlite3.connect(DB_PATH) as conn:
+            row = conn.execute(
+                "SELECT attachments FROM reminders WHERE id=? AND user_id=?",
+                (rid, _uid),
+            ).fetchone()
+        if row is not None and not _json.loads(row[0] or "[]"):
+            return {"ok": False, "error": "Укажи текст или прикрепи файл"}
     if body.text is not None:
         sets.append("text = ?")
         params.append(body.text.strip())

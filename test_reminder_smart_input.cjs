@@ -27,6 +27,8 @@ function fixture(clock={date:'2026-12-31',time:'11:00'}){
     modalCode
   ].join('\n'));
   w.NPRecords={clearReminderLink(){}};
+  // The isolated modal fixture does not load the attachment renderer.
+  w.remRenderAttach=()=>{};
   w._remMoscowNow=()=>clock;
   return {w,get:id=>w.document.getElementById(id),close:()=>w.close()};
 }

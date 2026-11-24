@@ -48,14 +48,20 @@ def normalize(record):
         result["list"] = list_name.strip() or "default"
         result.update(task_fields.normalize(record, partial=True))
     else:
-        if not result["text"]:
-            raise ValueError("Для напоминания нужен текст уведомления. Запись только с файлами можно сохранить как заметку или задачу")
+        # Multipart creation requires one or more validated files. The uploaded
+        # photo/document can be the reminder's entire notification without text.
         when = record.get("datetime") or ""
         timestamp = record.get("at_ts")
         if not isinstance(when, str) or (timestamp is not None and type(timestamp) is not int):
             raise ValueError("Неверное время напоминания")
         result["datetime"] = when
         result["at_ts"] = timestamp
+        # Include the linked source in the idempotency fingerprint. A retry
+        # with a different link must not silently mutate an existing reminder.
+        if record.get("link_to") is not None:
+            if not isinstance(record["link_to"], dict):
+                raise ValueError("Неверная связанная запись")
+            result["link_to"] = record["link_to"]
     return result
 
 
@@ -184,6 +190,8 @@ def create_json(path, attach_dir, uid, record, files, created_at, note_owned, ne
 
 
 def create_reminder(db_path, attach_dir, uid, record, files, created_at, chat_id, thread_id, next_ts):
+    if not record["text"] and not files:
+        raise ValueError("Укажи текст или прикрепи хотя бы один файл")
     digest = fingerprint(record, files)
     written = []
     directory = None

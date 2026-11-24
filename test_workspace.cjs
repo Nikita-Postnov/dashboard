@@ -7,6 +7,7 @@ const {JSDOM,VirtualConsole} = require('jsdom');
 const {IDBFactory} = require('fake-indexeddb');
 const moduleSource = fs.readFileSync(__dirname+'/miniapp_workspace.js','utf8');
 const recordsSource = fs.readFileSync(__dirname+'/miniapp_records.js','utf8');
+const financeSource = fs.readFileSync(__dirname+'/miniapp_finance.js','utf8');
 const htmlSource = fs.readFileSync(__dirname+'/miniapp.html','utf8');
 const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
 async function waitFor(condition, message, timeout=10000) {
@@ -1452,6 +1453,8 @@ test('holding the create button on tasks and notes cannot cover the editor with 
 
 test('opening any input form dismisses the create-menu backdrop before focusing',async()=>{
  const f=await fixture();try{
+  // Finance loads lazily in production; this test checks handlers after module load.
+  f.w.eval(financeSource);
   const forms=[['qc-text',()=>f.w.qcOpen('todo'),()=>f.w.qcClose()],['rem-text',()=>f.w.openCreateModal(),()=>f.w.closeModal()],['wd-ed-w',()=>f.w.wdOwnOpen(),()=>f.w.wdOwnClose()],['exp-f-amount',()=>f.w.expEdit(),()=>f.w.expClose()],['qadd-in',()=>f.w.qaddOpen(),()=>f.w.qaddClose()],['bday-name',()=>f.w.openBdayModal(),()=>f.w.closeBdayModal()],['rec-text',()=>f.w.openRecurringModal(),()=>f.w.closeRecurringModal()],['mtr-a-name',()=>f.w.mtrAddOpen(),()=>f.w.mtrAddClose()]];
   for(const [id,open,close] of forms){
    f.$('fab-popover-backdrop').style.display='block';f.$('fab-popover').style.display='block';
@@ -1567,6 +1570,8 @@ test('visible viewport changes still adapt the modal to the screen keyboard',asy
 
 test('dictionary, expense and meter forms focus immediately without delayed overrides',async()=>{
  const f=await fixture();try{
+  // Finance loads lazily in production; this test checks handlers after module load.
+  f.w.eval(financeSource);
   f.w.wdOwnOpen();assert.equal(f.w.document.activeElement,f.$('wd-ed-w'));f.$('wd-ed-d').focus();await delay(160);assert.equal(f.w.document.activeElement,f.$('wd-ed-d'));f.w.wdOwnClose();
   f.w.expEdit();assert.equal(f.w.document.activeElement,f.$('exp-f-amount'));f.$('exp-f-note').focus();await delay(160);assert.equal(f.w.document.activeElement,f.$('exp-f-note'));f.w.expClose();
   f.w._mtrData={today:'2026-10-10',meters:[{id:1,name:'Вода',emoji:'💧'}]};f.w.mtrEnter();assert.equal(f.w.document.activeElement,f.$('mtr-r-1'));f.w.mtrEnterClose();f.w.openCreateModal();await delay(160);assert.equal(f.w.document.activeElement,f.$('rem-text'));assert.deepEqual(f.errors,[]);

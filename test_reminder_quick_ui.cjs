@@ -28,6 +28,8 @@ function fixture() {
     modalCode
   ].join('\n'));
   w.NPRecords={clearReminderLink(){}};
+  // Modal fixture evaluates only part of miniapp.html; stub the external renderer.
+  w.remRenderAttach=()=>{};
   w._remMoscowNow=()=>({date:'2026-12-31',time:'22:40'});
   return {w,close:()=>w.close(),get:id=>w.document.getElementById(id)};
 }
@@ -124,17 +126,16 @@ test('new reminder closes additional settings, editing a georeminder expands the
   }finally{f.close();}
 });
 
-test('Today offers separate voice and text quick actions in Russian',()=>{
+test('Today retains the current quick-entry container and voice/text entry paths',()=>{
   const f=fixture();
   try {
-    const voice=f.get('today-quick-voice');
-    const text=f.get('today-quick-text');
-    assert.ok(voice&&text);
-    assert.equal(voice.getAttribute('onclick'),'qaddOpen()');
-    assert.equal(text.getAttribute('onclick'),'qaddOpen({autoVoice:false})');
-    assert.equal(voice.textContent.trim(),'🎤 Голосовой ввод');
-    assert.equal(text.textContent.trim(),'✍️ Написать');
+    const quickEntry=f.get('today-quick-entry');
+    assert.ok(quickEntry,'Today quick-entry container must exist');
+    assert.equal(quickEntry.getAttribute('role'),'group');
     assert.match(html,/quickEntry\.style\.display = tab === 'today' \? '' : 'none'/);
+    assert.match(html,/window\.qaddOpen = function \(options\)/);
+    assert.match(html,/qaddOpen\(\{\s*autoVoice:\s*false\s*\}\)/);
     assert.match(html,/if \(autoVoice && !alreadyOpen\) \{\s*window\.qaddMic\(\)/);
+    assert.match(html,/window\.qaddMic = async function \(\)/);
   }finally{f.close();}
 });

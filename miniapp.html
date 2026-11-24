@@ -3552,6 +3552,16 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
     <label for="rem-text">Что напомнить?</label>
     <textarea id="rem-text" rows="4" placeholder="Напомнить себе о…" spellcheck="true" lang="ru" autocorrect="on" autocapitalize="sentences" oninput="_remSmartPreview()" onblur="_remSmartApply()"></textarea>
     <div id="rem-smart-hint" role="status" aria-live="polite" style="font-size:12px;line-height:1.5;opacity:.8;margin:6px 0 10px;">Пример: «Напомни послезавтра в 15:00 позвонить клиенту»</div>
+    <div id="rem-new-attachments" style="margin:8px 0 14px;padding:10px 0;border-top:1px solid var(--sep,#444);">
+      <div style="font-size:13px;font-weight:600;margin-bottom:8px;">📎 Фото или файлы <span style="opacity:.7;font-weight:400;">(текст необязателен)</span></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="attach-add-btn" onclick="document.getElementById('rem-new-photo-input').click()">📷 Фото</button>
+        <button type="button" class="attach-add-btn" onclick="document.getElementById('rem-new-file-input').click()">+ Файл</button>
+      </div>
+      <input id="rem-new-photo-input" type="file" accept="image/*" multiple style="display:none" onchange="_remNewChooseFiles(this)">
+      <input id="rem-new-file-input" type="file" multiple style="display:none" onchange="_remNewChooseFiles(this)">
+      <div id="rem-new-file-list" aria-live="polite" style="font-size:13px;margin-top:8px;"></div>
+    </div>
     <label>Когда напомнить? (время Москвы)</label>
     <div class="rem-quick-buttons" id="rem-date-shortcuts" role="group" aria-label="Быстрый выбор дня">
       <button type="button" data-rem-day-offset="0" onclick="_remQuickDay(0)">Сегодня</button>
@@ -14497,6 +14507,12 @@ async function loadReminders() {
         hour: '2-digit', minute: '2-digit',
       });
       const _isTpl = !!r.tpl;
+      const _remFiles = Array.isArray(r.attachments) ? r.attachments : [];
+      const _remFirst = _remFiles[0];
+      const _remDisplay = String(r.text || '').trim() || (_remFirst
+        ? ((_remFirst.mime || '').startsWith('image/') ? '📷 Фото: ' : '📎 Файл: ')
+          + (_remFirst.name || 'вложение') + (_remFiles.length > 1 ? ' (+' + (_remFiles.length - 1) + ')' : '')
+        : 'Напоминание без текста');
       const pauseExpiry = r.pause_until_utc_ts ? new Date(r.pause_until_utc_ts * 1000).toLocaleString('ru-RU', {timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}) : '';
       const _advanceMarked = Number(r.precompleted_due_ts) > Date.now() / 1000;
       const statusLabel = _isTpl ? 'шаблон'
@@ -14543,7 +14559,7 @@ async function loadReminders() {
           <button class="icon-btn" title="Перенести" onclick="convertRecord('reminder',${r.id})">${_icon('convert')}</button>
           <button class="icon-btn del" title="Удалить" onclick="delRem(${r.id})">${_icon('trash')}</button>
         </div>
-        <div class="text" style="cursor:pointer" onclick="openEditModal(${Number(r.id)})">${escHtml(r.text)}</div>
+        <div class="text" style="cursor:pointer" onclick="openEditModal(${Number(r.id)})">${escHtml(_remDisplay)}</div>
         ${_advanceCheck}
         <button class="record-link-btn" onclick="NPRecords.open('reminder',${r.id})">🔗 Связанные записи</button>
         ${_noteAttachPreview(r, '/api/reminders')}
@@ -14874,6 +14890,8 @@ function _calRender(){
 function openCreateModal() {
   window.NPRecords?.clearReminderLink();
   editingRemId = null;
+  window._remNewClear?.();
+  if (document.getElementById('rem-new-attachments')) document.getElementById('rem-new-attachments').hidden = false;
   var _ras = document.getElementById('rem-attach-sec');
   if (_ras) _ras.style.display = 'none';
   document.getElementById('modal-title').textContent = 'Новое напоминание';
@@ -14917,6 +14935,8 @@ function openEditModal(r) {
   }
   window.NPRecords?.clearReminderLink();
   editingRemId = Number(r.id);
+  window._remNewClear?.();
+  if (document.getElementById('rem-new-attachments')) document.getElementById('rem-new-attachments').hidden = true;
   document.getElementById('modal-title').textContent = 'Изменить';
   if (window._stHide) window._stHide();
   document.getElementById('rem-text').value = r.text;
@@ -15012,6 +15032,80 @@ function _kbReset() {
     if (typeof window._syncInputViewport === 'function') window._syncInputViewport();
   } catch (e) {}
 }
+// New reminder attachments are staged locally and committed atomically with
+// the reminder. Never create an empty reminder and upload files afterwards.
+var _remNewFiles = [];
+var _remNewTokens = Object.create(null);
+window._remNewRender = function () {
+  var target = document.getElementById('rem-new-file-list');
+  if (!target) return;
+  target.replaceChildren();
+  _remNewFiles.forEach(function (file, i) {
+    var row = document.createElement('div');
+    row.className = 'attach-row';
+    var label = document.createElement('span');
+    label.className = 'attach-name';
+    label.textContent = file.name + ' · ' + (window._fmtSize?.(file.size) || file.size + ' Б');
+    var remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'attach-del';
+    remove.textContent = '✕';
+    remove.setAttribute('aria-label', 'Убрать файл ' + file.name);
+    remove.onclick = function () {
+      _remNewFiles.splice(i, 1);
+      _remNewTokens = Object.create(null);
+      _remNewRender();
+    };
+    row.append(label, remove);
+    target.append(row);
+  });
+};
+window._remNewClear = function () {
+  _remNewFiles = [];
+  _remNewTokens = Object.create(null);
+  ['rem-new-photo-input', 'rem-new-file-input'].forEach(function (id) {
+    var input = document.getElementById(id);
+    if (input) input.value = '';
+  });
+  _remNewRender();
+};
+window._remNewChooseFiles = function (input) {
+  var selected = Array.from(input?.files || []);
+  if (input) input.value = '';
+  if (!selected.length) return;
+  var combined = _remNewFiles.concat(selected);
+  var total = combined.reduce(function (n, file) { return n + file.size; }, 0);
+  if (combined.length > 10 || total > 50 * 1024 * 1024 ||
+      selected.some(function (file) { return !file.size || file.size > 20 * 1024 * 1024; })) {
+    toast('Не более 10 непустых файлов, до 20 МБ каждый и до 50 МБ всего');
+    return;
+  }
+  _remNewFiles = combined;
+  _remNewTokens = Object.create(null);
+  _remNewRender();
+};
+function _remNewSaveWithFiles(text, datetime, slot) {
+  var link = window.NPRecords?.reminderLink?.() || null;
+  var signature = JSON.stringify([text, datetime, slot, link, _remNewFiles.map(function (file) {
+    return [file.name, file.size, file.lastModified, file.type];
+  })]);
+  if (!_remNewTokens[slot] || _remNewTokens[slot].signature !== signature) {
+    if (!window.crypto?.getRandomValues) throw Error('Для вложений открыть MiniApp по HTTPS');
+    var bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    _remNewTokens[slot] = {
+      signature: signature,
+      id: Array.from(bytes, function (value) { return value.toString(16).padStart(2, '0'); }).join('')
+    };
+  }
+  var data = new FormData();
+  var record = {type:'reminder', text:text, datetime:datetime, request_id:_remNewTokens[slot].id};
+  if (link) record.link_to = link;
+  data.append('record', JSON.stringify(record));
+  _remNewFiles.forEach(function (file) { data.append('files', file, file.name); });
+  return fetch('/api/records/with-attachments', {method:'POST', body:data});
+}
+
 function _remCur() {
   var rems = window._remsCache || [];
   return rems.find(function(x) { return x.id === editingRemId; });
@@ -15089,6 +15183,7 @@ window.remDeleteAttach = async function(attId) {
 };
 
 function closeModal() {
+  window._remNewClear?.();
   document.getElementById('modal-overlay').classList.remove('show');
   if (window._stShow) window._stShow();
   _kbReset();
@@ -15192,8 +15287,14 @@ async function saveReminder() {
   if (typeof _remSmartApply === 'function' && !_remSmartApply()) return;
   const text = document.getElementById('rem-text').value.trim();
   const dt = document.getElementById('rem-datetime').value;
-  if (!text || !dt) {
-    toast('Заполнить текст и время');
+  const hasNewFiles = !editingRemId && (window._remNewFiles?.length || 0) > 0;
+  const hasExistingFiles = !!(editingRemId && typeof window._remCur === 'function' && window._remCur()?.attachments?.length);
+  if (!dt || (!text && !hasNewFiles && !hasExistingFiles)) {
+    toast('Укажи время и добавь текст или хотя бы один файл');
+    return;
+  }
+  if (hasNewFiles && document.getElementById('rem-geo-enabled')?.checked) {
+    toast('Для напоминания с файлами пока отключи геопривязку');
     return;
   }
   const saveButton=document.getElementById('modal-save');
@@ -15226,6 +15327,8 @@ async function saveReminder() {
         return payload;
       })()),
       });
+    } else if (hasNewFiles) {
+      res = await _remNewSaveWithFiles(text, dt, 'first');
     } else {
       res = await fetch('/api/reminders', {
         method: 'POST',
@@ -15264,15 +15367,23 @@ async function saveReminder() {
       var _dt2 = (_box2 && _box2.style.display !== 'none' && _dt2el) ? _dt2el.value : '';
       if (_dt2) {
         try {
-          var _r2 = await fetch('/api/reminders', {
+          var _r2 = hasNewFiles
+            ? await _remNewSaveWithFiles(text, _dt2, 'second')
+            : await fetch('/api/reminders', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(Object.assign({ text: text, datetime: _dt2 }, window.NPRecords?.reminderLink() ? {link_to:window.NPRecords.reminderLink()} : {}))
           });
           var _j2 = await _r2.json();
           if (_j2.ok || _j2.id) { _created2 = true; }
-          else { toast('2-е время: ' + (_j2.error || 'error')); }
-        } catch (e2) { toast('2-е время: ошибка сети'); }
+          else {
+            toast('2-е время: ' + (_j2.error || 'error'));
+            if (hasNewFiles) return; // preserve files and retry token
+          }
+        } catch (e2) {
+          toast('2-е время: ошибка сети');
+          if (hasNewFiles) return; // first creation is idempotent on retry
+        }
       }
       if (editingRemId) {
         toast(_created2 ? '✅ Изменено + 2-е создано' : '✅ Изменено');
