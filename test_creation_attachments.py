@@ -153,9 +153,37 @@ def test_invalid_record_is_rejected_before_writing(attachment_client, changes):
     assert (notes.read_bytes(), todos.read_bytes()) == original and not directory.exists()
 
 
-def test_empty_reminder_rejected_instead_of_sending_empty_telegram_message(attachment_client):
+@pytest.mark.parametrize("name,mime,content", [
+    ("photo.png", "image/png", b"synthetic image content"),
+    ("document.pdf", "application/pdf", b"synthetic pdf content"),
+])
+def test_attachment_only_reminder_has_no_text_and_downloads(attachment_client, name, mime, content):
     client, _, _, directory, database, wakeups = attachment_client
-    assert create(client, "reminder").json()["ok"] is False
+    files = [("files", (name, content, mime))]
+    created = create(client, "reminder", files=files).json()
+    assert created["ok"] and len(created["attachments"]) == 1
+    with sqlite3.connect(database) as connection:
+        row = connection.execute(
+            "SELECT text,user_id,attachments FROM reminders WHERE id=?", (created["id"],)
+        ).fetchone()
+    assert row[0] == "" and row[1] == 111
+    assert json.loads(row[2])[0]["name"] == name
+    download = client.get(f"/api/reminders/{created['id']}/attach/{created['attachments'][0]['id']}")
+    assert download.status_code == 200 and download.content == content
+    assert client.get(
+        f"/api/reminders/{created['id']}/attach/{created['attachments'][0]['id']}",
+        headers={"X-Telegram-Init-Data": "uid:333"},
+    ).status_code in (403, 404)
+    assert len(wakeups) == 1 and (directory / ("rem_" + str(created["id"]))).exists()
+
+
+def test_empty_reminder_without_real_files_stays_rejected(attachment_client):
+    client, _, _, directory, database, wakeups = attachment_client
+    assert client.post("/api/reminders", json={
+        "text": "", "datetime": "2026-12-01T12:00",
+        "attachments": [{"id": "forged"}],
+    }).json()["ok"] is False
+    assert create(client, "reminder", files=[("files", ("blank.png", b"", "image/png"))]).json()["ok"] is False
     with sqlite3.connect(database) as connection:
         assert connection.execute("SELECT COUNT(*) FROM reminders").fetchone()[0] == 0
     assert not directory.exists() and wakeups == []
