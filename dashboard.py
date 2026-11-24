@@ -1682,7 +1682,8 @@ def _groq_fb_sync(body, why):
             if r.status_code == 200:
                 _groq_fb_note(why, True)
                 return r
-            break                               # ответил, но не 200 — прокси тут ни при чём
+            # A retry payload may remove unsupported response_format; keep the VPN proxy.
+            continue
         except Exception:
             continue
     _groq_fb_note(why, False)
@@ -1704,7 +1705,8 @@ async def _groq_fb_async(body, why):
             if r.status_code == 200:
                 _groq_fb_note(why, True)
                 return r
-            break
+            # Retry the next OpenRouter payload via the same VPN proxy.
+            continue
         except Exception:
             continue
     _groq_fb_note(why, False)
