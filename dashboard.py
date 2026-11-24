@@ -2437,6 +2437,14 @@ async def api_rem_attach_del(rem_id: int, att_id: str):
     meta = next((a for a in atts if a.get("id") == att_id), None)
     if meta is None:
         return {"ok": False, "error": "not found"}
+    if len(atts) == 1:
+        with sqlite3.connect(DB_PATH) as conn:
+            row = conn.execute(
+                "SELECT text FROM reminders WHERE id=? AND user_id=?",
+                (rem_id, _cur_uid()),
+            ).fetchone()
+        if row and not (row[0] or "").strip():
+            return {"ok": False, "error": "Сначала добавь текст: нельзя удалить последнее вложение напоминания без текста"}
     path = os.path.join(_attach_rem_dir(rem_id),
                         att_id + "_" + _safe_filename(meta.get("name", "file")))
     _rem_atts_write(rem_id, [a for a in atts if a.get("id") != att_id])
@@ -9484,6 +9492,14 @@ async def api_reminders_patch(rid: int, body: _RemPatchBody, request: Request = 
     _uid = getattr(request.state, "uid", ADMIN_USER_ID_FOR_REMINDERS) if request is not None else ADMIN_USER_ID_FOR_REMINDERS
     sets = []
     params = []
+    if body.text is not None and not body.text.strip():
+        with sqlite3.connect(DB_PATH) as conn:
+            row = conn.execute(
+                "SELECT attachments FROM reminders WHERE id=? AND user_id=?",
+                (rid, _uid),
+            ).fetchone()
+        if row is not None and not _json.loads(row[0] or "[]"):
+            return {"ok": False, "error": "Укажи текст или прикрепи файл"}
     if body.text is not None:
         sets.append("text = ?")
         params.append(body.text.strip())
