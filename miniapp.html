@@ -9763,7 +9763,7 @@ async function vaultShow(id) {
         + 'gap:4px;width:auto;white-space:nowrap;line-height:1.1;"'
         + ' data-v="' + escHtml(String(val)) + '"'
         + ' onclick="copyNoteText(this.dataset.v)">'
-        + '\u2398 ' + label + '</button>';
+        + '\u2398 ' + escHtml(String(label)) + '</button>';
     };
     var _btns = '';
     // На кнопке значение, а не подпись: тело записи всё равно открыто,
