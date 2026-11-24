@@ -6,10 +6,19 @@ unset LD_PRELOAD LD_LIBRARY_PATH PYTHONPATH
 umask 077
 cd /
 
+exec 9>/run/lock/npcore-pr110-offline-ci.lock
+flock -n 9 || { echo "Another test run is already active"; exit 1; }
+
 repo=/root/dashboard
 sha=e4248e2d13ab58f85ddcb508dc26fac08c573f8d
 
 echo "=== VERIFY PRODUCTION UNCHANGED ==="
+# Avoid competing with production processes when memory headroom is low.
+available_kb=$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)
+if test "${available_kb:-0}" -lt 650000; then
+  echo "NOT_RUN: less than ~635 MiB memory available"
+  exit 2
+fi
 test -d "$repo/.git"
 test "$(git -C "$repo" rev-parse HEAD)" = "$sha"
 test -z "$(git -C "$repo" status --porcelain)"
@@ -50,9 +59,10 @@ run_case() {
   echo "=== TEST $label ==="
   (
     cd "$work/source"
-    timeout 900 runuser -u nobody -- env \
+    nice -n 10 timeout 900 runuser -u nobody -- env \
       HOME="$work/home" TMPDIR="$work/tmp" \
       PYTHONPATH="$work/source" PYTHONDONTWRITEBYTECODE=1 \
+      NODE_OPTIONS="--max-old-space-size=256" UV_THREADPOOL_SIZE=2 \
       NP_WORKSPACE_FAST=1 \
       bash -c 'set -Eeuo pipefail; eval "$1"' _ "$command"
   ) > "$logfile" 2>&1 || rc=$?
