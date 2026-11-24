@@ -139,6 +139,28 @@ def test_real_miniapp_functions_survive_groq_403(net):
     assert D._word_explain_ai("эфемерный")["definition"] == "кратковременный"
     assert D._GROQ_FB_STATS["ok"] >= 2 and "HTTP 403" in D._GROQ_FB_STATS["last"]
 
+def test_async_json_mode_retried_without_response_format(net):
+    """Async fallback retries the payload without a direct network connection."""
+    import asyncio
+
+    net["or"] = [(400, {"error": "response_format unsupported"}),
+                 (200, _ok('{"a": 1}'))]
+
+    async def send():
+        async with httpx.AsyncClient() as client:
+            return await client.post(GROQ, json={
+                "model": "m", "messages": [],
+                "response_format": {"type": "json_object"},
+            })
+
+    response = asyncio.run(send())
+    assert response.status_code == 200
+    openrouter = [entry for entry in net["log"] if entry[0] == "openrouter.ai"]
+    assert len(openrouter) == 2
+    assert "response_format" in openrouter[0][2]
+    assert "response_format" not in openrouter[1][2]
+
+
 def test_browsec_missing_proxy_never_attempts_direct_connection(monkeypatch):
     """OpenRouter fallback must fail closed when the VPN proxy is unconfigured."""
     import asyncio
