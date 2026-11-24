@@ -429,7 +429,7 @@
     if (!owned()) throw Error('Открыть Mini App заново');
     W.captureAll(); await W.persistFiles();
     const contexts = {'/api/notes':['qadd-ov','qc-overlay','notes-list','qa-list','dev-list'],'/api/todos':['qadd-ov','qc-overlay','todos-list'],'/api/reminders':['qadd-ov','modal-overlay'],'/api/shop':['qadd-ov','shop-list'],'/api/expenses':['qadd-ov','exp-overlay','expenses-list'],'/api/subs':['subs-overlay','subs-list'],'/api/birthdays':['bday-overlay'],'/api/countdowns':['cd-box'],'/api/meters':['mtr-add-overlay'],'/api/watch':['watch-list'],'/api/words':['wd-ed-ov','words-list'],'/api/shared':['shared-list'],'/api/reminders/recurring':['rec-overlay']};
-    const allowed = method && method!=='POST' ? (path.startsWith('/api/shared/') ? ['shared-list'] : path.startsWith('/api/reminders/') ? ['modal-overlay'] : path.startsWith('/api/shop/') ? ['shop-edit-overlay'] : ['qc-overlay']) : path === '/api/records/with-attachments' ? ['qadd-ov','qc-overlay'] : contexts[path] || (/^\/api\/shared\/\d+\/items$/.test(path) ? ['qadd-ov','shared-list'] : ['checks-list','checks2-list']);
+    const allowed = method && method!=='POST' ? (path.startsWith('/api/shared/') ? ['shared-list'] : path.startsWith('/api/reminders/') ? ['modal-overlay'] : path.startsWith('/api/shop/') ? ['shop-edit-overlay'] : ['qc-overlay']) : path === '/api/records/with-attachments' ? ['qadd-ov','qc-overlay','modal-overlay'] : contexts[path] || (/^\/api\/shared\/\d+\/items$/.test(path) ? ['qadd-ov','shared-list'] : ['checks-list','checks2-list']);
     const source = allowed.map(id => $(id)).find(visible);
     const sourceContext = source?._workspaceContext, sourceFields = source ? JSON.stringify(fields(source)) : '';
     const token = files ? body.request_id : key();
