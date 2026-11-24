@@ -175,6 +175,11 @@ def test_attachment_only_reminder_has_no_text_and_downloads(attachment_client, n
         headers={"X-Telegram-Init-Data": "uid:333"},
     ).status_code in (403, 404)
     assert len(wakeups) == 1 and (directory / ("rem_" + str(created["id"]))).exists()
+    # Removing the only file must not turn this reminder into a silent empty delivery.
+    deletion = client.delete(f"/api/reminders/{created['id']}/attach/{created['attachments'][0]['id']}")
+    assert deletion.json()["ok"] is False
+    assert "последнее вложение" in deletion.json()["error"]
+    assert client.get(f"/api/reminders/{created['id']}/attach/{created['attachments'][0]['id']}").status_code == 200
 
 
 def test_empty_reminder_without_real_files_stays_rejected(attachment_client):
