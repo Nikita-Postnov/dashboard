@@ -28,8 +28,9 @@ done
 ! systemctl is-active --quiet adguardvpn.service
 
 work=$(mktemp -d /var/tmp/npcore-pr110-ci.XXXXXXXX)
-mkdir -p "$work/source" "$work/home" "$work/tmp" "$work/logs" "$work/npm-cache"
+mkdir -p "$work/source" "$work/home" "$work/tmp" "$work/logs" "$work/npm-cache" "$work/empty-bot"
 echo "ISOLATED_RUN=$work"
+echo "BOT_IMPORT_PROBE=ISOLATED_NO_ROOT_ACCESS"
 
 git -C "$repo" archive "$sha" | tar -x -C "$work/source"
 
@@ -63,6 +64,7 @@ run_case() {
       HOME="$work/home" TMPDIR="$work/tmp" \
       PYTHONPATH="$work/source" PYTHONDONTWRITEBYTECODE=1 \
       NODE_OPTIONS="--max-old-space-size=256" UV_THREADPOOL_SIZE=2 \
+      NPCORE_BOT_DIR="$work/empty-bot" \
       NP_WORKSPACE_FAST=1 \
       bash -c 'set -Eeuo pipefail; eval "$1"' _ "$command"
   ) > "$logfile" 2>&1 || rc=$?
