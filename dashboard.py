@@ -1669,36 +1669,46 @@ def _groq_fb_note(why, ok):
 
 def _groq_fb_sync(body, why):
     import httpx
+    # Never send an OpenRouter fallback directly when the VPN proxy is absent.
+    proxy = _groq_proxy_url()
+    if not proxy:
+        _groq_fb_note(why, False)
+        return None
     for content, h in _groq_fb_requests(body):
-        for proxy in (_groq_proxy_url(), None):
-            try:
-                with httpx.Client(proxy=proxy, timeout=90) as c:
-                    r = c.post(_OR_URL, content=content, headers=h)
-                    r.read()
-                if r.status_code == 200:
-                    _groq_fb_note(why, True)
-                    return r
-                break                               # ответил, но не 200 — прокси тут ни при чём
-            except Exception:
-                continue
+        try:
+            with httpx.Client(proxy=proxy, timeout=90, trust_env=False) as c:
+                r = c.post(_OR_URL, content=content, headers=h)
+                r.read()
+            if r.status_code == 200:
+                _groq_fb_note(why, True)
+                return r
+            # A retry payload may remove unsupported response_format; keep the VPN proxy.
+            continue
+        except Exception:
+            continue
     _groq_fb_note(why, False)
     return None
 
 
 async def _groq_fb_async(body, why):
     import httpx
+    # Keep retries on the VPN proxy; never silently retry without a proxy.
+    proxy = _groq_proxy_url()
+    if not proxy:
+        _groq_fb_note(why, False)
+        return None
     for content, h in _groq_fb_requests(body):
-        for proxy in (_groq_proxy_url(), None):
-            try:
-                async with httpx.AsyncClient(proxy=proxy, timeout=90) as c:
-                    r = await c.post(_OR_URL, content=content, headers=h)
-                    await r.aread()
-                if r.status_code == 200:
-                    _groq_fb_note(why, True)
-                    return r
-                break
-            except Exception:
-                continue
+        try:
+            async with httpx.AsyncClient(proxy=proxy, timeout=90, trust_env=False) as c:
+                r = await c.post(_OR_URL, content=content, headers=h)
+                await r.aread()
+            if r.status_code == 200:
+                _groq_fb_note(why, True)
+                return r
+            # Retry the next OpenRouter payload via the same VPN proxy.
+            continue
+        except Exception:
+            continue
     _groq_fb_note(why, False)
     return None
 
