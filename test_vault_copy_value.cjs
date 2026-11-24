@@ -80,6 +80,32 @@ test('legacy single named password has a value-only copy button', async () => {
   assert.deepEqual(values, ['secret-123', 'Service: secret-123']);
 });
 
+
+test('expanded vault displays each label and value on separate lines', async () => {
+  const {box, context} = fixture('user@example.test | main-secret | VNC: vnc-secret-123');
+  await context.vaultShow(7);
+  assert.match(box.innerHTML, /<div class="vault-detail-name">Логин<\/div><div class="vault-detail-value">user@example\.test<\/div>/);
+  assert.match(box.innerHTML, /<div class="vault-detail-name">Пароль<\/div><div class="vault-detail-value">main-secret<\/div>/);
+  assert.match(box.innerHTML, /<div class="vault-detail-name">VNC<\/div><div class="vault-detail-value">vnc-secret-123<\/div>/);
+  assert.equal((box.innerHTML.match(/class="vault-detail-row"/g) || []).length, 3);
+  assert.deepEqual(buttonValues(box.innerHTML).slice(0, 3), ['user@example.test', 'main-secret', 'vnc-secret-123']);
+});
+
+test('single named legacy password is separated into name and value', async () => {
+  const {box, context} = fixture('Удаленный доступ: only-secret');
+  await context.vaultShow(7);
+  assert.match(box.innerHTML, /<div class="vault-detail-name">Удаленный доступ<\/div><div class="vault-detail-value">only-secret<\/div>/);
+  assert.equal((box.innerHTML.match(/class="vault-detail-row"/g) || []).length, 1);
+});
+
+test('vault details escape unsafe field names and password values', async () => {
+  const {box, context} = fixture('login | pass | <script>: <img src=x onerror=evil()>');
+  await context.vaultShow(7);
+  assert.match(box.innerHTML, /class="vault-detail-name">&lt;script&gt;<\/div>/);
+  assert.match(box.innerHTML, /class="vault-detail-value">&lt;img src=x onerror=evil\(\)&gt;<\/div>/);
+  assert.doesNotMatch(box.innerHTML, /<script>|<img src=x/);
+});
+
 test('empty named fields never create copy buttons', async () => {
   const { context, box } = fixture('login | password | Пароль: ');
   await context.vaultShow(7);
