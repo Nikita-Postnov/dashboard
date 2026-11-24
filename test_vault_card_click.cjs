@@ -55,6 +55,27 @@ test('legacy single-field entry copies its only password', async () => {
   assert.deepEqual(f.expanded,[]);
 });
 
+test('named primary password copies its value without the title', async () => {
+  const f = setup('user | Почта: only-secret-value');
+  await f.context.vaultCardClick(f.evt, 7);
+  assert.deepEqual(f.copyWrites, ['only-secret-value']);
+  assert.deepEqual(f.expanded, []);
+});
+
+test('legacy single named password copies only its value', async () => {
+  const f = setup('Мой сервис: secret-123');
+  await f.context.vaultCardClick(f.evt, 7);
+  assert.deepEqual(f.copyWrites, ['secret-123']);
+});
+
+test('ordinary passwords with colons and URLs remain unchanged', async () => {
+  for (const password of ['test:pass', 'https://example.test/path', 'colon:no-space']) {
+    const f = setup('user | ' + password);
+    await f.context.vaultCardClick(f.evt, 7);
+    assert.deepEqual(f.copyWrites, [password]);
+  }
+});
+
 test('main password plus additional account expands instead of copying', async () => {
   const f=setup('user | pass-main | Логин: extra-user | Пароль: pass-extra');
   await f.context.vaultCardClick(f.evt,7);
