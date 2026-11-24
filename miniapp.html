@@ -498,6 +498,11 @@ body {
 .vault-item { overflow: hidden; }
 .vault-body { font-family: monospace; font-size: 13px; word-break: break-all;
   background: rgba(0,0,0,0.25); padding: 8px 10px; border-radius: 7px; margin-top: 8px; }
+.vault-detail-row + .vault-detail-row { border-top: 1px solid var(--sep); margin-top: 9px; padding-top: 9px; }
+.vault-detail-name { font: 600 12px/1.4 system-ui, sans-serif; opacity: .75;
+  margin-bottom: 3px; overflow-wrap: anywhere; }
+.vault-detail-value { font: 13px/1.5 monospace; white-space: pre-wrap;
+  overflow-wrap: anywhere; word-break: break-word; user-select: text; }
 .vault-warn { font-size: 12px; opacity: 0.5; padding: 10px 2px; line-height: 1.45; }
 .pos-sec { margin-top: 20px; border-top: 1px solid var(--sep); padding-top: 16px; }
 .pos-hd { font-size: 15px; font-weight: 500; margin-bottom: 10px; color: var(--text); }
@@ -9727,7 +9732,30 @@ async function vaultShow(id) {
       if (i >= 2 && !_tf && _vfSplit(x).k === '2FA') { _tf = _totp.parse(_vfSplit(x).v); return false; }
       return true;
     });
-    const text = _parts.join(' | ') + (_tf ? ' | 2FA: ••••••' : '');
+    // Display the field label and its value on separate rows on mobile and desktop.
+    // Escape both parts: decrypted data must never be interpreted as markup.
+    var _details = '';
+    var _field = function (name, value) {
+      if (!String(value || '').length) return;
+      _details += '<div class="vault-detail-row">'
+        + '<div class="vault-detail-name">' + escHtml(String(name)) + '</div>'
+        + '<div class="vault-detail-value">' + escHtml(String(value)) + '</div></div>';
+    };
+    if (_parts.length >= 2) {
+      _field('Логин', _parts[0]);
+      if (_parts[1]) {
+        var mainPair = _vfSplit(_parts[1]);
+        _field(mainPair.k || 'Пароль', mainPair.k ? mainPair.v : _parts[1]);
+      }
+    } else if (_parts.length) {
+      var onlyPair = _vfSplit(_parts[0]);
+      _field(onlyPair.k || 'Пароль', onlyPair.k ? onlyPair.v : _parts[0]);
+    }
+    _parts.slice(2).forEach(function (value) {
+      var pair = _vfSplit(value);
+      _field(pair.k || 'Дополнительно', pair.k ? pair.v : value);
+    });
+    if (_tf) _field('2FA', '••••••');
     var _btn = function (label, val) {
       return '<button class="icon-btn" style="margin:0;'
         + 'padding:5px 9px;border-radius:6px;background:var(--secondary);'
@@ -9763,7 +9791,7 @@ async function vaultShow(id) {
     if (_parts.join('').trim() || _decoded.note) {
       _btns += _btn('Всё', _parts.join(' | ') + (_decoded.note ? '\nЗаметка: ' + _decoded.note : ''));
     }
-    box.innerHTML = '<div class="vault-body">' + escHtml(text) + '</div>'
+    box.innerHTML = '<div class="vault-body">' + _details + '</div>'
       + (_tf ? _totpWidget(_tf) : '')
       + (_decoded.note ? '<div class="vault-note" style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--secondary);"><strong>Заметка</strong><div>' + escHtml(_decoded.note) + '</div></div>' : '')
       + '<div style="display:flex;flex-wrap:wrap;line-height:1;gap:4px;margin-top:6px;">'
