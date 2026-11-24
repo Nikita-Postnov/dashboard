@@ -1,5 +1,10 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),{JSDOM}=require('jsdom');
-const html=fs.readFileSync(__dirname+'/miniapp.html','utf8'),start=html.indexOf('// ─────── SPELLTAB v1:'),source=html.slice(start,html.indexOf('// ─────── TABHELP v2:',start)).replace(/<\/?script[^>]*>/g,'');
+const html=fs.readFileSync(__dirname+'/miniapp.html','utf8');
+// The spelling tab is a lazy module: test its actual shipped JavaScript.
+const source=fs.readFileSync(__dirname+'/miniapp_spell.js','utf8');
+test('spell module is registered for lazy loading',()=>{
+ assert.ok(html.includes("spell: {url:'/miniapp/spell.js"), 'lazy spell module route must remain wired');
+});
 const flush=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));};
 function fixture(result){const dom=new JSDOM('<body><div id="spell-list"></div></body>',{url:'https://miniapp.test',runScripts:'dangerously'}),w=dom.window;w.Telegram={WebApp:{HapticFeedback:{notificationOccurred(){}}}};w.toast=()=>{};w.fetch=async()=>({json:async()=>result});w.eval(source);return{w,dom};}
 test('slang variant is not shown as an unqualified green verdict and offers the dictionary headword',async()=>{
