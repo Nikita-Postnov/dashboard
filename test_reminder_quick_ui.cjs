@@ -28,6 +28,8 @@ function fixture() {
     modalCode
   ].join('\n'));
   w.NPRecords={clearReminderLink(){}};
+  // Modal fixture evaluates only part of miniapp.html; stub the external renderer.
+  w.remRenderAttach=()=>{};
   w._remMoscowNow=()=>({date:'2026-12-31',time:'22:40'});
   return {w,close:()=>w.close(),get:id=>w.document.getElementById(id)};
 }
