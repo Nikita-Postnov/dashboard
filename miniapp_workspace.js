@@ -605,12 +605,24 @@
     }
   }
 
+  // Keep explicit user ordering. If "countdown" was never in the saved order,
+  // "since" belongs to the default tail, not before the user's first block.
+  function _workspaceTodayOrder(items) {
+    const anchor = items.indexOf('countdown');
+    if (anchor < 0) return Array.from(new Set([...items, ...BLOCKS]));
+    return Array.from(new Set([
+      ...items.slice(0, anchor + 1),
+      ...(items.includes('since') ? [] : ['since']),
+      ...items.slice(anchor + 1), ...BLOCKS
+    ]));
+  }
+
   function applyToday() {
     const today = prefs.today, host = $('workspace-today'); if (!host) return;
     const show = typeof currentTab === 'undefined' || currentTab === 'today';
     if (host.hidden === show) host.hidden = !show;
     host.classList.toggle('workspace-compact',today.compact);
-    const order = Array.from(new Set([...today.order.slice(0, today.order.indexOf('countdown') + 1), ...(!today.order.includes('since') ? ['since'] : []), ...today.order.slice(today.order.indexOf('countdown') + 1), ...BLOCKS]));
+    const order = _workspaceTodayOrder(today.order);
     host.querySelectorAll('[data-workspace-block]').forEach(node => {
       const id = node.dataset.workspaceBlock,
         hide = today.hidden.includes(id) ||
@@ -636,7 +648,7 @@
     for (const id of ['separator1','separator2','separator3','separator4','separator5','separator6','separator7','separator8','separator9','separator10','separator11','separator12','separator13']) {
       if (!value.order.includes(id) && !value.hidden.includes(id)) value.hidden.push(id);
     }
-    value.order = Array.from(new Set([...value.order.slice(0, value.order.indexOf('countdown') + 1), ...(!value.order.includes('since') ? ['since'] : []), ...value.order.slice(value.order.indexOf('countdown') + 1), ...BLOCKS]));
+    value.order = _workspaceTodayOrder(value.order);
     const rows = document.createElement('div'); box.appendChild(rows);
     function draw() { rows.replaceChildren(); value.order.forEach((id,i) => {
       const row = document.createElement('div'); row.className = 'workspace-row'; const label = document.createElement('label'), check = document.createElement('input'); check.type = 'checkbox'; check.checked = !value.hidden.includes(id);
