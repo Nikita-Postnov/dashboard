@@ -9703,7 +9703,7 @@ async function vaultCardClick(event, id) {
         passwords.push(pair.v);
       }
     });
-    if (passwords.length === 1) copyNoteText(passwords[0]);
+    if (passwords.length === 1) copyNoteText(_vaultPasswordOnly(passwords[0]));
     else await vaultShow(id);
   } catch (_) {
     toast('Не удалось расшифровать');
@@ -9745,9 +9745,9 @@ async function vaultShow(id) {
     };
     if (_parts.length >= 2) {
       if (_parts[0].length) _btns += _btn(_lbl(_parts[0]), _parts[0]);
-      if (_parts[1].length) _btns += _btn(_lbl(_parts[1]), _parts[1]);
+      if (_parts[1].length) _btns += _btn(_lbl(_parts[1]), _vaultPasswordOnly(_parts[1]));
     } else {
-      _btns += _btn(_lbl(_parts[0]), _parts[0]);
+      _btns += _btn(_lbl(_parts[0]), _vaultPasswordOnly(_parts[0]));
     }
     // У дополнительных полей подпись используется только для отображения.
     // При копировании передаём значение без «Пароль: », «Логин: » и т. п.
@@ -9792,6 +9792,12 @@ function _vfSplit(val) {
     }
   }
   return { k: '', v: s.trim() };
+}
+// Named passwords are displayed with their labels but copied without them.
+function _vaultPasswordOnly(value) {
+  const text = String(value == null ? '' : value);
+  const pair = _vfSplit(text);
+  return pair.k ? pair.v : text;
 }
 function _vfRow(val, keyHint) {
   _vfExtra++;
