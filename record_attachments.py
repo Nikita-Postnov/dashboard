@@ -56,6 +56,12 @@ def normalize(record):
             raise ValueError("Неверное время напоминания")
         result["datetime"] = when
         result["at_ts"] = timestamp
+        # Include the linked source in the idempotency fingerprint. A retry
+        # with a different link must not silently mutate an existing reminder.
+        if record.get("link_to") is not None:
+            if not isinstance(record["link_to"], dict):
+                raise ValueError("Неверная связанная запись")
+            result["link_to"] = record["link_to"]
     return result
 
 
