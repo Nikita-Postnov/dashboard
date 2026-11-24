@@ -157,14 +157,14 @@ def _watch_collect() -> dict:
             checks["united_bot"] = "ok" if _r.status == 200 else f"http {_r.status}"
     except Exception as _e:
         checks["united_bot"] = "нет ответа (" + type(_e).__name__ + ")"
-    for _svc in ("vk_bot", "tg_userbot", "adguardvpn", "nginx"):
+    for _svc in ("vk_bot", "tg_userbot", "npcore-browsec-proxy", "nginx"):
         try:
             _st = _wsp.run(["systemctl", "is-active", _svc], capture_output=True,
                            text=True, timeout=5).stdout.strip() or "?"
         except Exception:
             _st = "?"
         checks[_svc] = "ok" if _st == "active" else _st
-    for _svc in ("united_bot", "vk_bot", "tg_userbot", "adguardvpn", "nginx"):
+    for _svc in ("united_bot", "vk_bot", "tg_userbot", "npcore-browsec-proxy", "nginx"):
         if checks[_svc] != "ok":
             fails.append(f"{_svc}: {checks[_svc]}")
     try:
@@ -298,7 +298,7 @@ MSK = timezone(timedelta(hours=3))
 DB_PATH = "/root/telegram_bot/Data/reminders.db"
 TG_HC = "/root/telegram_bot/Data/healthcheck.txt"
 VK_HC = "/root/vk_bot/healthcheck.txt"
-SERVICES = ["dashboard", "united_bot", "vk_bot", "nginx", "fail2ban", "cross_monitor", "adguardvpn", "cron"]
+SERVICES = ["dashboard", "united_bot", "vk_bot", "nginx", "fail2ban", "cross_monitor", "npcore-browsec-proxy", "cron"]
 
 
 # ── Аутентификация Telegram MiniApp ──────────────────────────────────────
