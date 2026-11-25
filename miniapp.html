@@ -2631,23 +2631,6 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
   <button id="today-qr-cam" class="today-qr" onclick="todayQr()" title="Сканировать QR-код камерой">📷 Камерой</button>
   <button id="today-qr-gal" class="today-qr" onclick="todayQrGallery()" title="Распознать QR-код с картинки из галереи">🖼 Галерея</button>
 </div>
-<details id="quiet-box" class="rem-settings-details" style="display:none;" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)">
-  <summary>🔕 Тихий час (без звука)</summary>
-  <div style="margin-top:12px;">
-  <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;margin-bottom:8px;">
-    <input type="checkbox" id="quiet-on" onchange="_saveQuiet()" style="width:18px;height:18px;">
-    🔕 Тихий час (без звука)
-  </label>
-  <div id="quiet-times" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-    <span style="font-size:13px;opacity:0.7;">с</span>
-    <input id="quiet-start" type="time" style="width:auto;" onchange="_saveQuiet()">
-    <span style="font-size:13px;opacity:0.7;">до</span>
-    <input id="quiet-end" type="time" style="width:auto;" onchange="_saveQuiet()">
-  </div>
-  <div style="font-size:12px;opacity:0.6;margin-top:6px;">Напоминания в этот период придут без звука</div>
-  <div id="quiet-status" style="font-size:12px;opacity:0.6;margin-top:4px;min-height:14px;"></div>
-  </div>
-</details>
 <details id="fx-box" class="rem-settings-details" style="display:none;" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)">
   <summary><span class="fx-h">💱 Конвертер валют</span><span id="fx-peek" class="fx-peek"></span></summary>
   <div class="fx-body">
@@ -12247,54 +12230,6 @@ window.mapRoute = async function () {
   } catch (e) { info.textContent = 'Ошибка построения'; }
 };
 
-window._loadQuiet = _loadQuiet;
-async function _loadQuiet() {
-  var on = document.getElementById("quiet-on");
-  var st = document.getElementById("quiet-start");
-  var en = document.getElementById("quiet-end");
-  if (!on || !st || !en) return;
-  try {
-    var r = await fetch("/api/quiet_hours");
-    var j = await r.json();
-    if (j && j.ok) {
-      on.checked = !!j.enabled;
-      st.value = j.start || "23:00";
-      en.value = j.end || "08:00";
-      _quietSyncVis();
-    }
-  } catch (e) {}
-}
-function _quietSyncVis() {
-  var on = document.getElementById("quiet-on");
-  var box = document.getElementById("quiet-times");
-  if (on && box) box.style.opacity = on.checked ? "1" : "0.4";
-}
-window._saveQuiet = _saveQuiet;
-async function _saveQuiet() {
-  var on = document.getElementById("quiet-on");
-  var st = document.getElementById("quiet-start");
-  var en = document.getElementById("quiet-end");
-  var stat = document.getElementById("quiet-status");
-  if (!on || !st || !en) return;
-  _quietSyncVis();
-  var payload = { enabled: on.checked, start: st.value || "23:00", end: en.value || "08:00" };
-  try {
-    var r = await fetch("/api/quiet_hours", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    });
-    var j = await r.json();
-    if (j && j.ok) {
-      if (stat) stat.textContent = on.checked ? ("✅ " + j.start + "–" + j.end) : "✅ Выключено";
-      if (typeof toast === "function") toast("✅ Сохранено");
-    } else {
-      if (stat) stat.textContent = "⚠ " + (j.error || "ошибка");
-    }
-  } catch (e) {
-    if (stat) stat.textContent = "⚠ ошибка сети";
-  }
-}
 window.loadToday = loadToday;
 var _todayFxData = null, _todayFxSequence = 0, _todayFxApplied = 0;
 
@@ -12735,7 +12670,7 @@ window._todayDetailsSave = function (el) {
   fetch('/api/ui_prefs/details', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id: el.id, open: !!el.open }) }).catch(function () {});
 };
-window._TODAY_DETAILS = ['quiet-box', 'fx-box', 'cd-box', 'since-box', 'shared-widget', 'personal-tabs-section', 'system-tab-help', 'system-metrics-guide', 'system-aiops', 'system-errors', 'system-cache', 'system-integrity', 'system-monitor', 'system-metrics', 'system-users', 'system-update'];
+window._TODAY_DETAILS = ['fx-box', 'cd-box', 'since-box', 'shared-widget', 'personal-tabs-section', 'system-tab-help', 'system-metrics-guide', 'system-aiops', 'system-errors', 'system-cache', 'system-integrity', 'system-monitor', 'system-metrics', 'system-users', 'system-update'];
 window._detApply = function (map) {               // с сервера: {id: true/false}
   Object.keys(map || {}).forEach(function (id) {
     var el = document.getElementById(id);
@@ -12836,12 +12771,7 @@ function showTab(tab, focusId) {
   if (_escBox) _escBox.style.display = (tab === 'reminders') ? '' : 'none';
   var _remTplBox = document.getElementById('rem-tpl-btn');
   if (_remTplBox) _remTplBox.style.display = (tab === 'reminders') ? '' : 'none';
-  var _qb = document.getElementById('quiet-box');
-  if (_qb) {
-    _qb.style.display = (tab === 'today') ? '' : 'none';
-    if (tab === 'today' && typeof _loadQuiet === 'function') _loadQuiet();
-    if (tab === 'today' && typeof _todayDetailsRestore === 'function') _todayDetailsRestore();
-  }
+  if (tab === 'today' && typeof _todayDetailsRestore === 'function') _todayDetailsRestore();
   var _cdb = document.getElementById('cd-box');
   if (_cdb) {
     _cdb.style.display = (tab === 'today') ? '' : 'none';
@@ -22266,15 +22196,13 @@ window.loadDev = async function _devLazy () {
 
 
 <script id="npcore-year-normalizer-20261028">
-/* NPCORE_TWO_DIGIT_YEAR_20261028: 26 in a native year segment means 2026, not year 0026. */
+/* Normalize short years only at a committed edit, not during a four-digit year. */
 (function () {
   function normalizeDateYear(target, completed) {
-    if (!target || target.tagName !== 'INPUT') return;
+    if (!target || target.tagName !== 'INPUT' || !completed) return;
     var value = target.value || '';
     if (target.type === 'number' && /(?:^|[-_])year(?:$|[-_])/.test(target.id || '')) {
-      if (completed && /^\d{1,2}$/.test(value)) {
-        target.value = String(2000 + Number(value));
-      }
+      if (/^\d{1,2}$/.test(value)) target.value = String(2000 + Number(value));
       return;
     }
     if (!/^(?:date|datetime-local|month|week)$/.test(target.type)) return;
@@ -22286,9 +22214,32 @@ window.loadDev = async function _devLazy () {
     target.value = corrected;
     if (target.value !== corrected) target.value = value;
   }
-  document.addEventListener('input', function (event) { normalizeDateYear(event.target, false); }, true);
-  document.addEventListener('change', function (event) { normalizeDateYear(event.target, true); }, true);
-  document.addEventListener('blur', function (event) { normalizeDateYear(event.target, true); }, true);
+  // Chromium sends input/change for intermediate digits in a native date field.
+  // A focused edit is committed on blur, Enter or a click outside the field.
+  function focused(target) { return document.activeElement === target; }
+  function commit(target) {
+    var before = target && target.value;
+    normalizeDateYear(target, true);
+    if (target && target.value !== before && typeof target.dispatchEvent === 'function') {
+      target.dispatchEvent(new Event('input', {bubbles:true}));
+      target.dispatchEvent(new Event('change', {bubbles:true}));
+    }
+  }
+  document.addEventListener('input', function (event) {
+    normalizeDateYear(event.target, !focused(event.target) && event.target.type !== 'number');
+  }, true);
+  document.addEventListener('change', function (event) {
+    normalizeDateYear(event.target, !focused(event.target));
+  }, true);
+  document.addEventListener('blur', function (event) { commit(event.target); }, true);
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Enter') commit(event.target);
+  }, true);
+  document.addEventListener('pointerdown', function (event) {
+    var active = document.activeElement;
+    if (active && active !== event.target) commit(active);
+  }, true);
+  document.addEventListener('submit', function () { commit(document.activeElement); }, true);
 })();
 </script>
 <script>
