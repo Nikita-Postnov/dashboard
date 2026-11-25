@@ -20,7 +20,8 @@ def test_today_time_calculator_removed_without_affecting_main_calculator():
     assert '📐 Калькулятор' in html
     assert '/miniapp/calculator.js' in html
     assert 'window.NPCalculator?.init()' in html
-    assert 'id="quiet-box"' in html
+    assert 'id="quiet-box"' not in html
+    assert 'id="ns-quiet-on"' in html
     assert 'id="fx-box"' in html
     assert 'id="cd-box"' in html
 

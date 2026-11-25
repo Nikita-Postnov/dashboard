@@ -18,8 +18,9 @@ function setup() {
   }}};
   vm.createContext(sandbox);
   source.runInContext(sandbox);
-  return function (type, value, event = 'change', id = '') {
+  return function (type, value, event = 'change', id = '', focused = false) {
     const input = { tagName: 'INPUT', type, value, id };
+    sandbox.document.activeElement = focused ? input : null;
     listeners.get(event)({ target: input });
     return input.value;
   };
@@ -55,4 +56,46 @@ test('numeric birthday year is corrected only when editing completes', () => {
   assert.equal(date('number', '26', 'blur', 'bday-year'), '2026');
   assert.equal(date('number', '2026', 'change', 'bday-year'), '2026');
   assert.equal(date('number', '26', 'change', 'other-number'), '26');
+});
+
+ test('focused native dates preserve intermediate digits and commit short year on blur', () => {
+  const date = setup();
+  assert.equal(date('date', '0019-10-28', 'input', '', true), '0019-10-28');
+  assert.equal(date('date', '0019-10-28', 'change', '', true), '0019-10-28');
+  assert.equal(date('date', '1995-10-28', 'blur', '', true), '1995-10-28');
+  assert.equal(date('datetime-local', '0026-10-28T13:45', 'blur', '', true), '2026-10-28T13:45');
+  assert.equal(date('datetime-local', '', 'blur', '', true), '');
+  assert.equal(date('month', '0027-10', 'blur', '', true), '2027-10');
+  assert.equal(date('week', '0030-W44', 'blur', '', true), '2030-W44');
+});
+
+test('independent year editor accepts a short year before time exists', () => {
+  const {JSDOM} = require('jsdom');
+  const dom = new JSDOM('<body><input id="deadline" type="datetime-local"><input id="other" type="date"></body>', {runScripts:'outside-only'});
+  try {
+    const w = dom.window, d = w.document;
+    w.eval(script);
+    const deadline = d.getElementById('deadline');
+    deadline.focus();
+    const editor = d.getElementById('np-date-year-editor');
+    const year = editor.querySelector('input');
+    year.focus();
+    year.value = '26';
+    editor.querySelector('button').click();
+    assert.equal(deadline.value, '', 'must not invent date or time');
+    deadline.value = '0026-11-26T13:45';
+    deadline.dispatchEvent(new w.Event('input', {bubbles:true}));
+    assert.equal(deadline.value, '2026-11-26T13:45');
+    const other = d.getElementById('other');
+    other.focus();
+    year.focus();
+    year.value = '1995';
+    editor.querySelector('button').click();
+    other.value = '0026-03-04';
+    other.dispatchEvent(new w.Event('change', {bubbles:true}));
+    assert.equal(other.value, '1995-03-04');
+    deadline.value = '2028-11-26T13:45';
+    deadline.dispatchEvent(new w.Event('change', {bubbles:true}));
+    assert.equal(deadline.value, '2028-11-26T13:45', 'pending year applies only once');
+  } finally { dom.window.close(); }
 });

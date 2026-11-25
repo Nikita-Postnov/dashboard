@@ -43,7 +43,7 @@ def preferences(value):
         if not isinstance(values, list) or len(values) > len(BLOCKS) or any(
                 not isinstance(item, str) or item not in BLOCKS for item in values) or len(set(values)) != len(values):
             raise ValueError('Неверный список блоков')
-        result[key] = values
+        result[key] = [item for item in values if item != 'quiet']
     if type(value.get('compact', False)) is not bool:
         raise ValueError('Неверный режим экрана')
     result['compact'] = value.get('compact', False)

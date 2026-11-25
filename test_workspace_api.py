@@ -236,3 +236,10 @@ def test_guest_permission_denial_is_a_cached_known_failure(workspace):
     assert result.status_code == 403
     assert 'X-NPCore-Auth' not in result.headers
     assert create(client,'/api/words',{'word':'example','definition':'meaning'}).json() == result.json()
+
+
+def test_legacy_quiet_widget_is_removed_without_losing_other_preferences():
+    from workspace_api import preferences
+    assert preferences({'order': ['weather', 'quiet', 'todos'], 'hidden': ['quiet', 'qr'], 'compact': True}) == {
+        'order': ['weather', 'todos'], 'hidden': ['qr'], 'compact': True,
+    }
