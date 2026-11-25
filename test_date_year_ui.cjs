@@ -69,37 +69,19 @@ test('numeric birthday year is corrected only when editing completes', () => {
   assert.equal(date('week', '0030-W44', 'blur', '', true), '2030-W44');
 });
 
-test('independent year editor accepts a short year before time exists', () => {
-  const {JSDOM} = require('jsdom');
-  const dom = new JSDOM('<body><input id="deadline" type="datetime-local"><input id="other" type="date"></body>', {runScripts:'outside-only'});
+test('legacy month editor still accepts short years', () => {
+  const {JSDOM}=require('jsdom');
+  const dom=new JSDOM('<body><input id="month" type="month"></body>',{runScripts:'outside-only'});
   try {
-    const w = dom.window, d = w.document;
-    w.eval(script);
-    const deadline = d.getElementById('deadline');
-    deadline.focus();
-    const editor = d.getElementById('np-date-year-editor');
-    const year = editor.querySelector('input');
-    year.focus();
-    year.value = '26';
-    editor.querySelector('button').click();
-    assert.equal(deadline.value, '', 'must not invent date or time');
-    deadline.value = '0026-11-26T13:45';
-    deadline.dispatchEvent(new w.Event('input', {bubbles:true}));
-    assert.equal(deadline.value, '2026-11-26T13:45');
-    const other = d.getElementById('other');
-    other.focus();
-    year.focus();
-    year.value = '1995';
-    editor.querySelector('button').click();
-    other.value = '0026-03-04';
-    other.dispatchEvent(new w.Event('change', {bubbles:true}));
-    assert.equal(other.value, '1995-03-04');
-    deadline.value = '2028-11-26T13:45';
-    deadline.dispatchEvent(new w.Event('change', {bubbles:true}));
-    assert.equal(deadline.value, '2028-11-26T13:45', 'pending year applies only once');
-  } finally { dom.window.close(); }
+    const w=dom.window,d=w.document;w.eval(script);
+    const field=d.getElementById('month');field.focus();
+    const editor=d.getElementById('np-date-year-editor'),year=editor.querySelector('input');
+    year.focus();year.value='26';editor.querySelector('button').click();
+    assert.equal(field.value,'');
+    field.value='0026-11';field.dispatchEvent(new w.Event('input',{bubbles:true}));
+    assert.equal(field.value,'2026-11');
+  } finally {dom.window.close();}
 });
-
 test('task deadline calendar and time wheels support leap dates, cancellation and clearing', () => {
   const {JSDOM}=require('jsdom');
   const dom=new JSDOM('<body><div id="qc-overlay" class="show"><input id="qc-deadline" type="datetime-local"><button id="qc-deadline-wheel"></button></div></body>',{runScripts:'outside-only'});
@@ -126,5 +108,34 @@ test('task deadline calendar and time wheels support leap dates, cancellation an
     cols[1].querySelector('[data-value="5"]').click();
     button('Выбрать').click();assert.equal(field.value,'2028-02-14T09:05');
     trigger.click();button('Без срока').click();assert.equal(field.value,'');
+  } finally {dom.window.close();}
+});
+
+test('shared picker handles dynamic date and time fields, constraints and existing handlers', () => {
+  const {JSDOM}=require('jsdom');
+  const dom=new JSDOM('<body><input id="rem-time" type="time" value="13:45"><input id="since-date" type="date" value="2026-11-25" max="2026-11-25" required></body>',{runScripts:'outside-only'});
+  try {
+    const w=dom.window,d=w.document;
+    const tag='<script id="np-task-date-wheel-script">',at=html.indexOf(tag);
+    w.eval(html.slice(at+tag.length,html.indexOf('</script>',at)));
+    const time=d.getElementById('rem-time'),date=d.getElementById('since-date');
+    let changes=0;time.addEventListener('change',()=>changes++);
+    time.click();
+    const panel=d.getElementById('np-task-wheel'),cols=panel.querySelectorAll('[role=listbox]');
+    const button=t=>Array.from(panel.querySelectorAll('button')).find(b=>b.textContent===t);
+    assert.equal(panel.querySelector('.np-task-calendar').hidden,true);
+    cols[0].querySelector('[data-value="8"]').click();cols[1].querySelector('[data-value="9"]').click();
+    button('Выбрать').click();assert.equal(time.value,'08:09');assert.equal(changes,1);
+    date.click();assert.equal(panel.querySelector('.np-wheel-columns').hidden,true);
+    assert.equal(button('Очистить').hidden,true);
+    panel.querySelector('[data-day="26"]').click();button('Выбрать').click();
+    assert.equal(date.value,'2026-11-25');assert.equal(panel.hidden,false);
+    assert.ok(panel.querySelector('[role=alert]').textContent);
+    panel.querySelector('[data-day="24"]').click();button('Выбрать').click();
+    assert.equal(date.value,'2026-11-24');assert.equal(panel.hidden,true);
+    const dynamic=d.createElement('input');dynamic.type='datetime-local';dynamic.value='2027-01-03T12:00';d.body.appendChild(dynamic);
+    dynamic.click();assert.equal(panel.querySelector('.np-task-calendar').hidden,false);assert.equal(panel.querySelector('.np-wheel-columns').hidden,false);
+    panel.querySelector('[data-day="4"]').click();button('Выбрать').click();assert.equal(dynamic.value,'2027-01-04T12:00');
+    dynamic.disabled=true;dynamic.click();assert.equal(panel.hidden,true);
   } finally {dom.window.close();}
 });
