@@ -22217,8 +22217,8 @@ window.loadDev = async function _devLazy () {
 (function(){
   var months=['Янв','Фев','Мар','Апр','Май','Июн','Июл','Авг','Сен','Окт','Ноя','Дек'];
   var names=['Часы','Минуты'];
-  var source=document.getElementById('qc-deadline'), trigger=document.getElementById('qc-deadline-wheel');
-  if(!source || !trigger) return;
+  var taskSource=document.getElementById('qc-deadline'), taskTrigger=document.getElementById('qc-deadline-wheel');
+  var source=taskSource, trigger=taskTrigger, mode='datetime-local', heading, columns, clearButton, error;
   var panel, calendar, lists=[], state=[], values=[], syncing=false;
   function pad(v){return String(v).padStart(2,'0');}
   function range(a,b){return Array.from({length:b-a+1},function(_,i){return a+i;});}
@@ -22227,12 +22227,14 @@ window.loadDev = async function _devLazy () {
     var m=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(source.value);
     if(m) return [+m[3],+m[2],+m[1],+m[4],+m[5]];
     var now=new Date(Date.now()+3*3600000);
-    return [now.getUTCDate(),now.getUTCMonth()+1,now.getUTCFullYear(),now.getUTCHours(),now.getUTCMinutes()];
+    var date=/^(\d{4})-(\d{2})-(\d{2})$/.exec(source.value), time=/^(\d{2}):(\d{2})/.exec(source.value);
+    return [date?+date[3]:now.getUTCDate(),date?+date[2]:now.getUTCMonth()+1,date?+date[1]:now.getUTCFullYear(),time?+time[1]:now.getUTCHours(),time?+time[2]:now.getUTCMinutes()];
   }
   function refresh(){
-    var m=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(source.value);
-    trigger.textContent=m?m[3]+'.'+m[2]+'.'+m[1]+'  '+m[4]+':'+m[5]:'Выбрать дату и время';
-    trigger.disabled=source.disabled;
+    if(!taskSource || !taskTrigger)return;
+    var m=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(taskSource.value);
+    taskTrigger.textContent=m?m[3]+'.'+m[2]+'.'+m[1]+'  '+m[4]+':'+m[5]:'Выбрать дату и время';
+    taskTrigger.disabled=taskSource.disabled;
   }
   function renderColumn(i){
     var list=lists[i]; list.replaceChildren();
@@ -22253,13 +22255,17 @@ window.loadDev = async function _devLazy () {
     state[i+3]=v;
     paint(i,move);
   }
-  function close(){panel.hidden=true;trigger.focus();}
+  function close(){panel.hidden=true;if(trigger && trigger.isConnected)trigger.focus();}
   function save(clear){
     // Read current scroll positions even if the last scroll event has not fired.
-    if(!clear)lists.forEach(function(list,i){var v=values[i][Math.round(list.scrollTop/36)];if(v!==undefined)select(i,v,false);});
+    if(!clear && mode!=='date')lists.forEach(function(list,i){var v=values[i][Math.round(list.scrollTop/36)];if(v!==undefined)select(i,v,false);});
     state[0]=Math.min(state[0],days(state[2],state[1]));
-    source.value=clear?'':String(state[2]).padStart(4,'0')+'-'+pad(state[1])+'-'+pad(state[0])+'T'+pad(state[3])+':'+pad(state[4]);
-    source.dispatchEvent(new Event('input',{bubbles:true}));source.dispatchEvent(new Event('change',{bubbles:true}));refresh();close();
+    if(!source || !source.isConnected || source.disabled || source.readOnly){close();return;}
+    var date=String(state[2]).padStart(4,'0')+'-'+pad(state[1])+'-'+pad(state[0]), time=pad(state[3])+':'+pad(state[4]);
+    var next=clear?'':mode==='date'?date:mode==='time'?time:date+'T'+time;
+    var field=source, old=field.value;field.value=next;
+    if(field.value!==next || !field.validity.valid){error.textContent=field.validationMessage || 'Дата или время вне допустимого диапазона';field.value=old;return;}
+    close();if(old!==next){field.dispatchEvent(new Event('input',{bubbles:true}));field.dispatchEvent(new Event('change',{bubbles:true}));}refresh();
   }
 
   function renderCalendar(){
@@ -22281,9 +22287,9 @@ window.loadDev = async function _devLazy () {
   function build(){
     panel=document.createElement('div');panel.id='np-task-wheel';panel.hidden=true;
     var box=document.createElement('section');box.className='np-wheel-panel';box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-label','Срок задачи (МСК)');
-    var heading=document.createElement('h3');heading.textContent='Срок (МСК)';box.appendChild(heading);
+    heading=document.createElement('h3');heading.textContent='Срок (МСК)';box.appendChild(heading);
     calendar=document.createElement('div');calendar.className='np-task-calendar';box.appendChild(calendar);
-    var columns=document.createElement('div');columns.className='np-wheel-columns';
+    columns=document.createElement('div');columns.className='np-wheel-columns';
     names.forEach(function(name,i){
       var col=document.createElement('div');col.className='np-wheel-column';var title=document.createElement('div');title.textContent=name;col.appendChild(title);
       var list=document.createElement('div');list.className='np-wheel-list';list.tabIndex=0;list.setAttribute('role','listbox');list.setAttribute('aria-label',name);lists.push(list);
@@ -22291,21 +22297,36 @@ window.loadDev = async function _devLazy () {
       list.addEventListener('keydown',function(e){var delta=e.key==='ArrowDown'?1:e.key==='ArrowUp'?-1:0;if(delta){e.preventDefault();var v=values[i][values[i].indexOf(state[i+3])+delta];if(v!==undefined)select(i,v,true);}});
       col.appendChild(list);columns.appendChild(col);
     });box.appendChild(columns);
+    error=document.createElement('div');error.setAttribute('role','alert');box.appendChild(error);
     var actions=document.createElement('div');actions.className='np-wheel-actions';
-    [['Без срока',function(){save(true);}],['Отмена',close],['Выбрать',function(){save(false);}]].forEach(function(pair){var b=document.createElement('button');b.type='button';b.textContent=pair[0];b.addEventListener('click',pair[1]);actions.appendChild(b);});box.appendChild(actions);panel.appendChild(box);
+    [['Без срока',function(){save(true);}],['Отмена',close],['Выбрать',function(){save(false);}]].forEach(function(pair){var b=document.createElement('button');b.type='button';b.textContent=pair[0];b.addEventListener('click',pair[1]);if(pair[0]==='Без срока')clearButton=b;actions.appendChild(b);});box.appendChild(actions);panel.appendChild(box);
     panel.addEventListener('click',function(e){if(e.target===panel)close();});
     panel.addEventListener('keydown',function(e){if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();}});
     document.body.appendChild(panel);
   }
-  trigger.addEventListener('click',function(){
-    if(!panel)build();state=initial();values=[range(0,23),range(0,59)];renderCalendar();
-    panel.hidden=false;syncing=true;values.forEach(function(_,i){renderColumn(i);});syncing=false;lists[0].focus();
-  });
-  source.addEventListener('input',refresh);source.addEventListener('change',refresh);
-  // Existing record editor assigns .value directly when opening a task.
-  var overlay=document.getElementById('qc-overlay');
-  if(overlay && typeof MutationObserver==='function')new MutationObserver(function(){refresh();if(panel&&!overlay.classList.contains('show'))panel.hidden=true;}).observe(overlay,{attributes:true,attributeFilter:['class']});
-  trigger.addEventListener('focus',refresh);refresh();
+  function open(field,button){
+    if(!field || field.disabled || field.readOnly)return;
+    source=field;trigger=button||field;mode=field.type;
+    if(!panel)build();state=initial();values=[range(0,23),range(0,59)];
+    heading.textContent=field===taskSource?'Срок (МСК)':mode==='date'?'Выбрать дату':mode==='time'?'Выбрать время':'Выбрать дату и время';
+    heading.parentElement.setAttribute('aria-label',heading.textContent);
+    error.textContent='';clearButton.hidden=field.required;clearButton.style.display=field.required?'none':'';clearButton.textContent=field===taskSource?'Без срока':'Очистить';
+    calendar.hidden=mode==='time';columns.hidden=mode==='date';columns.style.display=mode==='date'?'none':'';
+    panel.hidden=false;if(mode!=='time')renderCalendar();
+    if(mode!=='date'){syncing=true;values.forEach(function(_,i){renderColumn(i);});syncing=false;lists[0].focus();}
+    else calendar.querySelector('[aria-pressed=true]')?.focus();
+  }
+  function eligible(field){return field && field.tagName==='INPUT' && /^(date|datetime-local|time)$/.test(field.type) && field!==taskSource && !field.disabled && !field.readOnly;}
+  // Delegate to native fields so dynamically created forms use the same picker.
+  document.addEventListener('click',function(e){if(eligible(e.target)){e.preventDefault();e.stopPropagation();open(e.target);}},true);
+  document.addEventListener('keydown',function(e){if(eligible(e.target) && (e.key==='Enter'||e.key===' '||e.key==='ArrowDown'&&e.altKey)){e.preventDefault();e.stopPropagation();open(e.target);}},true);
+  if(taskTrigger && taskSource){
+    taskTrigger.addEventListener('click',function(){open(taskSource,taskTrigger);});
+    taskSource.addEventListener('input',refresh);taskSource.addEventListener('change',refresh);
+    var overlay=document.getElementById('qc-overlay');
+    if(overlay && typeof MutationObserver==='function')new MutationObserver(function(){refresh();if(panel&&source===taskSource&&!overlay.classList.contains('show'))panel.hidden=true;}).observe(overlay,{attributes:true,attributeFilter:['class']});
+    taskTrigger.addEventListener('focus',refresh);refresh();
+  }
 })();
 </script>
 <script id="npcore-year-normalizer-20261028">
@@ -22422,7 +22443,7 @@ window.loadDev = async function _devLazy () {
   }
   document.addEventListener('focusin', function (e) {
     if (editor && editor.contains(e.target)) return;
-    if (isDate(e.target)) showEditor(e.target);
+    if (isDate(e.target) && /^(month|week)$/.test(e.target.type)) showEditor(e.target);
     else { if (editor) editor.style.display = 'none'; hideEditor(); }
   }, true);
   document.addEventListener('input', function (e) { applyPending(e.target); }, true);
