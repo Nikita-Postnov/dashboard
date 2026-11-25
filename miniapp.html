@@ -3406,7 +3406,7 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
     <div id="qc-planning" hidden>
       <label for="qc-priority">Важность</label>
       <select id="qc-priority"><option value="normal">Обычная</option><option value="high">Высокая</option><option value="low">Низкая</option></select>
-      <label for="qc-deadline">Срок (МСК)</label><input id="qc-deadline" type="datetime-local">
+      <label for="qc-deadline-wheel">Срок (МСК)</label><input id="qc-deadline" type="datetime-local" hidden style="display:none"><button type="button" id="qc-deadline-wheel" class="sys-btn" style="width:100%" aria-haspopup="dialog">Выбрать дату и время</button>
       <details id="qc-subtasks-details"><summary>Шаги</summary><textarea id="qc-subtasks" aria-label="Шаги задачи" placeholder="Каждый шаг с новой строки" rows="4"></textarea></details>
     </div>
     <div style="display:flex; gap:8px; margin-top:12px; justify-content:flex-end">
@@ -22195,6 +22195,101 @@ window.loadDev = async function _devLazy () {
 </script>
 
 
+
+<style>
+#np-task-wheel {position:fixed;inset:0;z-index:100002;background:#0007;display:flex;align-items:center;justify-content:center;padding:12px;box-sizing:border-box}
+#np-task-wheel[hidden]{display:none!important}
+#np-task-wheel .np-wheel-panel{width:min(100%,440px);background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:18px;padding:12px;box-sizing:border-box}
+#np-task-wheel .np-wheel-columns{display:grid;grid-template-columns: .8fr 1.15fr 1fr .8fr .8fr;gap:3px;position:relative}
+#np-task-wheel .np-wheel-column{text-align:center;min-width:0}
+#np-task-wheel .np-wheel-list{height:180px;overflow-y:auto;scroll-snap-type:y mandatory;overscroll-behavior:contain;scrollbar-width:none;box-sizing:border-box;padding:72px 0;touch-action:pan-y}
+#np-task-wheel .np-wheel-list::-webkit-scrollbar{display:none}
+#np-task-wheel .np-wheel-item{height:36px;line-height:36px;scroll-snap-align:center;box-sizing:border-box;white-space:nowrap;cursor:pointer;font-size:15px}
+#np-task-wheel .np-wheel-item[aria-selected=true]{font-weight:750;background:var(--secondary);border-radius:8px}
+#np-task-wheel .np-wheel-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+#np-task-wheel .np-wheel-actions button{flex:1;min-height:44px}
+</style>
+<script id="np-task-date-wheel-script">
+(function(){
+  var months=['Янв','Фев','Мар','Апр','Май','Июн','Июл','Авг','Сен','Окт','Ноя','Дек'];
+  var names=['День','Месяц','Год','Часы','Мин'];
+  var source=document.getElementById('qc-deadline'), trigger=document.getElementById('qc-deadline-wheel');
+  if(!source || !trigger) return;
+  var panel, lists=[], state=[], values=[], syncing=false;
+  function pad(v){return String(v).padStart(2,'0');}
+  function range(a,b){return Array.from({length:b-a+1},function(_,i){return a+i;});}
+  function days(y,m){return new Date(Date.UTC(y,m,0)).getUTCDate();}
+  function initial(){
+    var m=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(source.value);
+    if(m) return [+m[3],+m[2],+m[1],+m[4],+m[5]];
+    var now=new Date(Date.now()+3*3600000);
+    return [now.getUTCDate(),now.getUTCMonth()+1,now.getUTCFullYear(),now.getUTCHours(),now.getUTCMinutes()];
+  }
+  function refresh(){
+    var m=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(source.value);
+    trigger.textContent=m?m[3]+'.'+m[2]+'.'+m[1]+'  '+m[4]+':'+m[5]:'Выбрать дату и время';
+    trigger.disabled=source.disabled;
+  }
+  function renderColumn(i){
+    var list=lists[i]; list.replaceChildren();
+    values[i].forEach(function(v){
+      var item=document.createElement('div');item.className='np-wheel-item';item.setAttribute('role','option');item.dataset.value=v;
+      item.textContent=i===1?months[v-1]:i===2?String(v):pad(v);
+      item.addEventListener('click',function(){select(i,v,true);});list.appendChild(item);
+    });
+    paint(i,true);
+  }
+  function paint(i,move){
+    var list=lists[i], index=values[i].indexOf(state[i]);
+    Array.from(list.children).forEach(function(item,j){item.setAttribute('aria-selected',String(j===index));});
+    if(move && index>=0)list.scrollTop=index*36;
+  }
+  function select(i,v,move){
+    if(!values[i].includes(v))return;
+    state[i]=v;
+    if(i===1||i===2){
+      var limit=days(state[2],state[1]);
+      if(values[0].length!==limit){values[0]=range(1,limit);state[0]=Math.min(state[0],limit);renderColumn(0);}
+    }
+    paint(i,move);
+  }
+  function close(){panel.hidden=true;trigger.focus();}
+  function save(clear){
+    // Read current scroll positions even if the last scroll event has not fired.
+    if(!clear)lists.forEach(function(list,i){var v=values[i][Math.round(list.scrollTop/36)];if(v!==undefined)select(i,v,false);});
+    state[0]=Math.min(state[0],days(state[2],state[1]));
+    source.value=clear?'':String(state[2]).padStart(4,'0')+'-'+pad(state[1])+'-'+pad(state[0])+'T'+pad(state[3])+':'+pad(state[4]);
+    source.dispatchEvent(new Event('input',{bubbles:true}));source.dispatchEvent(new Event('change',{bubbles:true}));refresh();close();
+  }
+  function build(){
+    panel=document.createElement('div');panel.id='np-task-wheel';panel.hidden=true;
+    var box=document.createElement('section');box.className='np-wheel-panel';box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-label','Срок задачи (МСК)');
+    var heading=document.createElement('h3');heading.textContent='Срок (МСК)';box.appendChild(heading);
+    var columns=document.createElement('div');columns.className='np-wheel-columns';
+    names.forEach(function(name,i){
+      var col=document.createElement('div');col.className='np-wheel-column';var title=document.createElement('div');title.textContent=name;col.appendChild(title);
+      var list=document.createElement('div');list.className='np-wheel-list';list.tabIndex=0;list.setAttribute('role','listbox');list.setAttribute('aria-label',name);lists.push(list);
+      list.addEventListener('scroll',function(){if(panel.hidden||syncing)return;var v=values[i][Math.round(list.scrollTop/36)];if(v!==undefined)select(i,v,false);},{passive:true});
+      list.addEventListener('keydown',function(e){var delta=e.key==='ArrowDown'?1:e.key==='ArrowUp'?-1:0;if(delta){e.preventDefault();var v=values[i][values[i].indexOf(state[i])+delta];if(v!==undefined)select(i,v,true);}});
+      col.appendChild(list);columns.appendChild(col);
+    });box.appendChild(columns);
+    var actions=document.createElement('div');actions.className='np-wheel-actions';
+    [['Без срока',function(){save(true);}],['Отмена',close],['Выбрать',function(){save(false);}]].forEach(function(pair){var b=document.createElement('button');b.type='button';b.textContent=pair[0];b.addEventListener('click',pair[1]);actions.appendChild(b);});box.appendChild(actions);panel.appendChild(box);
+    panel.addEventListener('click',function(e){if(e.target===panel)close();});
+    panel.addEventListener('keydown',function(e){if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();}});
+    document.body.appendChild(panel);
+  }
+  trigger.addEventListener('click',function(){
+    if(!panel)build();state=initial();values=[range(1,days(state[2],state[1])),range(1,12),range(Math.min(1900,state[2]),Math.max(2100,state[2])),range(0,23),range(0,59)];
+    panel.hidden=false;syncing=true;values.forEach(function(_,i){renderColumn(i);});syncing=false;lists[0].focus();
+  });
+  source.addEventListener('input',refresh);source.addEventListener('change',refresh);
+  // Existing record editor assigns .value directly when opening a task.
+  var overlay=document.getElementById('qc-overlay');
+  if(overlay && typeof MutationObserver==='function')new MutationObserver(function(){refresh();if(panel&&!overlay.classList.contains('show'))panel.hidden=true;}).observe(overlay,{attributes:true,attributeFilter:['class']});
+  trigger.addEventListener('focus',refresh);refresh();
+})();
+</script>
 <script id="npcore-year-normalizer-20261028">
 /* Normalize short years only at a committed edit, not during a four-digit year. */
 (function () {
