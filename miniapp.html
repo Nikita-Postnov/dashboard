@@ -22240,6 +22240,83 @@ window.loadDev = async function _devLazy () {
     if (active && active !== event.target) commit(active);
   }, true);
   document.addEventListener('submit', function () { commit(document.activeElement); }, true);
+
+  // Native segmented inputs cannot expose a partially entered date. A separate
+  // year editor is offered on focus; it never invents a missing day or time.
+  if (typeof document.createElement !== 'function') return;
+  var pending = new WeakMap(), activeDate = null, editor = null, yearField = null;
+  function isDate(field) {
+    return field && field.tagName === 'INPUT' &&
+      /^(date|datetime-local|month|week)$/.test(field.type) &&
+      !field.disabled && !field.readOnly;
+  }
+  function applyPending(field) {
+    if (!isDate(field) || !pending.has(field) || !field.value) return false;
+    var corrected = field.value.replace(/^\d{4,}(?=-)/, pending.get(field));
+    if (corrected === field.value) { pending.delete(field); return false; }
+    var old = field.value;
+    field.value = corrected;
+    if (field.value !== corrected) { field.value = old; return false; }
+    pending.delete(field);
+    return true;
+  }
+  function finishYear() {
+    if (!activeDate || !yearField) return;
+    var raw = yearField.value.trim();
+    if (!/^\d{2}$|^\d{4}$/.test(raw) || Number(raw) === 0) return;
+    var year = raw.length === 2 ? String(2000 + Number(raw)) : raw;
+    yearField.value = year;
+    pending.set(activeDate, year);
+    if (applyPending(activeDate)) {
+      activeDate.dispatchEvent(new Event('input', {bubbles:true}));
+      activeDate.dispatchEvent(new Event('change', {bubbles:true}));
+    }
+  }
+  function hideEditor() {
+    if (editor) { editor.hidden = true; editor.style.display = 'none'; }
+    activeDate = null;
+  }
+  function showEditor(field) {
+    if (!document.body || !field.isConnected) return;
+    if (!editor) {
+      editor = document.createElement('div');
+      editor.id = 'np-date-year-editor';
+      editor.style.cssText = 'position:fixed;z-index:100001;display:flex;align-items:center;gap:8px;padding:8px;border:1px solid var(--border);border-radius:10px;background:var(--secondary);color:var(--text);box-shadow:0 3px 14px #0005';
+      var label = document.createElement('label');
+      label.textContent = 'Год';
+      yearField = document.createElement('input');
+      yearField.type = 'text'; yearField.inputMode = 'numeric'; yearField.maxLength = 4;
+      yearField.placeholder = '26 или 2026'; yearField.setAttribute('aria-label','Год даты');
+      yearField.style.cssText = 'width:108px;min-width:0;margin:0;padding:6px';
+      label.appendChild(yearField); editor.appendChild(label);
+      var ok = document.createElement('button'); ok.type = 'button'; ok.textContent = 'Готово';
+      ok.addEventListener('click', function () { var field = activeDate; finishYear(); hideEditor(); if (field) field.focus(); hideEditor(); });
+      editor.appendChild(ok);
+      yearField.addEventListener('blur', finishYear);
+      yearField.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); ok.click(); } });
+      document.body.appendChild(editor);
+    }
+    activeDate = field;
+    yearField.value = pending.get(field) || (field.value.match(/^\d{4,}(?=-)/) || [''])[0];
+    editor.hidden = false;
+    editor.style.display = 'flex';
+    var rect = field.getBoundingClientRect();
+    editor.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - 250)) + 'px';
+    editor.style.top = Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - 62)) + 'px';
+  }
+  document.addEventListener('focusin', function (e) {
+    if (editor && editor.contains(e.target)) return;
+    if (isDate(e.target)) showEditor(e.target);
+    else { if (editor) editor.style.display = 'none'; hideEditor(); }
+  }, true);
+  document.addEventListener('input', function (e) { applyPending(e.target); }, true);
+  document.addEventListener('change', function (e) { applyPending(e.target); }, true);
+  document.addEventListener('pointerdown', function (e) {
+    if (editor && !editor.contains(e.target) && e.target !== activeDate) {
+      finishYear(); editor.style.display = 'none'; hideEditor();
+    }
+  }, true);
+
 })();
 </script>
 <script>
