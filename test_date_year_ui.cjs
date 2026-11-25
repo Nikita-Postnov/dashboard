@@ -18,8 +18,9 @@ function setup() {
   }}};
   vm.createContext(sandbox);
   source.runInContext(sandbox);
-  return function (type, value, event = 'change', id = '') {
+  return function (type, value, event = 'change', id = '', focused = false) {
     const input = { tagName: 'INPUT', type, value, id };
+    sandbox.document.activeElement = focused ? input : null;
     listeners.get(event)({ target: input });
     return input.value;
   };
@@ -55,4 +56,15 @@ test('numeric birthday year is corrected only when editing completes', () => {
   assert.equal(date('number', '26', 'blur', 'bday-year'), '2026');
   assert.equal(date('number', '2026', 'change', 'bday-year'), '2026');
   assert.equal(date('number', '26', 'change', 'other-number'), '26');
+});
+
+ test('focused native dates preserve intermediate digits and commit short year on blur', () => {
+  const date = setup();
+  assert.equal(date('date', '0019-10-28', 'input', '', true), '0019-10-28');
+  assert.equal(date('date', '0019-10-28', 'change', '', true), '0019-10-28');
+  assert.equal(date('date', '1995-10-28', 'blur', '', true), '1995-10-28');
+  assert.equal(date('datetime-local', '0026-10-28T13:45', 'blur', '', true), '2026-10-28T13:45');
+  assert.equal(date('datetime-local', '', 'blur', '', true), '');
+  assert.equal(date('month', '0027-10', 'blur', '', true), '2027-10');
+  assert.equal(date('week', '0030-W44', 'blur', '', true), '2030-W44');
 });
