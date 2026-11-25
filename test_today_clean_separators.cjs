@@ -22,7 +22,7 @@ function fixture(order, hidden = []) {
     '<div id="shared-widget" data-workspace-block="shared">Общий список</div>' +
     '</section>', {runScripts:'outside-only'});
   const w = dom.window;
-  const blocks = ['reminders','todos','birthdays','weather','shared','quiet',
+  const blocks = ['reminders','todos','birthdays','weather','shared',
     'countdown','fx','time','qr','ocr','separator1','separator2','separator3',
     'separator4','separator5'];
   w.eval('var currentTab="today";' +
