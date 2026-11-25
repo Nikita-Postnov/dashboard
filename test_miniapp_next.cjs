@@ -153,6 +153,30 @@ test('main navigation has only two equal, large, bold buttons', () => {
   assert.doesNotMatch(code, /const mode = make\('button','▦'\)/);
 });
 
+test('floating actions stay above the sticky Search button and below dialogs', () => {
+  const {style} = mountNavigation();
+  const html = fs.readFileSync(require('node:path').join(__dirname, 'miniapp.html'), 'utf8');
+  const baseCss = html.slice(html.indexOf('<style>') + 7, html.indexOf('</style>'));
+  const {JSDOM} = require('jsdom');
+  const dom = new JSDOM('<!doctype html><html id="npcore-miniapp"><head><style>' +
+    baseCss + '</style><style>' + style.textContent + '</style></head><body>' +
+    '<div id="np-next-toolbar"><button id="np-next-search-button">🔎 Поиск</button></div>' +
+    '<button id="fab" class="fab">+</button><button id="qadd-fab">✨</button>' +
+    '<div id="np-next-panel"></div></body></html>');
+  try {
+    const {document, getComputedStyle} = dom.window;
+    const z = id => Number(getComputedStyle(document.getElementById(id)).zIndex);
+    assert.equal(z('np-next-toolbar'), 80);
+    for (const id of ['fab', 'qadd-fab']) {
+      assert.equal(z(id), 90, id + ' must paint above sticky navigation');
+      assert.ok(z(id) > z('np-next-toolbar'), id + ' is not obscured by Search');
+      assert.ok(z(id) < z('np-next-panel'), id + ' must not cover the search dialog');
+    }
+  } finally {
+    dom.window.close();
+  }
+});
+
 test('one Sections button expands and collapses the menu', () => {
   const {toolbar, body, menu, api} = mountNavigation({legacyExpanded:true});
   const [sections] = toolbar.children;
