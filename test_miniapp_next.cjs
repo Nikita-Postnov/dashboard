@@ -164,8 +164,8 @@ test('floating actions stay above the sticky Search button and below dialogs', (
     '<button id="fab" class="fab">+</button><button id="qadd-fab">✨</button>' +
     '<div id="np-next-panel"></div></body></html>');
   try {
-    const {document, getComputedStyle} = dom.window;
-    const z = id => Number(getComputedStyle(document.getElementById(id)).zIndex);
+    const {document} = dom.window;
+    const z = id => Number(dom.window.getComputedStyle(document.getElementById(id)).zIndex);
     assert.equal(z('np-next-toolbar'), 80);
     for (const id of ['fab', 'qadd-fab']) {
       assert.equal(z(id), 90, id + ' must paint above sticky navigation');
