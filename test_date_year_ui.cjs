@@ -99,3 +99,32 @@ test('independent year editor accepts a short year before time exists', () => {
     assert.equal(deadline.value, '2028-11-26T13:45', 'pending year applies only once');
   } finally { dom.window.close(); }
 });
+
+test('task deadline calendar and time wheels support leap dates, cancellation and clearing', () => {
+  const {JSDOM}=require('jsdom');
+  const dom=new JSDOM('<body><div id="qc-overlay" class="show"><input id="qc-deadline" type="datetime-local"><button id="qc-deadline-wheel"></button></div></body>',{runScripts:'outside-only'});
+  try {
+    const w=dom.window,d=w.document,field=d.getElementById('qc-deadline'),trigger=d.getElementById('qc-deadline-wheel');
+    const tag='<script id="np-task-date-wheel-script">';
+    const at=html.indexOf(tag);assert.ok(at>=0);
+    w.eval(html.slice(at+tag.length,html.indexOf('</script>',at)));
+    field.value='2028-01-31T13:45';
+    trigger.click();
+    const panel=d.getElementById('np-task-wheel'),cols=panel.querySelectorAll('[role=listbox]');
+    assert.equal(cols.length,2);
+    const choose=(label,value)=>{const el=panel.querySelector('select[aria-label="'+label+'"]');el.value=value;el.dispatchEvent(new w.Event('change'));};
+    choose('Месяц','2');
+    assert.equal(panel.querySelectorAll('[data-day]').length,29);
+    assert.equal(panel.querySelector('[data-day][aria-pressed=true]').dataset.day,'29');
+    choose('Год','2027');
+    assert.equal(panel.querySelectorAll('[data-day]').length,28);
+    const button=t=>Array.from(panel.querySelectorAll('button')).find(b=>b.textContent===t);
+    button('Отмена').click();assert.equal(field.value,'2028-01-31T13:45');
+    trigger.click();choose('Месяц','2');
+    panel.querySelector('[data-day="14"]').click();
+    cols[0].querySelector('[data-value="9"]').click();
+    cols[1].querySelector('[data-value="5"]').click();
+    button('Выбрать').click();assert.equal(field.value,'2028-02-14T09:05');
+    trigger.click();button('Без срока').click();assert.equal(field.value,'');
+  } finally {dom.window.close();}
+});
