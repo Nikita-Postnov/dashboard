@@ -1,0 +1,38 @@
+name: MiniApp floating controls
+
+on:
+  pull_request:
+    paths:
+      - miniapp.html
+      - miniapp_next.js
+      - test_miniapp_next.cjs
+      - test_button_layout.cjs
+      - package.json
+      - package-lock.json
+      - .github/workflows/miniapp-floating-controls.yml
+  push:
+    branches: [master]
+    paths:
+      - miniapp.html
+      - miniapp_next.js
+      - test_miniapp_next.cjs
+      - test_button_layout.cjs
+      - .github/workflows/miniapp-floating-controls.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: node --check miniapp_next.js
+      - run: node --test test_miniapp_next.cjs test_button_layout.cjs

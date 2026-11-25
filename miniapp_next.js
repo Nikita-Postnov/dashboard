@@ -24,6 +24,8 @@
     s.id = 'np-next-style';
     s.textContent = [
       '#np-next-toolbar{position:sticky;top:0;z-index:80;display:flex;gap:12px;align-items:stretch;padding:10px 2px 12px;background:var(--bg);border-bottom:1px solid var(--border)}',
+      // Floating quick actions must paint above sticky navigation, but below the search dialog.
+      '#npcore-miniapp body > :is(#fab,#qadd-fab){z-index:90}',
       '#np-next-toolbar button{flex:1 1 0;min-width:0;min-height:56px;border:2px solid var(--border);border-radius:14px;background:var(--secondary);color:var(--text);padding:12px 14px;font:inherit;font-size:16px;font-weight:750;line-height:1.2;letter-spacing:.01em;white-space:nowrap;box-shadow:0 3px 10px rgba(0,0,0,.18);cursor:pointer}',
       '#np-next-toolbar button:focus-visible{outline:3px solid var(--link);outline-offset:2px}',
       '#np-next-actions button{border:1px solid var(--border);border-radius:10px;background:var(--secondary);color:var(--text);padding:9px 10px;min-height:40px;font-size:13px}',
