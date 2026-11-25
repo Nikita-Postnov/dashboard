@@ -22244,7 +22244,7 @@ window.loadDev = async function _devLazy () {
   // Native segmented inputs cannot expose a partially entered date. A separate
   // year editor is offered on focus; it never invents a missing day or time.
   if (typeof document.createElement !== 'function') return;
-  var pending = new WeakMap(), activeDate = null, editor = null, yearField = null;
+  var pending = new WeakMap(), activeDate = null, editor = null, yearField = null, initialYear = '';
   function isDate(field) {
     return field && field.tagName === 'INPUT' &&
       /^(date|datetime-local|month|week)$/.test(field.type) &&
@@ -22263,9 +22263,11 @@ window.loadDev = async function _devLazy () {
   function finishYear() {
     if (!activeDate || !yearField) return;
     var raw = yearField.value.trim();
+    if (raw === initialYear) return;
     if (!/^\d{2}$|^\d{4}$/.test(raw) || Number(raw) === 0) return;
     var year = raw.length === 2 ? String(2000 + Number(raw)) : raw;
     yearField.value = year;
+    initialYear = year;
     pending.set(activeDate, year);
     if (applyPending(activeDate)) {
       activeDate.dispatchEvent(new Event('input', {bubbles:true}));
@@ -22298,6 +22300,7 @@ window.loadDev = async function _devLazy () {
     }
     activeDate = field;
     yearField.value = pending.get(field) || (field.value.match(/^\d{4,}(?=-)/) || [''])[0];
+    initialYear = yearField.value;
     editor.hidden = false;
     editor.style.display = 'flex';
     var rect = field.getBoundingClientRect();
