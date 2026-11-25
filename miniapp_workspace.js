@@ -2,8 +2,8 @@
 (function () {
   'use strict';
   const W = window.NPWorkspace = {};
-  const BLOCKS = ['reminders','todos','birthdays','weather','shared','quiet','countdown','since','fx','time','qr','ocr','separator1','separator2','separator3','separator4','separator5','separator6','separator7','separator8','separator9','separator10','separator11','separator12','separator13'];
-  const LABELS = ['Напоминания','Задачи','Дни рождения','Погода','Общий список','Тихие часы','Отсчёты','С даты прошло','Валюты','Расчёт времени','QR','Текст с изображения','Разделитель 1','Разделитель 2','Разделитель 3','Разделитель 4','Разделитель 5','Разделитель 6','Разделитель 7','Разделитель 8','Разделитель 9','Разделитель 10','Разделитель 11','Разделитель 12','Разделитель 13'];
+  const BLOCKS = ['reminders','todos','birthdays','weather','shared','countdown','since','fx','time','qr','ocr','separator1','separator2','separator3','separator4','separator5','separator6','separator7','separator8','separator9','separator10','separator11','separator12','separator13'];
+  const LABELS = ['Напоминания','Задачи','Дни рождения','Погода','Общий список','Отсчёты','С даты прошло','Валюты','Расчёт времени','QR','Текст с изображения','Разделитель 1','Разделитель 2','Разделитель 3','Разделитель 4','Разделитель 5','Разделитель 6','Разделитель 7','Разделитель 8','Разделитель 9','Разделитель 10','Разделитель 11','Разделитель 12','Разделитель 13'];
   const ROOTS = ['shared-quantity-sheet','shared-template-sheet','shared-group-sheet','colleagues-sheet','colleague-import-sheet','qc-overlay','modal-overlay','rec-overlay','bday-overlay','subs-overlay','exp-overlay','mtr-add-overlay','mtr-overlay','shop-edit-overlay','wd-ed-ov','qadd-ov','notes-list','todos-list','shop-list','shared-list','cd-box','watch-list','expenses-list','subs-list','birthdays-list','checks-list','checks2-list','translator-list','gpt-list','recall-list','words-list','qa-list','dev-list'];
   const ROOT_IDS = new Set(ROOTS);
   const ROOT_SELECTOR = ROOTS.map(id => '#' + id).join(',');
@@ -608,6 +608,7 @@
   // Keep explicit user ordering. If "countdown" was never in the saved order,
   // "since" belongs to the default tail, not before the user's first block.
   function _workspaceTodayOrder(items) {
+    items = items.filter(id => BLOCKS.includes(id));
     const anchor = items.indexOf('countdown');
     if (anchor < 0) return Array.from(new Set([...items, ...BLOCKS]));
     return Array.from(new Set([
@@ -1037,7 +1038,7 @@
     const drafts = button('Мои черновики',W.showDrafts); drafts.id = 'workspace-drafts'; const state = document.createElement('span'); state.id = 'workspace-status'; state.setAttribute('role','status'); bar.append(drafts,state);
     const tabs = document.querySelector('.tabs'); if (tabs) tabs.after(bar); else document.body.prepend(bar);
     const host = document.createElement('section'); host.id = 'workspace-today'; const today = $('today-list');
-    if (today) { today.before(host); const settings = button('⚙ Мой экран',W.showToday); settings.id = 'workspace-today-settings'; host.append(settings); host.append(today); ['shared-widget','quiet-box','cd-box','since-box','fx-box','time-calc-box','today-qr','today-ocr'].forEach((id,i) => { const node = $(id); if (node) { node.dataset.workspaceBlock = ['shared','quiet','countdown','since','fx','time','qr','ocr'][i]; host.appendChild(node); } });
+    if (today) { today.before(host); const settings = button('⚙ Мой экран',W.showToday); settings.id = 'workspace-today-settings'; host.append(settings); host.append(today); ['shared-widget','cd-box','since-box','fx-box','time-calc-box','today-qr','today-ocr'].forEach((id,i) => { const node = $(id); if (node) { node.dataset.workspaceBlock = ['shared','countdown','since','fx','time','qr','ocr'][i]; host.appendChild(node); } });
       ['separator1','separator2','separator3','separator4','separator5','separator6','separator7','separator8','separator9','separator10','separator11','separator12','separator13'].forEach(id => {
         const line = document.createElement('div');
         line.dataset.workspaceBlock = id;
