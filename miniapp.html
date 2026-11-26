@@ -14775,6 +14775,7 @@ function _syncCalFromInput(){
     _calY=now.getFullYear(); _calM=now.getMonth()+1; _calD=now.getDate();
   }
   _calRender();
+  if(typeof _updateRemDow === 'function') _updateRemDow();
 }
 window._calShiftMonth = _calShiftMonth;
 function _calShiftMonth(delta){
@@ -15130,6 +15131,7 @@ function _sync2CalFromInput(){
     _cal2Y=now.getFullYear(); _cal2M=now.getMonth()+1; _cal2D=now.getDate();
   }
   _cal2Render();
+  if(typeof _updateRemDow2 === 'function') _updateRemDow2();
 }
 window._cal2ShiftMonth = _cal2ShiftMonth;
 function _cal2ShiftMonth(delta){
