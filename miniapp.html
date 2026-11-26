@@ -1378,6 +1378,9 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
 #colleagues-list button {font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:10px;background:var(--secondary);color:var(--text);}
 #colleagues-list .colleague-actions {display:flex;gap:8px;flex-wrap:wrap;margin:12px 0;}
 #colleagues-list .colleague-primary {background:var(--btn);color:var(--btn-text);border-color:var(--btn);}
+#colleagues-list .workspace-card.colleague-pinned {border-color:var(--btn);}
+#colleagues-list .colleague-pin-label {display:inline-block;color:var(--text);opacity:.85;font-size:13px;margin:0 0 8px;}
+#colleagues-list .colleague-pin[aria-pressed="true"] {border-color:var(--btn);}
 #colleagues-list .colleague-delete {color:var(--np-danger-text);}
 #colleagues-list button:disabled {opacity:.55;cursor:wait;}
 #colleagues-list .workspace-card .colleague-actions {margin-bottom:0;}
@@ -6505,7 +6508,7 @@ window.subsSave = async function () {
     try {
       const data = await request('');
       if (current !== generation) return;
-      items = data.items;
+      items = (data.items||[]).slice().sort((a,b)=>Number(Boolean(b.pinned))-Number(Boolean(a.pinned))||String(a.name||'').localeCompare(String(b.name||''),'ru')||a.id-b.id);
       const badge=document.getElementById('colleagues-count');if(badge)badge.textContent=items.length?String(items.length):'';
       const currentIds=new Set(items.map(item=>item.id));if(!bulkIntent)for(const id of selected.keys())if(!currentIds.has(id))selected.delete(id);
       const actions = node('div'); actions.className = 'colleague-actions';
@@ -6525,7 +6528,7 @@ window.subsSave = async function () {
         bulk.hidden=!selectionMode&&!bulkIntent;selectedCount.textContent='Выбрано: '+selected.size;
         selectVisible.disabled=clear.disabled=exitSelection.disabled=frozen;removeAll.disabled=frozen||!items.length;removeAll.textContent='Удалить всех ('+items.length+')';
         removeSelected.textContent=bulkIntent?'Повторить удаление':'Удалить выбранных';removeSelected.disabled=bulkBusy||!bulkIntent&&!selected.size;
-        cards.forEach(({selection,check,actions,item})=>{selection.hidden=!selectionMode;check.checked=selected.has(item.id);check.disabled=frozen;actions.querySelectorAll('button').forEach(control=>control.disabled=frozen);});
+        cards.forEach(({selection,check,actions,item})=>{selection.hidden=!selectionMode;check.checked=selected.has(item.id);check.disabled=frozen;actions.querySelectorAll('button').forEach(control=>control.disabled=frozen||(selectionMode&&control.classList.contains('colleague-pin')));});
       }
       async function deleteMany(all){
         if(bulkBusy)return;
@@ -6544,8 +6547,9 @@ window.subsSave = async function () {
       search.oninput=filter;host.replaceChildren(actions,search,status,bulk,feedback);
       if (!items.length) host.append(node('p', 'Коллег пока нет'));
       items.forEach(item => {
-        const card = node('div'); card.className = 'workspace-card';
+        const card = node('div'); card.className = 'workspace-card';card.classList.toggle('colleague-pinned',Boolean(item.pinned));
         const selection=node('label'),check=node('input');check.type='checkbox';check.setAttribute('aria-label','Выбрать коллегу '+item.name);check.onchange=()=>{if(bulkBusy||bulkIntent)return;if(check.checked)selected.set(item.id,item.version);else selected.delete(item.id);updateSelection();};selection.append(check,node('span',' Выбрать'));card.append(selection,node('h3', item.name));
+        if(item.pinned){const mark=node('span','📌 Закреплён');mark.className='colleague-pin-label';card.append(mark);}
         ['position','contact','notes'].forEach(field => { if (item[field]) { const p = node('p', item[field]); p.className = 'colleague-details'; card.append(p); } });
         const actions = node('div'); actions.className = 'colleague-actions';
         const remove = button('Удалить', async function () {
@@ -6554,7 +6558,15 @@ window.subsSave = async function () {
           try { await request('/' + item.id, 'DELETE'); await loadColleagues(); }
           catch (error) { toast(error.message); this.disabled = false; }
         }); remove.className = 'colleague-delete';
-        actions.append(button('Изменить', () => window.colleagueEdit(item.id)),remove); card.append(actions);
+        const pin=button(item.pinned?'Открепить':'Закрепить',async function(){
+          if(selectionMode||bulkBusy||bulkIntent)return;
+          this.disabled=true;
+          try{await request('/'+item.id+'/pin','PATCH',{pinned:!Boolean(item.pinned),version:item.version});await loadColleagues();}
+          catch(error){toast(error.message);this.disabled=false;}
+        });
+        pin.className='colleague-pin';pin.setAttribute('aria-pressed',item.pinned?'true':'false');
+        pin.setAttribute('aria-label',(item.pinned?'Открепить ':'Закрепить ')+item.name);
+        actions.append(pin,button('Изменить', () => window.colleagueEdit(item.id)),remove); card.append(actions);
         cards.push({card,item,selection,check,actions});host.append(card);
       });
       filter();updateSelection();
