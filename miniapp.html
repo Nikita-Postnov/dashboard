@@ -6508,7 +6508,7 @@ window.subsSave = async function () {
     try {
       const data = await request('');
       if (current !== generation) return;
-      items = (data.items||[]).slice().sort((a,b)=>Number(Boolean(b.pinned))-Number(Boolean(a.pinned))||String(a.name||'').localeCompare(String(b.name||''),'ru')||a.id-b.id);
+      items = (data.items||[]).slice().sort((a,b)=>Number(Boolean(b.pinned))-Number(Boolean(a.pinned)));
       const badge=document.getElementById('colleagues-count');if(badge)badge.textContent=items.length?String(items.length):'';
       const currentIds=new Set(items.map(item=>item.id));if(!bulkIntent)for(const id of selected.keys())if(!currentIds.has(id))selected.delete(id);
       const actions = node('div'); actions.className = 'colleague-actions';
