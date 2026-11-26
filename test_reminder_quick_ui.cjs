@@ -139,3 +139,48 @@ test('Today retains the current quick-entry container and voice/text entry paths
     assert.match(html,/window\.qaddMic = async function \(\)/);
   }finally{f.close();}
 });
+
+
+test('reminder calendar allows entering a new year and preserves time with leap-day clamping',()=>{
+  const f=fixture();
+  try {
+    f.get('rem-datetime').value='2028-02-29T13:45';
+    f.w._syncCalFromInput();
+    const field=f.get('rem-cal-year');
+    assert.ok(field,'year field is visible in reminder calendar');
+    assert.equal(field.type,'number');
+    assert.equal(field.getAttribute('inputmode'),'numeric');
+    assert.equal(field.getAttribute('aria-label'),'Год напоминания');
+    assert.equal(field.getAttribute('onchange'),'_calSelectYear(this.value)');
+    assert.equal(field.value,'2028');
+    assert.ok(f.get('rem-cal').querySelector('button[onclick="_calPickDay(29)"]'));
+
+    f.w._calSelectYear('2027');
+    assert.equal(f.get('rem-datetime').value,'2027-02-28T13:45');
+    assert.equal(f.get('rem-time').value,'13:45');
+    assert.equal(f.get('rem-cal-year').value,'2027');
+    assert.equal(f.get('rem-cal').querySelector('button[onclick="_calPickDay(29)"]'),null);
+    assert.match(f.get('rem-when-preview').textContent,/28 февраля 2027/);
+
+    f.w._calSelectYear('2028');
+    f.w._calPickDay(29);
+    assert.equal(f.get('rem-datetime').value,'2028-02-29T13:45');
+  }finally{f.close();}
+});
+
+test('reminder calendar rejects malformed years and retains existing month arrows',()=>{
+  const f=fixture();
+  try {
+    f.get('rem-datetime').value='2026-12-15T09:27';
+    f.w._syncCalFromInput();
+    for(const invalid of ['26','1899','10000','2027.5','abcd','']) {
+      f.w._calSelectYear(invalid);
+      assert.equal(f.get('rem-datetime').value,'2026-12-15T09:27');
+      assert.equal(f.get('rem-cal-year').value,'2026');
+    }
+    f.w._calShiftMonth(1);
+    assert.equal(f.get('rem-cal-year').value,'2027');
+    f.w._calPickDay(15);
+    assert.equal(f.get('rem-datetime').value,'2027-01-15T09:27');
+  }finally{f.close();}
+});
