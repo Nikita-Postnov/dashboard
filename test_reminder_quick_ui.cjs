@@ -141,46 +141,100 @@ test('Today retains the current quick-entry container and voice/text entry paths
 });
 
 
-test('reminder calendar allows entering a new year and preserves time with leap-day clamping',()=>{
+function attachSharedPicker(f) {
+  const tag='<script id="np-task-date-wheel-script">';
+  const start=html.indexOf(tag);
+  assert.ok(start>=0,'shared date-time picker script exists');
+  const end=html.indexOf('</script>',start);
+  f.w.eval(html.slice(start+tag.length,end));
+  return f.w.document;
+}
+function changePickerSelect(w,label,value){
+  const panel=w.document.getElementById('np-task-wheel');
+  const select=panel.querySelector('select[aria-label="'+label+'"]');
+  assert.ok(select,'missing picker select '+label);
+  select.value=String(value);
+  select.dispatchEvent(new w.Event('change',{bubbles:true}));
+}
+function pickerButton(w,label) {
+  return Array.from(w.document.querySelectorAll('#np-task-wheel button'))
+    .find(el=>el.textContent===label);
+}
+
+test('first reminder uses shared date and time dialog with independent year and leap-day correction',()=>{
   const f=fixture();
   try {
+    const d=attachSharedPicker(f);
     f.get('rem-datetime').value='2028-02-29T13:45';
     f.w._syncCalFromInput();
-    const field=f.get('rem-cal-year');
-    assert.ok(field,'year field is visible in reminder calendar');
-    assert.equal(field.type,'number');
-    assert.equal(field.getAttribute('inputmode'),'numeric');
-    assert.equal(field.getAttribute('aria-label'),'Год напоминания');
-    assert.equal(field.getAttribute('onchange'),'_calSelectYear(this.value)');
-    assert.equal(field.value,'2028');
-    assert.ok(f.get('rem-cal').querySelector('button[onclick="_calPickDay(29)"]'));
-
-    f.w._calSelectYear('2027');
+    const trigger=d.querySelector('#rem-cal [data-np-datetime-trigger="rem-datetime"]');
+    assert.ok(trigger,'primary reminder has shared picker trigger');
+    assert.match(trigger.textContent,/29.02.2028/);
+    trigger.click();
+    const panel=d.getElementById('np-task-wheel');
+    assert.equal(panel.hidden,false);
+    assert.equal(panel.querySelector('.np-task-calendar').hidden,false);
+    assert.equal(panel.querySelector('.np-wheel-columns').hidden,false);
+    changePickerSelect(f.w,'Год','2027');
+    assert.equal(panel.querySelectorAll('button[data-day]').length,28);
+    pickerButton(f.w,'Выбрать').click();
     assert.equal(f.get('rem-datetime').value,'2027-02-28T13:45');
     assert.equal(f.get('rem-time').value,'13:45');
-    assert.equal(f.get('rem-cal-year').value,'2027');
-    assert.equal(f.get('rem-cal').querySelector('button[onclick="_calPickDay(29)"]'),null);
+    assert.match(d.querySelector('#rem-cal button').textContent,/28.02.2027/);
     assert.match(f.get('rem-when-preview').textContent,/28 февраля 2027/);
 
-    f.w._calSelectYear('2028');
-    f.w._calPickDay(29);
+    d.querySelector('#rem-cal button').click();
+    changePickerSelect(f.w,'Год','2028');
+    panel.querySelector('[data-day="29"]').click();
+    pickerButton(f.w,'Выбрать').click();
     assert.equal(f.get('rem-datetime').value,'2028-02-29T13:45');
   }finally{f.close();}
 });
 
-test('reminder calendar rejects malformed years and retains existing month arrows',()=>{
+test('second reminder time shares same dialog and cancellation preserves original date',()=>{
   const f=fixture();
   try {
-    f.get('rem-datetime').value='2026-12-15T09:27';
+    const d=attachSharedPicker(f);
+    f.get('rem-datetime').value='2027-01-14T09:27';
     f.w._syncCalFromInput();
-    for(const invalid of ['26','1899','10000','2027.5','abcd','']) {
-      f.w._calSelectYear(invalid);
-      assert.equal(f.get('rem-datetime').value,'2026-12-15T09:27');
-      assert.equal(f.get('rem-cal-year').value,'2026');
-    }
-    f.w._calShiftMonth(1);
-    assert.equal(f.get('rem-cal-year').value,'2027');
-    f.w._calPickDay(15);
-    assert.equal(f.get('rem-datetime').value,'2027-01-15T09:27');
+    f.w._toggleSecondTime();
+    const second=f.get('rem-datetime2');
+    second.value='2027-01-15T17:05';
+    f.w._sync2CalFromInput();
+    const trigger=d.querySelector('#rem-cal2 [data-np-datetime-trigger="rem-datetime2"]');
+    assert.ok(trigger);
+    trigger.click();
+    changePickerSelect(f.w,'Месяц','2');
+    pickerButton(f.w,'Отмена').click();
+    assert.equal(second.value,'2027-01-15T17:05');
+    trigger.click();
+    changePickerSelect(f.w,'Год','2029');
+    pickerButton(f.w,'Выбрать').click();
+    assert.equal(second.value,'2029-01-15T17:05');
+    assert.equal(f.get('rem-datetime').value,'2027-01-14T09:27');
+    assert.match(d.querySelector('#rem-cal2 button').textContent,/15.01.2029/);
+  }finally{f.close();}
+});
+
+test('native date and time inputs keep using the same shared picker',()=>{
+  const f=fixture();
+  try {
+    const d=attachSharedPicker(f);
+    const time=f.get('rem-time');
+    time.value='12:00';
+    time.click();
+    const panel=d.getElementById('np-task-wheel');
+    assert.equal(panel.hidden,false);
+    assert.equal(panel.querySelector('.np-task-calendar').hidden,true);
+    pickerButton(f.w,'Отмена').click();
+
+    const other=d.createElement('input');
+    other.type='date';other.value='2026-12-31';d.body.appendChild(other);
+    other.click();
+    assert.equal(panel.hidden,false);
+    assert.equal(panel.querySelector('.np-wheel-columns').hidden,true);
+    changePickerSelect(f.w,'Год','2027');
+    pickerButton(f.w,'Выбрать').click();
+    assert.equal(other.value,'2027-12-31');
   }finally{f.close();}
 });
