@@ -17,6 +17,15 @@ def connect(path):
                'id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL, '
                'name TEXT NOT NULL, position TEXT NOT NULL, contact TEXT NOT NULL, '
                'notes TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1)')
+    # Idempotent first-use migration. A lock is needed only on old schemas,
+    # not on every read. Recheck inside the lock to avoid concurrent ALTERs.
+    columns = {row['name'] for row in db.execute('PRAGMA table_info(colleague_contacts)')}
+    if 'pinned' not in columns:
+        db.execute('BEGIN IMMEDIATE')
+        columns = {row['name'] for row in db.execute('PRAGMA table_info(colleague_contacts)')}
+        if 'pinned' not in columns:
+            db.execute('ALTER TABLE colleague_contacts ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1))')
+        db.commit()
     db.execute('CREATE INDEX IF NOT EXISTS colleague_contacts_owner ON colleague_contacts(uid,id)')
     db.execute('CREATE TABLE IF NOT EXISTS colleague_delete_receipts (uid INTEGER NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(uid,request_id))')
     db.execute('CREATE TABLE IF NOT EXISTS colleague_create_receipts (uid INTEGER NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(uid,request_id))')
@@ -62,9 +71,9 @@ def register(app, path, identity):
     async def list_contacts(request: Request):
         uid = identity(request)
         with closing(connect(path())) as db:
-            rows = db.execute('SELECT id,name,position,contact,notes,version FROM colleague_contacts '
-                              'WHERE uid=? ORDER BY name COLLATE NOCASE,id', (uid,)).fetchall()
-        return JSONResponse({'ok': True, 'items': [dict(row) for row in rows]},
+            rows = db.execute('SELECT id,name,position,contact,notes,version,pinned FROM colleague_contacts '
+                              'WHERE uid=? ORDER BY pinned DESC,name COLLATE NOCASE,id', (uid,)).fetchall()
+        return JSONResponse({'ok': True, 'items': [dict(row, pinned=bool(row['pinned'])) for row in rows]},
                             headers={'Cache-Control': 'no-store'})
 
     @app.post('/api/colleagues')
@@ -110,6 +119,24 @@ def register(app, path, identity):
                     raise HTTPException(404, 'Коллега не найден')
                 raise HTTPException(409, 'Карточка изменена на другом устройстве. Обновить список')
         return {'ok': True}
+
+    @app.patch('/api/colleagues/{rid}/pin')
+    async def pin_contact(rid: int, body: dict, request: Request):
+        uid = identity(request)
+        version, pinned = body.get('version'), body.get('pinned')
+        if type(version) is not int or version < 1 or type(pinned) is not bool:
+            raise HTTPException(422, 'Обновить список коллег перед закреплением')
+        with closing(connect(path())) as db, db:
+            changed = db.execute(
+                'UPDATE colleague_contacts SET pinned=?,version=version+1 '
+                'WHERE id=? AND uid=? AND version=?',
+                (int(pinned), rid, uid, version),
+            ).rowcount
+            if not changed:
+                if not db.execute('SELECT 1 FROM colleague_contacts WHERE id=? AND uid=?', (rid, uid)).fetchone():
+                    raise HTTPException(404, 'Коллега не найден')
+                raise HTTPException(409, 'Карточка изменена на другом устройстве. Обновить список')
+        return {'ok': True, 'pinned': pinned, 'version': version + 1}
 
     @app.post('/api/colleagues/bulk-delete')
     async def delete_contacts(body: dict, request: Request):
