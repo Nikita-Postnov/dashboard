@@ -14798,7 +14798,7 @@ function _calRender(){
   if(!host)return;
   var field=document.getElementById('rem-datetime');
   var value=field?field.value:'';
-  var match=/^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2})/.exec(value);
+  var match=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
   var label=match ? match[3]+'.'+match[2]+'.'+match[1]+'  '+match[4]+':'+match[5] : 'Выбрать дату и время';
   host.innerHTML='<button type="button" class="sys-btn np-rem-datetime-trigger" data-np-datetime-trigger="rem-datetime" aria-haspopup="dialog" aria-label="Выбрать дату и время напоминания" style="width:100%;min-height:44px;">'+label+'</button>';
 }
@@ -15153,7 +15153,7 @@ function _cal2Render(){
   if(!host)return;
   var field=document.getElementById('rem-datetime2');
   var value=field?field.value:'';
-  var match=/^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2})/.exec(value);
+  var match=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
   var label=match ? match[3]+'.'+match[2]+'.'+match[1]+'  '+match[4]+':'+match[5] : 'Выбрать вторую дату и время';
   host.innerHTML='<button type="button" class="sys-btn np-rem-datetime-trigger" data-np-datetime-trigger="rem-datetime2" aria-haspopup="dialog" aria-label="Выбрать вторую дату и время напоминания" style="width:100%;min-height:44px;">'+label+'</button>';
 }
