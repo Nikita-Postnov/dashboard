@@ -19422,7 +19422,7 @@ window._storagePreview=function(rel,name,kind){
     <div class="qadd-destination" id="qadd-quick-route" style="margin-bottom:10px;">
       <label for="qadd-route-mode" style="display:block;font-weight:600;margin-bottom:5px;">📍 Куда записать</label>
       <select id="qadd-route-mode" onchange="_qaQuickModeChanged(this.value)" style="width:100%;min-height:42px;">
-        <option value="auto">Автоматически — заметки, задачи и другое</option>
+        <option value="auto">Автоматически — заметки, задачи, коллеги и другое</option>
         <option value="shared">👥 В общий список</option>
       </select>
       <div id="qadd-route-shared" style="display:none;margin-top:8px;">
@@ -19599,7 +19599,7 @@ document.addEventListener('paste', function (event) {
   var match = event.target && event.target.id && event.target.id.match(/^qa-text-(\d+)$/);
   _qaChooseFiles({ files: files, value: '' }, match ? Number(match[1]) : undefined);
 });
-var _QA_T = { reminder: '🔔 Напомнить', todo: '✅ Задача', note: '📝 Заметка', shop: '🛒 Купить', shared: '👥 Общий список', note_append: '➕ Дописать в заметку', expense: '💸 Расход' };
+var _QA_T = { reminder: '🔔 Напомнить', todo: '✅ Задача', note: '📝 Заметка', shop: '🛒 Купить', shared: '👥 Общий список', note_append: '➕ Дописать в заметку', expense: '💸 Расход', colleague: '👔 Коллега' };
 var _qaSharedLists = null, _qaSharedLoading = false, _qaSharedError = '';
 //НП: Единый выбор назначения для двух кнопок главного экрана.
 var _qaQuickMode = 'auto', _qaQuickSharedId = null;
@@ -20046,6 +20046,7 @@ async function _qaSave() {
   for (var i = 0; i < _qaItems.length; i++) {
     var it = _qaItems[i], text = (it.text || '').trim();
     try {
+      if (it.type === 'colleague' && !text) throw new Error('Укажи имя коллеги');
       if (!text && !(it.files && it.files.length)) throw new Error('Добавить текст или вложение');
       if ((it.files && it.files.length) || it.attachment_request_id) {
         if (['note', 'todo', 'reminder'].indexOf(it.type) < 0) throw new Error('Вложения доступны для новой заметки, задачи или напоминания');
@@ -20128,6 +20129,11 @@ async function _qaSave() {
         if (it.amount == null || String(it.amount).trim() === '') throw new Error('сколько потрачено?');
         await _qaPost('/api/expenses', { amount: it.amount, category: it.category || 'other', note: text, day: it.day || '' });
       }
+      else if (it.type === 'colleague') {
+        if (text.length > 150) throw new Error('Имя коллеги: максимум 150 символов');
+        if (!it.request_id) it.request_id = _draftRequestId();
+        await _qaPost('/api/colleagues', { name: text, request_id: it.request_id });
+      }
       else if (it.type === 'note') await _qaPost('/api/notes', { text: text });
       else throw new Error('Выбрать раздел записи');
       done.push(it);
@@ -20139,7 +20145,7 @@ async function _qaSave() {
     var kinds = {}; done.forEach(function (x) { kinds[x.type] = (kinds[x.type] || 0) + 1; });
     toast('Сохранено: ' + Object.keys(kinds).map(function (k) { return _QA_T[k].split(' ')[0] + (kinds[k] > 1 ? '×' + kinds[k] : ''); }).join(' '));
     if (typeof loadCounts === 'function') loadCounts();
-    var map = { reminder: 'reminders', todo: 'todos', note: 'notes', note_append: 'notes', shop: 'shop', shared: 'shared', expense: 'expenses' };
+    var map = { reminder: 'reminders', todo: 'todos', note: 'notes', note_append: 'notes', shop: 'shop', shared: 'shared', expense: 'expenses', colleague: 'colleagues' };
     if (done.some(function (x) { return map[x.type] === currentTab || currentTab === 'today'; })) showTab(currentTab);
   }
   if (!left.length) {

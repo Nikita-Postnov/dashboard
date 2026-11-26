@@ -5423,7 +5423,7 @@ async def api_ui_tab_order(body: dict, request: Request = None):
 
 
 # ── QUICKADD v1: «✨» — написал/сказал как есть, ИИ раскладывает по разделам ──────────
-_QUICK_TYPES = ("reminder", "todo", "note", "shop", "expense")
+_QUICK_TYPES = ("reminder", "todo", "note", "shop", "expense", "colleague")
 _WD_RU = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
 
 
@@ -5455,6 +5455,7 @@ def _quick_prompt(text, now, voice=False):
         "«купить молоко» — это shop, не expense. Поле amount — сумма в рублях числом, category — одно из: "
         + ", ".join(c[0] + " (" + c[2] + ")" for c in _EXP_CATS) + "; when — дата траты «YYYY-MM-DD», если названа "
         "(«вчера» → вчерашняя дата), иначе null. Текст — на что потрачено, без суммы;\n"
+        "- colleague — явное добавление человека в раздел коллег; text — имя/ФИО в именительном падеже, без выдуманных данных. Не выбирай этот тип для задач, напоминаний или заметок о коллегах.\n"
         "- note — мысль, идея, факт, ссылка, всё остальное.\n"
         "При неоднозначности выбирай наиболее вероятный раздел по смыслу, а не по первому глаголу.\n"
         "«Купить молоко завтра» — shop, а «Напомни завтра купить молоко» — reminder.\n"
@@ -5467,7 +5468,9 @@ def _quick_prompt(text, now, voice=False):
         "«запиши встречу через 2 недели в 15:00» — reminder; "
         "«запиши идею для проекта» — note; "
         "«добавь задачу починить кран» — todo; "
-        "«добавь молоко в покупки» — shop.\n"
+        "«добавь молоко в покупки» — shop; "
+        "«добавь в список коллег Егор Степанов», «добавь коллегу Егора Степанова» — colleague, text = «Егор Степанов»; "
+        "«напомни завтра позвонить коллеге» — reminder.\n"
         "В тексте итоговой записи убирай вводные слова команды.\n"
         "ВРЕМЯ НАПОМИНАНИЯ И ТЕКСТ: время напоминания — то, что стоит ПЕРЕД словом «напомни» или СРАЗУ после "
         "него; всё, О ЧЁМ напомнить, — это текст, вместе со своими датами и временем. Это ОДНА запись, не две.\n"
@@ -5479,7 +5482,7 @@ def _quick_prompt(text, now, voice=False):
         "Если в тексте несколько разных вещей — несколько записей. Текст записи — коротко, по-русски, "
         "без слов «напомни», «купить», «задача», с большой буквы. Для reminder поле when — «YYYY-MM-DD HH:MM» "
         "в будущем; дата без времени → 09:00; «через 2 часа» считай от текущего времени. Для остальных when = null.\n"
-        "Ответ — только JSON: {\"items\": [{\"type\": \"reminder|todo|note|shop|expense\", \"text\": \"…\", \"when\": \"…\"|null, "
+        "Ответ — только JSON: {\"items\": [{\"type\": \"reminder|todo|note|shop|expense|colleague\", \"text\": \"…\", \"when\": \"…\"|null, "
         "\"amount\": число|null, \"category\": \"…\"|null, \"needs_review\": false, "
         "\"review_reason\": \"…\"|null, \"alternatives\": []}]}\n\n"
         + ("Это текст ГОЛОСОВОЙ команды, распознанной автоматически. В ней могут быть ошибки слухового "
@@ -5673,6 +5676,9 @@ def _quick_clean(data, tz, now):
                     if isinstance(candidate, str)
                     and candidate in _QUICK_TYPES and candidate != typ
                 ))[:2]
+        if typ == "colleague" and len(txt) > 150:
+            out["needs_review"] = True
+            out["review_reason"] = "Проверь имя коллеги: максимум 150 символов"
         if typ == "expense":                           # EXPENSES v1
             try:
                 amt = round(float(str(it.get("amount")).replace(",", ".").replace(" ", "")), 2)
@@ -5705,10 +5711,34 @@ def _quick_clean(data, tz, now):
     return items
 
 
+def _quick_colleague_command(text):
+    """Explicit destination-first colleague commands; preserve supplied name."""
+    import re
+    match = re.fullmatch(
+        r"\s*(?:добавь(?:те)?|добавить|запиши(?:те)?|записать|внеси(?:те)?|внести)\s+"
+        r"(?:в\s+(?:список|раздел)\s+коллег|в\s+коллеги)\s*[:—-]?\s*(.*?)\s*[.!]?\s*",
+        text, re.I,
+    )
+    if not match:
+        return None
+    name = match.group(1).strip()
+    if not name:
+        return {"type": "colleague", "text": "", "when": None, "at_ts": None,
+                "err": "Укажи имя коллеги"}
+    # Only a simple name is routed directly; compound commands go to the AI.
+    if not re.fullmatch(r"[А-ЯЁA-Z][а-яёa-zА-ЯЁA-Z-]*(?:\s+[А-ЯЁA-Z][а-яёa-zА-ЯЁA-Z-]*){0,3}", name):
+        return None
+    return {"type": "colleague", "text": name, "when": None, "at_ts": None}
+
+
 @app.post("/api/quick_parse")
 async def api_quick_parse(body: dict, request: Request = None):
     import quick_notes
     original = str((body or {}).get("text") or "").strip()
+
+    colleague = _quick_colleague_command(original)
+    if colleague is not None:
+        return {"ok": True, "ai": False, "direct": True, "items": [colleague]}
 
     # НП: Адресная команда общего списка проверяется без ИИ.
     import quick_shared_voice

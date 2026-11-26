@@ -8,12 +8,12 @@ from pathlib import Path
 def load_quick_functions():
     source = Path(__file__).with_name("dashboard.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
-    names = {"_quick_prompt", "_quick_clean"}
+    names = {"_quick_prompt", "_quick_clean", "_quick_colleague_command"}
     methods = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
-    assert len(methods) == 2
+    assert len(methods) == 3
     namespace = {
         "_WD_RU": ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"],
-        "_QUICK_TYPES": ("reminder", "todo", "note", "shop", "expense"),
+        "_QUICK_TYPES": ("reminder", "todo", "note", "shop", "expense", "colleague"),
         "_EXP_CATS": [("other", "📦", "Другое")],
         "_EXP_CAT": {"other": ("other", "📦", "Другое")},
         "_exp_date": date,
@@ -22,13 +22,14 @@ def load_quick_functions():
         "datetime": datetime,
     }
     exec(compile(ast.Module(body=methods, type_ignores=[]), "dashboard.py", "exec"), namespace)
-    return namespace["_quick_prompt"], namespace["_quick_clean"]
+    return namespace["_quick_prompt"], namespace["_quick_clean"], namespace["_quick_colleague_command"]
 
 
 class VoiceAiReviewTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        prompt, clean = load_quick_functions()
+        prompt, clean, colleague = load_quick_functions()
+        cls.colleague = staticmethod(colleague)
         cls.prompt = staticmethod(prompt)
         cls.clean = staticmethod(clean)
         cls.now = datetime(2026, 10, 30, 14, 30, tzinfo=timezone.utc)
@@ -75,6 +76,19 @@ class VoiceAiReviewTests(unittest.TestCase):
         self.assertEqual(self.clean(data, timezone.utc, self.now), [
             {"type": "shop", "text": "Молоко", "when": None, "at_ts": None}
         ])
+
+    def test_colleague_prompt_and_clean(self):
+        self.assertIn("colleague", self.prompt("Добавь коллегу", self.now))
+        self.assertEqual(self.clean({"items": [{"type": "colleague", "text": "Егор Степанов"}]}, timezone.utc, self.now)[0]["type"], "colleague")
+
+    def test_explicit_colleague_destination(self):
+        self.assertEqual(self.colleague("Добавь в список коллег Егор Степанов.")["text"], "Егор Степанов")
+        self.assertEqual(self.colleague("Внеси в раздел коллег: Иван Иванов")["type"], "colleague")
+        self.assertEqual(self.colleague("Добавь в список коллег")["text"], "")
+
+    def test_colleague_mentions_do_not_override_other_commands(self):
+        for command in ("Напомни завтра позвонить коллеге", "Создай задачу встретиться с коллегой", "Запиши заметку о коллеге"):
+            self.assertIsNone(self.colleague(command))
 
     def test_false_review_flag_does_not_create_warning(self):
         data = {"items": [{
