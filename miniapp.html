@@ -14793,45 +14793,14 @@ function _calToday(){
 }
 window._calOnTime = _calOnTime;
 function _calOnTime(){ _calBuildVal(); }
-// Direct year selection in the reminder calendar; preserve month, time and a valid day.
-window._calSelectYear = _calSelectYear;
-function _calSelectYear(value){
-  var text = String(value);
-  var year = Number(text);
-  if(!/^\d{4}$/.test(text) || !Number.isInteger(year) || year<1900 || year>9999){
-    _calRender();
-    return;
-  }
-  if(year===_calY) return;
-  _calY = year;
-  _calD = Math.min(_calD, new Date(_calY, _calM, 0).getDate());
-  _calBuildVal();
-  _calRender();
-}
 function _calRender(){
-  var host = document.getElementById("rem-cal");
-  if(!host) return;
-  var first = new Date(_calY, _calM-1, 1);
-  var startDow = (first.getDay()+6)%7;
-  var dim = new Date(_calY, _calM, 0).getDate();
-  var h = '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">';
-  h += '<button type="button" onclick="_calShiftMonth(-1)" style="background:var(--overlay);border:none;color:var(--text);border-radius:8px;padding:4px 14px;cursor:pointer;font-size:16px;">\u2039</button>';
-  h += '<span style="display:flex;align-items:center;justify-content:center;gap:7px;min-width:0;font-size:14px;font-weight:500;">'+_MON_FULL[_calM-1];
-  h += ' <input id="rem-cal-year" type="number" min="1900" max="9999" step="1" inputmode="numeric" aria-label="Год напоминания" title="Изменить год" onchange="_calSelectYear(this.value)" value="'+_calY+'" style="width:72px;min-width:0;box-sizing:border-box;text-align:center;font-size:14px;font-weight:600;padding:5px 2px;border-radius:7px;border:1px solid var(--border);background:var(--overlay-soft);color:var(--text);"></span>';
-  h += '<button type="button" onclick="_calShiftMonth(1)" style="background:var(--overlay);border:none;color:var(--text);border-radius:8px;padding:4px 14px;cursor:pointer;font-size:16px;">\u203a</button>';
-  h += '</div>';
-  h += '<div style="text-align:center;margin-bottom:6px;"><button type="button" onclick="_calToday()" style="background:var(--overlay);border:none;color:var(--text);border-radius:8px;padding:4px 16px;cursor:pointer;font-size:13px;">Сегодня</button></div>';
-  h += '<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:3px;">';
-  for(var i=0;i<7;i++){ h += '<div style="text-align:center;font-size:11px;opacity:0.5;padding:2px 0;">'+_DOW_SHORT[i]+'</div>'; }
-  for(var s=0;s<startDow;s++){ h += '<div></div>'; }
-  for(var d=1;d<=dim;d++){
-    var sel = (d===_calD);
-    var bg = sel ? "var(--btn)" : "var(--overlay-soft)";
-    var col = sel ? "var(--btn-text)" : "var(--text)";
-    h += '<button type="button" onclick="_calPickDay('+d+')" style="background:'+bg+';color:'+col+';border:none;border-radius:8px;padding:8px 0;cursor:pointer;font-size:14px;">'+d+'</button>';
-  }
-  h += '</div>';
-  host.innerHTML = h;
+  var host=document.getElementById('rem-cal');
+  if(!host)return;
+  var field=document.getElementById('rem-datetime');
+  var value=field?field.value:'';
+  var match=/^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2})/.exec(value);
+  var label=match ? match[3]+'.'+match[2]+'.'+match[1]+'  '+match[4]+':'+match[5] : 'Выбрать дату и время';
+  host.innerHTML='<button type="button" class="sys-btn np-rem-datetime-trigger" data-np-datetime-trigger="rem-datetime" aria-haspopup="dialog" aria-label="Выбрать дату и время напоминания" style="width:100%;min-height:44px;">'+label+'</button>';
 }
 function openCreateModal() {
   window.NPRecords?.clearReminderLink();
@@ -15180,28 +15149,13 @@ function _cal2Today(){
 window._cal2OnTime = _cal2OnTime;
 function _cal2OnTime(){ _cal2BuildVal(); }
 function _cal2Render(){
-  var host = document.getElementById("rem-cal2");
-  if(!host) return;
-  var first = new Date(_cal2Y, _cal2M-1, 1);
-  var startDow = (first.getDay()+6)%7;
-  var dim = new Date(_cal2Y, _cal2M, 0).getDate();
-  var h = '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">';
-  h += '<button type="button" onclick="_cal2ShiftMonth(-1)" style="background:var(--overlay);border:none;color:var(--text);border-radius:8px;padding:4px 14px;cursor:pointer;font-size:16px;">\u2039</button>';
-  h += '<span style="font-size:14px;font-weight:500;">'+_MON_FULL[_cal2M-1]+' '+_cal2Y+'</span>';
-  h += '<button type="button" onclick="_cal2ShiftMonth(1)" style="background:var(--overlay);border:none;color:var(--text);border-radius:8px;padding:4px 14px;cursor:pointer;font-size:16px;">\u203a</button>';
-  h += '</div>';
-  h += '<div style="text-align:center;margin-bottom:6px;"><button type="button" onclick="_cal2Today()" style="background:var(--overlay);border:none;color:var(--text);border-radius:8px;padding:4px 16px;cursor:pointer;font-size:13px;">Сегодня</button></div>';
-  h += '<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:3px;">';
-  for(var i=0;i<7;i++){ h += '<div style="text-align:center;font-size:11px;opacity:0.5;padding:2px 0;">'+_DOW_SHORT[i]+'</div>'; }
-  for(var s=0;s<startDow;s++){ h += '<div></div>'; }
-  for(var d=1;d<=dim;d++){
-    var sel = (d===_cal2D);
-    var bg = sel ? "var(--btn)" : "var(--overlay-soft)";
-    var col = sel ? "var(--btn-text)" : "var(--text)";
-    h += '<button type="button" onclick="_cal2PickDay('+d+')" style="background:'+bg+';color:'+col+';border:none;border-radius:8px;padding:8px 0;cursor:pointer;font-size:14px;">'+d+'</button>';
-  }
-  h += '</div>';
-  host.innerHTML = h;
+  var host=document.getElementById('rem-cal2');
+  if(!host)return;
+  var field=document.getElementById('rem-datetime2');
+  var value=field?field.value:'';
+  var match=/^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2})/.exec(value);
+  var label=match ? match[3]+'.'+match[2]+'.'+match[1]+'  '+match[4]+':'+match[5] : 'Выбрать вторую дату и время';
+  host.innerHTML='<button type="button" class="sys-btn np-rem-datetime-trigger" data-np-datetime-trigger="rem-datetime2" aria-haspopup="dialog" aria-label="Выбрать вторую дату и время напоминания" style="width:100%;min-height:44px;">'+label+'</button>';
 }
 window._toggleSecondTime = _toggleSecondTime;
 function _toggleSecondTime(){
@@ -22322,11 +22276,13 @@ window.loadDev = async function _devLazy () {
   }
   function open(field,button){
     if(!field || field.disabled || field.readOnly)return;
-    source=field;trigger=button||field;mode=field.type;
+    source=field;trigger=button||field;
+    mode=field.type==='hidden' && /^(rem-datetime|rem-datetime2)$/.test(field.id) ? 'datetime-local' : field.type;
     if(!panel)build();state=initial();values=[range(0,23),range(0,59)];
     heading.textContent=field===taskSource?'Срок (МСК)':mode==='date'?'Выбрать дату':mode==='time'?'Выбрать время':'Выбрать дату и время';
     heading.parentElement.setAttribute('aria-label',heading.textContent);
-    error.textContent='';clearButton.hidden=field.required;clearButton.style.display=field.required?'none':'';clearButton.textContent=field===taskSource?'Без срока':'Очистить';
+    error.textContent='';var locked=field.required || field.id==='rem-datetime';
+    clearButton.hidden=locked;clearButton.style.display=locked?'none':'';clearButton.textContent=field===taskSource?'Без срока':'Очистить';
     calendar.hidden=mode==='time';columns.hidden=mode==='date';columns.style.display=mode==='date'?'none':'';
     panel.hidden=false;if(mode!=='time')renderCalendar();
     if(mode!=='date'){syncing=true;values.forEach(function(_,i){renderColumn(i);});syncing=false;lists[0].focus();}
@@ -22334,7 +22290,23 @@ window.loadDev = async function _devLazy () {
   }
   function eligible(field){return field && field.tagName==='INPUT' && /^(date|datetime-local|time)$/.test(field.type) && field!==taskSource && !field.disabled && !field.readOnly;}
   // Delegate to native fields so dynamically created forms use the same picker.
-  document.addEventListener('click',function(e){if(eligible(e.target)){e.preventDefault();e.stopPropagation();open(e.target);}},true);
+  document.addEventListener('click',function(e){
+    var target=e.target;
+    var button=target && typeof target.closest==='function' ? target.closest('button[data-np-datetime-trigger]') : null;
+    if(button){
+      var id=button.getAttribute('data-np-datetime-trigger');
+      if(id==='rem-datetime' || id==='rem-datetime2'){
+        var field=document.getElementById(id);
+        if(field){e.preventDefault();e.stopPropagation();open(field,button);}
+      }
+      return;
+    }
+    if(eligible(target)){e.preventDefault();e.stopPropagation();open(target);}
+  },true);
+  document.addEventListener('change',function(e){
+    if(e.target && e.target.id==='rem-datetime' && typeof _syncCalFromInput==='function')_syncCalFromInput();
+    if(e.target && e.target.id==='rem-datetime2' && typeof _sync2CalFromInput==='function')_sync2CalFromInput();
+  },true);
   document.addEventListener('keydown',function(e){if(eligible(e.target) && (e.key==='Enter'||e.key===' '||e.key==='ArrowDown'&&e.altKey)){e.preventDefault();e.stopPropagation();open(e.target);}},true);
   if(taskTrigger && taskSource){
     taskTrigger.addEventListener('click',function(){open(taskSource,taskTrigger);});
