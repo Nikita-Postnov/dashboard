@@ -14,6 +14,7 @@ function section(start,end){
 
 const calendarCode=section('// cal widget','function openCreateModal() {');
 const modalCode=section('function openCreateModal() {','function _focusField(target) {');
+const secondCalendarCode=section('// cal2 widget (второй календарь)','async function saveReminder() {');
 
 function fixture() {
   const dom=new JSDOM(html,{url:'https://miniapp.test/miniapp',runScripts:'outside-only'});
@@ -25,7 +26,8 @@ function fixture() {
     'var editingRemId=null;',
     'function _kbReset() {}',
     'function _focusField() {}',
-    modalCode
+    modalCode,
+    secondCalendarCode
   ].join('\n'));
   w.NPRecords={clearReminderLink(){}};
   // Modal fixture evaluates only part of miniapp.html; stub the external renderer.
