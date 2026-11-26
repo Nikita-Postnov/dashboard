@@ -1,5 +1,6 @@
 """Pin/unpin colleagues without changing unrelated data or identities."""
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -113,3 +114,23 @@ def test_legacy_contacts_migrated_in_place_and_idempotent(tmp_path):
                                  'position': 'QA', 'contact': '@user',
                                  'notes': 'важная заметка', 'version': 9,
                                  'pinned': 0}
+
+
+def test_concurrent_migration_does_not_drop_or_duplicate_contacts(tmp_path):
+    from colleagues import connect
+    path = str(tmp_path / 'concurrent.sqlite')
+    with sqlite3.connect(path) as db:
+        db.execute('CREATE TABLE colleague_contacts ('
+                   'id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL, '
+                   'name TEXT NOT NULL, position TEXT NOT NULL, contact TEXT NOT NULL, '
+                   'notes TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1)')
+        db.execute("INSERT INTO colleague_contacts "
+                   "(uid,name,position,contact,notes,version) "
+                   "VALUES (1,'Существующий','','','',4)")
+    def read(_):
+        with connect(path) as db:
+            return [(r['id'], r['version'], r['pinned']) for r in
+                    db.execute('SELECT * FROM colleague_contacts')]
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        results = list(executor.map(read, range(8)))
+    assert results == [[(1, 4, 0)]] * 8
