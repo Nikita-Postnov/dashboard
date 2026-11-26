@@ -17,6 +17,8 @@ def connect(path):
                'id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL, '
                'name TEXT NOT NULL, position TEXT NOT NULL, contact TEXT NOT NULL, '
                'notes TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1)')
+    # Serialize concurrent first requests so only one can add the column.
+    db.execute('BEGIN IMMEDIATE')
     # Idempotent migration: keep all existing contacts and their edit versions.
     columns = {row['name'] for row in db.execute('PRAGMA table_info(colleague_contacts)')}
     if 'pinned' not in columns:
