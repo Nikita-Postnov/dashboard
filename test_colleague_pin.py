@@ -2,8 +2,23 @@
 import sqlite3
 
 import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
-from test_colleagues import contacts
+import colleagues
+
+
+@pytest.fixture
+def contacts(tmp_path):
+    app = FastAPI()
+    def identity(request):
+        user = request.headers.get('x-test-user')
+        if user not in ('1', '2'):
+            raise HTTPException(403, 'Нет пользователя')
+        return int(user)
+    colleagues.register(app, lambda: str(tmp_path / 'db.sqlite'), identity)
+    with TestClient(app) as client:
+        yield client
 
 
 OWNER = {'x-test-user': '1'}
