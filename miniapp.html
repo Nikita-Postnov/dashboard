@@ -14793,6 +14793,21 @@ function _calToday(){
 }
 window._calOnTime = _calOnTime;
 function _calOnTime(){ _calBuildVal(); }
+// Direct year selection in the reminder calendar; preserve month, time and a valid day.
+window._calSelectYear = _calSelectYear;
+function _calSelectYear(value){
+  var text = String(value);
+  var year = Number(text);
+  if(!/^\d{4}$/.test(text) || !Number.isInteger(year) || year<1900 || year>9999){
+    _calRender();
+    return;
+  }
+  if(year===_calY) return;
+  _calY = year;
+  _calD = Math.min(_calD, new Date(_calY, _calM, 0).getDate());
+  _calBuildVal();
+  _calRender();
+}
 function _calRender(){
   var host = document.getElementById("rem-cal");
   if(!host) return;
@@ -14801,7 +14816,8 @@ function _calRender(){
   var dim = new Date(_calY, _calM, 0).getDate();
   var h = '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">';
   h += '<button type="button" onclick="_calShiftMonth(-1)" style="background:var(--overlay);border:none;color:var(--text);border-radius:8px;padding:4px 14px;cursor:pointer;font-size:16px;">\u2039</button>';
-  h += '<span style="font-size:14px;font-weight:500;">'+_MON_FULL[_calM-1]+' '+_calY+'</span>';
+  h += '<span style="display:flex;align-items:center;justify-content:center;gap:7px;min-width:0;font-size:14px;font-weight:500;">'+_MON_FULL[_calM-1];
+  h += ' <input id="rem-cal-year" type="number" min="1900" max="9999" step="1" inputmode="numeric" aria-label="Год напоминания" title="Изменить год" onchange="_calSelectYear(this.value)" value="'+_calY+'" style="width:72px;min-width:0;box-sizing:border-box;text-align:center;font-size:14px;font-weight:600;padding:5px 2px;border-radius:7px;border:1px solid var(--border);background:var(--overlay-soft);color:var(--text);"></span>';
   h += '<button type="button" onclick="_calShiftMonth(1)" style="background:var(--overlay);border:none;color:var(--text);border-radius:8px;padding:4px 14px;cursor:pointer;font-size:16px;">\u203a</button>';
   h += '</div>';
   h += '<div style="text-align:center;margin-bottom:6px;"><button type="button" onclick="_calToday()" style="background:var(--overlay);border:none;color:var(--text);border-radius:8px;padding:4px 16px;cursor:pointer;font-size:13px;">Сегодня</button></div>';
