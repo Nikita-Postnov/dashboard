@@ -17,12 +17,15 @@ def connect(path):
                'id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL, '
                'name TEXT NOT NULL, position TEXT NOT NULL, contact TEXT NOT NULL, '
                'notes TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1)')
-    # Serialize concurrent first requests so only one can add the column.
-    db.execute('BEGIN IMMEDIATE')
-    # Idempotent migration: keep all existing contacts and their edit versions.
+    # Idempotent first-use migration. A lock is needed only on old schemas,
+    # not on every read. Recheck inside the lock to avoid concurrent ALTERs.
     columns = {row['name'] for row in db.execute('PRAGMA table_info(colleague_contacts)')}
     if 'pinned' not in columns:
-        db.execute('ALTER TABLE colleague_contacts ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1))')
+        db.execute('BEGIN IMMEDIATE')
+        columns = {row['name'] for row in db.execute('PRAGMA table_info(colleague_contacts)')}
+        if 'pinned' not in columns:
+            db.execute('ALTER TABLE colleague_contacts ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1))')
+        db.commit()
     db.execute('CREATE INDEX IF NOT EXISTS colleague_contacts_owner ON colleague_contacts(uid,id)')
     db.execute('CREATE TABLE IF NOT EXISTS colleague_delete_receipts (uid INTEGER NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(uid,request_id))')
     db.execute('CREATE TABLE IF NOT EXISTS colleague_create_receipts (uid INTEGER NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(uid,request_id))')
