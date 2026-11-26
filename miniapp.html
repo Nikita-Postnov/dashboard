@@ -22176,7 +22176,7 @@ window.loadDev = async function _devLazy () {
 #np-task-wheel .np-wheel-list::-webkit-scrollbar{display:none}
 #np-task-wheel .np-wheel-item{height:36px;line-height:36px;scroll-snap-align:center;box-sizing:border-box;white-space:nowrap;cursor:pointer;font-size:15px}
 #np-task-wheel .np-wheel-item[aria-selected=true]{font-weight:750;background:var(--secondary);border-radius:8px}
-#np-task-wheel .np-calendar-nav{display:grid;grid-template-columns:44px 1fr 1fr 44px;gap:4px;margin-bottom:8px}
+#np-task-wheel .np-calendar-nav{display:grid;grid-template-columns:44px 1fr 1fr 44px;gap:4px;margin-bottom:8px}#np-task-wheel .np-calendar-today-row{text-align:center;margin-bottom:8px}#np-task-wheel .np-calendar-today-row button{min-height:36px;padding:6px 20px}
 #np-task-wheel .np-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;text-align:center;margin-bottom:10px}
 #np-task-wheel .np-calendar-grid button{min-width:0;padding:0;min-height:36px}
 #np-task-wheel .np-calendar-grid button[aria-pressed=true]{background:var(--btn);color:var(--btn-text);font-weight:bold}
@@ -22248,6 +22248,15 @@ window.loadDev = async function _devLazy () {
     months.forEach(function(name,i){var opt=document.createElement('option');opt.value=i+1;opt.textContent=name;month.appendChild(opt);});month.value=state[1];month.onchange=function(){state[1]=Number(month.value);state[0]=Math.min(state[0],days(state[2],state[1]));renderCalendar();};nav.appendChild(month);
     var year=document.createElement('select');year.setAttribute('aria-label','Год');
     range(Math.min(1900,state[2]),Math.max(2100,state[2])).forEach(function(v){var opt=document.createElement('option');opt.value=v;opt.textContent=v;year.appendChild(opt);});year.value=state[2];year.onchange=function(){state[2]=Number(year.value);state[0]=Math.min(state[0],days(state[2],state[1]));renderCalendar();};nav.appendChild(year);nav.appendChild(arrow('›',1));calendar.appendChild(nav);
+    var todayRow=document.createElement('div');todayRow.className='np-calendar-today-row';
+    var todayButton=document.createElement('button');todayButton.type='button';todayButton.textContent='Сегодня';
+    todayButton.setAttribute('aria-label','Перейти к сегодняшней дате');
+    todayButton.onclick=function(){
+      var now=new Date(Date.now()+3*3600000);
+      state[2]=now.getUTCFullYear();state[1]=now.getUTCMonth()+1;state[0]=now.getUTCDate();
+      renderCalendar();
+    };
+    todayRow.appendChild(todayButton);calendar.appendChild(todayRow);
     var grid=document.createElement('div');grid.className='np-calendar-grid';
     ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].forEach(function(day){var el=document.createElement('span');el.textContent=day;grid.appendChild(el);});
     var offset=(new Date(Date.UTC(state[2],state[1]-1,1)).getUTCDay()+6)%7;
