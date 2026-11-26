@@ -174,6 +174,7 @@ test('first reminder uses shared date and time dialog with independent year and 
     const panel=d.getElementById('np-task-wheel');
     assert.equal(panel.hidden,false);
     assert.equal(panel.querySelector('.np-task-calendar').hidden,false);
+    assert.equal(panel.querySelector('.np-calendar-today-row button').textContent,'Сегодня');
     assert.equal(panel.querySelector('.np-wheel-columns').hidden,false);
     changePickerSelect(f.w,'Год','2027');
     assert.equal(panel.querySelectorAll('button[data-day]').length,28);
