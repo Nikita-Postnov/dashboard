@@ -6,6 +6,7 @@ on:
       - miniapp.html
       - test_reminder_edit.cjs
       - test_reminder_card_buttons_help.cjs
+      - test_reminder_quick_ui.cjs
       - package.json
       - package-lock.json
       - .github/workflows/miniapp-reminder-edit.yml
@@ -15,6 +16,7 @@ on:
       - miniapp.html
       - test_reminder_edit.cjs
       - test_reminder_card_buttons_help.cjs
+      - test_reminder_quick_ui.cjs
       - .github/workflows/miniapp-reminder-edit.yml
 
 jobs:
@@ -27,4 +29,4 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - run: node --test test_reminder_edit.cjs test_reminder_modal_layout.cjs test_reminder_card_buttons_help.cjs
+      - run: node --test test_reminder_edit.cjs test_reminder_modal_layout.cjs test_reminder_card_buttons_help.cjs test_reminder_quick_ui.cjs

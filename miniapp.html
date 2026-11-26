@@ -14775,6 +14775,7 @@ function _syncCalFromInput(){
     _calY=now.getFullYear(); _calM=now.getMonth()+1; _calD=now.getDate();
   }
   _calRender();
+  if(typeof _updateRemDow === 'function') _updateRemDow();
 }
 window._calShiftMonth = _calShiftMonth;
 function _calShiftMonth(delta){
@@ -14794,28 +14795,13 @@ function _calToday(){
 window._calOnTime = _calOnTime;
 function _calOnTime(){ _calBuildVal(); }
 function _calRender(){
-  var host = document.getElementById("rem-cal");
-  if(!host) return;
-  var first = new Date(_calY, _calM-1, 1);
-  var startDow = (first.getDay()+6)%7;
-  var dim = new Date(_calY, _calM, 0).getDate();
-  var h = '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">';
-  h += '<button type="button" onclick="_calShiftMonth(-1)" style="background:var(--overlay);border:none;color:var(--text);border-radius:8px;padding:4px 14px;cursor:pointer;font-size:16px;">\u2039</button>';
-  h += '<span style="font-size:14px;font-weight:500;">'+_MON_FULL[_calM-1]+' '+_calY+'</span>';
-  h += '<button type="button" onclick="_calShiftMonth(1)" style="background:var(--overlay);border:none;color:var(--text);border-radius:8px;padding:4px 14px;cursor:pointer;font-size:16px;">\u203a</button>';
-  h += '</div>';
-  h += '<div style="text-align:center;margin-bottom:6px;"><button type="button" onclick="_calToday()" style="background:var(--overlay);border:none;color:var(--text);border-radius:8px;padding:4px 16px;cursor:pointer;font-size:13px;">Сегодня</button></div>';
-  h += '<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:3px;">';
-  for(var i=0;i<7;i++){ h += '<div style="text-align:center;font-size:11px;opacity:0.5;padding:2px 0;">'+_DOW_SHORT[i]+'</div>'; }
-  for(var s=0;s<startDow;s++){ h += '<div></div>'; }
-  for(var d=1;d<=dim;d++){
-    var sel = (d===_calD);
-    var bg = sel ? "var(--btn)" : "var(--overlay-soft)";
-    var col = sel ? "var(--btn-text)" : "var(--text)";
-    h += '<button type="button" onclick="_calPickDay('+d+')" style="background:'+bg+';color:'+col+';border:none;border-radius:8px;padding:8px 0;cursor:pointer;font-size:14px;">'+d+'</button>';
-  }
-  h += '</div>';
-  host.innerHTML = h;
+  var host=document.getElementById('rem-cal');
+  if(!host)return;
+  var field=document.getElementById('rem-datetime');
+  var value=field?field.value:'';
+  var match=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
+  var label=match ? match[3]+'.'+match[2]+'.'+match[1]+'  '+match[4]+':'+match[5] : 'Выбрать дату и время';
+  host.innerHTML='<button type="button" class="sys-btn np-rem-datetime-trigger" data-np-datetime-trigger="rem-datetime" aria-haspopup="dialog" aria-label="Выбрать дату и время напоминания" style="width:100%;min-height:44px;">'+label+'</button>';
 }
 function openCreateModal() {
   window.NPRecords?.clearReminderLink();
@@ -15145,6 +15131,7 @@ function _sync2CalFromInput(){
     _cal2Y=now.getFullYear(); _cal2M=now.getMonth()+1; _cal2D=now.getDate();
   }
   _cal2Render();
+  if(typeof _updateRemDow2 === 'function') _updateRemDow2();
 }
 window._cal2ShiftMonth = _cal2ShiftMonth;
 function _cal2ShiftMonth(delta){
@@ -15164,28 +15151,13 @@ function _cal2Today(){
 window._cal2OnTime = _cal2OnTime;
 function _cal2OnTime(){ _cal2BuildVal(); }
 function _cal2Render(){
-  var host = document.getElementById("rem-cal2");
-  if(!host) return;
-  var first = new Date(_cal2Y, _cal2M-1, 1);
-  var startDow = (first.getDay()+6)%7;
-  var dim = new Date(_cal2Y, _cal2M, 0).getDate();
-  var h = '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">';
-  h += '<button type="button" onclick="_cal2ShiftMonth(-1)" style="background:var(--overlay);border:none;color:var(--text);border-radius:8px;padding:4px 14px;cursor:pointer;font-size:16px;">\u2039</button>';
-  h += '<span style="font-size:14px;font-weight:500;">'+_MON_FULL[_cal2M-1]+' '+_cal2Y+'</span>';
-  h += '<button type="button" onclick="_cal2ShiftMonth(1)" style="background:var(--overlay);border:none;color:var(--text);border-radius:8px;padding:4px 14px;cursor:pointer;font-size:16px;">\u203a</button>';
-  h += '</div>';
-  h += '<div style="text-align:center;margin-bottom:6px;"><button type="button" onclick="_cal2Today()" style="background:var(--overlay);border:none;color:var(--text);border-radius:8px;padding:4px 16px;cursor:pointer;font-size:13px;">Сегодня</button></div>';
-  h += '<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:3px;">';
-  for(var i=0;i<7;i++){ h += '<div style="text-align:center;font-size:11px;opacity:0.5;padding:2px 0;">'+_DOW_SHORT[i]+'</div>'; }
-  for(var s=0;s<startDow;s++){ h += '<div></div>'; }
-  for(var d=1;d<=dim;d++){
-    var sel = (d===_cal2D);
-    var bg = sel ? "var(--btn)" : "var(--overlay-soft)";
-    var col = sel ? "var(--btn-text)" : "var(--text)";
-    h += '<button type="button" onclick="_cal2PickDay('+d+')" style="background:'+bg+';color:'+col+';border:none;border-radius:8px;padding:8px 0;cursor:pointer;font-size:14px;">'+d+'</button>';
-  }
-  h += '</div>';
-  host.innerHTML = h;
+  var host=document.getElementById('rem-cal2');
+  if(!host)return;
+  var field=document.getElementById('rem-datetime2');
+  var value=field?field.value:'';
+  var match=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
+  var label=match ? match[3]+'.'+match[2]+'.'+match[1]+'  '+match[4]+':'+match[5] : 'Выбрать вторую дату и время';
+  host.innerHTML='<button type="button" class="sys-btn np-rem-datetime-trigger" data-np-datetime-trigger="rem-datetime2" aria-haspopup="dialog" aria-label="Выбрать вторую дату и время напоминания" style="width:100%;min-height:44px;">'+label+'</button>';
 }
 window._toggleSecondTime = _toggleSecondTime;
 function _toggleSecondTime(){
@@ -22206,7 +22178,7 @@ window.loadDev = async function _devLazy () {
 #np-task-wheel .np-wheel-list::-webkit-scrollbar{display:none}
 #np-task-wheel .np-wheel-item{height:36px;line-height:36px;scroll-snap-align:center;box-sizing:border-box;white-space:nowrap;cursor:pointer;font-size:15px}
 #np-task-wheel .np-wheel-item[aria-selected=true]{font-weight:750;background:var(--secondary);border-radius:8px}
-#np-task-wheel .np-calendar-nav{display:grid;grid-template-columns:44px 1fr 1fr 44px;gap:4px;margin-bottom:8px}
+#np-task-wheel .np-calendar-nav{display:grid;grid-template-columns:44px 1fr 1fr 44px;gap:4px;margin-bottom:8px}#np-task-wheel .np-calendar-today-row{text-align:center;margin-bottom:8px}#np-task-wheel .np-calendar-today-row button{min-height:36px;padding:6px 20px}
 #np-task-wheel .np-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;text-align:center;margin-bottom:10px}
 #np-task-wheel .np-calendar-grid button{min-width:0;padding:0;min-height:36px}
 #np-task-wheel .np-calendar-grid button[aria-pressed=true]{background:var(--btn);color:var(--btn-text);font-weight:bold}
@@ -22278,6 +22250,15 @@ window.loadDev = async function _devLazy () {
     months.forEach(function(name,i){var opt=document.createElement('option');opt.value=i+1;opt.textContent=name;month.appendChild(opt);});month.value=state[1];month.onchange=function(){state[1]=Number(month.value);state[0]=Math.min(state[0],days(state[2],state[1]));renderCalendar();};nav.appendChild(month);
     var year=document.createElement('select');year.setAttribute('aria-label','Год');
     range(Math.min(1900,state[2]),Math.max(2100,state[2])).forEach(function(v){var opt=document.createElement('option');opt.value=v;opt.textContent=v;year.appendChild(opt);});year.value=state[2];year.onchange=function(){state[2]=Number(year.value);state[0]=Math.min(state[0],days(state[2],state[1]));renderCalendar();};nav.appendChild(year);nav.appendChild(arrow('›',1));calendar.appendChild(nav);
+    var todayRow=document.createElement('div');todayRow.className='np-calendar-today-row';
+    var todayButton=document.createElement('button');todayButton.type='button';todayButton.textContent='Сегодня';
+    todayButton.setAttribute('aria-label','Перейти к сегодняшней дате');
+    todayButton.onclick=function(){
+      var now=new Date(Date.now()+3*3600000);
+      state[2]=now.getUTCFullYear();state[1]=now.getUTCMonth()+1;state[0]=now.getUTCDate();
+      renderCalendar();
+    };
+    todayRow.appendChild(todayButton);calendar.appendChild(todayRow);
     var grid=document.createElement('div');grid.className='np-calendar-grid';
     ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].forEach(function(day){var el=document.createElement('span');el.textContent=day;grid.appendChild(el);});
     var offset=(new Date(Date.UTC(state[2],state[1]-1,1)).getUTCDay()+6)%7;
@@ -22306,11 +22287,13 @@ window.loadDev = async function _devLazy () {
   }
   function open(field,button){
     if(!field || field.disabled || field.readOnly)return;
-    source=field;trigger=button||field;mode=field.type;
+    source=field;trigger=button||field;
+    mode=field.type==='hidden' && /^(rem-datetime|rem-datetime2)$/.test(field.id) ? 'datetime-local' : field.type;
     if(!panel)build();state=initial();values=[range(0,23),range(0,59)];
     heading.textContent=field===taskSource?'Срок (МСК)':mode==='date'?'Выбрать дату':mode==='time'?'Выбрать время':'Выбрать дату и время';
     heading.parentElement.setAttribute('aria-label',heading.textContent);
-    error.textContent='';clearButton.hidden=field.required;clearButton.style.display=field.required?'none':'';clearButton.textContent=field===taskSource?'Без срока':'Очистить';
+    error.textContent='';var locked=field.required || field.id==='rem-datetime';
+    clearButton.hidden=locked;clearButton.style.display=locked?'none':'';clearButton.textContent=field===taskSource?'Без срока':'Очистить';
     calendar.hidden=mode==='time';columns.hidden=mode==='date';columns.style.display=mode==='date'?'none':'';
     panel.hidden=false;if(mode!=='time')renderCalendar();
     if(mode!=='date'){syncing=true;values.forEach(function(_,i){renderColumn(i);});syncing=false;lists[0].focus();}
@@ -22318,7 +22301,23 @@ window.loadDev = async function _devLazy () {
   }
   function eligible(field){return field && field.tagName==='INPUT' && /^(date|datetime-local|time)$/.test(field.type) && field!==taskSource && !field.disabled && !field.readOnly;}
   // Delegate to native fields so dynamically created forms use the same picker.
-  document.addEventListener('click',function(e){if(eligible(e.target)){e.preventDefault();e.stopPropagation();open(e.target);}},true);
+  document.addEventListener('click',function(e){
+    var target=e.target;
+    var button=target && typeof target.closest==='function' ? target.closest('button[data-np-datetime-trigger]') : null;
+    if(button){
+      var id=button.getAttribute('data-np-datetime-trigger');
+      if(id==='rem-datetime' || id==='rem-datetime2'){
+        var field=document.getElementById(id);
+        if(field){e.preventDefault();e.stopPropagation();open(field,button);}
+      }
+      return;
+    }
+    if(eligible(target)){e.preventDefault();e.stopPropagation();open(target);}
+  },true);
+  document.addEventListener('change',function(e){
+    if(e.target && e.target.id==='rem-datetime' && typeof _syncCalFromInput==='function')_syncCalFromInput();
+    if(e.target && e.target.id==='rem-datetime2' && typeof _sync2CalFromInput==='function')_sync2CalFromInput();
+  },true);
   document.addEventListener('keydown',function(e){if(eligible(e.target) && (e.key==='Enter'||e.key===' '||e.key==='ArrowDown'&&e.altKey)){e.preventDefault();e.stopPropagation();open(e.target);}},true);
   if(taskTrigger && taskSource){
     taskTrigger.addEventListener('click',function(){open(taskSource,taskTrigger);});
