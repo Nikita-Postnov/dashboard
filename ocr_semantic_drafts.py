@@ -61,6 +61,14 @@ def parse(raw, source):
         kind, excerpt = row["type"], row["text"]
         if type(kind) is not str or kind not in TYPES or type(excerpt) is not str or not 0 < len(excerpt) <= 2000 or not excerpt.strip() or excerpt not in source or excerpt in seen:
             raise ValueError("Фрагмент не подтверждён исходным текстом")
+        # Reject fragments cut out of the middle of a word or number.
+        positions = [m.start() for m in re.finditer(re.escape(excerpt), source)]
+        if not any(
+            (pos == 0 or not (source[pos-1].isalnum() and excerpt[0].isalnum()))
+            and (pos+len(excerpt) == len(source) or not (source[pos+len(excerpt)].isalnum() and excerpt[-1].isalnum()))
+            for pos in positions
+        ):
+            raise ValueError("Фрагмент обрезан")
         seen.add(excerpt)
         item = {"type": kind, "text": excerpt, "needs_review": True,
                 "review_reason": "Проверь тип и данные по исходному документу"}
@@ -75,6 +83,12 @@ def parse(raw, source):
                     raise ValueError("Неоднозначная дата")
                 item["when"] = datetime.strptime(evidence, "%d.%m.%Y %H:%M").strftime("%Y-%m-%dT%H:%M")
             else:
+                # No partial numbers, negatives, or thousands-group fragments.
+                if not any(
+                    not re.search(r"[0-9.,+\-−]\s*$", excerpt[:m.start()])
+                    for m in re.finditer(re.escape(evidence), excerpt)
+                ):
+                    raise ValueError("Неоднозначная сумма")
                 m = re.fullmatch(r"([0-9]{1,7}(?:[,.][0-9]{1,2})?)\s*(?:₽|руб\.?)", evidence, re.I)
                 if not m:
                     raise ValueError("Неоднозначная сумма")
