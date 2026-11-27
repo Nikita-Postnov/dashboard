@@ -352,6 +352,25 @@
     flush();
     return items;
   };
+  R.extractOcrDrafts=async function(source) {
+    if(typeof source!=='string' || !source.trim() || source.length>6000)throw Error('Выбрать непустой фрагмент до 6000 символов');
+    if(!confirm('Передать только этот распознанный текст внешнему ИИ (Groq; при необходимости OpenRouter)? Не отправляй конфиденциальные данные. Записи автоматически не сохраняются.'))return null;
+    const response=await request('/api/records/ocr-drafts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:source,consent:true})});
+    if(!Array.isArray(response.items) || !response.items.length || response.items.length>10)throw Error('Некорректные черновики');
+    return response.items.map(x=>{
+      if(!x || !['note','todo','reminder','expense','shop'].includes(x.type) || typeof x.text!=='string' || !x.text.trim() || x.text.length>2000 || !source.includes(x.text))throw Error('Некорректные черновики');
+      const item={type:x.type,text:x.text,needs_review:true,review_reason:'Проверь тип и данные по исходному документу'};
+      if(x.when!==undefined){
+        if(x.type!=='reminder' || typeof x.when!=='string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(x.when))throw Error('Некорректная дата');
+        item.when=x.when;
+      }
+      if(x.amount!==undefined){
+        if(x.type!=='expense' || typeof x.amount!=='number' || !Number.isFinite(x.amount) || x.amount<=0 || x.amount>=10000000)throw Error('Некорректная сумма');
+        item.amount=x.amount;
+      }
+      return item;
+    });
+  };
   R.openOcrDraft=function(value) {
     let items;
     try{items=R.ocrDraftItems(value);}catch(e){notify(e.message);return false;}
@@ -414,15 +433,15 @@
         const draftHint=document.createElement('p');draftHint.textContent='Локально, без ИИ. Явные строки «Задача:», «Заметка:», «Напоминание:», «Расход:», «Купить:» станут отдельными черновиками. Остальной текст — заметкой. Даты и суммы проверить перед сохранением.';
         const aiButton=button('В черновики с ИИ',async()=>{
           const source=area.value;
-          if(!source.trim() || source.length>6000){notify('Выбрать непустой фрагмент до 6000 символов');return;}
-          if(!confirm('Передать только этот распознанный текст внешнему ИИ (Groq; при необходимости OpenRouter)? Не отправляй конфиденциальные данные. Записи автоматически не сохраняются.'))return;
+          if(data.truncated || aiButton.disabled)return;
+          const previousStatus=status.textContent;
           aiButton.disabled=true;draftButton.disabled=true;run.disabled=true;
           status.textContent='ИИ выделяет черновики…';
           try{
-            const response=await request('/api/records/ocr-drafts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:source,consent:true})});
+            const items=await R.extractOcrDrafts(source);
             if(!result.isConnected || area.value!==source){if(result.isConnected)status.textContent='Текст изменился: запусти разбор заново';return;}
-            if(!Array.isArray(response.items) || !response.items.length || response.items.length>10 || response.items.some(x=>!x || !['note','todo','reminder','expense','shop'].includes(x.type) || typeof x.text!=='string' || !source.includes(x.text)))throw Error('Некорректные черновики');
-            if(!R.openOcrItems(response.items))status.textContent='Черновики не перенесены: заверши текущее быстрое добавление';
+            if(items===null){status.textContent=previousStatus;return;}
+            if(!R.openOcrItems(items))status.textContent='Черновики не перенесены: заверши текущее быстрое добавление';
           }catch(e){if(result.isConnected)status.textContent=e.message;}
           finally{aiButton.disabled=!!data.truncated;draftButton.disabled=!!data.truncated;run.disabled=false;}
         });
