@@ -5867,6 +5867,17 @@ async def api_quick_parse(body: dict, request: Request = None):
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
 
+        if route.kind == "expense_exact":
+            import quick_expense_changes
+            try:
+                answer = await asyncio.to_thread(
+                    quick_expense_changes.preview, _exp_db, uid, route.command,
+                    _exp_today(uid), _EXP_CAT, _exp_money
+                )
+                return {"ok": True, "direct": True, "ai": False, "items": [], "answer": answer}
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+
         if route.kind == "note_exact":
             import quick_note_changes
             try:
@@ -6040,6 +6051,20 @@ async def api_quick_parse(body: dict, request: Request = None):
     # ИИ недоступен или ничего не понял — одной заметкой, тип можно сменить в окне
     return {"ok": True, "ai": False, "items": [{"type": "note", "text": text, "when": None, "at_ts": None,
             "needs_review": True, "review_reason": "ИИ не смог надёжно разобрать команду. Проверь тип и текст перед сохранением."}]}
+
+
+@app.post("/api/quick_expenses/apply")
+async def api_quick_expenses_apply(body: dict, request: Request):
+    import quick_expense_changes as edits
+    uid = _strict_uid(request)
+    try:
+        return await asyncio.to_thread(edits.apply, _exp_db, uid, body, _exp_today(uid), _EXP_CAT)
+    except edits.ExpenseNotFound as error:
+        return JSONResponse({"ok": False, "error": str(error)}, status_code=404)
+    except edits.ExpenseConflict as error:
+        return JSONResponse({"ok": False, "conflict": True, "error": str(error)}, status_code=409)
+    except ValueError as error:
+        return JSONResponse({"ok": False, "error": str(error)}, status_code=422)
 
 
 @app.post("/api/quick_reminders/apply")

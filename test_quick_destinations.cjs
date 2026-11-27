@@ -415,3 +415,16 @@ test('note text edit uses versioned confirmation and escapes the preview', async
   assert.deepEqual(state.calls.map(x=>x.url),['/api/quick_parse','/api/records/bulk']);
   assert.deepEqual(state.calls[1].body,answer.answer.change);
 });
+
+test('expense change is posted only after confirmation to dedicated route', async () => {
+  const answer = reminderChangeAnswer();
+  answer.answer.change = {type:'expense',id:42,action:'amount',value:'1500.25',expected_revision:'b'.repeat(64)};
+  answer.answer.lines = ['Было: 400 ₽','Станет: 1500,25 ₽'];
+  const state = fixture(url => response(url === '/api/quick_parse' ? answer : {ok:true,count:1}));
+  state.elements.get('qadd-in').value = 'Измени сумму расхода №42 на 1500,25 рублей';
+  await state.runtime.qaddGo();
+  assert.equal(state.calls.length,1);
+  await state.runtime._qaApplyChange();
+  assert.deepEqual(state.calls.map(x=>x.url),['/api/quick_parse','/api/quick_expenses/apply']);
+  assert.deepEqual(state.calls[1].body,answer.answer.change);
+});
