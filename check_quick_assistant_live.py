@@ -127,7 +127,6 @@ def main():
         failures += not ok
         print(json.dumps({"synthetic": "Ивана Тестова", "expected": "Иван Тестов", "ok": ok}, ensure_ascii=False))
     except Exception as exc:
-        from quick_ai_provider import safe_failure
         print("COLLEAGUE_PROBE_UNAVAILABLE", safe_failure(exc))
         return 2
     print(f"LIVE_AI_CASES={len(cases) + len(change_cases) + len(reminder_cases) + len(creation_cases) + 1} FAILURES={failures}")
