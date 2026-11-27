@@ -130,3 +130,13 @@ test('truncated source disables semantic action and stale responses are discarde
   assert.match(records,/aiButton\.disabled=!!data\.truncated/);
   assert.match(records,/if\(!result\.isConnected \|\| area\.value!==source\)/);
 });
+
+test('OCR mobile actions precede the compact theme-aware text editor',()=>{
+  assert.match(records,/box\.classList\.add\('record-ocr-sheet'\)/);
+  assert.match(records,/actions\.append\(draftButton,aiButton\)/);
+  assert.match(records,/result\.append\(actions,area,draftHint,aiHint\)/);
+  assert.match(records,/area\.rows=4/);
+  assert.match(records,/\.record-ocr-sheet \[data-ocr-result\] textarea\{[^}]*background:var\(--secondary\);color:var\(--text\)/);
+  assert.match(records,/\.record-ocr-sheet \.record-ocr-actions\{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+  assert.match(records,/aiButton\.classList\.add\('record-ocr-primary'\)/);
+});
