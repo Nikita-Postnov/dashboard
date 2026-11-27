@@ -5423,7 +5423,7 @@ async def api_ui_tab_order(body: dict, request: Request = None):
 
 
 # ── QUICKADD v1: «✨» — написал/сказал как есть, ИИ раскладывает по разделам ──────────
-_QUICK_TYPES = ("reminder", "todo", "note", "shop", "expense", "colleague")
+from quick_operation_registry import CREATE_TYPES as _QUICK_TYPES
 _WD_RU = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
 
 
@@ -5966,17 +5966,23 @@ async def api_quick_parse(body: dict, request: Request = None):
     voice = (body or {}).get("source") == "voice"
     tz = _quick_user_tz(_req_uid(request))
     now = datetime.now(tz)
+    import quick_operation_registry as operation_registry
     try:
-        raw = await asyncio.to_thread(_quick_llm, _quick_prompt(text, now, voice=voice))
+        raw = await asyncio.to_thread(
+            _quick_llm, _quick_prompt(text, now, voice=voice),
+            operation_registry.valid_creation,
+        )
+        draft = operation_registry.parse_creation(raw)
         items = _quick_next_saturday(
-            text, _quick_merge_reminder(text, _quick_clean(_quick_json(raw), tz, now)), now
+            text, _quick_merge_reminder(text, _quick_clean(draft, tz, now)), now
         )
         if items:
             return {"ok": True, "ai": True, "items": items}
     except Exception as e:
         print(f"[quick_parse] ИИ не ответил: {type(e).__name__}", flush=True)
     # ИИ недоступен или ничего не понял — одной заметкой, тип можно сменить в окне
-    return {"ok": True, "ai": False, "items": [{"type": "note", "text": text, "when": None, "at_ts": None}]}
+    return {"ok": True, "ai": False, "items": [{"type": "note", "text": text, "when": None, "at_ts": None,
+            "needs_review": True, "review_reason": "ИИ не смог надёжно разобрать команду. Проверь тип и текст перед сохранением."}]}
 
 
 @app.post("/api/quick_reminders/apply")

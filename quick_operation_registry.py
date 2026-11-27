@@ -85,3 +85,67 @@ def parse_classifier(raw, *, target=False):
     if target and data["action"] == "unsupported" and data["target"] != "":
         raise ValueError("Неоднозначный отказ ИИ")
     return data
+
+
+# Creation is a draft only; no API endpoint or record identifier is accepted.
+_CREATE_FIELDS = frozenset({"type", "text", "when", "amount", "category",
+                            "needs_review", "review_reason", "alternatives"})
+MAX_CREATE_ITEMS = 10
+
+def parse_creation(raw):
+    """Validate an entire draft atomically, before legacy normalization."""
+    import math
+    if not isinstance(raw, str) or not 0 < len(raw) <= 65536:
+        raise ValueError("Некорректный ответ ИИ")
+    raw = raw.strip()
+    # Preserve compatibility with a single fenced JSON response.
+    if raw.startswith("```json\n") and raw.endswith("\n```"):
+        raw = raw[8:-4].strip()
+    elif raw.startswith("```\n") and raw.endswith("\n```"):
+        raw = raw[4:-4].strip()
+    try:
+        data = json.loads(raw, object_pairs_hook=_unique_object,
+                          parse_constant=_reject_constant)
+    except (ValueError, TypeError, RecursionError) as exc:
+        raise ValueError("Некорректный JSON черновика") from None
+    if not isinstance(data, dict) or set(data) != {"items"}:
+        raise ValueError("Некорректная схема черновика")
+    items = data["items"]
+    if not isinstance(items, list) or not 1 <= len(items) <= MAX_CREATE_ITEMS:
+        raise ValueError("Некорректное количество записей")
+    for item in items:
+        if not isinstance(item, dict) or not {"type", "text"} <= item.keys() or not item.keys() <= _CREATE_FIELDS:
+            raise ValueError("Некорректные поля черновика")
+        require_operation("create", item["type"], "create")
+        text = item["text"]
+        if type(text) is not str or not 1 <= len(text.strip()) <= 2000:
+            raise ValueError("Некорректный текст записи")
+        for field, limit in (("when", 64), ("category", 64), ("review_reason", 180)):
+            value = item.get(field)
+            if value is not None and (type(value) is not str or len(value) > limit):
+                raise ValueError("Некорректное поле " + field)
+        amount = item.get("amount")
+        if amount is not None:
+            if type(amount) is str:
+                if len(amount) > 32:
+                    raise ValueError("Некорректная сумма")
+            elif type(amount) not in (int, float):
+                raise ValueError("Некорректная сумма")
+            elif not -1e12 < amount < 1e12 or not math.isfinite(amount):
+                raise ValueError("Некорректная сумма")
+        if "needs_review" in item and type(item["needs_review"]) is not bool:
+            raise ValueError("Некорректный флаг проверки")
+        if "alternatives" in item:
+            alternatives = item["alternatives"]
+            if not isinstance(alternatives, list) or len(alternatives) > 2:
+                raise ValueError("Некорректные альтернативы")
+            for alternative in alternatives:
+                require_operation("create", alternative, "create")
+    return data
+
+def valid_creation(raw):
+    try:
+        parse_creation(raw)
+        return True
+    except (ValueError, TypeError, OverflowError):
+        return False

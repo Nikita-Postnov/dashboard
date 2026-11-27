@@ -6,16 +6,17 @@ from datetime import datetime, timezone
 import quick_assistant as qa
 import quick_task_changes as changes
 import quick_reminder_changes as reminders
+import quick_operation_registry as registry
 
 
 def main():
     root = Path(__file__).resolve().parent
     tree = ast.parse((root / "dashboard.py").read_text(encoding="utf-8"))
-    names = {"_groq_proxy_url", "_quick_groq_llm", "_quick_openrouter_llm", "_quick_llm"}
+    names = {"_groq_proxy_url", "_quick_groq_llm", "_quick_openrouter_llm", "_quick_llm", "_quick_prompt"}
     nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
     for n in tree.body:
         if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
-            if n.targets[0].id in {"_GROQ_KEY_PATH", "_PROXYCHAINS_CONF"}:
+            if n.targets[0].id in {"_GROQ_KEY_PATH", "_PROXYCHAINS_CONF", "_WD_RU", "_EXP_CATS"}:
                 nodes.append(n)
     env = {}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "dashboard-probe", "exec"), env)
@@ -82,7 +83,27 @@ def main():
         failures += not ok
         print(json.dumps({"synthetic": phrase, "expected": [expected_action, expected_target],
                           "actual": actual, "ok": ok}, ensure_ascii=False))
-    print(f"LIVE_AI_CASES={len(cases) + len(change_cases) + len(reminder_cases)} FAILURES={failures}")
+    creation_cases = [
+        ("Напомни завтра в 10:00 проверить тестовый сервер", ["reminder"]),
+        ("Добавь задачу проверить тестовый отчёт", ["todo"]),
+        ("Запиши заметку: тестовая идея для проекта", ["note"]),
+        ("Купить молоко и хлеб", ["shop", "shop"]),
+        ("Потратил 450 рублей на такси", ["expense"]),
+        ("Добавь коллегу Ивана Тестова", ["colleague"]),
+    ]
+    for phrase, expected in creation_cases:
+        try:
+            raw = env["_quick_llm"](env["_quick_prompt"](phrase, now), registry.valid_creation)
+            items = registry.parse_creation(raw)["items"]
+            actual = [item["type"] for item in items]
+        except Exception as exc:
+            print("CREATION_PROBE_UNAVAILABLE", type(exc).__name__)
+            return 2
+        ok = actual == expected
+        failures += not ok
+        print(json.dumps({"synthetic": phrase, "expected": expected,
+                          "actual": actual, "ok": ok}, ensure_ascii=False))
+    print(f"LIVE_AI_CASES={len(cases) + len(change_cases) + len(reminder_cases) + len(creation_cases)} FAILURES={failures}")
     return int(bool(failures))
 
 
