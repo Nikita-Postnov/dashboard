@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import re
 import quick_assistant
 import quick_task_changes
+import quick_task_delete
 import quick_reminder_changes
 import quick_note_changes
 import quick_note_delete
@@ -26,6 +27,9 @@ def select(text, task_now=None, reminder_now=None, *, enabled=True):
     """Route one assistant command, preserving manual capture and direct parsers."""
     if not enabled:
         return Route("capture")
+    task_delete = quick_task_delete.parse(text)
+    if task_delete is not None:
+        return Route("task_delete_restore", command=task_delete)
     note_delete = quick_note_delete.parse(text)
     if note_delete is not None:
         return Route("note_delete_restore", command=note_delete)
