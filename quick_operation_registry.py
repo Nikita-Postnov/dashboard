@@ -68,6 +68,8 @@ def _operations():
     yield Operation("restore", "note", "restore", True, True)
     yield Operation("restore", "todo", "restore", True, True)
     yield Operation("restore", "reminder", "restore", True, True)
+    yield Operation("delete", "shared_item", "delete", True, True)
+    yield Operation("restore", "shared_item", "restore", True, True)
 
 OPERATIONS = MappingProxyType({
     (op.mode, op.domain, op.action): op for op in _operations()
