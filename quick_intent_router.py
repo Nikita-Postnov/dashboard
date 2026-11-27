@@ -5,6 +5,7 @@ import quick_assistant
 import quick_task_changes
 import quick_task_delete
 import quick_reminder_changes
+import quick_reminder_delete
 import quick_note_changes
 import quick_note_delete
 import quick_expense_changes
@@ -27,6 +28,9 @@ def select(text, task_now=None, reminder_now=None, *, enabled=True):
     """Route one assistant command, preserving manual capture and direct parsers."""
     if not enabled:
         return Route("capture")
+    reminder_delete = quick_reminder_delete.parse(text)
+    if reminder_delete is not None:
+        return Route("reminder_delete_restore", command=reminder_delete)
     task_delete = quick_task_delete.parse(text)
     if task_delete is not None:
         return Route("task_delete_restore", command=task_delete)
