@@ -19,7 +19,7 @@
   async function request(url, options={}) {
     if((options.method || 'GET')==='GET' && url.startsWith('/api/records/') && window.NPWorkspace?.readJson) return window.NPWorkspace.readJson(url);
     if(navigator.onLine===false)throw Error('Для этого действия нужна связь');
-    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),/\/attachments\/[^/]+\/text$/.test(url)?300000:30000);
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),/\/attachments\/[^/]+\/text$/.test(url)?300000:url==='/api/records/ocr-drafts'?180000:30000);
     let response,data;
     try{response=await fetch(url,{...options,signal:controller.signal});data=await response.json();}catch(error){if(controller.signal.aborted)throw Error('Сервер не ответил. Проверить список перед повтором');throw error;}finally{clearTimeout(timer);}
     if(!response.ok || data.ok===false){const error=Error(data.error || data.detail || 'Не удалось выполнить действие');error.status=response.status;throw error;}
@@ -355,6 +355,9 @@
   R.openOcrDraft=function(value) {
     let items;
     try{items=R.ocrDraftItems(value);}catch(e){notify(e.message);return false;}
+    return R.openOcrItems(items);
+  };
+  R.openOcrItems=function(items) {
     const go=$('qadd-go'),input=$('qadd-in'),overlay=$('qadd-ov'),mic=$('qadd-mic');
     const busy=()=>!go || !input || !overlay || go.disabled || input.disabled || mic?.disabled ||
       window._qaMicStarting || window._qaRec?.state==='recording';
@@ -409,7 +412,23 @@
         const draftButton=button('В черновики',()=>R.openOcrDraft(area.value));
         if(data.truncated)draftButton.disabled=true;
         const draftHint=document.createElement('p');draftHint.textContent='Локально, без ИИ. Явные строки «Задача:», «Заметка:», «Напоминание:», «Расход:», «Купить:» станут отдельными черновиками. Остальной текст — заметкой. Даты и суммы проверить перед сохранением.';
-        result.append(draftButton,draftHint);
+        const aiButton=button('В черновики с ИИ',async()=>{
+          const source=area.value;
+          if(!source.trim() || source.length>6000){notify('Выбрать непустой фрагмент до 6000 символов');return;}
+          if(!confirm('Передать только этот распознанный текст внешнему ИИ (Groq; при необходимости OpenRouter)? Не отправляй конфиденциальные данные. Записи автоматически не сохраняются.'))return;
+          aiButton.disabled=true;draftButton.disabled=true;run.disabled=true;
+          status.textContent='ИИ выделяет черновики…';
+          try{
+            const response=await request('/api/records/ocr-drafts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:source,consent:true})});
+            if(!result.isConnected || area.value!==source){if(result.isConnected)status.textContent='Текст изменился: запусти разбор заново';return;}
+            if(!Array.isArray(response.items) || !response.items.length || response.items.length>10 || response.items.some(x=>!x || !['note','todo','reminder','expense','shop'].includes(x.type) || typeof x.text!=='string' || !source.includes(x.text)))throw Error('Некорректные черновики');
+            if(!R.openOcrItems(response.items))status.textContent='Черновики не перенесены: заверши текущее быстрое добавление';
+          }catch(e){if(result.isConnected)status.textContent=e.message;}
+          finally{aiButton.disabled=!!data.truncated;draftButton.disabled=!!data.truncated;run.disabled=false;}
+        });
+        aiButton.disabled=!!data.truncated;
+        const aiHint=document.createElement('p');aiHint.textContent='ИИ выделяет отдельные фрагменты документа, не обязательно весь текст. Проверь все предложенные записи. Передача текста — только после согласия.';
+        result.append(draftButton,draftHint,aiButton,aiHint);
         result.append(button('Скопировать',()=>window.copyNoteText(area.value)),button('В заметку',()=>toForm('note')),button('В задачу',()=>toForm('todo')),button('Перевести',()=>{
           const value=area.value;if(!value.trim()){notify('Нет распознанного текста');return;}
           window.showTab('translator');window.NPWorkspace?.formOpened('translator-list');
