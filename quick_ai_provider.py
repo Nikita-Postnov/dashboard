@@ -7,7 +7,7 @@ from datetime import timezone
 from email.utils import parsedate_to_datetime
 import quick_operation_registry as registry
 
-_KINDS = frozenset({"read", "task", "reminder", "creation", "colleague"})
+_KINDS = frozenset({"read", "task", "reminder", "creation", "colleague", "ocr"})
 
 class _TypedPrompt(str):
     def __new__(cls, kind, text):
@@ -43,6 +43,13 @@ def response_format(prompt):
         if kind != "read":
             properties["target"] = {"type": "string"}
         schema = _object(properties)
+    elif kind == "ocr":
+        from ocr_semantic_drafts import TYPES
+        schema = _items({
+            "type": _enum(TYPES), "text": {"type": "string"},
+            "when": {"type": ["string", "null"]},
+            "amount": {"type": ["string", "null"]},
+        })
     elif kind == "colleague":
         schema = _items({
             "type": _enum({"colleague"}), "text": {"type": "string"},
