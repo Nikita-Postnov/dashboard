@@ -61,10 +61,10 @@ _TIME = re.compile(r"\b(?:в\s+)?(\d{1,2}):(\d{2})\b")
 def semantic_candidate(text):
     if not isinstance(text, str) or not 0 < len(text) <= 1000:
         return False
-    text = " ".join(text.split())
-    # Explicit IDs and quoted names must use the exact parser; never reinterpret a malformed ID.
-    if any(c in text for c in ('№', '«', '»', '"', '\n', ';')):
+    # Explicit IDs, quoted names and multiple lines must use the exact parser.
+    if any(c in text for c in ('№', '«', '»', '"', '\n', '\r', ';')):
         return False
+    text = " ".join(text.split())
     return bool(_SEM_HEAD.match(text) and _TASK_WORD.search(text))
 
 
@@ -121,7 +121,8 @@ def semantic_command(raw, text, now):
     field, value = _ACTIONS[action]
     times = _TIME.findall(text)
     if action == "tomorrow":
-        if not re.search(r"\bзавтра\b", _fold(text)) or len(times) != 1:
+        if (not re.search(r"\bзавтра\b", _fold(text)) or len(times) != 1
+                or re.search(r"\b(?:сегодня|послезавтра|или)\b", _fold(text))):
             raise ValueError("Укажи срок на завтра и время ЧЧ:ММ")
         if _TIME.search(target):
             raise ValueError("Не включай новое время в название задачи")

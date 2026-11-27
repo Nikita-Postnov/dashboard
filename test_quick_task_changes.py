@@ -89,7 +89,7 @@ class TaskChangeTests(unittest.TestCase):
         source = Path(__file__).with_name("dashboard.py").read_text(encoding="utf-8")
         node = next(n for n in ast.parse(source).body if isinstance(n, ast.AsyncFunctionDef) and n.name == "api_quick_parse")
         node.decorator_list = []
-        mine = {"id": 7, "text": "Моя задача", "done": False}
+        mine = {"id": 7, "text": "Мой сервер", "done": False}
         foreign = {"id": 8, "text": "Чужая задача", "done": False}
         def read(uid, kind):
             self.assertEqual((uid, kind), (111, "todo"))
@@ -108,11 +108,11 @@ class TaskChangeTests(unittest.TestCase):
         self.assertFalse(run("Выполни задачу №8")["ok"])
         self.assertFalse(foreign["done"])
         def fake_llm(prompt, validator):
-            raw = '{"action":"complete","target":"моя задача"}'
+            raw = '{"action":"complete","target":"мой сервер"}'
             self.assertTrue(validator(raw))
             return raw
         env.update(asyncio=asyncio, _quick_llm=fake_llm)
-        semantic = run("Пометь задачу моя задача выполненной")
+        semantic = run("Пометь задачу мой сервер выполненной")
         self.assertTrue(semantic["ok"])
         self.assertEqual(semantic["answer"]["change"]["ids"], [7])
         self.assertFalse(mine["done"])
