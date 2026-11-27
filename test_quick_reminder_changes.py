@@ -65,9 +65,21 @@ class ReminderChangeTests(unittest.TestCase):
             self.assertEqual(command["action"], action, phrase)
             self.assertEqual(command["value"], value, phrase)
 
-    def test_weekday_date_only_defaults_to_nine(self):
+    def test_weekday_date_only_defaults_to_nine_and_handles_cases(self):
         command = q.parse("Приостанови напоминание №1 до понедельника", NOW)
         self.assertEqual(command["value"], int(datetime(2026, 11, 30, 9, tzinfo=q.MSK).timestamp()))
+        for phrase, expected in [
+            ("до среды", datetime(2026, 12, 2, 9, tzinfo=q.MSK)),
+            ("до пятницы", datetime(2026, 11, 27, 21, tzinfo=q.MSK)),
+            ("до субботы", datetime(2026, 11, 28, 9, tzinfo=q.MSK)),
+        ]:
+            tail = phrase[3:]
+            if phrase == "до пятницы":
+                value = "пятницы в 21:00"
+            else:
+                value = tail
+            ts, _ = q._parse_when(value, NOW)
+            self.assertEqual(ts, int(expected.timestamp()))
 
     def test_reject_invalid_or_ambiguous_time_and_mass_commands(self):
         for phrase in (
@@ -114,6 +126,8 @@ class ReminderChangeTests(unittest.TestCase):
         self.assertFalse(q.semantic_candidate("Напомни завтра позвонить"))
         self.assertFalse(q.semantic_candidate("Покажи мои напоминания"))
         self.assertFalse(q.semantic_candidate("Отметь все напоминания выполненными"))
+        self.assertTrue(q.semantic_candidate("Отметь напоминание о совещании выполненным"))
+        self.assertEqual(q.parse("Отметь напоминание о совещании выполненным", NOW), None)
 
     def test_local_morphology_matching_and_ambiguity(self):
         row = {"id": 1, "user_id": 10, "text": "Совещание", "kind": "once",

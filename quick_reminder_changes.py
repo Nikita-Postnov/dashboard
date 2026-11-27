@@ -83,7 +83,7 @@ def _words(value):
 
 def _stem(word):
     word = _fold(word)
-    if len(word) > 5:
+    if len(word) > 3:
         for suffix in _SUFFIXES:
             if word.endswith(suffix) and len(word) - len(suffix) >= 3:
                 return word[:-len(suffix)]
@@ -134,8 +134,17 @@ def _parse_when(value, now):
     for word, offset in (("послезавтра", 2), ("завтра", 1), ("сегодня", 0)):
         if re.search(r"\b" + word + r"\b", text):
             date_matches.append(("date", local_now.date() + timedelta(days=offset)))
-    for name, weekday in _WEEKDAYS.items():
-        if re.search(r"\b" + name + r"\w*\b", text) or re.search(r"\b" + name + r"\.?\b", text):
+    weekday_patterns = (
+        (0, r"понедельник\w*|пн\.?"),
+        (1, r"вторник\w*|вт\.?"),
+        (2, r"сред(?:а|ы|е|у|ой|ою)|ср\.?"),
+        (3, r"четверг\w*|чт\.?"),
+        (4, r"пятниц(?:а|ы|е|у|ей|ею)|пт\.?"),
+        (5, r"суббот(?:а|ы|е|у|ой|ою)|сб\.?"),
+        (6, r"воскресень(?:е|я|ю|ем)|вс\.?"),
+    )
+    for weekday, pattern in weekday_patterns:
+        if re.search(r"\b(?:" + pattern + r")\b", text):
             date_matches.append(("weekday", weekday))
     unique = []
     for item in date_matches:
@@ -209,7 +218,7 @@ def parse(text, now):
         elif action == "reschedule":
             value, _ = _parse_when(data["when"], now)
         return {"action": action, "id": target_id, "target": target, "value": value}
-    if _HEAD.match(clean):
+    if _HEAD.match(clean) and not semantic_candidate(clean):
         raise ValueError("Укажи номер напоминания (№7) или его название в кавычках и одну команду.")
     return None
 
@@ -443,7 +452,7 @@ def apply(database, uid, change, now_ts, compute_skip, audit,
                 raise ReminderConflict("Это напоминание нельзя пропустить в текущем состоянии")
             attempt = conn.execute(
                 "SELECT 1 FROM reminder_delivery_attempts "
-                "WHERE reminder_id=? AND scheduled_ts=? AND state IN ('sending','sent') LIMIT 1",
+                "WHERE reminder_id=? AND scheduled_ts=? LIMIT 1",
                 (change["id"], due),
             ).fetchone()
             if attempt:
