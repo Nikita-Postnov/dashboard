@@ -471,3 +471,20 @@ test('colleague restoration requires explicit confirmation', async () => {
   assert.deepEqual(state.calls.map(x=>x.url),['/api/quick_parse','/api/quick_colleagues/apply']);
   assert.deepEqual(state.calls[1].body,answer.answer.change);
 });
+
+for (const action of ['delete','restore']) {
+  test('expense '+action+' requires explicit confirmation', async () => {
+    const answer = reminderChangeAnswer();
+    answer.answer.change = {type:'expense',id:42,action,expected_revision:'c'.repeat(64),request_id:'a'.repeat(32),signature:'b'.repeat(64),expires:2000000000};
+    answer.answer.lines = ['Расход <QA>'];
+    const state = fixture(url => response(url === '/api/quick_parse' ? answer : {ok:true,count:1,id:43}));
+    state.elements.get('qadd-in').value = (action === 'delete' ? 'Удали' : 'Восстанови')+' расход №42';
+    await state.runtime.qaddGo();
+    assert.equal(state.calls.length,1);
+    assert.match(state.elements.get('qadd-items').innerHTML,action === 'delete' ? /Подтвердить удаление/ : /Подтвердить восстановление/);
+    assert.match(state.elements.get('qadd-items').innerHTML,/&lt;QA&gt;/);
+    await state.runtime._qaApplyChange();
+    assert.deepEqual(state.calls.map(x=>x.url),['/api/quick_parse','/api/quick_expenses/apply']);
+    assert.deepEqual(state.calls[1].body,answer.answer.change);
+  });
+}
