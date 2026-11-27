@@ -7347,6 +7347,7 @@ function _shRenderList(box, d, people) {
     '<button onclick="NPWorkspace.showSharedHistory(' + d.id + ')">🕘 История</button>' +
     '<button onclick="shPersonalReminders(' + d.id + ')">🔔 Напомнить мне</button>' +
     '<button onclick="shRemindAll(' + d.id + ')">📣 Напомнить всем</button>' +
+    '<button onclick="shListSchedules(' + d.id + ')">🔔 Отправить список по расписанию</button>' +
     '<button onclick="shAndroidWidget(' + d.id + ')">На рабочий стол Android</button>' +
     (done.length ? '<button class="np-action-danger" onclick="shClear(' + d.id + ')">🧹 Убрать отмеченное (' + done.length + ')</button>' : '') +
     (d.role === 'owner' && !people ? '<button class="np-action-primary" onclick="shPicker()">➕ Позвать</button>' : '') +
@@ -7428,6 +7429,120 @@ window.shRemindAll = function (listId) {
     } catch (failure) { if (alive()) error.textContent = failure.message; }
     finally { if (alive()) { busy = false; send.disabled = close.disabled = false; } }
   };
+};
+
+
+window._shScheduleRequests = Object.create(null);
+window.shListSchedules = function (listId) {
+  if (!Number.isSafeInteger(listId) || listId < 1) return;
+  var old = document.getElementById('records-sheet'); if (old) old.remove();
+  var overlay = document.createElement('div'); overlay.id = 'records-sheet'; overlay.className = 'workspace-sheet';
+  var box = document.createElement('div'); box.className = 'workspace-sheet-box';
+  box.setAttribute('role','dialog'); box.setAttribute('aria-modal','true'); box.setAttribute('aria-label','Отправить список по расписанию');
+  function node(tag, text) { var x = document.createElement(tag); if (text !== undefined) x.textContent = text; return x; }
+  function button(text, action) { var x = node('button',text); x.type = 'button'; x.onclick = action; return x; }
+  function alive() { return document.getElementById('records-sheet') === overlay; }
+  var busy = false, ready = false, loaded = false;
+  var controls = [], recipients = node('fieldset'), legend = node('legend','Кому отправить в ЛС');
+  recipients.append(legend);
+  var date = node('input'); date.type = 'datetime-local'; date.required = true; date.id = 'sh-list-schedule-date';
+  function mskDate(ts) { return new Date(ts + 3 * 3600000).toISOString().slice(0,16); }
+  date.value = mskDate(Date.now()+3600000); date.min = mskDate(Date.now()+60000);
+  var repeat = node('select'); repeat.id = 'sh-list-schedule-repeat';
+  var labels = {once:'Однократно',daily:'Ежедневно',weekdays:'По будням',weekly:'Еженедельно',monthly:'Ежемесячно'};
+  Object.keys(labels).forEach(function (key) { repeat.append(new Option(labels[key],key)); });
+  var onlyOpen = node('input'); onlyOpen.type = 'checkbox'; onlyOpen.checked = true;
+  var onlyLabel = node('label'); onlyLabel.append(onlyOpen,document.createTextNode(' Только невыполненные пункты'));
+  var dateLabel = node('label','Первая дата и время (МСК)'); dateLabel.htmlFor = date.id;
+  var repeatLabel = node('label','Периодичность'); repeatLabel.htmlFor = repeat.id;
+  [date,repeat].forEach(function(x){x.style.cssText='display:block;width:100%;box-sizing:border-box;margin:6px 0 14px;padding:10px;border:1px solid var(--border);border-radius:9px;background:var(--input-bg);color:var(--text);font:inherit';});
+  var error = node('p'); error.setAttribute('role','alert'); error.style.color='var(--danger,#e74c3c)';
+  var preview = node('p');
+  var rows = node('div'), listHeading = node('h3','Запланированные отправки');
+  var close = button('Закрыть',function(){if(!busy) overlay.remove();});
+  var refresh = button('Обновить',load);
+  var save = button('Подтвердить отправку по расписанию',saveSchedule); save.className='np-action-primary'; save.disabled=true;
+  var form = node('form'); form.append(recipients,dateLabel,date,repeatLabel,repeat,onlyLabel,preview,error,save);
+  form.onsubmit=function(event){event.preventDefault();saveSchedule();};
+  box.append(node('h2','Отправить список по расписанию'),
+    node('p','Бот пришлёт актуальный список выбранным участникам в личные сообщения. Получатель может отключить уведомления или отменить отправку.'),
+    close,form,listHeading,refresh,rows);
+  overlay.append(box); document.body.append(overlay);
+  overlay.addEventListener('keydown',function(event){if(event.key==='Escape'){event.preventDefault();close.click();}});
+  function selected(){return controls.filter(function(c){return c.input.checked&&!c.muted;});}
+  function updatePreview(){
+    preview.textContent=selected().length ? 'Получатели: '+selected().map(function(c){return c.name;}).join(', ')+' · '+date.value.replace('T',' ')+' МСК · '+labels[repeat.value] : 'Выбери хотя бы одного получателя.';
+    save.disabled=busy||!ready||!selected().length||!date.value;
+  }
+  [date,repeat,onlyOpen].forEach(function(x){x.onchange=updatePreview;});
+  function lock(value){busy=value;[date,repeat,onlyOpen,close,refresh].forEach(function(x){x.disabled=value;});controls.forEach(function(c){c.input.disabled=value||c.muted;});updatePreview();}
+  async function request(method,suffix,body){
+    var controller=new AbortController(),timer=setTimeout(function(){controller.abort();},20000);
+    try {
+      var res=await fetch('/api/shared/'+listId+'/list-schedules'+(suffix||''),{method:method,cache:'no-store',signal:controller.signal,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+      var data=await res.json();
+      if(!res.ok||!data.ok) throw Error(typeof(data.error||data.detail)==='string'?(data.error||data.detail):'Не удалось выполнить запрос');
+      return data;
+    } finally {clearTimeout(timer);}
+  }
+  async function load(){
+    if(busy)return;
+    lock(true);error.textContent='';
+    try {
+      var result=await request('GET');
+      if(!alive())return;
+      var previous=selected().map(function(c){return c.uid;});
+      recipients.replaceChildren(legend);controls=[];
+      result.members.forEach(function(m){
+        var input=node('input');input.type='checkbox';input.checked=previous.includes(m.uid)&&!m.muted;input.disabled=!!m.muted;input.onchange=updatePreview;
+        var label=node('label');label.style.display='block';label.append(input,document.createTextNode(' '+m.name+(m.muted?' — уведомления отключены':'')));
+        recipients.append(label);controls.push({input:input,uid:m.uid,name:m.name,muted:!!m.muted});
+      });
+      rows.replaceChildren();
+      if(!result.schedules.length)rows.append(node('p','Нет запланированных отправок'));
+      result.schedules.forEach(function(s){
+        var row=node('div');row.className='workspace-card';
+        row.append(node('p',mskDate(s.due_at*1000).replace('T',' ')+' МСК · '+labels[s.repeat_kind]+' · '+s.recipient_name+' · настроил: '+s.creator_name+(s.status==='queued'?' · ожидает доставки':'')));
+        row.append(button('Отменить',async function(){
+          if(busy)return;
+          if(!window.confirm('Отменить отправку этому получателю?'))return;
+          lock(true);error.textContent='';
+          try{await request('DELETE','/'+s.id);if(alive())toast('Отправка отменена');}
+          catch(e){if(alive())error.textContent=e.message;}
+          finally{if(alive())lock(false);}
+          if(alive())await load();
+        }));
+        rows.append(row);
+      });
+      ready=true;loaded=true;
+    }catch(e){if(alive()){ready=false;error.textContent=e.message||'Нет связи';}}
+    finally{if(alive())lock(false);}
+  }
+  async function saveSchedule(){
+    if(busy||!ready||!selected().length)return;
+    var due=Math.floor(Date.parse(date.value+':00+03:00')/1000);
+    if(!Number.isSafeInteger(due)||due<=Date.now()/1000){error.textContent='Выбери будущее время';return;}
+    var body={recipients:selected().map(function(c){return c.uid;}).sort(function(a,b){return a-b;}),due_at:due,repeat_kind:repeat.value,only_open:onlyOpen.checked};
+    var key=JSON.stringify(body);
+    var saved=window._shScheduleRequests[listId];
+    if(!saved||saved.key!==key){
+      if(!window.crypto||!crypto.getRandomValues){error.textContent='Для сохранения нужен HTTPS';return;}
+      var bytes=new Uint8Array(16);crypto.getRandomValues(bytes);
+      saved={key:key,token:Array.from(bytes).map(function(b){return b.toString(16).padStart(2,'0');}).join('')};
+      window._shScheduleRequests[listId]=saved;
+    }
+    body.request_id=saved.token;lock(true);error.textContent='';
+    var success=false;
+    try{
+      await request('POST','',body);
+      if(window._shScheduleRequests[listId]===saved)delete window._shScheduleRequests[listId];
+      success=true;
+      if(alive()){toast('Отправка запланирована');controls.forEach(function(c){c.input.checked=false;});}
+    }catch(e){if(alive())error.textContent=(e.message||'Нет связи')+'. При повторе те же параметры не создадут дубликат.';}
+    finally{if(alive())lock(false);}
+    if(success&&alive())await load();
+  }
+  close.focus();load();
 };
 
 window.shPersonalReminders = function (listId) {

@@ -4169,6 +4169,43 @@ async def api_shared_remind_all(list_id: int, body: dict, request: Request = Non
     return {"ok": True, **result} if ok else result
 
 
+def _shared_schedule_core():
+    core = _shared()
+    if not all(callable(getattr(core, name, None)) for name in
+               ("create_list_schedule", "list_schedules", "cancel_list_schedule")):
+        raise HTTPException(status_code=503, detail="Модуль отправки списков ещё не обновлён")
+    return core
+
+
+@app.get("/api/shared/{list_id}/list-schedules")
+async def api_shared_list_schedules(list_id: int, request: Request):
+    uid = _shared_uid(request)
+    core = _shared_schedule_core()
+    ok, result = await _shared_call(core.list_schedules, list_id, uid)
+    return JSONResponse({"ok": True, **result} if ok else result,
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/shared/{list_id}/list-schedules")
+async def api_shared_list_schedule_create(list_id: int, body: dict, request: Request):
+    uid = _shared_uid(request)
+    core = _shared_schedule_core()
+    if set(body) != {"recipients", "due_at", "repeat_kind", "only_open", "request_id"}:
+        return JSONResponse({"ok": False, "error": "Некорректные параметры отправки"}, status_code=422)
+    ok, result = await _shared_call(core.create_list_schedule, list_id, uid,
+                                   body["recipients"], body["due_at"], body["repeat_kind"],
+                                   body["only_open"], body["request_id"])
+    return {"ok": True, **result} if ok else JSONResponse(result, status_code=409 if result.get("conflict") else 422)
+
+
+@app.delete("/api/shared/{list_id}/list-schedules/{schedule_id}")
+async def api_shared_list_schedule_cancel(list_id: int, schedule_id: int, request: Request):
+    uid = _shared_uid(request)
+    core = _shared_schedule_core()
+    ok, result = await _shared_call(core.cancel_list_schedule, list_id, uid, schedule_id)
+    return {"ok": True, "changed": result} if ok else JSONResponse(result, status_code=404)
+
+
 @app.post("/api/shared/{list_id}/reminders")
 async def api_shared_personal_reminder_create(list_id: int, body: dict, request: Request = None):
     uid = _shared_uid(request)
