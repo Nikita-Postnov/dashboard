@@ -317,6 +317,62 @@
       }input.oninput=draw;draw();
     }catch(e){rows.textContent=e.message;}
   }
+  // OCR content is data, never an assistant command. Only explicit labels are classified.
+  R.ocrDraftItems=function(value) {
+    if(typeof value!=='string' || !value.trim())throw Error('Нет распознанного текста');
+    const items=[],types={'задача':'todo','заметка':'note','напоминание':'reminder','расход':'expense','купить':'shop'};
+    let plain=[];
+    const add=item=>{
+      if(item.text.length>3000)throw Error('Сократить текст одной записи до 3000 символов');
+      if(items.length>=10)throw Error('Выбрать не более 10 записей за один раз');
+      items.push(item);
+    };
+    const flush=()=>{if(plain.length){const text=plain.join('\n').trim();if(text)add({type:'note',text});plain=[];}};
+    for(const line of value.replace(/\r\n?/g,'\n').split('\n')){
+      const match=line.match(/^\s*(?:[-•]\s+)?(Задача|Заметка|Напоминание|Расход|Купить)\s*:\s*(\S.*)$/i);
+      if(!match){plain.push(line);continue;}
+      flush();
+      const item={type:types[match[1].toLowerCase()],text:match[2].trim()};
+      if(item.type==='reminder'){
+        const date=item.text.match(/^(\d{2})\.(\d{2})\.(20\d{2})\s+(\d{2}):(\d{2})\s+[—–-]\s+(\S.*)$/);
+        if(date){
+          const [,day,month,year,hour,minute,text]=date,iso=year+'-'+month+'-'+day+'T'+hour+':'+minute;
+          const parsed=new Date(iso+'Z');
+          if(Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0,16)===iso){item.when=iso;item.text=text.trim();}
+        }
+      }else if(item.type==='expense'){
+        const amount=item.text.match(/^(\d{1,7})(?:[,.](\d{1,2}))?\s*(?:₽|руб(?:\.)?)\s+[—–-]\s+(\S.*)$/i);
+        if(amount){
+          const cents=Number(amount[1])*100+Number((amount[2] || '').padEnd(2,'0'));
+          if(cents>0){item.amount=cents/100;item.text=amount[3].trim();}
+        }
+      }
+      add(item);
+    }
+    flush();
+    return items;
+  };
+  R.openOcrDraft=function(value) {
+    let items;
+    try{items=R.ocrDraftItems(value);}catch(e){notify(e.message);return false;}
+    const go=$('qadd-go'),input=$('qadd-in'),overlay=$('qadd-ov'),mic=$('qadd-mic');
+    const busy=()=>!go || !input || !overlay || go.disabled || input.disabled || mic?.disabled ||
+      window._qaMicStarting || window._qaRec?.state==='recording';
+    const occupied=()=>!!(input.value.trim() || window._qaItems?.length || window._qaFiles?.length || window._qaAnswer);
+    const saved=()=>Object.entries(window.NPWorkspace?.drafts?.() || {}).some(([id,draft])=>id==='qadd-ov' || id.startsWith('qadd-ov:') || draft?.root==='qadd-ov');
+    if(typeof window.qaddOpen!=='function' || typeof window._qaRender!=='function' || busy()){
+      notify('Дождаться завершения текущей операции');return false;
+    }
+    if(occupied() || saved()){notify('Сначала завершить текущий черновик быстрого добавления');return false;}
+    window.qaddOpen({autoVoice:false});
+    if(busy() || occupied()){notify('Сначала завершить текущий черновик быстрого добавления');return false;}
+    // Do not copy OCR into the command field; the next explicit Save uses creation APIs.
+    window._qaQuickMode='auto';window._qaQuickSharedId=null;window._qaNoAi=false;
+    window._qaItems=items;window._qaRender();
+    window.NPWorkspace?.snapshot(overlay,true);
+    $('records-sheet')?.remove();
+    return true;
+  };
   R.canRead=function(att){return !!att && ((att.mime || '').startsWith('image/') || att.mime==='application/pdf' || /\.pdf$/i.test(att.name || ''));};
   R.ocrButton=function(base,id,att){if(!R.canRead(att))return '';const type=base==='/api/todos'?'todo':base==='/api/reminders'?'reminder':'note';
     return '<button type="button" class="record-ocr-btn" aria-label="Распознать текст из '+esc(att.name || 'вложения')+'" title="Распознать текст из '+esc(att.name || 'вложения')+'" onclick="event.stopPropagation();event.preventDefault();NPRecords.ocr(\''+type+'\','+Number(id)+',this.dataset.aid,this.dataset.name,this.dataset.pdf===\'true\')" data-aid="'+esc(att.id)+'" data-pdf="'+(att.mime==='application/pdf' || /\.pdf$/i.test(att.name || ''))+'" data-name="'+esc(att.name || 'Вложение')+'"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 3H4a1 1 0 0 0-1 1v4m13-5h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m13-5v4a1 1 0 0 1-1 1h-4M8 8h8M8 12h8M8 16h5"/></svg><span>Текст</span></button>';
@@ -350,6 +406,10 @@
           window.qcOpen(mode,{focus:false});const field=$('qc-text');if(field.value.trim() && !confirm('Добавить распознанный текст к текущему черновику?'))return;
           field.value=field.value.trim()?field.value+'\n\n'+value:value;field.dispatchEvent(new Event('input',{bubbles:true}));$('records-sheet')?.remove();window._focusField(field);
         };
+        const draftButton=button('В черновики',()=>R.openOcrDraft(area.value));
+        if(data.truncated)draftButton.disabled=true;
+        const draftHint=document.createElement('p');draftHint.textContent='Локально, без ИИ. Явные строки «Задача:», «Заметка:», «Напоминание:», «Расход:», «Купить:» станут отдельными черновиками. Остальной текст — заметкой. Даты и суммы проверить перед сохранением.';
+        result.append(draftButton,draftHint);
         result.append(button('Скопировать',()=>window.copyNoteText(area.value)),button('В заметку',()=>toForm('note')),button('В задачу',()=>toForm('todo')),button('Перевести',()=>{
           const value=area.value;if(!value.trim()){notify('Нет распознанного текста');return;}
           window.showTab('translator');window.NPWorkspace?.formOpened('translator-list');
