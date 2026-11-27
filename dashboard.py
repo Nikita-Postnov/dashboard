@@ -5848,6 +5848,28 @@ async def _quick_read_answer(action, request):
         return {"ok": False, "error": "Не удалось получить данные. Записи не изменены."}
 
 
+@app.post("/api/records/ocr-drafts")
+async def api_ocr_drafts(body: dict, request: Request):
+    """Explicitly consented extraction only: never route as an assistant command."""
+    _strict_uid(request)
+    import ocr_semantic_drafts as ocr
+    try:
+        source = ocr.source_from_body(body)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    try:
+        raw = await asyncio.to_thread(
+            _quick_llm, ocr.prompt(source), lambda raw: ocr.valid(raw, source)
+        )
+        items = ocr.parse(raw, source)
+        if not items:
+            return {"ok": False, "error": "ИИ не выделил записи. Используй локальный разбор."}
+        return {"ok": True, "items": items}
+    except Exception as exc:
+        print(f"[ocr_drafts] {type(exc).__name__}", flush=True)
+        return {"ok": False, "error": "Не удалось надёжно разобрать текст. Используй локальный разбор."}
+
+
 @app.post("/api/quick_parse")
 async def api_quick_parse(body: dict, request: Request = None):
     import quick_notes
