@@ -3,7 +3,7 @@
   'use strict';
   const R = window.NPRecords = {};
   const $ = id => document.getElementById(id);
-  const LABELS = {note:'Заметка',todo:'Задача',reminder:'Напоминание',shared_item:'Пункт общего списка',colleague:'Коллега'};
+  const LABELS = {note:'Заметка',todo:'Задача',reminder:'Напоминание',shared_item:'Пункт общего списка',colleague:'Коллега',calendar_event:'Событие календаря'};
   const TABS = {note:'notes',todo:'todos',reminder:'reminders'};
   const PRIORITY = {low:'Низкая',normal:'Обычная',high:'Высокая'};
   const esc = value => String(value ?? '').replace(/[&<>"']/g, character=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]));
@@ -24,6 +24,9 @@
     try{response=await fetch(url,{...options,signal:controller.signal});data=await response.json();}catch(error){if(controller.signal.aborted)throw Error('Сервер не ответил. Проверить список перед повтором');throw error;}finally{clearTimeout(timer);}
     if(!response.ok || data.ok===false){const error=Error(data.error || data.detail || 'Не удалось выполнить действие');error.status=response.status;throw error;}
     return data;
+  }
+  function eventCaption(item) {
+    return item.type==='calendar_event' && item.datetime_local ? ' · '+String(item.datetime_local).replace('T',' ') : '';
   }
   function stamp(value) {
     if(typeof value==='number') return value*1000;
@@ -248,6 +251,11 @@
     $('records-sheet')?.remove();
     const data=await request('/api/records/'+type+'/'+id).catch(e=>{notify(e.message);return null;});if(!data)return;
     window._srGotoActive=true;
+    if(type==='calendar_event'){
+      await window.showTab('calendar');
+      await window.revealLinkedCalendarEvent(id,data.record.datetime_local);
+      return;
+    }
     if(type==='colleague'){
       await window.showTab('colleagues');
       await window.revealLinkedColleague(id);
@@ -285,7 +293,7 @@
     try {
       const data=await request('/api/records/'+type+'/'+id+'/links');if(!box.isConnected)return;message.textContent=data.items.length?'':'Связанных записей пока нет';
       data.items.forEach(item=>{
-        const row=document.createElement('div');row.className='workspace-card';const text=document.createElement('p');text.textContent=(item.type==='shared_item' ? (item.list_title || 'Общий список')+' → ' : '')+LABELS[item.type]+' №'+item.id+' · '+(item.text || 'Вложения');
+        const row=document.createElement('div');row.className='workspace-card';const text=document.createElement('p');text.textContent=(item.type==='shared_item' ? (item.list_title || 'Общий список')+' → ' : '')+LABELS[item.type]+' №'+item.id+' · '+(item.text || 'Вложения')+eventCaption(item);
         row.append(text,button('Открыть',()=>R.goto(item.type,item.id).catch(e=>notify(e.message))),button('Убрать связь',async()=>{
           try{await request('/api/records/'+type+'/'+id+'/links',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:item.type,id:item.id})});R.open(type,id);}catch(e){notify(e.message);}
         }));box.append(row);
@@ -302,7 +310,7 @@
     try{
       const data=await request('/api/records/candidates');if(!box.isConnected)return;
       function draw(){rows.replaceChildren();const query=input.value.trim().toLocaleLowerCase();const matches=data.items.filter(x=>!(x.type===type&&x.id===id)&&(x.text || '').toLocaleLowerCase().includes(query));
-        matches.slice(0,100).forEach(item=>rows.append(button((item.type==='shared_item' ? (item.list_title || 'Общий список')+' → ' : '')+LABELS[item.type]+' №'+item.id+' · '+(item.text || 'Вложения').slice(0,140),async()=>{
+        matches.slice(0,100).forEach(item=>rows.append(button((item.type==='shared_item' ? (item.list_title || 'Общий список')+' → ' : '')+LABELS[item.type]+' №'+item.id+' · '+(item.text || 'Вложения').slice(0,140)+eventCaption(item),async()=>{
           try{await request('/api/records/'+type+'/'+id+'/links',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:item.type,id:item.id})});R.open(type,id);}catch(e){notify(e.message);}
         })));
         if(!matches.length)rows.textContent='Записей не найдено';else if(matches.length>100){const text=document.createElement('p');text.textContent='Уточнить запрос, чтобы найти остальные записи';rows.append(text);}
