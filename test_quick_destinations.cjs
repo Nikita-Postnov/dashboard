@@ -504,3 +504,19 @@ for (const action of ['delete','restore']) {
     assert.deepEqual(state.calls[1].body,answer.answer.change);
   });
 }
+
+for (const action of ['delete','restore']) {
+  test('task archive '+action+' requires explicit confirmation', async () => {
+    const answer = reminderChangeAnswer();
+    answer.answer.change = {type:'todo',id:42,action,expected_revision:'c'.repeat(64),request_id:'a'.repeat(32),signature:'b'.repeat(64),expires:2000000000};
+    answer.answer.lines = ['Задача <QA>'];
+    const state = fixture(url => response(url === '/api/quick_parse' ? answer : {ok:true,count:1,id:42}));
+    state.elements.get('qadd-in').value = (action === 'delete' ? 'Удали' : 'Восстанови')+' задачу №42';
+    await state.runtime.qaddGo();
+    assert.equal(state.calls.length,1);
+    assert.match(state.elements.get('qadd-items').innerHTML,action === 'delete' ? /Подтвердить удаление/ : /Подтвердить восстановление/);
+    await state.runtime._qaApplyChange();
+    assert.deepEqual(state.calls.map(x=>x.url),['/api/quick_parse','/api/quick_tasks/archive/apply']);
+    assert.deepEqual(state.calls[1].body,answer.answer.change);
+  });
+}
