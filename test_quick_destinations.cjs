@@ -346,3 +346,29 @@ test('reminder conflict clears confirmation and preserves the command', async ()
   assert.equal(state.elements.get('qadd-in').value, 'Приостанови напоминание о совещании');
   assert.doesNotMatch(state.elements.get('qadd-items').innerHTML, /Подтвердить изменение/);
 });
+
+test('task rename uses existing versioned confirmation and escapes text', async () => {
+  const answer = taskChangeAnswer();
+  answer.answer.change.action = 'text';
+  answer.answer.change.value = '<Новое название>';
+  answer.answer.lines = ['Было: Тест', 'Станет: <Новое название>'];
+  const state = fixture(url => response(url === '/api/quick_parse' ? answer : {ok: true, count: 1}));
+  state.elements.get('qadd-in').value = 'Переименуй задачу №7 в «<Новое название>»';
+  await state.runtime.qaddGo();
+  assert.equal(state.calls.length, 1);
+  assert.match(state.elements.get('qadd-items').innerHTML, /&lt;Новое название&gt;/);
+  await state.runtime._qaApplyChange();
+  assert.deepEqual(state.calls.map(x => x.url), ['/api/quick_parse', '/api/records/bulk']);
+  assert.deepEqual(state.calls[1].body, answer.answer.change);
+});
+test('clearing deadline keeps null through confirmation', async () => {
+  const answer = taskChangeAnswer();
+  answer.answer.change.action = 'deadline_at';
+  answer.answer.change.value = null;
+  const state = fixture(url => response(url === '/api/quick_parse' ? answer : {ok: true, count: 1}));
+  state.elements.get('qadd-in').value = 'Убери срок задачи №7';
+  await state.runtime.qaddGo();
+  assert.equal(state.calls.length, 1);
+  await state.runtime._qaApplyChange();
+  assert.equal(state.calls[1].body.value, null);
+});

@@ -1,7 +1,9 @@
 """Explicit task change previews, without writes or model-generated identifiers."""
 import json
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+
+import task_fields
 
 import record_history as history
 import quick_operation_registry as registry
@@ -17,10 +19,82 @@ _PATTERNS = (
 _HEAD = re.compile(r"^(?:выполни|заверши|закрой|отметь|возобнови|переоткрой|сделай|перенеси|удали|измени)\s+(?:все\s+|мои\s+|просроченные\s+)*задач[уи]\b", re.I)
 
 
+# New values must be explicit; never obtain replacement text or a deadline from the model.
+_NEW_TEXT = r'(?:«(?P<new_text>[^«»\r\n]{1,2000})»|"(?P<new_quoted>[^"\r\n]{1,2000})"|„(?P<new_lowquote>[^„“\r\n]{1,2000})“)'
+
+_EXTENDED_HEAD = re.compile(
+    r"^(?:переименуй\s+задач\w*|измени\s+(?:текст|название)\s+задач\w*|"
+    r"(?:убери|сними|очисти)\s+срок(?:\s+выполнения)?(?:\s+у)?\s+(?:(?:всех|все|моих|нескольких)\s+)*задач\w*)\b", re.I
+)
+_EXTENDED = (
+    ("rename", r"(?:переименуй\s+задачу|измени\s+(?:текст|название)\s+задачи)\s+" + _TARGET + r"\s+(?:в|на)\s+" + _NEW_TEXT),
+    ("clear_deadline", r"(?:убери|сними|очисти)\s+срок(?:\s+выполнения)?(?:\s+у)?\s+задачи\s+" + _TARGET),
+    ("set_deadline", r"перенеси\s+задачу\s+" + _TARGET + r"\s+на\s+(?P<day>.+?)\s+в\s+(?P<hour>\d{1,2}):(?P<minute>\d{2})"),
+)
+_MONTHS = {name: idx for idx, name in enumerate(
+    "января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split(), 1)}
+
+def _explicit_deadline(args, now):
+    day = args["day"].strip().casefold()
+    if now.tzinfo is None:
+        raise ValueError("Не определён часовой пояс")
+    try:
+        if day in ("сегодня", "завтра", "послезавтра"):
+            date = now.date() + timedelta(days={"сегодня": 0, "завтра": 1, "послезавтра": 2}[day])
+        else:
+            iso = re.fullmatch(r"(20\d{2})-(\d{2})-(\d{2})", day)
+            dotted = re.fullmatch(r"(\d{1,2})\.(\d{1,2})\.(20\d{2})", day)
+            verbal = re.fullmatch(r"(\d{1,2})\s+([а-яё]+)(?:\s+(20\d{2})(?:\s+года)?)?", day)
+            if iso:
+                year, month, number = map(int, iso.groups())
+            elif dotted:
+                number, month, year = map(int, dotted.groups())
+            elif verbal and verbal.group(2) in _MONTHS:
+                number, month = int(verbal.group(1)), _MONTHS[verbal.group(2)]
+                year = int(verbal.group(3)) if verbal.group(3) else now.year
+            else:
+                raise ValueError
+            date = datetime(year, month, number).date()
+        naive = datetime(date.year, date.month, date.day, int(args["hour"]), int(args["minute"]))
+        value = naive.replace(tzinfo=now.tzinfo)
+        # Reject nonexistent and ambiguous wall times around DST transitions.
+        if (value.astimezone(timezone.utc).astimezone(now.tzinfo).replace(tzinfo=None) != naive
+                or value.utcoffset() != value.replace(fold=1).utcoffset()
+                or value.timestamp() <= now.timestamp()):
+            raise ValueError
+        return task_fields.normalize({"deadline_at": int(value.timestamp())}, partial=True)["deadline_at"]
+    except (ValueError, OverflowError):
+        raise ValueError("Укажи одну будущую дату и время ЧЧ:ММ; например 15 декабря 2026 в 14:30") from None
+
+def _extended_command(text, now):
+    for operation, pattern in _EXTENDED:
+        match = re.fullmatch(pattern, text, re.I)
+        if not match:
+            continue
+        args = match.groupdict()
+        registry.require_operation("update", "todo", operation)
+        action = registry.TASK_EXACT_ACTIONS[operation]
+        value = None
+        if operation == "rename":
+            value = (args.get("new_text") or args.get("new_quoted") or args.get("new_lowquote")).strip()
+            if not value or any(ord(char) < 32 for char in value):
+                raise ValueError("Нужен новый текст задачи в кавычках")
+        elif operation == "set_deadline":
+            value = _explicit_deadline(args, now)
+        return {"action": action, "value": value, "id": int(args["id"]) if args.get("id") else None,
+                "title": args.get("title") or args.get("quoted")}
+    if _EXTENDED_HEAD.match(text):
+        raise ValueError("Укажи одну задачу по номеру или точному названию; новый текст — в кавычках.")
+    return None
+
+
 def parse(text, now):
     if not isinstance(text, str) or not 0 < len(text) <= 3000:
         return None
     text = text.strip().rstrip(".!?").strip()
+    extended = _extended_command(text, now)
+    if extended is not None:
+        return extended
     for action, value, pattern in _PATTERNS:
         match = re.fullmatch(pattern, text, re.I)
         if match is None:
@@ -62,6 +136,8 @@ def semantic_candidate(text):
     if any(c in text for c in ('№', '«', '»', '"', '\n', '\r', ';')):
         return False
     text = " ".join(text.split())
+    if _EXTENDED_HEAD.match(text):
+        return False
     return bool(_SEM_HEAD.match(text) and _TASK_WORD.search(text)
                 and not re.search(r"\bнапоминан\w*\b", text))
 
@@ -141,7 +217,7 @@ def valid_semantic(raw, text, now):
 
 def preview(command, rows, now):
     """Rows must already be selected by the authenticated account reader."""
-    if command["action"] not in ("done", "priority", "deadline_at"):
+    if command["action"] not in ("done", "priority", "deadline_at", "text"):
         raise ValueError("Недопустимое действие")
     if command["id"] is not None:
         found = [(name, item) for name, item in rows if item.get("id") == command["id"]]
@@ -163,8 +239,13 @@ def preview(command, rows, now):
     if type(rid) is not int or rid <= 0 or sum(other.get("id") == rid for _, other in rows) != 1:
         raise ValueError("Номер задачи неоднозначен")
     action, value = command["action"], command["value"]
+    if action == "text" and (type(value) is not str or not value.strip()
+                              or len(value) > 2000 or any(ord(c) < 32 for c in value)):
+        raise ValueError("Некорректный новый текст задачи")
     before = history.state(item, "todo", name)[action]
     def label(v):
+        if action == "text":
+            return str(v) if v else "(без текста)"
         if action == "done":
             return "Выполнена" if v else "Не выполнена"
         if action == "priority":

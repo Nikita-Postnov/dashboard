@@ -21,6 +21,11 @@ TASK_ACTIONS = MappingProxyType({
     "low": ("priority", "low"), "tomorrow": ("deadline_at", None),
 })
 
+# Exact-only commands are not advertised to the semantic classifier.
+TASK_EXACT_ACTIONS = MappingProxyType({
+    "rename": "text", "set_deadline": "deadline_at", "clear_deadline": "deadline_at",
+})
+
 REMINDER_ACTIONS = frozenset({"done", "pause_until", "pause_forever", "resume", "skip", "reschedule"})
 CREATE_TYPES = frozenset({"reminder", "todo", "note", "shop", "expense", "colleague"})
 
@@ -36,7 +41,7 @@ class Operation:
 def _operations():
     for action in READ_DESCRIPTIONS:
         yield Operation("read", action.split("_", 1)[0], action, False, False)
-    for action in TASK_ACTIONS:
+    for action in (*TASK_ACTIONS, *TASK_EXACT_ACTIONS):
         yield Operation("update", "todo", action, True, True)
     for action in REMINDER_ACTIONS:
         yield Operation("update", "reminder", action, True, True)

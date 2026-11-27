@@ -20070,7 +20070,7 @@ window._qaApplyChange = async function () {
   var change = answer.change;
   // Each record type uses its own owner-scoped, revision-checked API.
   var todoChange = change.type === 'todo' &&
-    ['done','priority','deadline_at'].indexOf(change.action) >= 0 &&
+    ['done','priority','deadline_at','text'].indexOf(change.action) >= 0 &&
     Array.isArray(change.ids) && change.ids.length === 1 &&
     Array.isArray(change.expected) && change.expected.length === 1;
   var reminderChange = change.type === 'reminder' &&

@@ -184,6 +184,12 @@ class Management:
             update['done'] = body['value']
         elif kind == 'todo' and action == 'list':
             update['list'] = list_name(body.get('value'))
+        elif kind == 'todo' and action == 'text':
+            value = body.get('value')
+            if (legacy or len(ids) != 1 or type(value) is not str or not value.strip()
+                    or len(value) > 2000 or any(ord(c) < 32 for c in value)):
+                invalid('Нужен новый текст одной задачи и её версия')
+            update['text'] = value.strip()
         elif kind == 'todo' and action in ('priority', 'deadline_at'):
             try:
                 update = task_fields.normalize({action: body.get('value')}, partial=True)
