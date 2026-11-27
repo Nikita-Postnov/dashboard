@@ -3,7 +3,7 @@
   'use strict';
   const R = window.NPRecords = {};
   const $ = id => document.getElementById(id);
-  const LABELS = {note:'Заметка',todo:'Задача',reminder:'Напоминание',shared_item:'Пункт общего списка'};
+  const LABELS = {note:'Заметка',todo:'Задача',reminder:'Напоминание',shared_item:'Пункт общего списка',colleague:'Коллега'};
   const TABS = {note:'notes',todo:'todos',reminder:'reminders'};
   const PRIORITY = {low:'Низкая',normal:'Обычная',high:'Высокая'};
   const esc = value => String(value ?? '').replace(/[&<>"']/g, character=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]));
@@ -248,6 +248,11 @@
     $('records-sheet')?.remove();
     const data=await request('/api/records/'+type+'/'+id).catch(e=>{notify(e.message);return null;});if(!data)return;
     window._srGotoActive=true;
+    if(type==='colleague'){
+      await window.showTab('colleagues');
+      await window.revealLinkedColleague(id);
+      return;
+    }
     if(type==='shared_item'){
       //НП: Переходим к конкретному пункту доступного пользователю общего списка.
       await window.showTab('shared');
