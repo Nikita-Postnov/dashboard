@@ -5560,7 +5560,7 @@ def _quick_valid_json(raw):
     )
 
 
-def _quick_llm(prompt):
+def _quick_llm(prompt, validator=None):
     # НП: При сбое основного ИИ один раз пробуем резервный.
     # НП: Ключи и содержимое пользовательских запросов не логируем.
     for label, provider in (
@@ -5569,7 +5569,7 @@ def _quick_llm(prompt):
     ):
         try:
             raw = provider(prompt)
-            if not _quick_valid_json(raw):
+            if not (validator or _quick_valid_json)(raw):
                 raise ValueError("Некорректный JSON")
             return raw
         except Exception as error:
@@ -5774,35 +5774,40 @@ def _quick_normalize_colleague(item):
                     review_reason="Не удалось привести ФИО к именительному падежу — проверь имя вручную")
 
 
+async def _quick_read_answer(action, request):
+    import quick_assistant
+    uid = _strict_uid(request)
+    now = datetime.now(_quick_user_tz(uid))
+    try:
+        if action.startswith("tasks_"):
+            tasks = quick_assistant.owned_tasks(_read_json(_TODOS_PATH), uid, _ADMIN_USER_ID)
+            result = quick_assistant.answer(action, now, tasks=tasks)
+        elif action.startswith("reminders_"):
+            data = await api_reminders_list(request)
+            result = quick_assistant.answer(action, now, reminders=data["items"])
+        else:
+            month = now.date().replace(day=1)
+            if action == "expenses_previous":
+                month = (month - timedelta(days=1)).replace(day=1)
+            data = await api_expenses(request, month.strftime("%Y-%m"))
+            result = quick_assistant.answer(action, now, expenses=data)
+        return {"ok": True, "direct": True, "ai": False, "items": [], "answer": result}
+    except Exception as exc:
+        print(f"[quick_assistant] {type(exc).__name__}", flush=True)
+        return {"ok": False, "error": "Не удалось получить данные. Записи не изменены."}
+
+
 @app.post("/api/quick_parse")
 async def api_quick_parse(body: dict, request: Request = None):
     import quick_notes
     original = str((body or {}).get("text") or "").strip()
 
-    if (body or {}).get("assistant_queries") is True:
+    assistant_enabled = (body or {}).get("assistant_queries") is True
+    if assistant_enabled:
         import quick_assistant
         action = quick_assistant.classify(original)
         if action:
-            uid = _strict_uid(request)
-            now = datetime.now(_quick_user_tz(uid))
-            try:
-                if action.startswith("tasks_"):
-                    # One snapshot, with explicit owner selection; never expose legacy rows to guests.
-                    tasks = quick_assistant.owned_tasks(_read_json(_TODOS_PATH), uid, _ADMIN_USER_ID)
-                    result = quick_assistant.answer(action, now, tasks=tasks)
-                elif action == "reminders_today":
-                    data = await api_reminders_list(request)
-                    result = quick_assistant.answer(action, now, reminders=data["items"])
-                else:
-                    month = now.date().replace(day=1)
-                    if action == "expenses_previous":
-                        month = (month - timedelta(days=1)).replace(day=1)
-                    data = await api_expenses(request, month.strftime("%Y-%m"))
-                    result = quick_assistant.answer(action, now, expenses=data)
-                return {"ok": True, "direct": True, "ai": False, "items": [], "answer": result}
-            except Exception as exc:
-                print(f"[quick_assistant] {type(exc).__name__}", flush=True)
-                return {"ok": False, "error": "Не удалось получить данные. Записи не изменены."}
+            return await _quick_read_answer(action, request)
 
     colleague = _quick_colleague_command(original)
     if colleague is not None:
@@ -5880,6 +5885,21 @@ async def api_quick_parse(body: dict, request: Request = None):
             return {"ok": True, "ai": False, "direct": True, "items": [item]}
     except (ValueError, quick_notes.NoteStorageError) as failure:
         return {"ok": False, "error": str(failure)}
+    if assistant_enabled and quick_assistant.semantic_candidate(original):
+        _strict_uid(request)
+        if quick_assistant.mixed_query(original):
+            return {"ok": False, "error": "Запрос содержит изменение данных. Пока доступны только отдельные команды просмотра."}
+        try:
+            raw = await asyncio.to_thread(
+                _quick_llm, quick_assistant.semantic_prompt(original), quick_assistant.valid_semantic
+            )
+            action = quick_assistant.semantic_action(raw)
+        except Exception as exc:
+            print(f"[quick_assistant] classifier: {type(exc).__name__}", flush=True)
+            return {"ok": False, "error": "ИИ недоступен. Попробуй простую команду просмотра. Записи не изменены."}
+        if action == "unsupported":
+            return {"ok": False, "error": "Такой фильтр или период пока не поддерживается. Записи не изменены."}
+        return await _quick_read_answer(action, request)
     text = " ".join(str((body or {}).get("text") or "").split())
     if not text:
         return {"ok": False, "error": "пусто"}

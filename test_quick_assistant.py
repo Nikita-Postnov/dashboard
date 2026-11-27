@@ -71,6 +71,33 @@ class QuickAssistantTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             qa.owned_tasks(data, None, 10)
 
+    def test_semantic_gate_and_mixed_commands(self):
+        self.assertTrue(qa.semantic_candidate("Подскажи, какие дела надо выполнить завтра"))
+        self.assertTrue(qa.semantic_candidate("Сколько было расходов за прошлый месяц"))
+        self.assertFalse(qa.semantic_candidate("Напомни завтра проверить задачи"))
+        self.assertFalse(qa.semantic_candidate("Добавь коллегу"))
+        self.assertFalse(qa.semantic_candidate("Запиши заметку: какие задачи на сегодня"))
+        self.assertTrue(qa.mixed_query("Покажи просроченные задачи и удали их"))
+        self.assertFalse(qa.mixed_query("Какие задачи нужно выполнить завтра"))
+
+    def test_strict_model_response(self):
+        self.assertEqual(qa.semantic_action('{"action":"tasks_tomorrow"}'), "tasks_tomorrow")
+        self.assertEqual(qa.semantic_action('{"action":"unsupported"}'), "unsupported")
+        for raw in ('{"action":"delete_all"}', '{"action":"tasks_open","id":7}',
+                    '{"action":["tasks_open"]}', '[]', '{"action":null}', 'not json'):
+            self.assertFalse(qa.valid_semantic(raw))
+        self.assertIn("unsupported", qa.semantic_prompt("Сколько потратил на такси за месяц?"))
+
+    def test_tomorrow_and_priority(self):
+        stamp = int(self.now.timestamp()) + 86400
+        tasks = [{"text": "Завтра", "deadline_at": stamp, "priority": "high"},
+                 {"text": "Сегодня", "deadline_at": int(self.now.timestamp())},
+                 {"text": "Готово", "done": True, "priority": "high"}]
+        self.assertEqual(qa.answer("tasks_tomorrow", self.now, tasks=tasks)["count"], 1)
+        self.assertEqual(qa.answer("tasks_high", self.now, tasks=tasks)["count"], 1)
+        rows = [{"text": "Завтра", "status": "active", "next_run_utc_ts": stamp}]
+        self.assertEqual(qa.answer("reminders_tomorrow", self.now, reminders=rows)["lines"], ["12:00 — Завтра"])
+
     def test_limits_and_fail_closed(self):
         result = qa.answer("tasks_open", self.now, tasks=[{"text": "x"} for _ in range(25)])
         self.assertEqual(result["count"], 25)
