@@ -21,7 +21,7 @@ import record_attachments
 import task_fields
 
 KINDS = ('note', 'todo', 'reminder')
-LINK_KINDS = (*KINDS, 'shared_item')
+LINK_KINDS = (*KINDS, 'shared_item', 'colleague')
 GROUPS = {'note': 'notes', 'todo': 'todos', 'reminder': 'reminders', 'check': 'checks'}
 STOP = {'что', 'как', 'где', 'когда', 'нужно', 'мне', 'мой', 'мои', 'про', 'для', 'это',
         'все', 'чем', 'найди', 'записи', 'запись', 'the', 'and', 'what', 'with', 'about'}
@@ -88,6 +88,16 @@ class Records:
 
     def collection(self, uid, kind):
         e = self.env
+        if kind == 'colleague':
+            # Only name and stable identity are needed for the link picker.
+            with closing(sqlite3.connect(e['DB_PATH'])) as connection:
+                connection.row_factory = sqlite3.Row
+                columns = {row['name'] for row in connection.execute("PRAGMA table_info(colleague_contacts)")}
+                if not columns:
+                    return []
+                identity = 'record_uid' if 'record_uid' in columns else 'NULL AS record_uid'
+                rows = connection.execute('SELECT id,name AS text,'+identity+' FROM colleague_contacts WHERE uid=? ORDER BY id', (uid,)).fetchall()
+                return [dict(row,type=kind) for row in rows]
         if kind == 'shared_item':
             #НП: Связанные пункты общих списков доступны только действующим участникам.
             #НП: Проверяем права непосредственно в запросе, не раскрывая чужие списки.
@@ -151,6 +161,18 @@ class Records:
         if kind == 'shared_item':
             #НП: ID пункта глобален (AUTOINCREMENT), время создания защищает от восстановления из старой БД.
             return self.reference(item)
+        if kind == 'colleague':
+            import colleagues
+            with closing(colleagues.connect(self.env['DB_PATH'])) as db, db:
+                db.execute('BEGIN IMMEDIATE')
+                row = db.execute('SELECT record_uid FROM colleague_contacts WHERE id=? AND uid=?',(rid,uid)).fetchone()
+                if row is None:
+                    raise HTTPException(404,'Карточка удалена или недоступна')
+                value = row['record_uid']
+                if not value:
+                    value = uuid.uuid4().hex
+                    db.execute('UPDATE colleague_contacts SET record_uid=? WHERE id=? AND uid=?',(value,rid,uid))
+                return f'{kind}:{rid}:{value}'
         if kind == 'reminder':
             value = str(item['created_at_utc_ts'])
         else:

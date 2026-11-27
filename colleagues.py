@@ -26,6 +26,11 @@ def connect(path):
         if 'pinned' not in columns:
             db.execute('ALTER TABLE colleague_contacts ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1))')
         db.commit()
+    if 'record_uid' not in {row['name'] for row in db.execute('PRAGMA table_info(colleague_contacts)')}:
+        db.execute('BEGIN IMMEDIATE')
+        if 'record_uid' not in {row['name'] for row in db.execute('PRAGMA table_info(colleague_contacts)')}:
+            db.execute('ALTER TABLE colleague_contacts ADD COLUMN record_uid TEXT')
+        db.commit()
     db.execute('CREATE INDEX IF NOT EXISTS colleague_contacts_owner ON colleague_contacts(uid,id)')
     db.execute('CREATE TABLE IF NOT EXISTS colleague_delete_receipts (uid INTEGER NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(uid,request_id))')
     db.execute('CREATE TABLE IF NOT EXISTS colleague_create_receipts (uid INTEGER NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(uid,request_id))')
