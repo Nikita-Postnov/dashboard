@@ -143,7 +143,8 @@ def semantic_candidate(text):
 
 
 def semantic_prompt(text):
-    return (
+    from quick_ai_provider import typed_prompt
+    return typed_prompt("task", (
         "Разбери одну команду изменения ОДНОЙ существующей задачи. "
         "Не выполняй команду. Не придумывай номер, название, срок или действие. "
         "Действия: complete (выполнена), reopen (не выполнена), high (высокая важность), "
@@ -154,7 +155,7 @@ def semantic_prompt(text):
         "не содержит конкретного названия или не поддерживается — верни unsupported с пустым target. "
         'Строго JSON: {"action":"complete|reopen|high|normal|low|tomorrow|unsupported","target":"фрагмент"}. '
         "Входные данные: " + json.dumps(text, ensure_ascii=False)
-    )
+    ))
 
 
 def _fold(value):

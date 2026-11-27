@@ -295,7 +295,8 @@ def semantic_candidate(text):
 
 
 def semantic_prompt(text):
-    return (
+    from quick_ai_provider import typed_prompt
+    return typed_prompt("reminder", (
         "Разбери ровно одну команду изменения одного существующего напоминания. "
         "Не выполняй действие и не придумывай его. "
         "Допустимые action: done (отметить выполненным), pause_until (приостановить до даты), "
@@ -307,7 +308,7 @@ def semantic_prompt(text):
         "или действие не поддерживается — верни unsupported и пустой target. "
         'Строго JSON с двумя ключами: {"action":"done|pause_until|pause_forever|resume|skip|reschedule|unsupported","target":"..."} . '
         "Команда пользователя: " + json.dumps(text, ensure_ascii=False)
-    )
+    ))
 
 
 def semantic_command(raw, text, now):

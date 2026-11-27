@@ -7,9 +7,15 @@ import quick_assistant as qa
 import quick_task_changes as changes
 import quick_reminder_changes as reminders
 import quick_operation_registry as registry
+from quick_ai_provider import safe_failure
 
 
 def main():
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--groq-only", action="store_true",
+                        help="Verify the primary provider without fallback")
+    args = parser.parse_args()
     root = Path(__file__).resolve().parent
     tree = ast.parse((root / "dashboard.py").read_text(encoding="utf-8"))
     names = {"_groq_proxy_url", "_quick_groq_llm", "_quick_openrouter_llm", "_quick_llm", "_quick_prompt"}
@@ -20,6 +26,14 @@ def main():
                 nodes.append(n)
     env = {}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "dashboard-probe", "exec"), env)
+    if args.groq_only:
+        def primary(prompt, validator):
+            raw = env["_quick_groq_llm"](prompt)
+            if not validator(raw):
+                raise ValueError("Invalid provider output")
+            return raw
+        env["_quick_llm"] = primary
+        print("PROVIDER_MODE=GROQ_ONLY", flush=True)
     if not env["_groq_proxy_url"]():
         raise SystemExit("PROBE_BLOCKED: no configured proxy")
     cases = [
@@ -36,7 +50,7 @@ def main():
         try:
             actual = qa.semantic_action(env["_quick_llm"](qa.semantic_prompt(phrase), qa.valid_semantic))
         except Exception as exc:
-            print("PROBE_UNAVAILABLE", type(exc).__name__)
+            print("PROBE_UNAVAILABLE", safe_failure(exc))
             return 2
         ok = actual == expected
         failures += not ok
@@ -54,7 +68,7 @@ def main():
                 lambda raw: changes.valid_semantic(raw, phrase, now))
             actual = changes.semantic_command(raw, phrase, now)
         except Exception as exc:
-            print("PROBE_UNAVAILABLE", type(exc).__name__)
+            print("PROBE_UNAVAILABLE", safe_failure(exc))
             return 2
         ok = bool(actual and actual["action"] == field and actual["value"] == value
                   and changes._fold(actual["title"]) == changes._fold(target))
@@ -76,7 +90,7 @@ def main():
                 lambda raw: reminders.valid_semantic(raw, phrase, now))
             actual = reminders.semantic_command(raw, phrase, now)
         except Exception as exc:
-            print("REMINDER_PROBE_UNAVAILABLE", type(exc).__name__)
+            print("REMINDER_PROBE_UNAVAILABLE", safe_failure(exc))
             return 2
         ok = bool(actual and actual["action"] == expected_action
                   and reminders._target_terms(actual["target"]) == reminders._target_terms(expected_target))
@@ -97,13 +111,26 @@ def main():
             items = registry.parse_creation(raw)["items"]
             actual = [item["type"] for item in items]
         except Exception as exc:
-            print("CREATION_PROBE_UNAVAILABLE", type(exc).__name__)
+            print("CREATION_PROBE_UNAVAILABLE", safe_failure(exc))
             return 2
         ok = actual == expected
         failures += not ok
         print(json.dumps({"synthetic": phrase, "expected": expected,
                           "actual": actual, "ok": ok}, ensure_ascii=False))
-    print(f"LIVE_AI_CASES={len(cases) + len(change_cases) + len(reminder_cases) + len(creation_cases)} FAILURES={failures}")
+    from quick_ai_provider import typed_prompt
+    try:
+        prompt = typed_prompt("colleague", 'Верни только JSON с одним items: type=colleague, text=Иван Тестов (именительный падеж для «Ивана Тестова»), needs_review=false, review_reason=null.')
+        raw = env["_quick_llm"](prompt, registry.valid_creation)
+        item = registry.parse_creation(raw)["items"]
+        ok = (len(item) == 1 and item[0]["type"] == "colleague"
+              and item[0]["text"] == "Иван Тестов" and item[0].get("needs_review") is False)
+        failures += not ok
+        print(json.dumps({"synthetic": "Ивана Тестова", "expected": "Иван Тестов", "ok": ok}, ensure_ascii=False))
+    except Exception as exc:
+        from quick_ai_provider import safe_failure
+        print("COLLEAGUE_PROBE_UNAVAILABLE", safe_failure(exc))
+        return 2
+    print(f"LIVE_AI_CASES={len(cases) + len(change_cases) + len(reminder_cases) + len(creation_cases) + 1} FAILURES={failures}")
     return int(bool(failures))
 
 
