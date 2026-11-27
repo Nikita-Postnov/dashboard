@@ -20236,7 +20236,7 @@ window._qaApplyChange = async function () {
     window.NPWorkspace?.clearContext('qadd-ov');
     toast(sharedArchive ? (change.action === 'delete' ? 'Пункт удалён' : 'Пункт восстановлен, №' + result.id) : reminderArchive ? (change.action === 'delete' ? 'Напоминание удалено' : 'Напоминание восстановлено') : taskArchive ? (change.action === 'delete' ? 'Задача удалена' : 'Задача восстановлена') : noteArchive ? (change.action === 'delete' ? 'Заметка удалена' : 'Заметка восстановлена') : expenseChange && change.action === 'delete' ? 'Расход удалён' : (expenseChange && change.action === 'restore' ? 'Расход восстановлен, №' + result.id : (colleagueChange && change.action === 'delete' ? 'Карточка удалена' : (colleagueChange && change.action === 'restore' ? 'Карточка восстановлена' : 'Изменение сохранено'))));
     if (typeof showTab === 'function' &&
-        (currentTab === 'todos' || currentTab === 'today' || ((reminderChange || reminderArchive) && currentTab === 'reminders') || ((noteChange || noteArchive) && currentTab === 'notes') || (expenseChange && currentTab === 'expenses') || (colleagueChange && currentTab === 'colleagues'))) showTab(currentTab);
+        (currentTab === 'todos' || currentTab === 'today' || (sharedArchive && currentTab === 'shared') || ((reminderChange || reminderArchive) && currentTab === 'reminders') || ((noteChange || noteArchive) && currentTab === 'notes') || (expenseChange && currentTab === 'expenses') || (colleagueChange && currentTab === 'colleagues'))) showTab(currentTab);
     qaddClose();
   } catch (error) {
     _qaAnswer = null;
