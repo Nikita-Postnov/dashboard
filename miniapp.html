@@ -19904,6 +19904,7 @@ function _qaRender() {
       var lines = Array.isArray(answer.lines) ? answer.lines : [];
       box.innerHTML = '<div class="qadd-it"><strong>' + escHtml(answer.title || '') + '</strong>' +
         (lines.length ? lines.map(function (line) { return '<div class="qadd-note">' + escHtml(line) + '</div>'; }).join('') : '<div class="qadd-note">Нет записей</div>') +
+        (answer.section !== "expenses" && Number.isSafeInteger(answer.count) && answer.count >= 0 ? '<div class="qadd-note">Всего записей: ' + answer.count + '</div>' : '') +
         (answer.count > lines.length ? '<div class="qadd-note">Показано ' + lines.length + ' из ' + Number(answer.count) + '</div>' : '') +
         '<div class="qadd-note">Только просмотр. Записи не изменены.</div></div>';
     }

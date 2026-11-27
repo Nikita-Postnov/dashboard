@@ -11,6 +11,9 @@ class QuickAssistantTests(unittest.TestCase):
     def test_routes(self):
         for phrase, expected in [
             ("Какие задачи у меня на сегодня?", "tasks_today"),
+            ("Какие задачи у меня на завтра?", "tasks_tomorrow"),
+            ("Покажи задачи высокой важности", "tasks_high"),
+            ("Какие напоминания на завтра?", "reminders_tomorrow"),
             ("Что мне нужно сделать сегодня?", "tasks_today"),
             ("Покажи просроченные задачи", "tasks_overdue"),
             ("Сколько у меня невыполненных задач?", "tasks_open"),
@@ -87,6 +90,24 @@ class QuickAssistantTests(unittest.TestCase):
                     '{"action":["tasks_open"]}', '[]', '{"action":null}', 'not json'):
             self.assertFalse(qa.valid_semantic(raw))
         self.assertIn("unsupported", qa.semantic_prompt("Сколько потратил на такси за месяц?"))
+
+    def test_provider_fallback_uses_supplied_validator(self):
+        import ast
+        from pathlib import Path
+        source = Path(__file__).with_name("dashboard.py").read_text(encoding="utf-8")
+        node = next(n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef) and n.name == "_quick_llm")
+        calls = []
+        def first(prompt):
+            calls.append("first")
+            return '{"action":"delete_all"}'
+        def second(prompt):
+            calls.append("second")
+            return '{"action":"tasks_open"}'
+        env = {"_quick_groq_llm": first, "_quick_openrouter_llm": second,
+               "_quick_valid_json": lambda raw: False}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), "dashboard.py", "exec"), env)
+        self.assertEqual(qa.semantic_action(env["_quick_llm"]("synthetic", qa.valid_semantic)), "tasks_open")
+        self.assertEqual(calls, ["first", "second"])
 
     def test_tomorrow_and_priority(self):
         stamp = int(self.now.timestamp()) + 86400
