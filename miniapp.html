@@ -2198,7 +2198,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=77085590411f8ab1" defer></script>
+<script src="/miniapp/records.js?v=65935309145ff189" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -17740,6 +17740,22 @@ function renderCalGrid() {
   );
 }
 
+window.revealLinkedCalendarEvent = async function(id, when) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}$/.exec(String(when || ''));
+  if (!match || !Number.isSafeInteger(id) || id < 1) { toast('Событие недоступно'); return; }
+  const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
+  calYear = year; calMonth = month;
+  await loadCalendar();
+  if (currentTab !== 'calendar' || calYear !== year || calMonth !== month) return;
+  if (!calData || calData.year !== year || calData.month !== month) { toast('Не удалось открыть месяц'); return; }
+  const events = calData.days[String(day)] || [];
+  if (!events.some(e => e.type === 'event' && e.id === id)) { toast('Событие перенесено или удалено. Обнови связанные записи'); return; }
+  const cell = document.querySelector('#cal-grid .cal-cell[data-cal-day="' + day + '"]');
+  if (!cell) { toast('Не удалось открыть день'); return; }
+  cell.click();
+  document.getElementById('cal-event-' + id)?.scrollIntoView?.({block:'center',behavior:'smooth'});
+};
+
 function showDayEvents(day, events) {
   const m = ['','января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
   const div = document.getElementById('cal-events');
@@ -17783,11 +17799,12 @@ function showDayEvents(day, events) {
     if (e.type === 'event' && Number.isSafeInteger(Number(e.id)) && Number(e.id) > 0) {
       const eventId = Number(e.id);
       actions = '<span style="margin-left:auto;display:flex;gap:8px;">' +
+        '<button type="button" class="icon-btn" title="Связанные записи" aria-label="Связанные записи" onclick="NPRecords.open(\'calendar_event\',' + eventId + ')">🔗</button>' +
         '<button type="button" class="icon-btn" title="Изменить событие" onclick="calOpenEventForm(' + day + ',' + eventId + ')">' + _icon('edit') + '</button>' +
         '<button type="button" class="icon-btn del" title="Удалить событие" onclick="calDeleteEvent(' + eventId + ',' + day + ')">' + _icon('trash') + '</button>' +
         '</span>';
     }
-    const rowId = (e.id != null && e.type === 'reminder') ? ('calrow-' + e.id) : ('calrow-x' + Math.random().toString(36).slice(2));
+    const rowId = (e.id != null && e.type === 'reminder') ? ('calrow-' + e.id) : (e.type === 'event' && Number.isSafeInteger(Number(e.id)) && Number(e.id) > 0) ? ('cal-event-' + Number(e.id)) : ('calrow-x' + Math.random().toString(36).slice(2));
     out += '<div id="' + rowId + '" class="cal-event-item" style="display:flex;align-items:flex-start;gap:8px;">' +
       '<span style="flex-shrink:0;">' + icon + '</span>' +
       '<span style="flex:1;min-width:0;word-break:break-word;' + ((e.type === 'reminder' && e.id != null) ? 'cursor:pointer;' : '') + '"' + ((e.type === 'reminder' && e.id != null) ? (' onclick="showTab(\'reminders\',' + e.id + ')"') : '') + '>' + txt + '</span>' +
