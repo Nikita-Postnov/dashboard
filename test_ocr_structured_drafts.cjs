@@ -91,3 +91,42 @@ test('draft restored while opening is preserved',()=>{
 test('truncated OCR disables the draft action',()=>{
   assert.match(records,/if\(data\.truncated\)draftButton\.disabled=true/);
 });
+
+test('semantic extraction requires explicit consent and never sends other record data',async()=>{
+  const f=fixture(),c=f.context, requests=[];
+  c.confirm=()=>false;
+  c.request=async(url,options)=>{requests.push({url,body:JSON.parse(options.body)});return {items:[{type:'todo',text:'Проверить отчёт',needs_review:true}]};};
+  assert.equal(await c.R.extractOcrDrafts('Проверить отчёт'),null);
+  assert.equal(requests.length,0);
+  c.confirm=()=>true;
+  const items=await c.R.extractOcrDrafts('Проверить отчёт');
+  assert.deepEqual(json(requests),[{url:'/api/records/ocr-drafts',body:{text:'Проверить отчёт',consent:true}}]);
+  assert.equal(c._qaItems.length,0);
+  assert.equal(items[0].needs_review,true);
+  assert.equal(c.R.openOcrItems(items),true);
+  assert.equal(f.calls.length,0);
+  assert.equal(c._qaItems[0].text,'Проверить отчёт');
+});
+test('semantic drafts reject invented text and mutations, strip extraneous fields',async()=>{
+  const {context:c}=fixture();c.confirm=()=>true;
+  for(const item of [{type:'todo',text:'Не было'},{type:'delete',text:'Отчёт'},{type:'expense',text:'Отчёт',amount:'500'}]){
+    c.request=async()=>({items:[item]});
+    await assert.rejects(c.R.extractOcrDrafts('Отчёт'));
+  }
+  c.request=async()=>({items:[{type:'note',text:'Отчёт',id:7,action:'delete',confirmed:true}]});
+  const items=await c.R.extractOcrDrafts('Отчёт');
+  assert.deepEqual(Object.keys(items[0]).sort(),['needs_review','review_reason','text','type']);
+});
+test('semantic response cannot replace current draft',async()=>{
+  const f=fixture(),c=f.context;c.confirm=()=>true;
+  c.request=async()=>({items:[{type:'note',text:'Отчёт'}]});
+  const items=await c.R.extractOcrDrafts('Отчёт');
+  c._qaItems=[{type:'note',text:'Старое'}];
+  assert.equal(c.R.openOcrItems(items),false);
+  assert.equal(c._qaItems[0].text,'Старое');
+  assert.equal(f.calls.length,0);
+});
+test('truncated source disables semantic action and stale responses are discarded',()=>{
+  assert.match(records,/aiButton\.disabled=!!data\.truncated/);
+  assert.match(records,/if\(!result\.isConnected \|\| area\.value!==source\)/);
+});
