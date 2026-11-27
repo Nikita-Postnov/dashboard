@@ -41,6 +41,34 @@ class TaskChangeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 q.preview(cmd, rows, self.now)
 
+    def test_api_preview_is_read_only_and_owner_scoped(self):
+        # Execute the real preview function body in isolation; no app startup or live data.
+        import ast
+        import asyncio
+        from pathlib import Path
+        from types import SimpleNamespace
+        source = Path(__file__).with_name("dashboard.py").read_text(encoding="utf-8")
+        node = next(n for n in ast.parse(source).body if isinstance(n, ast.AsyncFunctionDef) and n.name == "api_quick_parse")
+        node.decorator_list = []
+        mine = {"id": 7, "text": "Моя задача", "done": False}
+        foreign = {"id": 8, "text": "Чужая задача", "done": False}
+        def read(uid, kind):
+            self.assertEqual((uid, kind), (111, "todo"))
+            return None, None, None, None, [("default", mine)]
+        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+            record_management=SimpleNamespace(read=read))))
+        env = {"Request": object, "_strict_uid": lambda req: 111,
+               "datetime": datetime, "_quick_user_tz": lambda uid: timezone.utc}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), "dashboard.py", "exec"), env)
+        # quick_notes is imported by the actual endpoint. It has no app startup.
+        run = lambda text: asyncio.run(env["api_quick_parse"]({"text": text, "assistant_queries": True}, request))
+        response = run("Выполни задачу №7")
+        self.assertTrue(response["ok"])
+        self.assertFalse(mine["done"])
+        self.assertEqual(response["answer"]["change"]["ids"], [7])
+        self.assertFalse(run("Выполни задачу №8")["ok"])
+        self.assertFalse(foreign["done"])
+
 
 if __name__ == "__main__":
     unittest.main()
