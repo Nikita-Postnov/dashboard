@@ -5787,11 +5787,8 @@ async def api_quick_parse(body: dict, request: Request = None):
             now = datetime.now(_quick_user_tz(uid))
             try:
                 if action.startswith("tasks_"):
-                    # Legacy unscoped list storage must never leak to another account.
-                    if uid != _ADMIN_USER_ID and isinstance(_read_json(_TODOS_PATH), list):
-                        tasks = []
-                    else:
-                        tasks = await api_todos(request)
+                    # One snapshot, with explicit owner selection; never expose legacy rows to guests.
+                    tasks = quick_assistant.owned_tasks(_read_json(_TODOS_PATH), uid, _ADMIN_USER_ID)
                     result = quick_assistant.answer(action, now, tasks=tasks)
                 elif action == "reminders_today":
                     data = await api_reminders_list(request)

@@ -60,6 +60,17 @@ class QuickAssistantTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             qa.answer("expenses_month", self.now, expenses=dict(data, total="NaN"))
 
+    def test_owner_isolation_and_legacy_data(self):
+        data = {"10": {"default": [{"text": "owner"}]},
+                "20": {"default": [{"text": "guest"}]},
+                "legacy": [{"text": "old"}]}
+        self.assertEqual(qa.owned_tasks(data, 20, 10), [{"text": "guest"}])
+        self.assertEqual(qa.owned_tasks(data, 30, 10), [])
+        self.assertEqual(qa.owned_tasks(data, 10, 10), [{"text": "owner"}, {"text": "old"}])
+        self.assertEqual(qa.owned_tasks([{"text": "legacy"}], 20, 10), [])
+        with self.assertRaises(ValueError):
+            qa.owned_tasks(data, None, 10)
+
     def test_limits_and_fail_closed(self):
         result = qa.answer("tasks_open", self.now, tasks=[{"text": "x"} for _ in range(25)])
         self.assertEqual(result["count"], 25)

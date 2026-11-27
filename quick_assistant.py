@@ -29,6 +29,33 @@ def classify(text):
     return None
 
 
+def owned_tasks(data, uid, admin_uid):
+    """Extract one account's rows from one snapshot without migration or writes."""
+    if type(uid) is not int or uid <= 0:
+        raise ValueError("Нет пользователя")
+    if isinstance(data, list):
+        return [item for item in data if isinstance(item, dict)] if uid == admin_uid else []
+    if not isinstance(data, dict):
+        raise ValueError("Не удалось прочитать задачи")
+    own = data.get(str(uid), {})
+    if not isinstance(own, dict):
+        raise ValueError("Некорректный список задач")
+    rows = [item for values in own.values() if isinstance(values, list)
+            for item in values if isinstance(item, dict)]
+    if uid == admin_uid:
+        seen = {(str(item.get("text")), str(item.get("created_at"))) for item in rows}
+        for values in data.values():
+            if isinstance(values, list):
+                for item in values:
+                    if not isinstance(item, dict):
+                        continue
+                    key = (str(item.get("text")), str(item.get("created_at")))
+                    if key not in seen:
+                        rows.append(item)
+                        seen.add(key)
+    return rows
+
+
 def _timestamp(value, tz):
     if type(value) is not int or not 946684800 <= value <= 4102444800:
         return None
