@@ -45,6 +45,11 @@ def _connect(path):
             "datetime_local TEXT NOT NULL,"
             "created_at INTEGER NOT NULL)"
         )
+        if 'record_uid' not in {row['name'] for row in conn.execute('PRAGMA table_info(np_personal_calendar_events)')}:
+            conn.execute('BEGIN IMMEDIATE')
+            if 'record_uid' not in {row['name'] for row in conn.execute('PRAGMA table_info(np_personal_calendar_events)')}:
+                conn.execute('ALTER TABLE np_personal_calendar_events ADD COLUMN record_uid TEXT')
+            conn.commit()
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_np_calendar_owner_date "
             "ON np_personal_calendar_events(user_id, datetime_local)"
