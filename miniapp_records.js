@@ -401,6 +401,10 @@
   };
   R.ocr=function(type,id,aid,name,isPdf=false) {
     const box=sheet('Текст из вложения');
+    box.classList.add('record-ocr-sheet');
+    const style=document.createElement('style');
+    style.textContent=`.record-ocr-sheet .record-ocr-preview{display:block;max-width:100%;max-height:18dvh;object-fit:contain;margin:8px 0}.record-ocr-sheet [data-ocr-result]{display:flex;flex-direction:column;gap:8px}.record-ocr-sheet .record-ocr-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.record-ocr-sheet .record-ocr-actions button{width:100%;margin:0;min-width:0;box-sizing:border-box;white-space:normal;padding:8px 6px;font-size:14px}.record-ocr-sheet .record-ocr-primary{background:var(--btn);color:var(--btn-text);border-color:var(--btn)}.record-ocr-sheet [data-ocr-result] textarea{width:100%;min-height:84px;height:clamp(84px,18dvh,160px);box-sizing:border-box;resize:vertical;font:inherit;line-height:1.4;background:var(--secondary);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:10px;caret-color:var(--text)}.record-ocr-sheet [data-ocr-result] p{margin:0;font-size:12px;color:var(--hint)}`;
+    box.append(style);
     const pdf=isPdf || /\.pdf$/i.test(name),range=document.createElement('div'),start=document.createElement('input'),end=document.createElement('input');
     if(pdf){const title=document.createElement('p');title.textContent=name;box.append(title);}
     else {
@@ -420,7 +424,7 @@
         const data=await request('/api/records/'+type+'/'+id+'/attachments/'+encodeURIComponent(aid)+'/text',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({start:first,end:last})});
         if(!box.isConnected)return;
         box.querySelector('[data-ocr-result]')?.remove();const result=document.createElement('div');result.dataset.ocrResult='';
-        const area=document.createElement('textarea');area.value=data.text || '';area.setAttribute('aria-label','Распознанный текст');area.rows=12;result.append(area);
+        const area=document.createElement('textarea');area.value=data.text || '';area.setAttribute('aria-label','Распознанный текст');area.rows=4;
         const toForm=mode=>{
           if(!area.value.trim()){notify('Нет распознанного текста');return;}
           const value=area.value;
@@ -446,8 +450,11 @@
           finally{aiButton.disabled=!!data.truncated;draftButton.disabled=!!data.truncated;run.disabled=false;}
         });
         aiButton.disabled=!!data.truncated;
+        aiButton.classList.add('record-ocr-primary');
         const aiHint=document.createElement('p');aiHint.textContent='ИИ выделяет отдельные фрагменты документа, не обязательно весь текст. Проверь все предложенные записи. Передача текста — только после согласия.';
-        result.append(draftButton,draftHint,aiButton,aiHint);
+        const actions=document.createElement('div');actions.className='record-ocr-actions';
+        actions.append(draftButton,aiButton);
+        result.append(actions,area,draftHint,aiHint);
         result.append(button('Скопировать',()=>window.copyNoteText(area.value)),button('В заметку',()=>toForm('note')),button('В задачу',()=>toForm('todo')),button('Перевести',()=>{
           const value=area.value;if(!value.trim()){notify('Нет распознанного текста');return;}
           window.showTab('translator');window.NPWorkspace?.formOpened('translator-list');
