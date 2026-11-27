@@ -5810,7 +5810,26 @@ async def api_quick_parse(body: dict, request: Request = None):
             # No owner fallback for mutation previews.
             uid = _strict_uid(request)
             now = datetime.now(_quick_user_tz(uid))
-            command = quick_task_changes.parse(original, now)
+            try:
+                command = quick_task_changes.parse(original, now)
+            except ValueError:
+                if not quick_task_changes.semantic_candidate(original):
+                    raise
+                command = None
+            if command is None and quick_task_changes.semantic_candidate(original):
+                if quick_task_changes._BLOCK.search(quick_task_changes._fold(original)):
+                    raise ValueError("Укажи одну конкретную задачу. Массовые и смешанные операции пока недоступны.")
+                try:
+                    raw = await asyncio.to_thread(
+                        _quick_llm, quick_task_changes.semantic_prompt(original),
+                        lambda raw: quick_task_changes.valid_semantic(raw, original, now)
+                    )
+                    command = quick_task_changes.semantic_command(raw, original, now)
+                except Exception as exc:
+                    print(f"[quick_task_changes] classifier: {type(exc).__name__}", flush=True)
+                    return {"ok": False, "error": "Не удалось разобрать изменение. Укажи номер задачи и явное действие."}
+                if command is None:
+                    raise ValueError("Такое изменение пока не поддерживается. Уточни задачу и действие.")
             if command is not None:
                 service = request.app.state.record_management
                 _, _, _, _, rows = service.read(uid, "todo")
