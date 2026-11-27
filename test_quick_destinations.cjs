@@ -255,6 +255,7 @@ test('read-only assistant answer is escaped and never creates a record', async (
   assert.equal(state.calls[0].body.assistant_queries, true);
   assert.equal(state.runtime._qaItems.length, 0);
   assert.match(state.elements.get('qadd-items').innerHTML, /&lt;img/);
+  assert.match(state.elements.get('qadd-items').innerHTML, /Всего записей: 1/);
   assert.doesNotMatch(state.elements.get('qadd-items').innerHTML, /<img/);
   assert.notEqual(state.elements.get('qadd-go').textContent, 'Сохранить');
   await state.runtime.qaddGo();
