@@ -73,7 +73,7 @@ class DeleteTests(unittest.TestCase):
             db.execute("UPDATE colleague_contacts SET name='Тест Один' WHERE id=2")
         with self.assertRaises(edits.ColleagueConflict):
             self.preview('Удали коллегу «Тест Один»')
-        for phrase in ("Удали всех коллег","Удали коллегу №1 и №2","Удали напоминание №1","Удали коллегу №0"):
+        for phrase in ("Удали всех коллег","Удали коллегу №1 и №2","Удали все напоминания","Удали коллегу №0"):
             with self.assertRaises(ValueError):
                 router.select(phrase)
         self.assertEqual(router.select("Удали коллегу №1",enabled=False).kind,"capture")
