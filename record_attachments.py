@@ -86,9 +86,9 @@ def _read(path, expected_type):
     return raw, data
 
 
-def _write(path, raw, data, *, removed_versions=None):
+def _write(path, raw, data, *, removed_versions=None, restored=()):
     path = Path(path)
-    record_history.prepare(path, raw, data, removed_versions=removed_versions)
+    record_history.prepare(path, raw, data, removed_versions=removed_versions, restored=restored)
     metadata = path.stat() if path.exists() else None
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".attachment-create-", suffix=".tmp")
     try:

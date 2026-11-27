@@ -109,7 +109,7 @@ class ExpenseDeleteTests(unittest.TestCase):
         self.assertEqual(self.total(),900.25)
 
     def test_unsupported_and_manual(self):
-        for phrase in ("Удали все расходы","Удали расход №1 и №2","Восстанови все расходы","Удали заметку №1"):
+        for phrase in ("Удали все расходы","Удали расход №1 и №2","Восстанови все расходы","Удали напоминание №1"):
             with self.assertRaises(ValueError):
                 router.select(phrase)
         self.assertEqual(router.select("Удали расход №1",enabled=False).kind,"capture")
