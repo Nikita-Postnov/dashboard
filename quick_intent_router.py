@@ -4,6 +4,7 @@ import re
 import quick_assistant
 import quick_task_changes
 import quick_reminder_changes
+import quick_note_changes
 
 _DELETE = re.compile(
     r"^(?:(?:пожалуйста|можешь|можете|прошу)[ ,]+)*"
@@ -22,6 +23,9 @@ def select(text, task_now=None, reminder_now=None, *, enabled=True):
         return Route("capture")
     if _DELETE.match(text.strip()):
         raise ValueError("Удаление через ИИ пока не поддерживается. Записи не изменены.")
+    note_command = quick_note_changes.parse(text)
+    if note_command is not None:
+        return Route("note_exact", command=note_command)
     try:
         command = quick_task_changes.parse(text, task_now)
     except ValueError:

@@ -5867,6 +5867,16 @@ async def api_quick_parse(body: dict, request: Request = None):
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
 
+        if route.kind == "note_exact":
+            import quick_note_changes
+            try:
+                service = request.app.state.record_management
+                _, _, _, _, rows = service.read(uid, "note")
+                answer = quick_note_changes.preview(route.command, rows)
+                return {"ok": True, "direct": True, "ai": False, "items": [], "answer": answer}
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+
         if route.kind in ("task_exact", "task_semantic"):
             try:
                 command = route.command

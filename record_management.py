@@ -6,6 +6,7 @@ import re
 from fastapi import HTTPException, Request
 
 import quick_notes
+import quick_note_changes
 import record_attachments
 import record_history as H
 import task_fields
@@ -163,8 +164,38 @@ class Management:
                 self.save(path, raw, data)
             return {'ok': True, 'record': H.public(item, 'todo', name)}
 
+    def quick_note_change(self, uid, body):
+        try:
+            rid, action, value, expected = quick_note_changes.validate_change(body)
+        except ValueError as error:
+            invalid(str(error))
+        with quick_notes._locked(self.path('note')):
+            path, raw, data, _, rows = self.read(uid, 'note')
+            # Resolve ID across all owned records first; never select an ambiguous ID.
+            name, item = self.find(rows, rid)
+            if item.get('collection') == 'memes':
+                raise HTTPException(404, 'Заметка недоступна')
+            self.check(item, 'note', name, expected)
+            try:
+                update = quick_note_changes.updated(item, action, value)
+            except ValueError as error:
+                invalid(str(error))
+            if not update:
+                return {'ok': True, 'count': 0}
+            if update.get('pinned') is True and not item.get('pinned'):
+                orders = [n.get('pin_order') for _, n in rows if n.get('pinned') and type(n.get('pin_order')) is int]
+                update['pin_order'] = max([0] + orders) + 1
+            item.update(update)
+            item['edited_at'] = datetime.now(task_fields.MSK).isoformat(timespec='seconds')
+            self.save(path, raw, data)
+        return {'ok': True, 'count': 1}
+
     def bulk(self, uid, body, *, legacy=False):
         kind, action, ids = body.get('type'), body.get('action'), body.get('ids')
+        if kind == 'note' and isinstance(action, str) and action in quick_note_changes.ACTIONS:
+            if legacy:
+                invalid('Нужен предпросмотр и версия заметки')
+            return self.quick_note_change(uid, body)
         self.path(kind)
         if not isinstance(ids, list) or not 1 <= len(ids) <= 100 or any(type(i) is not int or i < 1 for i in ids) or len(set(ids)) != len(ids):
             invalid('Выбрать от 1 до 100 разных записей')

@@ -399,3 +399,19 @@ test('recurrence preview requires confirmation and preserves structured schedule
   assert.deepEqual(state.calls.map(x => x.url), ['/api/quick_parse','/api/quick_reminders/apply']);
   assert.deepEqual(state.calls[1].body,answer.answer.change);
 });
+
+test('note text edit uses versioned confirmation and escapes the preview', async () => {
+  const answer = taskChangeAnswer();
+  answer.answer.change.type = 'note';
+  answer.answer.change.action = 'note_text';
+  answer.answer.change.value = '<Новая заметка>';
+  answer.answer.lines = ['Было: Тест', 'Станет: <Новая заметка>'];
+  const state = fixture(url => response(url === '/api/quick_parse' ? answer : {ok: true,count:1}));
+  state.elements.get('qadd-in').value = 'Измени текст заметки №7 на «<Новая заметка>»';
+  await state.runtime.qaddGo();
+  assert.equal(state.calls.length,1);
+  assert.match(state.elements.get('qadd-items').innerHTML,/&lt;Новая заметка&gt;/);
+  await state.runtime._qaApplyChange();
+  assert.deepEqual(state.calls.map(x=>x.url),['/api/quick_parse','/api/records/bulk']);
+  assert.deepEqual(state.calls[1].body,answer.answer.change);
+});
