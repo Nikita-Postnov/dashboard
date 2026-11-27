@@ -154,8 +154,8 @@ def apply_restore(path,uid,body):
         if row["version"]!=body["version"] or _archive_revision(item)!=body["revision"]:
             raise edits.ColleagueConflict("Архив изменился. Разбери команду заново.")
         _check_restore(db,uid,row)
-        db.execute("INSERT INTO colleague_contacts(id,uid,name,position,contact,notes,version,pinned) VALUES(?,?,?,?,?,?,?,?)",
-                   (rid,uid,row["name"],row["position"],row["contact"],row["notes"],row["version"]+1,row["pinned"]))
+        db.execute("INSERT INTO colleague_contacts(id,uid,name,position,contact,notes,version,pinned,record_uid) VALUES(?,?,?,?,?,?,?,?,?)",
+                   (rid,uid,row["name"],row["position"],row["contact"],row["notes"],row["version"]+1,row["pinned"],row.get("record_uid")))
         db.execute("DELETE FROM quick_colleague_deleted WHERE uid=? AND id=?",(uid,rid))
         result={"ok":True,"restored":1,"count":1}
         db.execute("INSERT INTO colleague_delete_receipts VALUES(?,?,?,?)",(uid,token,digest,json.dumps(result)))
