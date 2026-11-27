@@ -15,7 +15,17 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--groq-only", action="store_true",
                         help="Verify the primary provider without fallback")
+    parser.add_argument("--group", action="append", choices=("read", "task", "reminder", "creation", "colleague"),
+                        help="Select one or more groups; defaults to all")
+    parser.add_argument("--interval", type=float, default=15.0,
+                        help="Seconds between request starts (default 15)")
     args = parser.parse_args()
+    import math
+    import time
+    if not math.isfinite(args.interval) or not 0 <= args.interval <= 300:
+        parser.error("--interval must be between 0 and 300")
+    groups = set(args.group or ("read", "task", "reminder", "creation", "colleague"))
+    print("LIVE_GROUPS=" + ",".join(sorted(groups)), flush=True)
     root = Path(__file__).resolve().parent
     tree = ast.parse((root / "dashboard.py").read_text(encoding="utf-8"))
     names = {"_groq_proxy_url", "_quick_groq_llm", "_quick_openrouter_llm", "_quick_llm", "_quick_prompt"}
@@ -26,6 +36,22 @@ def main():
                 nodes.append(n)
     env = {}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "dashboard-probe", "exec"), env)
+    last_start = None
+
+    def paced(provider):
+        def call(prompt):
+            nonlocal last_start
+            if last_start is not None:
+                delay = args.interval - (time.monotonic() - last_start)
+                if delay > 0:
+                    time.sleep(delay)
+            last_start = time.monotonic()
+            return provider(prompt)
+        return call
+
+    for name in ("_quick_groq_llm", "_quick_openrouter_llm"):
+        env[name] = paced(env[name])
+
     if args.groq_only:
         def primary(prompt, validator):
             raw = env["_quick_groq_llm"](prompt)
@@ -45,6 +71,8 @@ def main():
         ("Сколько потрачено именно на такси в этом месяце?", "unsupported"),
         ("Покажи задачи и удали их", "unsupported"),
     ]
+    if "read" not in groups:
+        cases = []
     failures = 0
     for phrase, expected in cases:
         try:
@@ -62,6 +90,8 @@ def main():
         ("Перенеси задачу проверить резервную копию на завтра в 15:00", "deadline_at",
          int(datetime(2026, 11, 28, 15, tzinfo=timezone.utc).timestamp()), "проверить резервную копию"),
     ]
+    if "task" not in groups:
+        change_cases = []
     for phrase, field, value, target in change_cases:
         try:
             raw = env["_quick_llm"](changes.semantic_prompt(phrase),
@@ -83,6 +113,8 @@ def main():
         ("Перенеси напоминание о встрече на завтра в 10:00", "reschedule", "встрече"),
         ("Поставь напоминание о перерыве на паузу", "pause_forever", "перерыве"),
     ]
+    if "reminder" not in groups:
+        reminder_cases = []
     for phrase, expected_action, expected_target in reminder_cases:
         now = datetime(2026, 11, 27, 12, tzinfo=reminders.MSK)
         try:
@@ -105,6 +137,8 @@ def main():
         ("Потратил 450 рублей на такси", ["expense"]),
         ("Добавь коллегу Ивана Тестова", ["colleague"]),
     ]
+    if "creation" not in groups:
+        creation_cases = []
     for phrase, expected in creation_cases:
         try:
             raw = env["_quick_llm"](env["_quick_prompt"](phrase, now), registry.valid_creation)
@@ -117,19 +151,20 @@ def main():
         failures += not ok
         print(json.dumps({"synthetic": phrase, "expected": expected,
                           "actual": actual, "ok": ok}, ensure_ascii=False))
-    from quick_ai_provider import typed_prompt
-    try:
-        prompt = typed_prompt("colleague", 'Верни только JSON с одним items: type=colleague, text=Иван Тестов (именительный падеж для «Ивана Тестова»), needs_review=false, review_reason=null.')
-        raw = env["_quick_llm"](prompt, registry.valid_creation)
-        item = registry.parse_creation(raw)["items"]
-        ok = (len(item) == 1 and item[0]["type"] == "colleague"
-              and item[0]["text"] == "Иван Тестов" and item[0].get("needs_review") is False)
-        failures += not ok
-        print(json.dumps({"synthetic": "Ивана Тестова", "expected": "Иван Тестов", "ok": ok}, ensure_ascii=False))
-    except Exception as exc:
-        print("COLLEAGUE_PROBE_UNAVAILABLE", safe_failure(exc))
-        return 2
-    print(f"LIVE_AI_CASES={len(cases) + len(change_cases) + len(reminder_cases) + len(creation_cases) + 1} FAILURES={failures}")
+    if "colleague" in groups:
+        from quick_ai_provider import typed_prompt
+        try:
+            prompt = typed_prompt("colleague", 'Верни только JSON с одним items: type=colleague, text=Иван Тестов (именительный падеж для «Ивана Тестова»), needs_review=false, review_reason=null.')
+            raw = env["_quick_llm"](prompt, registry.valid_creation)
+            item = registry.parse_creation(raw)["items"]
+            ok = (len(item) == 1 and item[0]["type"] == "colleague"
+                  and item[0]["text"] == "Иван Тестов" and item[0].get("needs_review") is False)
+            failures += not ok
+            print(json.dumps({"synthetic": "Ивана Тестова", "expected": "Иван Тестов", "ok": ok}, ensure_ascii=False))
+        except Exception as exc:
+            print("COLLEAGUE_PROBE_UNAVAILABLE", safe_failure(exc))
+            return 2
+    print(f"LIVE_AI_CASES={len(cases) + len(change_cases) + len(reminder_cases) + len(creation_cases) + int('colleague' in groups)} FAILURES={failures}")
     return int(bool(failures))
 
 

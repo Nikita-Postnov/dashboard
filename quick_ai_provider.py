@@ -1,5 +1,10 @@
 """Local, closed Groq output schemas; no credentials, network, or user data here."""
 import re
+import math
+import time
+import threading
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 import quick_operation_registry as registry
 
 _KINDS = frozenset({"read", "task", "reminder", "creation", "colleague"})
@@ -60,8 +65,8 @@ def response_format(prompt):
 class ProviderHTTPError(ValueError):
     def __init__(self, status, retry_after=None):
         self.status = status if type(status) is int and 100 <= status <= 599 else None
-        self.retry_after = (retry_after if isinstance(retry_after, str)
-                            and re.fullmatch(r"[0-9]{1,10}", retry_after) else None)
+        seconds = retry_delay(retry_after)
+        self.retry_after = str(seconds) if seconds is not None else None
         super().__init__("Ошибка HTTP провайдера")
 
 def safe_failure(error):
@@ -72,3 +77,60 @@ def safe_failure(error):
         return result
     # Never include arbitrary exception strings, headers, response bodies or prompts.
     return type(error).__name__
+
+
+def retry_delay(value, wall_clock=time.time):
+    """Retry-After delta seconds or HTTP date; never retain raw header data."""
+    if not isinstance(value, str) or len(value) > 100:
+        return None
+    if re.fullmatch(r"[0-9]{1,10}", value):
+        return int(value)
+    try:
+        dt = parsedate_to_datetime(value)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return max(0, math.ceil(dt.timestamp() - wall_clock()))
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
+
+
+class ProviderGate:
+    """Process-local circuit state. No sleeping, retrying or network calls."""
+    def __init__(self, clock=time.monotonic):
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._until = {}
+        self._busy = set()
+
+    def acquire(self, name):
+        with self._lock:
+            remaining = self._until.get(name, 0) - self._clock()
+            if remaining > 0:
+                return "cooldown_seconds=" + str(math.ceil(remaining))
+            if name in self._busy:
+                return "busy"
+            self._busy.add(name)
+            return None
+
+    def release(self, name, error=None):
+        # Only service-wide failures open the circuit; invalid JSON and
+        # HTTP 400 may be specific to a single prompt/schema.
+        delay = 0
+        if isinstance(error, ProviderHTTPError):
+            if error.status == 429:
+                delay = max(1, int(error.retry_after)) if error.retry_after is not None else 60
+            elif error.status in (401, 402, 403, 404):
+                delay = 300
+            elif error.status in (408, 425) or (error.status is not None and 500 <= error.status <= 599):
+                delay = max(30, int(error.retry_after or 0))
+        elif error is not None:
+            import httpx
+            if isinstance(error, (httpx.TransportError, TimeoutError, ConnectionError)):
+                delay = 30
+        with self._lock:
+            if delay:
+                self._until[name] = max(self._until.get(name, 0), self._clock() + delay)
+            else:
+                self._until.pop(name, None)
+            self._busy.discard(name)
+        return delay

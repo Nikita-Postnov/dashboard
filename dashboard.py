@@ -5498,7 +5498,8 @@ def _quick_groq_llm(prompt):
     # НП: Тип схемы определяется локальным кодом, не пользовательским текстом.
     import httpx
     from quick_ai_provider import response_format, ProviderHTTPError
-    key = open(_GROQ_KEY_PATH, encoding="utf-8").read().strip()
+    with open(_GROQ_KEY_PATH, encoding="utf-8") as key_file:
+        key = key_file.read().strip()
     with httpx.Client(proxy=_groq_proxy_url(), timeout=40, trust_env=False) as c:
         r = c.post(
             "https://api.groq.com/openai/v1/chat/completions",
@@ -5564,24 +5565,32 @@ def _quick_valid_json(raw):
 
 
 def _quick_llm(prompt, validator=None):
-    # НП: При сбое основного ИИ один раз пробуем резервный.
-    # НП: Ключи и содержимое пользовательских запросов не логируем.
-    from quick_ai_provider import safe_failure
+    # Local per-process provider state, no background requests or sleeps.
+    from quick_ai_provider import ProviderGate, safe_failure
+    gate = globals().get("_quick_provider_gate")
+    if gate is None:
+        gate = globals().setdefault("_quick_provider_gate", ProviderGate())
     for label, provider in (
         ("Groq", _quick_groq_llm),
         ("OpenRouter", _quick_openrouter_llm),
     ):
+        skipped = gate.acquire(label)
+        if skipped is not None:
+            print(f"[quick_parse] {label}: skipped {skipped}", flush=True)
+            continue
+        error = None
         try:
             raw = provider(prompt)
             if not (validator or _quick_valid_json)(raw):
                 raise ValueError("Некорректный JSON")
             return raw
-        except Exception as error:
-            print(
-                f"[quick_parse] {label}: {safe_failure(error)}",
-                flush=True,
-            )
+        except Exception as exc:
+            error = exc
+            print(f"[quick_parse] {label}: {safe_failure(exc)}", flush=True)
+        finally:
+            gate.release(label, error)
     raise ValueError("Оба провайдера ИИ недоступны")
+
 
 
 def _quick_json(raw):

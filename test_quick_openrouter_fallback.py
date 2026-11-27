@@ -13,6 +13,12 @@ VALID = json.dumps(
 )
 
 
+@pytest.fixture(autouse=True)
+def fresh_gate(monkeypatch):
+    from quick_ai_provider import ProviderGate
+    monkeypatch.setattr(D, "_quick_provider_gate", ProviderGate(), raising=False)
+
+
 def test_groq_success_skips_openrouter(monkeypatch):
     calls = []
     monkeypatch.setattr(
