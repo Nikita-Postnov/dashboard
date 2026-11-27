@@ -20025,7 +20025,7 @@ function _qaRender() {
         (answer.section !== "expenses" && answer.section !== "mutation" && Number.isSafeInteger(answer.count) && answer.count >= 0 ? '<div class="qadd-note">Всего записей: ' + answer.count + '</div>' : '') +
         (answer.count > lines.length ? '<div class="qadd-note">Показано ' + lines.length + ' из ' + Number(answer.count) + '</div>' : '') +
         '<div class="qadd-note">Только просмотр. Записи не изменены.</div>' +
-        (answer.change && !_qaFiles.length ? '<button type="button"' + disabled + ' onclick="_qaApplyChange()">' + (['colleague','expense','note'].indexOf(answer.change.type) >= 0 && answer.change.action === 'delete' ? 'Подтвердить удаление' : (['colleague','expense','note'].indexOf(answer.change.type) >= 0 && answer.change.action === 'restore' ? 'Подтвердить восстановление' : 'Подтвердить изменение')) + '</button>' : '') + '</div>';
+        (answer.change && !_qaFiles.length ? '<button type="button"' + disabled + ' onclick="_qaApplyChange()">' + (['colleague','expense','note','todo'].indexOf(answer.change.type) >= 0 && answer.change.action === 'delete' ? 'Подтвердить удаление' : (['colleague','expense','note','todo'].indexOf(answer.change.type) >= 0 && answer.change.action === 'restore' ? 'Подтвердить восстановление' : 'Подтвердить изменение')) + '</button>' : '') + '</div>';
     }
     go.textContent = _qaQuickMode === 'shared' ? 'Просмотреть' : (_qaFiles.length ? 'Продолжить' : 'Разобрать'); return;
   }
@@ -20196,6 +20196,11 @@ window._qaApplyChange = async function () {
     ['note_text','note_tags_add','note_tags_remove','note_pinned'].indexOf(change.action) >= 0 &&
     Array.isArray(change.ids) && change.ids.length === 1 &&
     Array.isArray(change.expected) && change.expected.length === 1;
+  var taskArchive = change.type === 'todo' && ['delete','restore'].indexOf(change.action) >= 0 &&
+    Number.isSafeInteger(change.id) && change.id > 0 &&
+    typeof change.expected_revision === 'string' && /^[a-f0-9]{64}$/.test(change.expected_revision) &&
+    typeof change.request_id === 'string' && /^[a-f0-9]{32}$/.test(change.request_id) &&
+    typeof change.signature === 'string' && /^[a-f0-9]{64}$/.test(change.signature) && Number.isSafeInteger(change.expires);
   var noteArchive = change.type === 'note' && ['delete','restore'].indexOf(change.action) >= 0 &&
     Number.isSafeInteger(change.id) && change.id > 0 &&
     typeof change.expected_revision === 'string' && /^[a-f0-9]{64}$/.test(change.expected_revision) &&
@@ -20212,14 +20217,14 @@ window._qaApplyChange = async function () {
     Number.isSafeInteger(change.version) && change.version > 0 &&
     (['delete','restore'].indexOf(change.action) < 0 || (/^[a-f0-9]{32}$/.test(change.request_id) && /^[a-f0-9]{64}$/.test(change.signature) && Number.isSafeInteger(change.expires))) &&
     (change.action !== 'restore' || /^[a-f0-9]{64}$/.test(change.revision));
-  if (!todoChange && !reminderChange && !noteChange && !noteArchive && !expenseChange && !colleagueChange) return;
+  if (!todoChange && !taskArchive && !reminderChange && !noteChange && !noteArchive && !expenseChange && !colleagueChange) return;
   _qaBusy(true); _qaRender();
   try {
-    var result = await _qaPost(noteArchive ? '/api/quick_notes/archive/apply' : colleagueChange ? '/api/quick_colleagues/apply' : (expenseChange ? '/api/quick_expenses/apply' : (reminderChange ? '/api/quick_reminders/apply' : '/api/records/bulk')), change);
+    var result = await _qaPost(taskArchive ? '/api/quick_tasks/archive/apply' : noteArchive ? '/api/quick_notes/archive/apply' : colleagueChange ? '/api/quick_colleagues/apply' : (expenseChange ? '/api/quick_expenses/apply' : (reminderChange ? '/api/quick_reminders/apply' : '/api/records/bulk')), change);
     if (result.ok !== true) throw new Error('Нет подтверждения сервера');
     _qaAnswer = null; input.value = '';
     window.NPWorkspace?.clearContext('qadd-ov');
-    toast(noteArchive ? (change.action === 'delete' ? 'Заметка удалена' : 'Заметка восстановлена') : expenseChange && change.action === 'delete' ? 'Расход удалён' : (expenseChange && change.action === 'restore' ? 'Расход восстановлен, №' + result.id : (colleagueChange && change.action === 'delete' ? 'Карточка удалена' : (colleagueChange && change.action === 'restore' ? 'Карточка восстановлена' : 'Изменение сохранено'))));
+    toast(taskArchive ? (change.action === 'delete' ? 'Задача удалена' : 'Задача восстановлена') : noteArchive ? (change.action === 'delete' ? 'Заметка удалена' : 'Заметка восстановлена') : expenseChange && change.action === 'delete' ? 'Расход удалён' : (expenseChange && change.action === 'restore' ? 'Расход восстановлен, №' + result.id : (colleagueChange && change.action === 'delete' ? 'Карточка удалена' : (colleagueChange && change.action === 'restore' ? 'Карточка восстановлена' : 'Изменение сохранено'))));
     if (typeof showTab === 'function' &&
         (currentTab === 'todos' || currentTab === 'today' || (reminderChange && currentTab === 'reminders') || ((noteChange || noteArchive) && currentTab === 'notes') || (expenseChange && currentTab === 'expenses') || (colleagueChange && currentTab === 'colleagues'))) showTab(currentTab);
     qaddClose();
