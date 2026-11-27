@@ -486,7 +486,7 @@ def apply(database, uid, change, now_ts, compute_skip, audit,
                 interval = current.get("interval_seconds")
                 if kind == "every" and interval:
                     next_due = int(now_ts) + int(interval)
-                elif kind in (skip_calendar_kinds or set()) and due > now_ts:
+                elif kind in (_REPEAT_KINDS - {"every"} if skip_calendar_kinds is None else skip_calendar_kinds) and due > now_ts:
                     next_due = due
                 else:
                     ok, result = compute_skip(kind, current.get("weekday_time_hhmm"),
