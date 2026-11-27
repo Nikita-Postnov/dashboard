@@ -457,3 +457,17 @@ test('colleague deletion requires separate explicit confirmation', async () => {
   assert.deepEqual(state.calls.map(x=>x.url),['/api/quick_parse','/api/quick_colleagues/apply']);
   assert.deepEqual(state.calls[1].body,answer.answer.change);
 });
+
+test('colleague restoration requires explicit confirmation', async () => {
+  const answer = reminderChangeAnswer();
+  answer.answer.change = {type:'colleague',id:42,action:'restore',version:3,request_id:'a'.repeat(32),signature:'b'.repeat(64),revision:'c'.repeat(64),expires:2000000000};
+  answer.answer.lines = ['Восстановление карточки <QA>'];
+  const state = fixture(url => response(url === '/api/quick_parse' ? answer : {ok:true,restored:1,count:1}));
+  state.elements.get('qadd-in').value = 'Восстанови коллегу №42';
+  await state.runtime.qaddGo();
+  assert.equal(state.calls.length,1);
+  assert.match(state.elements.get('qadd-items').innerHTML,/Подтвердить восстановление/);
+  await state.runtime._qaApplyChange();
+  assert.deepEqual(state.calls.map(x=>x.url),['/api/quick_parse','/api/quick_colleagues/apply']);
+  assert.deepEqual(state.calls[1].body,answer.answer.change);
+});
