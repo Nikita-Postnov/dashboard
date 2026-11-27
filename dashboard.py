@@ -5893,6 +5893,14 @@ async def api_quick_parse(body: dict, request: Request = None):
             except ValueError as exc:
                 return {"ok": False, "error": str(exc)}
 
+        if route.kind == "expense_delete_restore":
+            import quick_expense_delete
+            try:
+                answer = await asyncio.to_thread(quick_expense_delete.preview, _exp_db, uid, route.command, _EXP_CAT, _exp_money)
+                return {"ok": True, "direct": True, "ai": False, "items": [], "answer": answer}
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+
         if route.kind == "expense_exact":
             import quick_expense_changes
             try:
@@ -6104,6 +6112,9 @@ async def api_quick_expenses_apply(body: dict, request: Request):
     import quick_expense_changes as edits
     uid = _strict_uid(request)
     try:
+        if body.get("action") in ("delete", "restore"):
+            import quick_expense_delete
+            return await asyncio.to_thread(quick_expense_delete.apply, _exp_db, uid, body)
         return await asyncio.to_thread(edits.apply, _exp_db, uid, body, _exp_today(uid), _EXP_CAT)
     except edits.ExpenseNotFound as error:
         return JSONResponse({"ok": False, "error": str(error)}, status_code=404)
