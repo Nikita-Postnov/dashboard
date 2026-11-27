@@ -5,6 +5,7 @@ No writes, arbitrary SQL or dynamic API dispatch.
 All readers must be account-scoped by the caller.
 """
 import json
+import quick_operation_registry as registry
 import re
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -22,17 +23,7 @@ READ_ACTIONS = {
     "expenses_previous": r"(?:сколько (?:я )?потратил(?:а)?(?: денег)? (?:за|в) прошлый месяц|покажи (?:мои )?расходы за прошлый месяц)",
 }
 MAX_ROWS = 20
-SEMANTIC_ACTIONS = {
-    "tasks_today": "Все невыполненные задачи со сроком сегодня",
-    "tasks_tomorrow": "Все невыполненные задачи со сроком завтра",
-    "tasks_overdue": "Все невыполненные задачи с истёкшим сроком",
-    "tasks_open": "Все невыполненные задачи, включая задачи без срока",
-    "tasks_high": "Все невыполненные задачи высокой важности",
-    "reminders_today": "Активные напоминания, ближайшее срабатывание сегодня",
-    "reminders_tomorrow": "Активные напоминания, ближайшее срабатывание завтра",
-    "expenses_month": "Все расходы за текущий календарный месяц",
-    "expenses_previous": "Все расходы за предыдущий календарный месяц",
-}
+SEMANTIC_ACTIONS = dict(registry.READ_DESCRIPTIONS)
 _READ_HEAD = re.compile(r"^(?:(?:подскажи(?:те)?|скажи(?:те)?|пожалуйста|можешь|можете)\s*[, ]+)*(?:какие|какая|какой|сколько|что|покажи(?:те)?|выведи(?:те)?|перечисли(?:те)?|есть ли|назови(?:те)?)\b")
 _READ_DOMAIN = re.compile(r"\b(?:задач\w*|дел[аоу]?|напоминани\w*|расход\w*|трат\w*|потрат\w*|запланир\w*|денег ушло)\b")
 _MUTATION = re.compile(r"\b(?:удали\w*|сотри\w*|очисти\w*|перенеси\w*|перенести|отметь\w*|добавь\w*|добавить|создай\w*|создать|запиши\w*|записать|напомни\b|напомнить|измени\w*|изменить|заверши\w*|закрой\w*|купи\b|купить)\b")
@@ -63,14 +54,9 @@ def semantic_prompt(text):
 
 
 def semantic_action(raw):
-    if not isinstance(raw, str) or len(raw) > 2000:
-        raise ValueError("Некорректный ответ классификатора")
-    data = json.loads(raw)
-    if not isinstance(data, dict) or set(data) != {"action"}:
-        raise ValueError("Некорректная схема классификатора")
-    action = data["action"]
-    if not isinstance(action, str) or (action not in SEMANTIC_ACTIONS and action != "unsupported"):
-        raise ValueError("Неизвестная операция")
+    action = registry.parse_classifier(raw)["action"]
+    if action != "unsupported":
+        registry.require_operation("read", action.split("_", 1)[0], action)
     return action
 
 

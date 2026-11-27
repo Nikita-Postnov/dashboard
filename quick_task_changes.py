@@ -4,6 +4,7 @@ import re
 from datetime import datetime, timedelta
 
 import record_history as history
+import quick_operation_registry as registry
 
 _TARGET = r'(?:№\s*(?P<id>[1-9]\d{0,14})|«(?P<title>[^«»\r\n]{1,2000})»|"(?P<quoted>[^"\r\n]{1,2000})")'
 _PATTERNS = (
@@ -50,11 +51,7 @@ _BLOCK = re.compile(
     r"\b(?:все|всех|всем|обе|обоих|несколько|каждую|каждой|удали\w*|"
     r"удалить|сотри\w*|создай\w*|добавь\w*|запиши\w*|напомни\w*|"
     r"купить|купи|затем|потом|также)\b", re.I)
-_ACTIONS = {
-    "complete": ("done", True), "reopen": ("done", False),
-    "high": ("priority", "high"), "normal": ("priority", "normal"),
-    "low": ("priority", "low"), "tomorrow": ("deadline_at", None),
-}
+_ACTIONS = registry.TASK_ACTIONS
 _TIME = re.compile(r"\b(?:в\s+)?(\d{1,2}):(\d{2})\b")
 
 
@@ -101,18 +98,13 @@ def semantic_command(raw, text, now):
     """Validate model output against the original phrase, not against provider claims."""
     if not semantic_candidate(text) or _BLOCK.search(_fold(text)):
         raise ValueError("Нужна одна конкретная задача и одно поддерживаемое действие")
-    if not isinstance(raw, str) or len(raw) > 2000:
-        raise ValueError("Некорректный ответ ИИ")
-    data = json.loads(raw)
-    if not isinstance(data, dict) or set(data) != {"action", "target"}:
-        raise ValueError("Некорректная схема ИИ")
+    data = registry.parse_classifier(raw, target=True)
     action, target = data["action"], data["target"]
-    if not isinstance(action, str) or not isinstance(target, str):
-        raise ValueError("Некорректный ответ ИИ")
     if action == "unsupported" and target == "":
         return None
     if action not in _ACTIONS or not 1 <= len(target.strip()) <= 300:
         raise ValueError("Недопустимое действие")
+    registry.require_operation("update", "todo", action)
     target = target.strip()
     words = _words(target)
     if not _contains_words(_words(text), words) or _fold(target) not in _fold(text):

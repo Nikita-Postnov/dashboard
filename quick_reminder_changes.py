@@ -3,10 +3,11 @@ import hashlib
 import json
 import re
 import sqlite3
+import quick_operation_registry as registry
 from datetime import datetime, timedelta, timezone
 
 MSK = timezone(timedelta(hours=3), "MSK")
-_ACTIVE_ACTIONS = {"done", "pause_until", "pause_forever", "resume", "skip", "reschedule"}
+_ACTIVE_ACTIONS = registry.REMINDER_ACTIONS
 _REPEAT_KINDS = {"every", "weekdays", "weekly", "monthly", "yearly", "multi_weekly"}
 _FIELDS = (
     "id", "user_id", "text", "kind", "weekday_time_hhmm", "interval_seconds",
@@ -256,21 +257,13 @@ def semantic_prompt(text):
 def semantic_command(raw, text, now):
     if not semantic_candidate(text) or _BLOCK.search(_fold(text)):
         raise ValueError("Нужна одна конкретная команда для одного напоминания")
-    if not isinstance(raw, str) or len(raw) > 2000:
-        raise ValueError("Некорректный ответ ИИ")
-    try:
-        data = json.loads(raw)
-    except (ValueError, TypeError):
-        raise ValueError("ИИ вернул некорректный JSON") from None
-    if not isinstance(data, dict) or set(data) != {"action", "target"}:
-        raise ValueError("Некорректная схема ответа ИИ")
+    data = registry.parse_classifier(raw, target=True)
     action, target = data["action"], data["target"]
-    if not isinstance(action, str) or not isinstance(target, str):
-        raise ValueError("Некорректный ответ ИИ")
     if action == "unsupported" and target == "":
         return None
     if action not in _ACTIVE_ACTIONS or not 1 <= len(target.strip()) <= 300:
         raise ValueError("Недопустимое действие")
+    registry.require_operation("update", "reminder", action)
     folded, target = _fold(text), target.strip()
     if _fold(target) not in folded or not _target_terms(target):
         raise ValueError("Название напоминания отсутствует в исходной команде")
