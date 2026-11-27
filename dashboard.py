@@ -8301,65 +8301,12 @@ async def api_notes_sort_set(body: dict, request: Request = None):
 
 
 def _cleanup_orphan_attachments() -> int:
-    """Удаляет папки вложений заметок, которых больше нет в notes.json.
-
-    Ленивая уборка: вызывается при удалении заметки. Папку заметки, лежащей
-    в undo-буфере, не трогаем — её ещё можно восстановить (TTL 5 мин).
-    """
-    import shutil as _shutil
-    import contextlib
-    removed = 0
-    try:
-        if not os.path.isdir(_ATTACH_DIR):
-            return 0
-        notes = _read_json(_NOTES_PATH)
-        alive = {
-            str(n.get("id")) for n in notes
-            if isinstance(n, dict) and n.get("id") is not None
-        } if isinstance(notes, list) else set()
-
-        # заметка в undo-буфере — её вложения нужны для восстановления
-        _pend = _undo_pending_note_ids()
-        alive |= _pend
-        alive |= _undo_pending_todo_ids()
-
-        # Каталоги задач и напоминаний тоже живые — раньше их не было
-        # в alive, и уборщик сносил их при удалении ЛЮБОЙ заметки.
-        try:
-            _td = _read_json(_TODOS_PATH)
-            # задачи ВСЕХ пользователей: {uid: {список: [...]}} (+ легаси-плоские списки)
-            _conts = [v for v in (_td.values() if isinstance(_td, dict) else []) if isinstance(v, dict)]
-            _conts.append({k: v for k, v in (_td.items() if isinstance(_td, dict) else []) if isinstance(v, list)})
-            for _cont in _conts:
-                for _lst in _cont.values():
-                    if isinstance(_lst, list):
-                        for _t in _lst:
-                            if isinstance(_t, dict) and _t.get("id") is not None:
-                                alive.add("todo_" + str(_t["id"]))
-        except Exception:
-            # Не смогли прочитать задачи — БЕЗОПАСНЕЕ ничего не удалять,
-            # чем снести вложения из-за сбоя чтения.
-            return 0
-        try:
-            with contextlib.closing(sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)) as _conn:
-                for (_rid,) in _conn.execute("SELECT id FROM reminders"):
-                    alive.add("rem_" + str(_rid))
-        except Exception:
-            return 0
-        for name in os.listdir(_ATTACH_DIR):
-            path = os.path.join(_ATTACH_DIR, name)
-            if not os.path.isdir(path):
-                continue
-            if name in alive:
-                continue
-            # Незнакомый формат имени — не наше дело, оставляем.
-            if not (name.isdigit() or name.startswith("todo_") or name.startswith("rem_")):
-                continue
-            _shutil.rmtree(path, ignore_errors=True)
-            removed += 1
-    except Exception:
-        pass
-    return removed
+    """Уборка только подтверждённых сирот, под блокировкой хранилища."""
+    import attachment_cleanup
+    return attachment_cleanup.cleanup(
+        _ATTACH_DIR, _NOTES_PATH, _TODOS_PATH, DB_PATH,
+        _undo_pending_note_ids, _undo_pending_todo_ids,
+    )
 
 
 @app.delete("/api/note/{note_id}")
