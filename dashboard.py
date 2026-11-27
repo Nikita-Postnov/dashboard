@@ -5867,6 +5867,14 @@ async def api_quick_parse(body: dict, request: Request = None):
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
 
+        if route.kind == "colleague_restore":
+            import quick_colleague_delete
+            try:
+                answer = await asyncio.to_thread(quick_colleague_delete.preview_restore, DB_PATH, uid, route.command)
+                return {"ok": True, "direct": True, "ai": False, "items": [], "answer": answer}
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+
         if route.kind == "colleague_delete":
             import quick_colleague_delete
             try:
@@ -6076,6 +6084,9 @@ async def api_quick_colleagues_apply(body: dict, request: Request):
     import quick_colleague_changes as edits
     uid = _strict_uid(request)
     try:
+        if body.get("action") == "restore":
+            import quick_colleague_delete
+            return await asyncio.to_thread(quick_colleague_delete.apply_restore, DB_PATH, uid, body)
         if body.get("action") == "delete":
             import quick_colleague_delete
             return await asyncio.to_thread(quick_colleague_delete.apply, DB_PATH, uid, body)
