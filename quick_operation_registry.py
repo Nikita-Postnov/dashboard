@@ -26,7 +26,7 @@ TASK_EXACT_ACTIONS = MappingProxyType({
     "rename": "text", "set_deadline": "deadline_at", "clear_deadline": "deadline_at",
 })
 
-REMINDER_EXACT_ACTIONS = frozenset({"rename", "set_time", "set_date"})
+REMINDER_EXACT_ACTIONS = frozenset({"rename", "set_time", "set_date", "set_recurrence"})
 
 REMINDER_ACTIONS = frozenset({"done", "pause_until", "pause_forever", "resume", "skip", "reschedule"})
 CREATE_TYPES = frozenset({"reminder", "todo", "note", "shop", "expense", "colleague"})

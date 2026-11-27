@@ -20074,7 +20074,7 @@ window._qaApplyChange = async function () {
     Array.isArray(change.ids) && change.ids.length === 1 &&
     Array.isArray(change.expected) && change.expected.length === 1;
   var reminderChange = change.type === 'reminder' &&
-    ['done','pause_until','pause_forever','resume','skip','reschedule','rename'].indexOf(change.action) >= 0 &&
+    ['done','pause_until','pause_forever','resume','skip','reschedule','rename','set_recurrence'].indexOf(change.action) >= 0 &&
     Number.isSafeInteger(change.id) && change.id > 0 &&
     typeof change.expected_revision === 'string' && /^[a-f0-9]{64}$/.test(change.expected_revision);
   if (!todoChange && !reminderChange) return;

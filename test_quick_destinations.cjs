@@ -386,3 +386,16 @@ test('reminder rename is escaped and applied only after confirmation', async () 
   assert.deepEqual(state.calls.map(x => x.url), ['/api/quick_parse', '/api/quick_reminders/apply']);
   assert.deepEqual(state.calls[1].body, answer.answer.change);
 });
+
+test('recurrence preview requires confirmation and preserves structured schedule', async () => {
+  const answer = reminderChangeAnswer('set_recurrence');
+  answer.answer.change.value = {kind:'multi_weekly',weekday_time_hhmm:'0,1,2,3,4,5,6|09:00',interval_seconds:null,anchor:1795770000,next_run_utc_ts:1795845600};
+  answer.answer.lines = ['Было: Разовое','Станет: Ежедневно в 09:00 МСК'];
+  const state = fixture(url => response(url === '/api/quick_parse' ? answer : {ok:true}));
+  state.elements.get('qadd-in').value = 'Измени периодичность напоминания №42 на каждый день в 09:00';
+  await state.runtime.qaddGo();
+  assert.equal(state.calls.length,1);
+  await state.runtime._qaApplyChange();
+  assert.deepEqual(state.calls.map(x => x.url), ['/api/quick_parse','/api/quick_reminders/apply']);
+  assert.deepEqual(state.calls[1].body,answer.answer.change);
+});

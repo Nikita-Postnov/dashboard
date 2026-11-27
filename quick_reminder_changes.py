@@ -6,6 +6,7 @@ import sqlite3
 import quick_operation_registry as registry
 from datetime import datetime, timedelta, timezone
 from quick_task_changes import _explicit_deadline
+import quick_reminder_recurrence as recurrence
 
 MSK = timezone(timedelta(hours=3), "MSK")
 _ACTIVE_ACTIONS = registry.REMINDER_ACTIONS
@@ -215,6 +216,7 @@ _EDIT_HEAD = re.compile(
 )
 _NEW_TEXT = r'(?:«(?P<new_text>[^«»\r\n]{1,2000})»|"(?P<new_quoted>[^"\r\n]{1,2000})"|„(?P<new_lowquote>[^„“\r\n]{1,2000})“)'
 _EDIT_PATTERNS = (
+    ("set_recurrence", r"измени\s+(?:периодичность|интервал|расписание)\s+напоминания\s+" + _TARGET + r"\s+на\s+(?P<schedule>.+)"),
     ("rename", r"(?:переименуй\s+напоминание|измени\s+(?:текст|название)\s+напоминания)\s+" + _TARGET + r"\s+(?:в|на)\s+" + _NEW_TEXT),
     ("set_time", r"измени\s+время\s+напоминания\s+" + _TARGET + r"\s+на\s+(?P<hour>\d{1,2}):(?P<minute>\d{2})"),
     ("set_date", r"измени\s+дату\s+напоминания\s+" + _TARGET + r"\s+на\s+(?P<day>.+)"),
@@ -241,6 +243,8 @@ def _parse_edit(clean, now):
             if hour > 23 or minute > 59:
                 raise ValueError("Укажи корректное время ЧЧ:ММ")
             value = (hour, minute)
+        elif action == "set_recurrence":
+            value = recurrence.parse_schedule(args["schedule"])
         else:
             value = _fold(args["day"])
             if not re.fullmatch(_ABSOLUTE_DATE + r"|сегодня|завтра|послезавтра", value):
@@ -248,7 +252,7 @@ def _parse_edit(clean, now):
         return {"action": action, "id": int(args["id"]) if args.get("id") else None,
                 "target": args.get("title") or args.get("quoted"), "value": value, "exact": True}
     if _EDIT_HEAD.match(clean):
-        raise ValueError("Укажи номер напоминания или точное название, один новый текст, дату или время. Изменение периодичности пока не поддерживается.")
+        raise ValueError("Укажи номер напоминания или точное название и один новый текст, дату, время или расписание.")
     return None
 
 
@@ -421,6 +425,8 @@ def preview(command, rows, now_ts, enabled_active=1, enabled_paused=2):
             raise ValueError("Напоминание недоступно для редактирования")
         if action == "rename":
             value = _validate_text(value)
+        elif action == "set_recurrence":
+            value = recurrence.prepare(value, row, now_ts, enabled_active, enabled_paused)
         else:
             if kind != "once":
                 raise ValueError("Изменение даты или времени пока доступно только для разового напоминания")
@@ -451,6 +457,7 @@ def preview(command, rows, now_ts, enabled_active=1, enabled_paused=2):
         "skip": "Пропустить ближайшее срабатывание",
         "reschedule": "Перенести на " + (_format_ts(value) if action == "reschedule" else ""),
         "rename": "Изменить текст",
+        "set_recurrence": "Изменить периодичность",
     }
     lines = [
         "Напоминание №" + str(rid) + ": " + str(row.get("text") or "(без текста)"),
@@ -460,10 +467,16 @@ def preview(command, rows, now_ts, enabled_active=1, enabled_paused=2):
     ]
     if action == "rename":
         lines.extend(["Было: " + str(row.get("text") or "(без текста)"), "Станет: " + value])
+    elif action == "set_recurrence":
+        lines.extend(["Было: " + recurrence.describe(row), "Станет: " + recurrence.describe(value),
+                      "Ближайшее запланированное срабатывание: " + _format_ts(value["next_run_utc_ts"])])
+        if enabled == enabled_paused:
+            lines.append("Пауза сохраняется; фактическая отправка зависит от возобновления.")
     elif action == "reschedule":
         lines.extend(["Было: " + _format_ts(current_due), "Станет: " + _format_ts(value)])
     no_change = (
-        (action == "rename" and row.get("text") == value)
+        (action == "set_recurrence" and recurrence.same_schedule(row, value))
+        or (action == "rename" and row.get("text") == value)
         or (action == "pause_forever" and enabled == enabled_paused and row.get("pause_until_utc_ts") is None)
         or (action == "pause_until" and enabled == enabled_paused and row.get("pause_until_utc_ts") == value)
         or (action == "reschedule" and current_due == value)
@@ -491,13 +504,15 @@ def apply(database, uid, change, now_ts, compute_skip, audit,
     if change.get("type") != "reminder" or type(change.get("id")) is not int or change["id"] < 1:
         raise ValueError("Некорректный номер напоминания")
     action, value = change.get("action"), change.get("value")
-    if type(action) is not str or action not in _ACTIVE_ACTIONS | {"rename"}:
+    if type(action) is not str or action not in _ACTIVE_ACTIONS | {"rename", "set_recurrence"}:
         raise ValueError("Недопустимое действие")
     if action == "rename":
         value = _validate_text(value)
     if action in ("pause_until", "reschedule"):
         if type(value) is not int or value <= now_ts:
             raise ValueError("Новое время должно быть в будущем")
+    elif action == "set_recurrence":
+        recurrence.validate_change(value)
     elif action != "rename" and value is not None:
         raise ValueError("Для этой команды не требуется новое время")
     expected = change.get("expected_revision")
@@ -519,7 +534,7 @@ def apply(database, uid, change, now_ts, compute_skip, audit,
             raise ReminderConflict("Напоминание изменилось. Получи новый предпросмотр.")
         kind, enabled = current["kind"], int(current["enabled"])
         due = int(current["next_run_utc_ts"])
-        if action in ("done", "pause_until", "pause_forever", "skip", "reschedule", "rename"):
+        if action in ("done", "pause_until", "pause_forever", "skip", "reschedule", "rename", "set_recurrence"):
             attempt = conn.execute(
                 "SELECT 1 FROM reminder_delivery_attempts "
                 "WHERE reminder_id=? AND scheduled_ts=? LIMIT 1",
@@ -536,6 +551,18 @@ def apply(database, uid, change, now_ts, compute_skip, audit,
                 if conn.execute("SELECT 1 FROM todo_auto_reminders WHERE user_id=? AND reminder_id=?", (int(uid), change["id"])).fetchone():
                     raise ReminderConflict("Измени текст связанной задачи, а не автоматического напоминания")
             updates = {"text": value}
+        elif action == "set_recurrence":
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_auto_reminders'").fetchone():
+                if conn.execute("SELECT 1 FROM todo_auto_reminders WHERE user_id=? AND reminder_id=?", (int(uid), change["id"])).fetchone():
+                    raise ReminderConflict("Измени связанную задачу, а не периодичность автоматического напоминания")
+            try:
+                updates = recurrence.confirm(value, current, now_ts, enabled_active, enabled_paused)
+            except ValueError as error:
+                raise ReminderConflict(str(error)) from None
+            if conn.execute("SELECT 1 FROM reminder_delivery_attempts WHERE reminder_id=? AND scheduled_ts=? LIMIT 1",
+                            (change["id"], updates["next_run_utc_ts"])).fetchone():
+                raise ReminderConflict("На новое время уже существует запись доставки")
+            audit_action = "edit_recurrence"
         elif action in ("pause_until", "pause_forever"):
             if enabled not in (enabled_active, enabled_paused):
                 raise ReminderConflict("Напоминание больше нельзя приостановить")
