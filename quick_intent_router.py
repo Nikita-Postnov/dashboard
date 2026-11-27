@@ -1,0 +1,49 @@
+"""Side-effect-free selection of QuickAdd routes; never invokes models or stores."""
+from dataclasses import dataclass
+import re
+import quick_assistant
+import quick_task_changes
+import quick_reminder_changes
+
+_DELETE = re.compile(
+    r"^(?:(?:пожалуйста|можешь|можете|прошу)[ ,]+)*"
+    r"(?:удали(?:ть|те)?|сотри(?:те)?|стереть|очисти(?:ть|те)?)\b", re.I
+)
+
+@dataclass(frozen=True)
+class Route:
+    kind: str
+    command: dict | None = None
+    action: str | None = None
+
+def select(text, task_now=None, reminder_now=None, *, enabled=True):
+    """Route one assistant command, preserving manual capture and direct parsers."""
+    if not enabled:
+        return Route("capture")
+    if _DELETE.match(text.strip()):
+        raise ValueError("Удаление через ИИ пока не поддерживается. Записи не изменены.")
+    try:
+        command = quick_task_changes.parse(text, task_now)
+    except ValueError:
+        if not quick_task_changes.semantic_candidate(text):
+            raise
+        command = None
+    if command is not None:
+        return Route("task_exact", command=command)
+    if quick_task_changes.semantic_candidate(text):
+        if quick_task_changes._BLOCK.search(quick_task_changes._fold(text)):
+            raise ValueError("Укажи одну конкретную задачу. Массовые и смешанные операции пока недоступны.")
+        return Route("task_semantic")
+    command = quick_reminder_changes.parse(text, reminder_now)
+    if command is not None:
+        return Route("reminder_exact", command=command)
+    if quick_reminder_changes.semantic_candidate(text):
+        return Route("reminder_semantic")
+    action = quick_assistant.classify(text)
+    if action:
+        return Route("read_exact", action=action)
+    if quick_assistant.semantic_candidate(text):
+        if quick_assistant.mixed_query(text):
+            raise ValueError("Запрос содержит изменение данных. Пока доступны только отдельные команды просмотра.")
+        return Route("read_semantic")
+    return Route("capture")

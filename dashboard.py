@@ -5803,54 +5803,52 @@ async def api_quick_parse(body: dict, request: Request = None):
     original = str((body or {}).get("text") or "").strip()
 
     assistant_enabled = (body or {}).get("assistant_queries") is True
+    import quick_intent_router
+    import quick_assistant
+    import quick_task_changes
+    import quick_reminder_changes
     if assistant_enabled:
-        import quick_assistant
-        import quick_task_changes
+        uid = _strict_uid(request)
+        now = datetime.now(_quick_user_tz(uid))
+        reminder_now = datetime.now(quick_reminder_changes.MSK)
         try:
-            # No owner fallback for mutation previews.
-            uid = _strict_uid(request)
-            now = datetime.now(_quick_user_tz(uid))
+            route = quick_intent_router.select(original, now, reminder_now)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+
+        if route.kind in ("task_exact", "task_semantic"):
             try:
-                command = quick_task_changes.parse(original, now)
-            except ValueError:
-                if not quick_task_changes.semantic_candidate(original):
-                    raise
-                command = None
-            if command is None and quick_task_changes.semantic_candidate(original):
-                if quick_task_changes._BLOCK.search(quick_task_changes._fold(original)):
-                    raise ValueError("Укажи одну конкретную задачу. Массовые и смешанные операции пока недоступны.")
-                try:
-                    raw = await asyncio.to_thread(
-                        _quick_llm, quick_task_changes.semantic_prompt(original),
-                        lambda raw: quick_task_changes.valid_semantic(raw, original, now)
-                    )
-                    command = quick_task_changes.semantic_command(raw, original, now)
-                except Exception as exc:
-                    print(f"[quick_task_changes] classifier: {type(exc).__name__}", flush=True)
-                    return {"ok": False, "error": "Не удалось разобрать изменение. Укажи номер задачи и явное действие."}
+                command = route.command
+                if route.kind == "task_semantic":
+                    try:
+                        raw = await asyncio.to_thread(
+                            _quick_llm, quick_task_changes.semantic_prompt(original),
+                            lambda raw: quick_task_changes.valid_semantic(raw, original, now)
+                        )
+                        command = quick_task_changes.semantic_command(raw, original, now)
+                    except Exception as exc:
+                        print(f"[quick_task_changes] classifier: {type(exc).__name__}", flush=True)
+                        return {"ok": False, "error": "Не удалось разобрать изменение. Укажи номер задачи и явное действие."}
                 if command is None:
                     raise ValueError("Такое изменение пока не поддерживается. Уточни задачу и действие.")
-            if command is not None:
                 service = request.app.state.record_management
                 _, _, _, _, rows = service.read(uid, "todo")
                 result = quick_task_changes.preview(command, rows, now)
                 return {"ok": True, "direct": True, "ai": False, "items": [], "answer": result}
-        except ValueError as exc:
-            return {"ok": False, "error": str(exc)}
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
 
-        import quick_reminder_changes
-        reminder_now = datetime.now(quick_reminder_changes.MSK)
-        try:
-            reminder_command = quick_reminder_changes.parse(original, reminder_now)
-            if reminder_command is None and quick_reminder_changes.semantic_candidate(original):
-                raw = await asyncio.to_thread(
-                    _quick_llm, quick_reminder_changes.semantic_prompt(original),
-                    lambda raw: quick_reminder_changes.valid_semantic(raw, original, reminder_now)
-                )
-                reminder_command = quick_reminder_changes.semantic_command(raw, original, reminder_now)
+        if route.kind in ("reminder_exact", "reminder_semantic"):
+            try:
+                reminder_command = route.command
+                if route.kind == "reminder_semantic":
+                    raw = await asyncio.to_thread(
+                        _quick_llm, quick_reminder_changes.semantic_prompt(original),
+                        lambda raw: quick_reminder_changes.valid_semantic(raw, original, reminder_now)
+                    )
+                    reminder_command = quick_reminder_changes.semantic_command(raw, original, reminder_now)
                 if reminder_command is None:
                     raise ValueError("Такое действие с напоминанием пока не поддерживается.")
-            if reminder_command is not None:
                 reminders = quick_reminder_changes.list_for_user(
                     DB_PATH, uid, ENABLED_ACTIVE, ENABLED_PAUSED
                 )
@@ -5858,15 +5856,16 @@ async def api_quick_parse(body: dict, request: Request = None):
                     reminder_command, reminders, int(time.time()), ENABLED_ACTIVE, ENABLED_PAUSED
                 )
                 return {"ok": True, "direct": True, "ai": False, "items": [], "answer": answer}
-        except ValueError as exc:
-            return {"ok": False, "error": str(exc)}
-        except Exception as exc:
-            print(f"[quick_reminder_changes] preview: {type(exc).__name__}", flush=True)
-            return {"ok": False, "error": "Не удалось подготовить изменение напоминания. Записи не изменены."}
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+            except Exception as exc:
+                print(f"[quick_reminder_changes] preview: {type(exc).__name__}", flush=True)
+                return {"ok": False, "error": "Не удалось подготовить изменение напоминания. Записи не изменены."}
 
-        action = quick_assistant.classify(original)
-        if action:
-            return await _quick_read_answer(action, request)
+        if route.kind == "read_exact":
+            return await _quick_read_answer(route.action, request)
+    else:
+        route = quick_intent_router.select(original, enabled=False)
 
     colleague = _quick_colleague_command(original)
     if colleague is not None:
@@ -5944,10 +5943,7 @@ async def api_quick_parse(body: dict, request: Request = None):
             return {"ok": True, "ai": False, "direct": True, "items": [item]}
     except (ValueError, quick_notes.NoteStorageError) as failure:
         return {"ok": False, "error": str(failure)}
-    if assistant_enabled and quick_assistant.semantic_candidate(original):
-        _strict_uid(request)
-        if quick_assistant.mixed_query(original):
-            return {"ok": False, "error": "Запрос содержит изменение данных. Пока доступны только отдельные команды просмотра."}
+    if route.kind == "read_semantic":
         try:
             raw = await asyncio.to_thread(
                 _quick_llm, quick_assistant.semantic_prompt(original), quick_assistant.valid_semantic
