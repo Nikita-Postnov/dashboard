@@ -2,7 +2,9 @@
 import ast
 import json
 from pathlib import Path
+from datetime import datetime, timezone
 import quick_assistant as qa
+import quick_task_changes as changes
 
 
 def main():
@@ -37,7 +39,27 @@ def main():
         ok = actual == expected
         failures += not ok
         print(json.dumps({"synthetic": phrase, "expected": expected, "actual": actual, "ok": ok}, ensure_ascii=False))
-    print(f"LIVE_AI_CASES={len(cases)} FAILURES={failures}")
+    now = datetime(2026, 11, 27, 12, tzinfo=timezone.utc)
+    change_cases = [
+        ("Пометь задачу проверить сервер как выполненную", "done", True, "проверить сервер"),
+        ("Понизь приоритет задачи проверить отчёт", "priority", "low", "проверить отчёт"),
+        ("Перенеси задачу проверить резервную копию на завтра в 15:00", "deadline_at",
+         int(datetime(2026, 11, 28, 15, tzinfo=timezone.utc).timestamp()), "проверить резервную копию"),
+    ]
+    for phrase, field, value, target in change_cases:
+        try:
+            raw = env["_quick_llm"](changes.semantic_prompt(phrase),
+                lambda raw: changes.valid_semantic(raw, phrase, now))
+            actual = changes.semantic_command(raw, phrase, now)
+        except Exception as exc:
+            print("PROBE_UNAVAILABLE", type(exc).__name__)
+            return 2
+        ok = bool(actual and actual["action"] == field and actual["value"] == value
+                  and changes._fold(actual["title"]) == changes._fold(target))
+        failures += not ok
+        print(json.dumps({"synthetic": phrase, "expected": [field, value, target],
+                          "actual": actual, "ok": ok}, ensure_ascii=False))
+    print(f"LIVE_AI_CASES={len(cases) + len(change_cases)} FAILURES={failures}")
     return int(bool(failures))
 
 

@@ -1,4 +1,5 @@
 """Explicit task change previews, without writes or model-generated identifiers."""
+import json
 import re
 from datetime import datetime, timedelta
 
@@ -39,8 +40,110 @@ def parse(text, now):
     return None
 
 
+# Only singular, explicitly requested task changes. Read/creation commands stay on their existing paths.
+_SEM_HEAD = re.compile(
+    r"^(?:(?:пожалуйста|можешь|можете|прошу)\s*[, ]+)*"
+    r"(?:выполни|заверши|закрой|отметь|пометь|возобнови|переоткрой|"
+    r"сделай|перенеси|измени|поставь|верни|сними|установи|повышай|повысь|понизь)\b", re.I)
+_TASK_WORD = re.compile(r"\bзадач(?:у|а|е|ей|и)\b", re.I)
+_BLOCK = re.compile(
+    r"\b(?:все|всех|всем|обе|обоих|несколько|каждую|каждой|удали\w*|"
+    r"удалить|сотри\w*|создай\w*|добавь\w*|запиши\w*|напомни\w*|"
+    r"купить|купи|затем|потом|также)\b", re.I)
+_ACTIONS = {
+    "complete": ("done", True), "reopen": ("done", False),
+    "high": ("priority", "high"), "normal": ("priority", "normal"),
+    "low": ("priority", "low"), "tomorrow": ("deadline_at", None),
+}
+_TIME = re.compile(r"\b(?:в\s+)?(\d{1,2}):(\d{2})\b")
+
+
+def semantic_candidate(text):
+    if not isinstance(text, str) or not 0 < len(text) <= 1000:
+        return False
+    # Explicit IDs, quoted names and multiple lines must use the exact parser.
+    if any(c in text for c in ('№', '«', '»', '"', '\n', '\r', ';')):
+        return False
+    text = " ".join(text.split())
+    return bool(_SEM_HEAD.match(text) and _TASK_WORD.search(text))
+
+
+def semantic_prompt(text):
+    return (
+        "Разбери одну команду изменения ОДНОЙ существующей задачи. "
+        "Не выполняй команду. Не придумывай номер, название, срок или действие. "
+        "Действия: complete (выполнена), reopen (не выполнена), high (высокая важность), "
+        "normal (обычная важность), low (низкая важность), tomorrow (перенос на завтра с указанным ЧЧ:ММ). "
+        "target — непрерывный дословный фрагмент пользовательской команды, обозначающий название задачи, "
+        "без слова задача, без указания нового срока или действия. Не склоняй и не перефразируй его. "
+        "Если команда неоднозначна, требует несколько действий, затрагивает несколько задач, "
+        "не содержит конкретного названия или не поддерживается — верни unsupported с пустым target. "
+        'Строго JSON: {"action":"complete|reopen|high|normal|low|tomorrow|unsupported","target":"фрагмент"}. '
+        "Входные данные: " + json.dumps(text, ensure_ascii=False)
+    )
+
+
 def _fold(value):
-    return " ".join(str(value or "").casefold().split())
+    return " ".join(str(value or "").casefold().replace("ё", "е").split())
+
+
+def _words(value):
+    return re.findall(r"[^\W_]+", _fold(value), re.UNICODE)
+
+
+def _contains_words(haystack, needle):
+    return bool(needle) and any(haystack[i:i + len(needle)] == needle
+                                for i in range(len(haystack) - len(needle) + 1))
+
+
+def semantic_command(raw, text, now):
+    """Validate model output against the original phrase, not against provider claims."""
+    if not semantic_candidate(text) or _BLOCK.search(_fold(text)):
+        raise ValueError("Нужна одна конкретная задача и одно поддерживаемое действие")
+    if not isinstance(raw, str) or len(raw) > 2000:
+        raise ValueError("Некорректный ответ ИИ")
+    data = json.loads(raw)
+    if not isinstance(data, dict) or set(data) != {"action", "target"}:
+        raise ValueError("Некорректная схема ИИ")
+    action, target = data["action"], data["target"]
+    if not isinstance(action, str) or not isinstance(target, str):
+        raise ValueError("Некорректный ответ ИИ")
+    if action == "unsupported" and target == "":
+        return None
+    if action not in _ACTIONS or not 1 <= len(target.strip()) <= 300:
+        raise ValueError("Недопустимое действие")
+    target = target.strip()
+    words = _words(target)
+    if not _contains_words(_words(text), words) or _fold(target) not in _fold(text):
+        raise ValueError("Название задачи отсутствует в исходной команде")
+    if not words or all(len(word) < 3 for word in words) or _TASK_WORD.search(target):
+        raise ValueError("Уточни название задачи")
+    field, value = _ACTIONS[action]
+    times = _TIME.findall(text)
+    if action == "tomorrow":
+        if (not re.search(r"\bзавтра\b", _fold(text)) or len(times) != 1
+                or re.search(r"\b(?:сегодня|послезавтра|или)\b", _fold(text))):
+            raise ValueError("Укажи срок на завтра и время ЧЧ:ММ")
+        if _TIME.search(target):
+            raise ValueError("Не включай новое время в название задачи")
+        try:
+            day = now.date() + timedelta(days=1)
+            value = int(datetime.combine(day, datetime.min.time(), tzinfo=now.tzinfo)
+                        .replace(hour=int(times[0][0]), minute=int(times[0][1])).timestamp())
+        except ValueError:
+            raise ValueError("Укажи корректное время") from None
+    elif times or re.search(r"\b(?:завтра|послезавтра|сегодня)\b", _fold(text)):
+        # Do not silently discard a requested time constraint.
+        raise ValueError("Не удалось однозначно определить срок и действие")
+    return {"action": field, "value": value, "id": None, "title": target, "partial": True}
+
+
+def valid_semantic(raw, text, now):
+    try:
+        semantic_command(raw, text, now)
+        return True
+    except (ValueError, TypeError, OverflowError):
+        return False
 
 
 def preview(command, rows, now):
@@ -51,8 +154,17 @@ def preview(command, rows, now):
         found = [(name, item) for name, item in rows if item.get("id") == command["id"]]
     else:
         found = [(name, item) for name, item in rows if _fold(item.get("text")) == _fold(command["title"])]
+        if command.get("partial"):
+            # Include partial matches even if an exact match exists: never hide an ambiguity.
+            target = _words(command["title"])
+            found = [(name, item) for name, item in rows
+                     if _contains_words(_words(item.get("text")), target)]
     if len(found) != 1:
-        raise ValueError("Задача не найдена или совпадений несколько. Укажи уникальный номер.")
+        if found:
+            candidates = [("№" + str(item.get("id")) + ": " + str(item.get("text") or "")[:100])
+                          for _, item in found[:5]]
+            raise ValueError("Найдено несколько задач. Укажи номер: " + "; ".join(candidates))
+        raise ValueError("Задача не найдена. Уточни название или номер.")
     name, item = found[0]
     rid = item.get("id")
     if type(rid) is not int or rid <= 0 or sum(other.get("id") == rid for _, other in rows) != 1:
