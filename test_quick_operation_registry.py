@@ -24,8 +24,12 @@ class RegistryTests(unittest.TestCase):
     def test_creation_policy_and_delete_disabled(self):
         for domain in r.CREATE_TYPES:
             self.assertTrue(r.require_operation("create", domain, "create").requires_confirmation)
-            with self.assertRaises(ValueError):
-                r.require_operation("delete", domain, "delete")
+            if domain == "colleague":
+                op = r.require_operation("delete", domain, "delete")
+                self.assertTrue(op.requires_confirmation and op.requires_revision)
+            else:
+                with self.assertRaises(ValueError):
+                    r.require_operation("delete", domain, "delete")
 
     def test_unknown_or_wrong_domain(self):
         for args in (("read", "todo", "tasks_today"), ("update", "todo", "skip"),
