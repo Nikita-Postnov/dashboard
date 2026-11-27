@@ -230,7 +230,8 @@ def apply(service, attach_dir, uid, body):
                 raise ValueError("Архив изменился")
             item = archive["item"]
             hashes = archive["files"]
-            _mkdir(directory)
+            if hashes:
+                _mkdir(directory)
             # Existing copies may remain after deletion or an interrupted restore.
             # Never overwrite a differing file or remove unrelated content.
             for name,digest in hashes.items():
