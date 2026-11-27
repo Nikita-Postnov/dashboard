@@ -126,6 +126,7 @@ class ReminderChangeTests(unittest.TestCase):
         self.assertFalse(q.semantic_candidate("Напомни завтра позвонить"))
         self.assertFalse(q.semantic_candidate("Покажи мои напоминания"))
         self.assertFalse(q.semantic_candidate("Отметь все напоминания выполненными"))
+        self.assertFalse(q.semantic_candidate("Отметь напоминание о встрече выполненным и перенеси напоминание о звонке"))
         self.assertTrue(q.semantic_candidate("Отметь напоминание о совещании выполненным"))
         self.assertEqual(q.parse("Отметь напоминание о совещании выполненным", NOW), None)
 
@@ -139,6 +140,11 @@ class ReminderChangeTests(unittest.TestCase):
         result = q.preview(command, [row], NOW_TS)
         self.assertEqual(result["change"]["id"], 1)
         self.assertIn("Напоминание №1", result["lines"][0])
+        water = dict(row, id=3, text="Вода")
+        water_command = q.semantic_command(
+            '{"action":"done","target":"воде"}',
+            "Отметь напоминание о воде выполненным", NOW)
+        self.assertEqual(q.preview(water_command, [water], NOW_TS)["change"]["id"], 3)
         other = dict(row, id=2, text="Совещание с клиентом")
         with self.assertRaisesRegex(ValueError, "несколько"):
             q.preview(command, [row, other], NOW_TS)
