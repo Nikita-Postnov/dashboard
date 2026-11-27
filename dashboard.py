@@ -5805,6 +5805,19 @@ async def api_quick_parse(body: dict, request: Request = None):
     assistant_enabled = (body or {}).get("assistant_queries") is True
     if assistant_enabled:
         import quick_assistant
+        import quick_task_changes
+        try:
+            # No owner fallback for mutation previews.
+            uid = _strict_uid(request)
+            now = datetime.now(_quick_user_tz(uid))
+            command = quick_task_changes.parse(original, now)
+            if command is not None:
+                service = request.app.state.record_management
+                _, _, _, _, rows = service.read(uid, "todo")
+                result = quick_task_changes.preview(command, rows, now)
+                return {"ok": True, "direct": True, "ai": False, "items": [], "answer": result}
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
         action = quick_assistant.classify(original)
         if action:
             return await _quick_read_answer(action, request)

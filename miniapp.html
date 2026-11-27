@@ -19575,6 +19575,7 @@ window._qaResetParsed = function () {
 };
 window._qaChooseFiles = function (input, index) {
   if (document.getElementById('qadd-go').disabled) return;
+  _qaAnswer = null;
   if (index == null && _qaItems.length) {
     _qaItems.push({ type: 'note', text: '', files: [] }); index = _qaItems.length - 1;
   }
@@ -19643,9 +19644,10 @@ window._qaQuickModeChanged = function (mode) {
     _qaQuickRouteRender();
     return;
   }
+  _qaAnswer = null;
   _qaQuickMode = mode === 'shared' ? 'shared' : 'auto';
   if (_qaQuickMode === 'auto') _qaQuickSharedId = null;
-  _qaQuickRouteRender();
+  _qaRender();
   if (_qaQuickMode === 'shared' && !_qaSharedLists) return _qaLoadShared();
 };
 window._qaQuickListChanged = function (value) {
@@ -19872,6 +19874,7 @@ window._qaQrPreview = function (text) {
   if (typeof input.setSelectionRange === 'function') input.setSelectionRange(input.value.length, input.value.length);
 };
 window.qaddClose = function () {
+  if (_qaAnswer && _qaAnswer.change) _qaAnswer = null;
   //НП: Отменяем даже ожидающий разрешения запрос микрофона.
   window._qaMicRequest = (window._qaMicRequest || 0) + 1;
   window._qaMicStarting = false;
@@ -19904,9 +19907,10 @@ function _qaRender() {
       var lines = Array.isArray(answer.lines) ? answer.lines : [];
       box.innerHTML = '<div class="qadd-it"><strong>' + escHtml(answer.title || '') + '</strong>' +
         (lines.length ? lines.map(function (line) { return '<div class="qadd-note">' + escHtml(line) + '</div>'; }).join('') : '<div class="qadd-note">Нет записей</div>') +
-        (answer.section !== "expenses" && Number.isSafeInteger(answer.count) && answer.count >= 0 ? '<div class="qadd-note">Всего записей: ' + answer.count + '</div>' : '') +
+        (answer.section !== "expenses" && answer.section !== "mutation" && Number.isSafeInteger(answer.count) && answer.count >= 0 ? '<div class="qadd-note">Всего записей: ' + answer.count + '</div>' : '') +
         (answer.count > lines.length ? '<div class="qadd-note">Показано ' + lines.length + ' из ' + Number(answer.count) + '</div>' : '') +
-        '<div class="qadd-note">Только просмотр. Записи не изменены.</div></div>';
+        '<div class="qadd-note">Только просмотр. Записи не изменены.</div>' +
+        (answer.change && !_qaFiles.length ? '<button type="button"' + disabled + ' onclick="_qaApplyChange()">Подтвердить изменение</button>' : '') + '</div>';
     }
     go.textContent = _qaQuickMode === 'shared' ? 'Просмотреть' : (_qaFiles.length ? 'Продолжить' : 'Разобрать'); return;
   }
@@ -20039,7 +20043,7 @@ window.qaddGo = async function (options) {
     var d = await r.json();
     if (!d.ok) { toast(d.error || 'Не вышло'); return; }
     if (d.answer && typeof d.answer === 'object') {
-      _qaAnswer = d.answer; _qaItems = []; window._qaNoAi = false; return;
+      _qaAnswer = d.answer; _qaAnswer.input = text; _qaItems = []; window._qaNoAi = false; return;
     }
     _qaItems = d.items || []; window._qaNoAi = !d.ai && !d.direct;
     if (_qaFiles.length) {
@@ -20056,6 +20060,32 @@ async function _qaPost(url, body) {
   if (!r.ok || d.ok === false) throw new Error(d.error || d.detail || ('ошибка ' + r.status));
   return d;
 }
+window._qaApplyChange = async function () {
+  var go = document.getElementById('qadd-go');
+  var input = document.getElementById('qadd-in');
+  var answer = _qaAnswer;
+  if (go.disabled || !answer || !answer.change || _qaQuickMode !== 'auto' ||
+      _qaFiles.length || _qaItems.length || input.value.trim() !== answer.input ||
+      !document.getElementById('qadd-ov').classList.contains('show')) return;
+  var change = answer.change;
+  // Reuse the existing version-checked owner-scoped API. No deletion or arbitrary URL.
+  if (change.type !== 'todo' || ['done','priority','deadline_at'].indexOf(change.action) < 0 ||
+      !Array.isArray(change.ids) || change.ids.length !== 1 ||
+      !Array.isArray(change.expected) || change.expected.length !== 1) return;
+  _qaBusy(true); _qaRender();
+  try {
+    var result = await _qaPost('/api/records/bulk', change);
+    if (result.ok !== true) throw new Error('Нет подтверждения сервера');
+    _qaAnswer = null; input.value = '';
+    window.NPWorkspace?.clearContext('qadd-ov');
+    toast('Изменение сохранено');
+    if (typeof showTab === 'function' && (currentTab === 'todos' || currentTab === 'today')) showTab(currentTab);
+    qaddClose();
+  } catch (error) {
+    _qaAnswer = null;
+    toast('Не удалось подтвердить изменение. Проверь задачу и разбери команду заново.');
+  } finally { _qaBusy(false); _qaRender(); }
+};
 async function _qaSave() {
   var go = document.getElementById('qadd-go');
   _qaBusy(true); _qaRender(); go.textContent = '⏳';
