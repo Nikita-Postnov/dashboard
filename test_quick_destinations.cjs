@@ -263,3 +263,43 @@ test('read-only assistant answer is escaped and never creates a record', async (
   state.runtime._qaResetParsed();
   assert.equal(state.elements.get('qadd-items').innerHTML, '');
 });
+
+function taskChangeAnswer() {
+  return { ok: true, direct: true, items: [], answer: { title: 'Предпросмотр', section: 'mutation',
+    lines: ['Задача №7: Тест', 'Было: Не выполнена', 'Станет: Выполнена'], count: 3,
+    change: { type: 'todo', action: 'done', value: true, ids: [7], expected: [{ id: 7, revision: 'a'.repeat(64) }] } } };
+}
+test('task change preview does not write until separate confirmation', async () => {
+  const state = fixture(url => response(url === '/api/quick_parse' ? taskChangeAnswer() : { ok: true, count: 1 }));
+  state.elements.get('qadd-in').value = 'Выполни задачу №7';
+  await state.runtime.qaddGo();
+  assert.deepEqual(state.calls.map(x => x.url), ['/api/quick_parse']);
+  assert.match(state.elements.get('qadd-items').innerHTML, /Подтвердить изменение/);
+  await state.runtime._qaApplyChange();
+  assert.deepEqual(state.calls.map(x => x.url), ['/api/quick_parse', '/api/records/bulk']);
+  assert.deepEqual(state.calls[1].body, taskChangeAnswer().answer.change);
+  await state.runtime._qaApplyChange();
+  assert.equal(state.calls.length, 2);
+});
+test('edited or closed task preview cannot be applied', async () => {
+  const state = fixture(() => response(taskChangeAnswer()));
+  state.elements.get('qadd-in').value = 'Выполни задачу №7';
+  await state.runtime.qaddGo();
+  state.elements.get('qadd-in').value = 'Другая команда';
+  await state.runtime._qaApplyChange();
+  assert.equal(state.calls.length, 1);
+  state.runtime.qaddClose();
+  state.runtime.qaddOpen({ autoVoice: false });
+  await state.runtime._qaApplyChange();
+  assert.equal(state.calls.length, 1);
+});
+test('conflict clears task preview without silently retrying a write', async () => {
+  const state = fixture(url => url === '/api/quick_parse' ? response(taskChangeAnswer()) : response({ detail: 'Конфликт' }, 409));
+  state.elements.get('qadd-in').value = 'Выполни задачу №7';
+  await state.runtime.qaddGo();
+  await state.runtime._qaApplyChange();
+  await state.runtime._qaApplyChange();
+  assert.equal(state.calls.length, 2);
+  assert.equal(state.elements.get('qadd-in').value, 'Выполни задачу №7');
+  assert.doesNotMatch(state.elements.get('qadd-items').innerHTML, /Подтвердить изменение/);
+});
