@@ -4,6 +4,7 @@ import asyncio
 import json
 import sqlite3
 import tempfile
+import time
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -252,7 +253,8 @@ class ReminderChangeTests(unittest.TestCase):
                 "ENABLED_ACTIVE": 1, "ENABLED_PAUSED": 2, "ENABLED_DISABLED": 0,
                 "_SKIP_CALENDAR_KINDS": {"weekdays", "weekly", "monthly", "yearly", "multi_weekly"},
                 "_wake_bot": lambda: woken.append(True),
-                "asyncio": asyncio, "_tg_cleanup_rem_msgs": lambda rid: cleaned.append(rid) or 1,
+                "asyncio": asyncio, "time": time,
+                "_tg_cleanup_rem_msgs": lambda rid: cleaned.append(rid) or 1,
             }
             exec(compile(ast.Module(body=[node], type_ignores=[]), "dashboard.py", "exec"), scope)
             request = SimpleNamespace(state=SimpleNamespace(uid=10))

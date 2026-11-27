@@ -46,7 +46,8 @@ _STOP = {
     "о", "об", "обо", "про", "по", "для", "с", "со", "на", "в", "во",
     "к", "ко", "у", "за", "из", "от", "до", "мне", "меня", "моем", "моём",
     "моей", "моему", "напоминание", "напоминания", "напоминанию",
-    "напоминанием", "напоминании", "напоминаний", "следующее", "срабатывание",
+    "напоминанием", "напоминании", "напоминаний", "следующее", "следующего",
+    "срабатывание", "срабатывания", "срабатыванию", "срабатыванием", "срабатывании", "срабатываний",
 }
 _SUFFIXES = tuple(sorted({
     "иями", "ями", "ами", "ого", "его", "ому", "ему", "ыми", "ими",
@@ -112,7 +113,7 @@ def _parse_when(value, now):
     if re.search(r"\b(?:или|либо|примерно|когда-нибудь)\b", text):
         raise ValueError("Срок неоднозначен. Укажи одну дату и время.")
     local_now = now.astimezone(MSK)
-    relative = re.search(r"\bчерез\s+(\d{1,3})\s+(минут\w*|час\w*|дн\w*|недел\w*)\b", text)
+    relative = re.search(r"\bчерез\s+(\d{1,3})\s+(минут\w*|час\w*|дн\w*|день\w*|недел\w*)\b", text)
     if relative:
         if _TIME.search(text) or re.search(r"\b(?:завтра|послезавтра|сегодня)\b", text):
             raise ValueError("Указано несколько вариантов срока")
@@ -356,9 +357,11 @@ def preview(command, rows, now_ts, enabled_active=1, enabled_paused=2):
         raise ValueError("Напоминание уже активно или недоступно")
     if action in ("done", "skip") and enabled != enabled_active:
         raise ValueError("Сначала возобнови напоминание")
-    if action == "skip" and kind not in _REPEAT_KINDS:
+    if action == "skip" and (kind not in _REPEAT_KINDS or (kind == "every" and not row.get("interval_seconds"))):
         raise ValueError("Пропустить можно только поддерживаемое повторяющееся напоминание")
-    if action == "done" and kind != "once" and kind not in _REPEAT_KINDS:
+    if action == "done" and kind != "once" and (
+        kind not in _REPEAT_KINDS or (kind == "every" and not row.get("interval_seconds"))
+    ):
         raise ValueError("Этот тип напоминания нельзя отметить выполненным через ИИ")
     if action == "reschedule" and (kind != "once" or enabled not in (enabled_active, enabled_paused)):
         raise ValueError("Перенос времени через ИИ пока поддерживается только для разовых напоминаний")
@@ -453,7 +456,7 @@ def apply(database, uid, change, now_ts, compute_skip, audit,
             }
             audit_action = "resume"
         elif action == "skip":
-            if enabled != enabled_active or kind not in _REPEAT_KINDS:
+            if enabled != enabled_active or kind not in _REPEAT_KINDS or (kind == "every" and not current.get("interval_seconds")):
                 raise ReminderConflict("Это напоминание нельзя пропустить в текущем состоянии")
             attempt = conn.execute(
                 "SELECT 1 FROM reminder_delivery_attempts "
@@ -471,7 +474,9 @@ def apply(database, uid, change, now_ts, compute_skip, audit,
         elif action == "done":
             if enabled != enabled_active:
                 raise ReminderConflict("Сначала возобнови напоминание")
-            if kind != "once" and kind not in _REPEAT_KINDS:
+            if kind != "once" and (
+                kind not in _REPEAT_KINDS or (kind == "every" and not current.get("interval_seconds"))
+            ):
                 raise ReminderConflict("Этот тип напоминания нельзя отметить выполненным")
             if kind == "once":
                 updates = {"enabled": enabled_disabled, "escalate_count": 0,
