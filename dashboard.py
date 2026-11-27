@@ -2968,7 +2968,7 @@ def _groq_parse_when(text: str) -> dict:
                     "model": "openai/gpt-oss-120b",
                     "messages": [{"role": "user", "content": prompt}],
                     "temperature": 0,
-                    "response_format": response_format(prompt),
+                    "response_format": {"type": "json_object"},
                 },
             )
         if r.status_code != 200:
@@ -4508,7 +4508,7 @@ def _word_explain_ai(word: str) -> dict:
     except Exception as e:
         raise ValueError("Groq недоступен: " + type(e).__name__)
     if r.status_code != 200:
-        raise ProviderHTTPError(r.status_code, r.headers.get("retry-after"))
+        raise ValueError(f"Groq ответил {r.status_code}")
     raw = (r.json()["choices"][0]["message"]["content"] or "").replace("```json", "").replace("```", "")
     for cand in reversed(_wre.findall(r"\{.*\}", raw, _wre.S)):
         try:
@@ -5506,12 +5506,12 @@ def _quick_groq_llm(prompt):
             json={
                 "model": "openai/gpt-oss-120b",
                 "temperature": 0,
-                "response_format": {"type": "json_object"},
+                "response_format": response_format(prompt),
                 "messages": [{"role": "user", "content": prompt}],
             },
         )
     if r.status_code != 200:
-        raise ValueError(f"Groq ответил {r.status_code}")
+        raise ProviderHTTPError(r.status_code, r.headers.get("retry-after"))
     return r.json()["choices"][0]["message"]["content"] or ""
 
 
