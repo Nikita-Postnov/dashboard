@@ -82,11 +82,47 @@ class DeleteTests(unittest.TestCase):
         change=self.preview()
         with closing(colleagues.connect(self.path)) as db,db:
             db.execute("CREATE TABLE quick_colleague_deleted(uid INTEGER,id INTEGER,deleted_at INTEGER,snapshot TEXT,PRIMARY KEY(uid,id))")
-            db.execute("INSERT INTO quick_colleague_deleted VALUES(111,1,0,'{}')")
+            db.execute("INSERT INTO quick_colleague_deleted VALUES(111,1,2147483647,'{}')")
         import sqlite3
         with self.assertRaises(sqlite3.IntegrityError):
             q.apply(self.path,111,change)
         self.assertEqual(len(self.rows()),3)
+
+    def restore_preview(self, uid=111):
+        route=router.select("Восстанови коллегу №1")
+        self.assertEqual(route.kind,"colleague_restore")
+        return q.preview_restore(self.path,uid,route.command)["change"]
+
+    def test_restore_roundtrip_and_stale_delete(self):
+        old=self.rows()
+        deletion=self.preview()
+        q.apply(self.path,111,deletion)
+        change=self.restore_preview()
+        self.assertEqual(self.rows(),old[1:])
+        self.assertEqual(q.apply_restore(self.path,111,change)["restored"],1)
+        self.assertEqual(self.rows(),[dict(old[0],version=2)]+old[1:])
+        self.assertEqual(q.apply_restore(self.path,111,change)["restored"],1)
+        q.apply(self.path,111,deletion)
+        self.assertEqual(len(self.rows()),3)
+        q.apply(self.path,111,self.preview())
+        with self.assertRaises(edits.ColleagueConflict):
+            q.apply_restore(self.path,111,dict(change,request_id="a"*32,signature=q._sign(111,dict({k:v for k,v in change.items() if k!="signature"},request_id="a"*32))))
+
+    def test_restore_owner_expiry_duplicate(self):
+        with patch.object(q.time,"time",return_value=1000):
+            q.apply(self.path,111,self.preview())
+            change=self.restore_preview()
+            with self.assertRaises(ValueError):
+                q.apply_restore(self.path,222,change)
+            with self.assertRaises(edits.ColleagueNotFound):
+                self.restore_preview(222)
+            with closing(colleagues.connect(self.path)) as db,db:
+                db.execute("UPDATE colleague_contacts SET name='Тест Один' WHERE id=2")
+            with self.assertRaises(edits.ColleagueConflict):
+                q.apply_restore(self.path,111,change)
+        with patch.object(q.time,"time",return_value=1000+30*86400):
+            with self.assertRaises(edits.ColleagueNotFound):
+                self.restore_preview()
 
 if __name__=="__main__":
     unittest.main()
