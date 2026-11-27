@@ -22417,7 +22417,8 @@ window.loadDev = async function _devLazy () {
 <style>
 #np-task-wheel {position:fixed;inset:0;z-index:100002;background:#0007;display:flex;align-items:center;justify-content:center;padding:12px;box-sizing:border-box}
 #np-task-wheel[hidden]{display:none!important}
-#np-task-wheel .np-wheel-panel{width:min(100%,440px);background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:18px;padding:12px;box-sizing:border-box;max-height:95dvh;overflow:auto}
+#np-task-wheel .np-wheel-panel{width:min(100%,440px);background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:18px;padding:12px;box-sizing:border-box;max-height:calc(100dvh - 24px);overflow:auto;overscroll-behavior:contain}
+#np-task-wheel .np-wheel-panel > h3{margin:0 0 8px;font-size:16px;line-height:1.3}
 #np-task-wheel .np-wheel-columns{display:grid;grid-template-columns:1fr 1fr;gap:3px;position:relative}
 #np-task-wheel .np-wheel-column{text-align:center;min-width:0}
 #np-task-wheel .np-wheel-list{height:108px;overflow-y:auto;scroll-snap-type:y mandatory;overscroll-behavior:contain;scrollbar-width:none;box-sizing:border-box;padding:36px 0;touch-action:pan-y}
@@ -22426,10 +22427,16 @@ window.loadDev = async function _devLazy () {
 #np-task-wheel .np-wheel-item[aria-selected=true]{font-weight:750;background:var(--secondary);border-radius:8px}
 #np-task-wheel .np-calendar-nav{display:grid;grid-template-columns:44px 1fr 1fr 44px;gap:4px;margin-bottom:8px}#np-task-wheel .np-calendar-today-row{text-align:center;margin-bottom:8px}#np-task-wheel .np-calendar-today-row button{min-height:36px;padding:6px 20px}
 #np-task-wheel .np-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;text-align:center;margin-bottom:10px}
-#np-task-wheel .np-calendar-grid button{min-width:0;padding:0;min-height:36px}
+#npcore-miniapp body #np-task-wheel .np-calendar-grid{gap:3px;row-gap:3px;align-items:center;font-variant-numeric:tabular-nums}
+#npcore-miniapp body #np-task-wheel .np-calendar-grid > span{min-width:0;white-space:nowrap;overflow-wrap:normal;font-size:13px}
+#npcore-miniapp body #np-task-wheel .np-calendar-grid > button{box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:100%;min-width:0;height:38px;min-height:38px;padding:0 !important;white-space:nowrap !important;overflow-wrap:normal !important;word-break:normal !important;line-height:1 !important;font-size:14px !important;font-variant-numeric:tabular-nums}
 #np-task-wheel .np-calendar-grid button[aria-pressed=true]{background:var(--btn);color:var(--btn-text);font-weight:bold}
-#np-task-wheel .np-wheel-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
-#np-task-wheel .np-wheel-actions button{flex:1;min-height:44px}
+#npcore-miniapp body #np-task-wheel .np-calendar-nav{grid-template-columns:36px minmax(0,1fr) minmax(0,1fr) 36px;gap:4px;row-gap:4px}
+#npcore-miniapp body #np-task-wheel .np-calendar-nav > button{min-width:0;padding:0 !important;white-space:nowrap !important;min-height:38px}
+#npcore-miniapp body #np-task-wheel .np-calendar-nav > select{box-sizing:border-box;min-width:0;width:100%;padding:6px 4px;min-height:38px;font-size:14px}
+#npcore-miniapp body #np-task-wheel .np-calendar-today-row > button{min-height:36px;padding:6px 12px !important}
+#np-task-wheel .np-wheel-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;position:sticky;bottom:0;background:var(--bg);padding:6px 0 0;z-index:1}
+#npcore-miniapp body #np-task-wheel .np-wheel-actions > button{flex:1 1 0;min-width:0;min-height:44px;padding:8px 4px !important;font-size:13px !important}
 </style>
 <script id="np-task-date-wheel-script">
 (function(){
@@ -22542,8 +22549,9 @@ window.loadDev = async function _devLazy () {
     clearButton.hidden=locked;clearButton.style.display=locked?'none':'';clearButton.textContent=field===taskSource?'Без срока':'Очистить';
     calendar.hidden=mode==='time';columns.hidden=mode==='date';columns.style.display=mode==='date'?'none':'';
     panel.hidden=false;if(mode!=='time')renderCalendar();
-    if(mode!=='date'){syncing=true;values.forEach(function(_,i){renderColumn(i);});syncing=false;lists[0].focus();}
-    else calendar.querySelector('[aria-pressed=true]')?.focus();
+    if(mode!=='date'){syncing=true;values.forEach(function(_,i){renderColumn(i);});syncing=false;lists[0].focus({preventScroll:true});}
+    else calendar.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
+    heading.parentElement.scrollTop=0;
   }
   function eligible(field){return field && field.tagName==='INPUT' && /^(date|datetime-local|time)$/.test(field.type) && field!==taskSource && !field.disabled && !field.readOnly;}
   // Delegate to native fields so dynamically created forms use the same picker.
