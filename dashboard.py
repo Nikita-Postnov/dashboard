@@ -5912,6 +5912,17 @@ async def api_quick_parse(body: dict, request: Request = None):
             except ValueError as exc:
                 return {"ok": False, "error": str(exc)}
 
+        if route.kind == "shared_delete_restore":
+            import quick_shared_delete
+            S = _shared()
+            try:
+                answer = await asyncio.to_thread(quick_shared_delete.preview, S, uid, route.command)
+                return {"ok": True, "direct": True, "ai": False, "items": [], "answer": answer}
+            except (S.AccessDenied, S.NotFound):
+                return {"ok": False, "error": "Пункт не найден или недоступен."}
+            except (ValueError, S.Conflict, sqlite3.Error) as exc:
+                return {"ok": False, "error": str(exc) if not isinstance(exc, sqlite3.Error) else "Не удалось проверить пункт."}
+
         if route.kind == "reminder_delete_restore":
             import quick_reminder_delete
             try:
@@ -6129,6 +6140,21 @@ async def api_quick_colleagues_apply(body: dict, request: Request):
         return JSONResponse({"ok": False, "conflict": True, "error": str(error)}, status_code=409)
     except ValueError as error:
         return JSONResponse({"ok": False, "error": str(error)}, status_code=422)
+
+
+@app.post("/api/quick_shared/archive/apply")
+async def api_quick_shared_archive_apply(body: dict, request: Request):
+    import quick_shared_delete
+    uid = _strict_uid(request)
+    S = _shared()
+    try:
+        return await asyncio.to_thread(quick_shared_delete.apply, S, uid, body)
+    except (S.AccessDenied, S.NotFound):
+        return JSONResponse({"ok": False, "error": "Пункт не найден или недоступен."}, status_code=403)
+    except (ValueError, S.Conflict) as error:
+        return JSONResponse({"ok": False, "error": str(error)}, status_code=422)
+    except sqlite3.Error:
+        return JSONResponse({"ok": False, "error": "Не удалось сохранить изменение."}, status_code=409)
 
 
 @app.post("/api/quick_reminders/archive/apply")
