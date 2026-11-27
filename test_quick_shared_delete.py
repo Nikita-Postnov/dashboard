@@ -70,7 +70,7 @@ class SharedArchiveTests(unittest.TestCase):
         self.assertEqual(self.sql("SELECT text,quantity,unit,added_by,created_at FROM shared_items WHERE id=?",(restored["id"],)),before)
         self.assertEqual(self.sql("SELECT rev FROM shared_lists WHERE id=?",(self.lid,)),[(rev+2,)])
         self.assertEqual(self.sql("SELECT action FROM shared_events ORDER BY id"),[("add",),("del",),("add",)])
-        self.assertEqual(self.sql("SELECT action FROM shared_history ORDER BY id"),[("add",),("del",),("add",)])
+        self.assertEqual(self.sql("SELECT action FROM shared_history ORDER BY id"),[("create",),("add",),("del",),("add",)])
     def test_permissions_and_revocation(self):
         for uid in (333,444):
             with self.assertRaises(self.core.AccessDenied):
