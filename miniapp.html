@@ -20068,18 +20068,25 @@ window._qaApplyChange = async function () {
       _qaFiles.length || _qaItems.length || input.value.trim() !== answer.input ||
       !document.getElementById('qadd-ov').classList.contains('show')) return;
   var change = answer.change;
-  // Reuse the existing version-checked owner-scoped API. No deletion or arbitrary URL.
-  if (change.type !== 'todo' || ['done','priority','deadline_at'].indexOf(change.action) < 0 ||
-      !Array.isArray(change.ids) || change.ids.length !== 1 ||
-      !Array.isArray(change.expected) || change.expected.length !== 1) return;
+  // Each record type uses its own owner-scoped, revision-checked API.
+  var todoChange = change.type === 'todo' &&
+    ['done','priority','deadline_at'].indexOf(change.action) >= 0 &&
+    Array.isArray(change.ids) && change.ids.length === 1 &&
+    Array.isArray(change.expected) && change.expected.length === 1;
+  var reminderChange = change.type === 'reminder' &&
+    ['done','pause_until','pause_forever','resume','skip','reschedule'].indexOf(change.action) >= 0 &&
+    Number.isSafeInteger(change.id) && change.id > 0 &&
+    typeof change.expected_revision === 'string' && /^[a-f0-9]{64}$/.test(change.expected_revision);
+  if (!todoChange && !reminderChange) return;
   _qaBusy(true); _qaRender();
   try {
-    var result = await _qaPost('/api/records/bulk', change);
+    var result = await _qaPost(reminderChange ? '/api/quick_reminders/apply' : '/api/records/bulk', change);
     if (result.ok !== true) throw new Error('Нет подтверждения сервера');
     _qaAnswer = null; input.value = '';
     window.NPWorkspace?.clearContext('qadd-ov');
     toast('Изменение сохранено');
-    if (typeof showTab === 'function' && (currentTab === 'todos' || currentTab === 'today')) showTab(currentTab);
+    if (typeof showTab === 'function' &&
+        (currentTab === 'todos' || currentTab === 'today' || (reminderChange && currentTab === 'reminders'))) showTab(currentTab);
     qaddClose();
   } catch (error) {
     _qaAnswer = null;

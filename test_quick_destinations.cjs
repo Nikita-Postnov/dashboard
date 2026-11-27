@@ -303,3 +303,46 @@ test('conflict clears task preview without silently retrying a write', async () 
   assert.equal(state.elements.get('qadd-in').value, 'Выполни задачу №7');
   assert.doesNotMatch(state.elements.get('qadd-items').innerHTML, /Подтвердить изменение/);
 });
+
+
+function reminderChangeAnswer(action = 'pause_until') {
+  return { ok: true, direct: true, items: [], answer: { title: 'Предпросмотр изменения напоминания',
+    section: 'mutation', lines: ['Напоминание №42: Совещание', 'Разовое; состояние: Активно',
+      'Текущее срабатывание: 28.11.2026 10:00', 'Действие: Приостановить до 30.11.2026 09:00'],
+    count: 4, change: { type: 'reminder', id: 42, action,
+      value: action === 'pause_until' ? 1796022000 : null, expected_revision: 'b'.repeat(64) } } };
+}
+test('reminder change preview does not write until separate confirmation', async () => {
+  const state = fixture(url => response(url === '/api/quick_parse' ? reminderChangeAnswer() : { ok: true }));
+  state.elements.get('qadd-in').value = 'Приостанови напоминание о совещании до понедельника';
+  await state.runtime.qaddGo();
+  assert.deepEqual(state.calls.map(x => x.url), ['/api/quick_parse']);
+  assert.match(state.elements.get('qadd-items').innerHTML, /Подтвердить изменение/);
+  await state.runtime._qaApplyChange();
+  assert.deepEqual(state.calls.map(x => x.url), ['/api/quick_parse', '/api/quick_reminders/apply']);
+  assert.deepEqual(state.calls[1].body, reminderChangeAnswer().answer.change);
+  await state.runtime._qaApplyChange();
+  assert.equal(state.calls.length, 2);
+});
+test('edited or closed reminder preview cannot be applied', async () => {
+  const state = fixture(() => response(reminderChangeAnswer()));
+  state.elements.get('qadd-in').value = 'Приостанови напоминание о совещании';
+  await state.runtime.qaddGo();
+  state.elements.get('qadd-in').value = 'Другая команда';
+  await state.runtime._qaApplyChange();
+  assert.equal(state.calls.length, 1);
+  state.runtime.qaddClose();
+  state.runtime.qaddOpen({ autoVoice: false });
+  await state.runtime._qaApplyChange();
+  assert.equal(state.calls.length, 1);
+});
+test('reminder conflict clears confirmation and preserves the command', async () => {
+  const state = fixture(url => url === '/api/quick_parse' ? response(reminderChangeAnswer()) : response({ error: 'Напоминание изменилось' }, 409));
+  state.elements.get('qadd-in').value = 'Приостанови напоминание о совещании';
+  await state.runtime.qaddGo();
+  await state.runtime._qaApplyChange();
+  await state.runtime._qaApplyChange();
+  assert.equal(state.calls.length, 2);
+  assert.equal(state.elements.get('qadd-in').value, 'Приостанови напоминание о совещании');
+  assert.doesNotMatch(state.elements.get('qadd-items').innerHTML, /Подтвердить изменение/);
+});

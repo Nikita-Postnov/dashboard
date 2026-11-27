@@ -5837,6 +5837,33 @@ async def api_quick_parse(body: dict, request: Request = None):
                 return {"ok": True, "direct": True, "ai": False, "items": [], "answer": result}
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
+
+        import quick_reminder_changes
+        reminder_now = datetime.now(quick_reminder_changes.MSK)
+        try:
+            reminder_command = quick_reminder_changes.parse(original, reminder_now)
+            if reminder_command is None and quick_reminder_changes.semantic_candidate(original):
+                raw = await asyncio.to_thread(
+                    _quick_llm, quick_reminder_changes.semantic_prompt(original),
+                    lambda raw: quick_reminder_changes.valid_semantic(raw, original, reminder_now)
+                )
+                reminder_command = quick_reminder_changes.semantic_command(raw, original, reminder_now)
+                if reminder_command is None:
+                    raise ValueError("Такое действие с напоминанием пока не поддерживается.")
+            if reminder_command is not None:
+                reminders = quick_reminder_changes.list_for_user(
+                    DB_PATH, uid, ENABLED_ACTIVE, ENABLED_PAUSED
+                )
+                answer = quick_reminder_changes.preview(
+                    reminder_command, reminders, int(time.time()), ENABLED_ACTIVE, ENABLED_PAUSED
+                )
+                return {"ok": True, "direct": True, "ai": False, "items": [], "answer": answer}
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        except Exception as exc:
+            print(f"[quick_reminder_changes] preview: {type(exc).__name__}", flush=True)
+            return {"ok": False, "error": "Не удалось подготовить изменение напоминания. Записи не изменены."}
+
         action = quick_assistant.classify(original)
         if action:
             return await _quick_read_answer(action, request)
@@ -5950,6 +5977,27 @@ async def api_quick_parse(body: dict, request: Request = None):
         print(f"[quick_parse] ИИ не ответил: {type(e).__name__}", flush=True)
     # ИИ недоступен или ничего не понял — одной заметкой, тип можно сменить в окне
     return {"ok": True, "ai": False, "items": [{"type": "note", "text": text, "when": None, "at_ts": None}]}
+
+
+@app.post("/api/quick_reminders/apply")
+async def api_quick_reminders_apply(body: dict, request: Request):
+    import quick_reminder_changes
+    uid = _strict_uid(request)
+    try:
+        result = quick_reminder_changes.apply(
+            DB_PATH, uid, body, int(time.time()), _compute_skip_ts, _rem_audit,
+            ENABLED_ACTIVE, ENABLED_PAUSED, ENABLED_DISABLED, _SKIP_CALENDAR_KINDS,
+        )
+    except quick_reminder_changes.ReminderNotFound as error:
+        return JSONResponse({"ok": False, "error": str(error)}, status_code=404)
+    except quick_reminder_changes.ReminderConflict as error:
+        return JSONResponse({"ok": False, "conflict": True, "error": str(error)}, status_code=409)
+    except ValueError as error:
+        return JSONResponse({"ok": False, "error": str(error)}, status_code=422)
+    _wake_bot()
+    if result.pop("cleanup", False):
+        result["removed"] = await asyncio.to_thread(_tg_cleanup_rem_msgs, result["id"])
+    return result
 
 
 @app.get("/api/quick_notes")

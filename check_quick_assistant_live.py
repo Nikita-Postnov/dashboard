@@ -5,6 +5,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 import quick_assistant as qa
 import quick_task_changes as changes
+import quick_reminder_changes as reminders
 
 
 def main():
@@ -59,7 +60,29 @@ def main():
         failures += not ok
         print(json.dumps({"synthetic": phrase, "expected": [field, value, target],
                           "actual": actual, "ok": ok}, ensure_ascii=False))
-    print(f"LIVE_AI_CASES={len(cases) + len(change_cases)} FAILURES={failures}")
+    reminder_cases = [
+        ("Отметь напоминание о совещании выполненным", "done", "совещании"),
+        ("Приостанови напоминание о тренировке до понедельника в 09:00", "pause_until", "тренировке"),
+        ("Возобнови напоминание о воде", "resume", "воде"),
+        ("Пропусти следующее срабатывание напоминания о поливе", "skip", "поливе"),
+        ("Перенеси напоминание о встрече на завтра в 10:00", "reschedule", "встрече"),
+        ("Поставь напоминание о перерыве на паузу", "pause_forever", "перерыве"),
+    ]
+    for phrase, expected_action, expected_target in reminder_cases:
+        now = datetime(2026, 11, 27, 12, tzinfo=reminders.MSK)
+        try:
+            raw = env["_quick_llm"](reminders.semantic_prompt(phrase),
+                lambda raw: reminders.valid_semantic(raw, phrase, now))
+            actual = reminders.semantic_command(raw, phrase, now)
+        except Exception as exc:
+            print("REMINDER_PROBE_UNAVAILABLE", type(exc).__name__)
+            return 2
+        ok = bool(actual and actual["action"] == expected_action
+                  and reminders._fold(actual["target"]) == reminders._fold(expected_target))
+        failures += not ok
+        print(json.dumps({"synthetic": phrase, "expected": [expected_action, expected_target],
+                          "actual": actual, "ok": ok}, ensure_ascii=False))
+    print(f"LIVE_AI_CASES={len(cases) + len(change_cases) + len(reminder_cases)} FAILURES={failures}")
     return int(bool(failures))
 
 
