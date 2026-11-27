@@ -26,6 +26,8 @@ TASK_EXACT_ACTIONS = MappingProxyType({
     "rename": "text", "set_deadline": "deadline_at", "clear_deadline": "deadline_at",
 })
 
+REMINDER_EXACT_ACTIONS = frozenset({"rename", "set_time", "set_date"})
+
 REMINDER_ACTIONS = frozenset({"done", "pause_until", "pause_forever", "resume", "skip", "reschedule"})
 CREATE_TYPES = frozenset({"reminder", "todo", "note", "shop", "expense", "colleague"})
 
@@ -43,7 +45,7 @@ def _operations():
         yield Operation("read", action.split("_", 1)[0], action, False, False)
     for action in (*TASK_ACTIONS, *TASK_EXACT_ACTIONS):
         yield Operation("update", "todo", action, True, True)
-    for action in REMINDER_ACTIONS:
+    for action in REMINDER_ACTIONS | REMINDER_EXACT_ACTIONS:
         yield Operation("update", "reminder", action, True, True)
     for domain in CREATE_TYPES:
         yield Operation("create", domain, "create", True, False)

@@ -372,3 +372,17 @@ test('clearing deadline keeps null through confirmation', async () => {
   await state.runtime._qaApplyChange();
   assert.equal(state.calls[1].body.value, null);
 });
+
+test('reminder rename is escaped and applied only after confirmation', async () => {
+  const answer = reminderChangeAnswer('rename');
+  answer.answer.change.value = '<Новый текст>';
+  answer.answer.lines = ['Было: Совещание', 'Станет: <Новый текст>'];
+  const state = fixture(url => response(url === '/api/quick_parse' ? answer : {ok: true}));
+  state.elements.get('qadd-in').value = 'Переименуй напоминание №42 в «<Новый текст>»';
+  await state.runtime.qaddGo();
+  assert.equal(state.calls.length, 1);
+  assert.match(state.elements.get('qadd-items').innerHTML, /&lt;Новый текст&gt;/);
+  await state.runtime._qaApplyChange();
+  assert.deepEqual(state.calls.map(x => x.url), ['/api/quick_parse', '/api/quick_reminders/apply']);
+  assert.deepEqual(state.calls[1].body, answer.answer.change);
+});

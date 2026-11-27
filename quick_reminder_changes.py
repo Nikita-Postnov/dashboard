@@ -5,6 +5,7 @@ import re
 import sqlite3
 import quick_operation_registry as registry
 from datetime import datetime, timedelta, timezone
+from quick_task_changes import _explicit_deadline
 
 MSK = timezone(timedelta(hours=3), "MSK")
 _ACTIVE_ACTIONS = registry.REMINDER_ACTIONS
@@ -206,10 +207,58 @@ def _when_tail(text, relation):
     return matches[-1].group(1).strip()
 
 
+
+_EDIT_HEAD = re.compile(
+    r"^(?:(?:пожалуйста|можешь|можете|прошу)[ ,]+)*"
+    r"(?:переименуй\s+|измени\s+(?:текст|название|время|дату|периодичность|интервал|расписание)\s+)"
+    r"(?:(?:все|всех|несколько|мои|моих)\s+)*напоминан\w*\b", re.I
+)
+_NEW_TEXT = r'(?:«(?P<new_text>[^«»\r\n]{1,2000})»|"(?P<new_quoted>[^"\r\n]{1,2000})"|„(?P<new_lowquote>[^„“\r\n]{1,2000})“)'
+_EDIT_PATTERNS = (
+    ("rename", r"(?:переименуй\s+напоминание|измени\s+(?:текст|название)\s+напоминания)\s+" + _TARGET + r"\s+(?:в|на)\s+" + _NEW_TEXT),
+    ("set_time", r"измени\s+время\s+напоминания\s+" + _TARGET + r"\s+на\s+(?P<hour>\d{1,2}):(?P<minute>\d{2})"),
+    ("set_date", r"измени\s+дату\s+напоминания\s+" + _TARGET + r"\s+на\s+(?P<day>.+)"),
+)
+_ABSOLUTE_DATE = r"(?:20\d{2}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.20\d{2}|\d{1,2}\s+[а-яё]+(?:\s+20\d{2}(?:\s+года)?)?)"
+
+def _validate_text(value):
+    if (type(value) is not str or not value.strip() or len(value) > 2000
+            or any(ord(c) < 32 for c in value)):
+        raise ValueError("Укажи новый текст напоминания в кавычках")
+    return value.strip()
+
+def _parse_edit(clean, now):
+    for action, pattern in _EDIT_PATTERNS:
+        match = re.fullmatch(pattern, clean, re.I)
+        if not match:
+            continue
+        args = match.groupdict()
+        registry.require_operation("update", "reminder", action)
+        if action == "rename":
+            value = _validate_text(args.get("new_text") or args.get("new_quoted") or args.get("new_lowquote"))
+        elif action == "set_time":
+            hour, minute = int(args["hour"]), int(args["minute"])
+            if hour > 23 or minute > 59:
+                raise ValueError("Укажи корректное время ЧЧ:ММ")
+            value = (hour, minute)
+        else:
+            value = _fold(args["day"])
+            if not re.fullmatch(_ABSOLUTE_DATE + r"|сегодня|завтра|послезавтра", value):
+                raise ValueError("Укажи одну конкретную дату")
+        return {"action": action, "id": int(args["id"]) if args.get("id") else None,
+                "target": args.get("title") or args.get("quoted"), "value": value, "exact": True}
+    if _EDIT_HEAD.match(clean):
+        raise ValueError("Укажи номер напоминания или точное название, один новый текст, дату или время. Изменение периодичности пока не поддерживается.")
+    return None
+
+
 def parse(text, now):
     if not isinstance(text, str) or not 0 < len(text.strip()) <= 1500:
         return None
     clean = text.strip().rstrip(".!?").strip()
+    edit = _parse_edit(clean, now)
+    if edit is not None:
+        return edit
     for action, pattern in _PATTERNS:
         match = re.fullmatch(pattern, clean, re.I)
         if not match:
@@ -221,7 +270,14 @@ def parse(text, now):
         if action == "pause_until":
             value, _ = _parse_when(data["when"], now)
         elif action == "reschedule":
-            value, _ = _parse_when(data["when"], now)
+            exact_date = re.fullmatch(r"(?P<day>" + _ABSOLUTE_DATE + r")\s+в\s+(?P<hour>\d{1,2}):(?P<minute>\d{2})", data["when"], re.I)
+            if exact_date:
+                value = _explicit_deadline(exact_date.groupdict(), now.astimezone(MSK))
+            else:
+                # Absolute dates must not fall through to a permissive weekday parser.
+                if re.search(r"\b\d{1,2}[.]\d{1,2}[.]20\d{2}\b|\b\d{1,2}\s+[а-яё]+\s+20\d{2}\b", data["when"], re.I):
+                    raise ValueError("Укажи одну дату и время")
+                value, _ = _parse_when(data["when"], now)
         return {"action": action, "id": target_id, "target": target, "value": value}
     if _HEAD.match(clean) and not semantic_candidate(clean):
         raise ValueError("Укажи номер напоминания (№7) или его название в кавычках и одну команду.")
@@ -324,10 +380,12 @@ def _format_ts(value):
 
 def preview(command, rows, now_ts, enabled_active=1, enabled_paused=2):
     action = command.get("action")
-    if action not in _ACTIVE_ACTIONS:
+    if action not in _ACTIVE_ACTIONS | registry.REMINDER_EXACT_ACTIONS:
         raise ValueError("Недопустимое действие")
     if command.get("id") is not None:
         found = [row for row in rows if row.get("id") == command["id"]]
+    elif command.get("exact") is True:
+        found = [row for row in rows if _fold(row.get("text")) == _fold(command.get("target"))]
     else:
         terms = _target_terms(command.get("target"))
         if not terms:
@@ -356,9 +414,28 @@ def preview(command, rows, now_ts, enabled_active=1, enabled_paused=2):
         kind not in _REPEAT_KINDS or (kind == "every" and not row.get("interval_seconds"))
     ):
         raise ValueError("Этот тип напоминания нельзя отметить выполненным через ИИ")
+    value = command.get("value")
+    if action in registry.REMINDER_EXACT_ACTIONS:
+        if enabled not in (enabled_active, enabled_paused):
+            raise ValueError("Напоминание недоступно для редактирования")
+        if action == "rename":
+            value = _validate_text(value)
+        else:
+            if kind != "once":
+                raise ValueError("Изменение даты или времени пока доступно только для разового напоминания")
+            local_now = datetime.fromtimestamp(now_ts, MSK)
+            old_due = datetime.fromtimestamp(int(row["next_run_utc_ts"]), MSK)
+            if action == "set_time":
+                hour, minute = value
+                args = {"day": old_due.date().isoformat(), "hour": hour, "minute": minute}
+            else:
+                args = {"day": value, "hour": old_due.hour, "minute": old_due.minute}
+            value = _explicit_deadline(args, local_now)
+            action = "reschedule"
     if action == "reschedule" and (kind != "once" or enabled not in (enabled_active, enabled_paused)):
         raise ValueError("Перенос времени через ИИ пока поддерживается только для разовых напоминаний")
-    value = command.get("value")
+    if action == "reschedule" and row.get("precompleted_due_ts") is not None and row["precompleted_due_ts"] > now_ts:
+        raise ValueError("Сначала отмени предварительную отметку выполнения")
     if action in ("pause_until", "reschedule"):
         if type(value) is not int or value <= now_ts:
             raise ValueError("Новое время должно быть в будущем")
@@ -367,11 +444,12 @@ def preview(command, rows, now_ts, enabled_active=1, enabled_paused=2):
     kind_label = "Разовое" if kind == "once" else "Повторяющееся"
     labels = {
         "done": "Отметить выполненным",
-        "pause_until": "Приостановить до " + _format_ts(value),
+        "pause_until": "Приостановить до " + (_format_ts(value) if action == "pause_until" else ""),
         "pause_forever": "Приостановить без срока",
         "resume": "Возобновить",
         "skip": "Пропустить ближайшее срабатывание",
-        "reschedule": "Перенести на " + _format_ts(value),
+        "reschedule": "Перенести на " + (_format_ts(value) if action == "reschedule" else ""),
+        "rename": "Изменить текст",
     }
     lines = [
         "Напоминание №" + str(rid) + ": " + str(row.get("text") or "(без текста)"),
@@ -379,8 +457,13 @@ def preview(command, rows, now_ts, enabled_active=1, enabled_paused=2):
         "Текущее срабатывание: " + _format_ts(current_due),
         "Действие: " + labels[action],
     ]
+    if action == "rename":
+        lines.extend(["Было: " + str(row.get("text") or "(без текста)"), "Станет: " + value])
+    elif action == "reschedule":
+        lines.extend(["Было: " + _format_ts(current_due), "Станет: " + _format_ts(value)])
     no_change = (
-        (action == "pause_forever" and enabled == enabled_paused and row.get("pause_until_utc_ts") is None)
+        (action == "rename" and row.get("text") == value)
+        or (action == "pause_forever" and enabled == enabled_paused and row.get("pause_until_utc_ts") is None)
         or (action == "pause_until" and enabled == enabled_paused and row.get("pause_until_utc_ts") == value)
         or (action == "reschedule" and current_due == value)
     )
@@ -407,12 +490,14 @@ def apply(database, uid, change, now_ts, compute_skip, audit,
     if change.get("type") != "reminder" or type(change.get("id")) is not int or change["id"] < 1:
         raise ValueError("Некорректный номер напоминания")
     action, value = change.get("action"), change.get("value")
-    if action not in _ACTIVE_ACTIONS:
+    if type(action) is not str or action not in _ACTIVE_ACTIONS | {"rename"}:
         raise ValueError("Недопустимое действие")
+    if action == "rename":
+        value = _validate_text(value)
     if action in ("pause_until", "reschedule"):
         if type(value) is not int or value <= now_ts:
             raise ValueError("Новое время должно быть в будущем")
-    elif value is not None:
+    elif action != "rename" and value is not None:
         raise ValueError("Для этой команды не требуется новое время")
     expected = change.get("expected_revision")
     if not isinstance(expected, str) or not re.fullmatch(r"[a-f0-9]{64}", expected):
@@ -433,7 +518,7 @@ def apply(database, uid, change, now_ts, compute_skip, audit,
             raise ReminderConflict("Напоминание изменилось. Получи новый предпросмотр.")
         kind, enabled = current["kind"], int(current["enabled"])
         due = int(current["next_run_utc_ts"])
-        if action in ("done", "pause_until", "pause_forever", "skip", "reschedule"):
+        if action in ("done", "pause_until", "pause_forever", "skip", "reschedule", "rename"):
             attempt = conn.execute(
                 "SELECT 1 FROM reminder_delivery_attempts "
                 "WHERE reminder_id=? AND scheduled_ts=? LIMIT 1",
@@ -442,7 +527,15 @@ def apply(database, uid, change, now_ts, compute_skip, audit,
             if attempt:
                 raise ReminderConflict("Отправка уже началась или завершилась. Обнови напоминание.")
         updates, audit_action = {}, action
-        if action in ("pause_until", "pause_forever"):
+        if action == "rename":
+            if enabled not in (enabled_active, enabled_paused):
+                raise ReminderConflict("Напоминание больше недоступно")
+            # A generated task reminder inherits its title from the task.
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='todo_auto_reminders'").fetchone():
+                if conn.execute("SELECT 1 FROM todo_auto_reminders WHERE user_id=? AND reminder_id=?", (int(uid), change["id"])).fetchone():
+                    raise ReminderConflict("Измени текст связанной задачи, а не автоматического напоминания")
+            updates = {"text": value}
+        elif action in ("pause_until", "pause_forever"):
             if enabled not in (enabled_active, enabled_paused):
                 raise ReminderConflict("Напоминание больше нельзя приостановить")
             updates = {"enabled": enabled_paused, "pause_until_utc_ts": value}
@@ -492,6 +585,11 @@ def apply(database, uid, change, now_ts, compute_skip, audit,
         elif action == "reschedule":
             if kind != "once" or enabled not in (enabled_active, enabled_paused):
                 raise ReminderConflict("Перенос через ИИ доступен только для разового напоминания")
+            if current.get("precompleted_due_ts") is not None and current["precompleted_due_ts"] > now_ts:
+                raise ReminderConflict("Сначала отмени предварительную отметку выполнения")
+            if conn.execute("SELECT 1 FROM reminder_delivery_attempts WHERE reminder_id=? AND scheduled_ts=? LIMIT 1",
+                            (change["id"], value)).fetchone():
+                raise ReminderConflict("На новое время уже существует запись доставки")
             updates = {"next_run_utc_ts": value, "precompleted_due_ts": None}
             audit_action = "edit"
         tagged = audit.tag(conn, change["id"], audit_action, "dashboard", int(uid))
