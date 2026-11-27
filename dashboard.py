@@ -5912,6 +5912,14 @@ async def api_quick_parse(body: dict, request: Request = None):
             except ValueError as exc:
                 return {"ok": False, "error": str(exc)}
 
+        if route.kind == "reminder_delete_restore":
+            import quick_reminder_delete
+            try:
+                answer = await asyncio.to_thread(quick_reminder_delete.preview, DB_PATH, uid, route.command)
+                return {"ok": True, "direct": True, "ai": False, "items": [], "answer": answer}
+            except (ValueError, sqlite3.Error) as exc:
+                return {"ok": False, "error": str(exc) if isinstance(exc, ValueError) else "Не удалось проверить напоминание."}
+
         if route.kind == "task_delete_restore":
             import quick_task_delete
             try:
@@ -6121,6 +6129,20 @@ async def api_quick_colleagues_apply(body: dict, request: Request):
         return JSONResponse({"ok": False, "conflict": True, "error": str(error)}, status_code=409)
     except ValueError as error:
         return JSONResponse({"ok": False, "error": str(error)}, status_code=422)
+
+
+@app.post("/api/quick_reminders/archive/apply")
+async def api_quick_reminder_archive_apply(body: dict, request: Request):
+    import quick_reminder_delete
+    uid = _strict_uid(request)
+    try:
+        result = await asyncio.to_thread(quick_reminder_delete.apply, DB_PATH, uid, body, _rem_audit)
+        _wake_bot()
+        return result
+    except ValueError as error:
+        return JSONResponse({"ok": False, "error": str(error)}, status_code=422)
+    except sqlite3.Error:
+        return JSONResponse({"ok": False, "error": "Не удалось сохранить изменение."}, status_code=409)
 
 
 @app.post("/api/quick_tasks/archive/apply")

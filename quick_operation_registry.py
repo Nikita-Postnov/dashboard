@@ -62,11 +62,12 @@ def _operations():
     for domain in CREATE_TYPES:
         yield Operation("create", domain, "create", True, False)
     for domain in CREATE_TYPES:
-        yield Operation("delete", domain, "delete", True, True, domain in ("colleague", "expense", "note", "todo"))
+        yield Operation("delete", domain, "delete", True, True, domain in ("colleague", "expense", "note", "todo", "reminder"))
     yield Operation("restore", "colleague", "restore", True, True)
     yield Operation("restore", "expense", "restore", True, True)
     yield Operation("restore", "note", "restore", True, True)
     yield Operation("restore", "todo", "restore", True, True)
+    yield Operation("restore", "reminder", "restore", True, True)
 
 OPERATIONS = MappingProxyType({
     (op.mode, op.domain, op.action): op for op in _operations()

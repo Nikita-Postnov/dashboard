@@ -24,7 +24,7 @@ class RegistryTests(unittest.TestCase):
     def test_creation_policy_and_delete_disabled(self):
         for domain in r.CREATE_TYPES:
             self.assertTrue(r.require_operation("create", domain, "create").requires_confirmation)
-            if domain in ("colleague", "expense", "note", "todo"):
+            if domain in ("colleague", "expense", "note", "todo", "reminder"):
                 op = r.require_operation("delete", domain, "delete")
                 self.assertTrue(op.requires_confirmation and op.requires_revision)
             else:
