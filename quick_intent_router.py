@@ -24,6 +24,11 @@ def select(text, task_now=None, reminder_now=None, *, enabled=True):
     """Route one assistant command, preserving manual capture and direct parsers."""
     if not enabled:
         return Route("capture")
+    restoration = quick_colleague_delete.parse_restore(text)
+    if restoration is not None:
+        return Route("colleague_restore", command=restoration)
+    if re.match(r"^(?:(?:пожалуйста|можешь|можете|прошу)[ ,]+)*(?:восстанови(?:ть|те)?|верни)\b[^\n]{0,100}\bколлег\w*", text.strip(), re.I):
+        raise ValueError("Укажи одну удалённую карточку: Восстанови коллегу №42.")
     deletion = quick_colleague_delete.parse(text)
     if deletion is not None:
         return Route('colleague_delete', command=deletion)
