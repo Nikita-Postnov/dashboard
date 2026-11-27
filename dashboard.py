@@ -5912,6 +5912,14 @@ async def api_quick_parse(body: dict, request: Request = None):
             except ValueError as exc:
                 return {"ok": False, "error": str(exc)}
 
+        if route.kind == "note_delete_restore":
+            import quick_note_delete
+            try:
+                answer = await asyncio.to_thread(quick_note_delete.preview, request.app.state.record_management, _ATTACH_DIR, uid, route.command)
+                return {"ok": True, "direct": True, "ai": False, "items": [], "answer": answer}
+            except (ValueError, OSError) as exc:
+                return {"ok": False, "error": str(exc) if isinstance(exc, ValueError) else "Не удалось проверить архив или вложения. Записи не изменены."}
+
         if route.kind == "note_exact":
             import quick_note_changes
             try:
@@ -6105,6 +6113,18 @@ async def api_quick_colleagues_apply(body: dict, request: Request):
         return JSONResponse({"ok": False, "conflict": True, "error": str(error)}, status_code=409)
     except ValueError as error:
         return JSONResponse({"ok": False, "error": str(error)}, status_code=422)
+
+
+@app.post("/api/quick_notes/archive/apply")
+async def api_quick_note_archive_apply(body: dict, request: Request):
+    import quick_note_delete
+    uid = _strict_uid(request)
+    try:
+        return await asyncio.to_thread(quick_note_delete.apply, request.app.state.record_management, _ATTACH_DIR, uid, body)
+    except ValueError as error:
+        return JSONResponse({"ok": False, "error": str(error)}, status_code=422)
+    except OSError:
+        return JSONResponse({"ok": False, "error": "Не удалось завершить операцию. Проверь список и архив перед повтором."}, status_code=409)
 
 
 @app.post("/api/quick_expenses/apply")
