@@ -245,3 +245,20 @@ test('pending save blocks repeat actions and changes', async () => {
   assert.equal(state.elements.get('qadd-in').disabled, false);
 });
 
+
+test('read-only assistant answer is escaped and never creates a record', async () => {
+  const state = fixture(() => response({ ok: true, direct: true, items: [], answer: {
+    title: 'Задачи', lines: ['<img src=x onerror=alert(1)>'], count: 1, section: 'todos'
+  }}));
+  state.elements.get('qadd-in').value = 'Какие задачи у меня на сегодня?';
+  await state.runtime.qaddGo();
+  assert.equal(state.calls[0].body.assistant_queries, true);
+  assert.equal(state.runtime._qaItems.length, 0);
+  assert.match(state.elements.get('qadd-items').innerHTML, /&lt;img/);
+  assert.doesNotMatch(state.elements.get('qadd-items').innerHTML, /<img/);
+  assert.notEqual(state.elements.get('qadd-go').textContent, 'Сохранить');
+  await state.runtime.qaddGo();
+  assert.deepEqual(state.calls.map(x => x.url), ['/api/quick_parse', '/api/quick_parse']);
+  state.runtime._qaResetParsed();
+  assert.equal(state.elements.get('qadd-items').innerHTML, '');
+});

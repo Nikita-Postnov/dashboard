@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Independent focused verification; no services, keys, or live data needed.
+set -Eeuo pipefail
+cd "$(dirname "$0")/.."
+python3 -m py_compile dashboard.py quick_assistant.py
+python3 -m unittest -v test_quick_assistant.py test_quick_voice_ai_review.py
+node --test test_quick_voice_ai_ui.cjs test_quick_destinations.cjs test_quick_draft.cjs test_quick_shared_entry.cjs
+echo "=== QUICK ASSISTANT TESTS PASSED ==="

@@ -19567,10 +19567,11 @@ window._storagePreview=function(rel,name,kind){
 
 // ─────── QUICKADD v1: «✨» — пишешь как есть, ИИ раскладывает по разделам ───────
 var _qaItems = [];
+var _qaAnswer = null;
 var _qaFiles = [];
 window._qaResetParsed = function () {
   _qaItems.forEach(function (item) { _qaFiles = _qaFiles.concat(item.files || []); });
-  _qaItems = []; _qaRender();
+  _qaItems = []; _qaAnswer = null; _qaRender();
 };
 window._qaChooseFiles = function (input, index) {
   if (document.getElementById('qadd-go').disabled) return;
@@ -19826,7 +19827,7 @@ window.qaddExample = function (button) {
   }
   input.value += (input.value && !/\n$/.test(input.value) ? '\n' : '') + command;
   window._qaVoiceError(false);
-  window._qaNoAi = false;
+  window._qaNoAi = false; _qaAnswer = null;
   _qaRender();
   _focusField(input);
   if (typeof input.setSelectionRange === 'function') {
@@ -19864,7 +19865,7 @@ window._qaQrPreview = function (text) {
     toast('Сначала сохраню или уберу разобранные записи'); return;
   }
   input.value += (input.value && !/\n$/.test(input.value) ? '\n' : '') + text;
-  window._qaNoAi = false;
+  window._qaNoAi = false; _qaAnswer = null;
   _qaRender();
   window.NPWorkspace?.snapshot(overlay, true);
   _focusField(input);
@@ -19896,7 +19897,18 @@ function _qaRender() {
   _qaQuickRouteRender();
   var fileBox = document.getElementById('qadd-files-list');
   if (fileBox) fileBox.innerHTML = _draftFilesMarkup(_qaFiles, '_qaRemoveFile.bind(null,null)');
-  if (!_qaItems.length) { box.innerHTML = ''; go.textContent = _qaQuickMode === 'shared' ? 'Просмотреть' : (_qaFiles.length ? 'Продолжить' : 'Разобрать'); return; }
+  if (!_qaItems.length) {
+    box.innerHTML = '';
+    if (_qaAnswer && _qaQuickMode === 'auto') {
+      var answer = _qaAnswer;
+      var lines = Array.isArray(answer.lines) ? answer.lines : [];
+      box.innerHTML = '<div class="qadd-it"><strong>' + escHtml(answer.title || '') + '</strong>' +
+        (lines.length ? lines.map(function (line) { return '<div class="qadd-note">' + escHtml(line) + '</div>'; }).join('') : '<div class="qadd-note">Нет записей</div>') +
+        (answer.count > lines.length ? '<div class="qadd-note">Показано ' + lines.length + ' из ' + Number(answer.count) + '</div>' : '') +
+        '<div class="qadd-note">Только просмотр. Записи не изменены.</div></div>';
+    }
+    go.textContent = _qaQuickMode === 'shared' ? 'Просмотреть' : (_qaFiles.length ? 'Продолжить' : 'Разобрать'); return;
+  }
   go.textContent = go.disabled ? '⏳' : 'Сохранить' + (_qaItems.length > 1 ? ' (' + _qaItems.length + ')' : '');
   box.innerHTML = _qaItems.map(function (it, i) {
     var opts = Object.keys(_QA_T).map(function (k) {
@@ -19988,6 +20000,7 @@ window.qaddGo = async function (options) {
   var go = document.getElementById('qadd-go');
   if (go.disabled) return;
   if (_qaItems.length) return _qaSave();
+  _qaAnswer = null;
   var text = document.getElementById('qadd-in').value.trim();
   if (_qaQuickMode === 'shared') {
     if (_qaFiles.length) {
@@ -20021,9 +20034,12 @@ window.qaddGo = async function (options) {
   _qaBusy(true); go.textContent = '⏳';
   try {
     var r = await fetch('/api/quick_parse', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                              body: JSON.stringify({ text: text, source: options && options.source === 'voice' ? 'voice' : 'text' }) });
+                                              body: JSON.stringify({ text: text, source: options && options.source === 'voice' ? 'voice' : 'text', assistant_queries: !_qaFiles.length }) });
     var d = await r.json();
     if (!d.ok) { toast(d.error || 'Не вышло'); return; }
+    if (d.answer && typeof d.answer === 'object') {
+      _qaAnswer = d.answer; _qaItems = []; window._qaNoAi = false; return;
+    }
     _qaItems = d.items || []; window._qaNoAi = !d.ai && !d.direct;
     if (_qaFiles.length) {
       if (_qaItems.length === 1 && ['note', 'todo', 'reminder'].indexOf(_qaItems[0].type) >= 0) _qaItems[0].files = _qaFiles;
