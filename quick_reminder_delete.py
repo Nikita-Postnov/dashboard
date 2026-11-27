@@ -38,6 +38,8 @@ def _guard(c,row,now):
         raise ValueError("Напоминание уже обрабатывается или предварительно выполнено")
     if _exists(c,"todo_auto_reminders") and c.execute("SELECT 1 FROM todo_auto_reminders WHERE reminder_id=?",(row["id"],)).fetchone():
         raise ValueError("Напоминание связано с задачей")
+    if _exists(c,"meter_prefs") and c.execute("SELECT 1 FROM meter_prefs WHERE reminder_id=?",(row["id"],)).fetchone():
+        raise ValueError("Напоминание связано со счётчиками")
     if c.execute("SELECT 1 FROM reminder_delivery_attempts WHERE reminder_id=? AND scheduled_ts=?",(row["id"],row["next_run_utc_ts"])).fetchone():
         raise ValueError("Отправка уже началась или завершилась")
     if row.get("pause_until_utc_ts") is not None and row["pause_until_utc_ts"]<=now:
