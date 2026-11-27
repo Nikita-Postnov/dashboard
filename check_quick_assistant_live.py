@@ -78,7 +78,7 @@ def main():
             print("REMINDER_PROBE_UNAVAILABLE", type(exc).__name__)
             return 2
         ok = bool(actual and actual["action"] == expected_action
-                  and reminders._fold(actual["target"]) == reminders._fold(expected_target))
+                  and reminders._target_terms(actual["target"]) == reminders._target_terms(expected_target))
         failures += not ok
         print(json.dumps({"synthetic": phrase, "expected": [expected_action, expected_target],
                           "actual": actual, "ok": ok}, ensure_ascii=False))

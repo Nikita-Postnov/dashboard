@@ -101,6 +101,8 @@ class ReminderChangeTests(unittest.TestCase):
         self.assertEqual(command["action"], "done")
         self.assertEqual(command["target"], "совещании")
         self.assertTrue(q.valid_semantic(raw, phrase, NOW))
+        with_prep = json.dumps({"action": "done", "target": "о совещании"}, ensure_ascii=False)
+        self.assertTrue(q.valid_semantic(with_prep, phrase, NOW))
         for bad in (
             '{"action":"delete","target":"совещании"}',
             '{"action":"done","target":"чужая запись"}',
@@ -141,6 +143,10 @@ class ReminderChangeTests(unittest.TestCase):
             "Отметь напоминание о совещании выполненным", NOW)
         result = q.preview(command, [row], NOW_TS)
         self.assertEqual(result["change"]["id"], 1)
+        with_preposition = q.semantic_command(
+            '{"action":"done","target":"о совещании"}',
+            "Отметь напоминание о совещании выполненным", NOW)
+        self.assertEqual(q.preview(with_preposition, [row], NOW_TS)["change"]["id"], 1)
         self.assertIn("Напоминание №1", result["lines"][0])
         water = dict(row, id=3, text="Вода")
         water_command = q.semantic_command(
