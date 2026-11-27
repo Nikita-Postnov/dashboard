@@ -442,3 +442,18 @@ test('colleague edit requires confirmation and uses the existing card version', 
   assert.deepEqual(state.calls.map(x=>x.url),['/api/quick_parse','/api/quick_colleagues/apply']);
   assert.deepEqual(state.calls[1].body,answer.answer.change);
 });
+
+test('colleague deletion requires separate explicit confirmation', async () => {
+  const answer = reminderChangeAnswer();
+  answer.answer.change = {type:'colleague',id:42,action:'delete',version:3,request_id:'a'.repeat(32),signature:'b'.repeat(64),expires:2000000000};
+  answer.answer.lines = ['Удаление карточки <QA>'];
+  const state = fixture(url => response(url === '/api/quick_parse' ? answer : {ok:true,deleted:1,count:1}));
+  state.elements.get('qadd-in').value = 'Удали коллегу №42';
+  await state.runtime.qaddGo();
+  assert.equal(state.calls.length,1);
+  assert.match(state.elements.get('qadd-items').innerHTML,/Подтвердить удаление/);
+  assert.match(state.elements.get('qadd-items').innerHTML,/&lt;QA&gt;/);
+  await state.runtime._qaApplyChange();
+  assert.deepEqual(state.calls.map(x=>x.url),['/api/quick_parse','/api/quick_colleagues/apply']);
+  assert.deepEqual(state.calls[1].body,answer.answer.change);
+});
