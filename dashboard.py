@@ -5779,6 +5779,34 @@ async def api_quick_parse(body: dict, request: Request = None):
     import quick_notes
     original = str((body or {}).get("text") or "").strip()
 
+    if (body or {}).get("assistant_queries") is True:
+        import quick_assistant
+        action = quick_assistant.classify(original)
+        if action:
+            uid = _strict_uid(request)
+            now = datetime.now(_quick_user_tz(uid))
+            try:
+                if action.startswith("tasks_"):
+                    # Legacy unscoped list storage must never leak to another account.
+                    if uid != _ADMIN_USER_ID and isinstance(_read_json(_TODOS_PATH), list):
+                        tasks = []
+                    else:
+                        tasks = await api_todos(request)
+                    result = quick_assistant.answer(action, now, tasks=tasks)
+                elif action == "reminders_today":
+                    data = await api_reminders_list(request)
+                    result = quick_assistant.answer(action, now, reminders=data["items"])
+                else:
+                    month = now.date().replace(day=1)
+                    if action == "expenses_previous":
+                        month = (month - timedelta(days=1)).replace(day=1)
+                    data = await api_expenses(request, month.strftime("%Y-%m"))
+                    result = quick_assistant.answer(action, now, expenses=data)
+                return {"ok": True, "direct": True, "ai": False, "items": [], "answer": result}
+            except Exception as exc:
+                print(f"[quick_assistant] {type(exc).__name__}", flush=True)
+                return {"ok": False, "error": "Не удалось получить данные. Записи не изменены."}
+
     colleague = _quick_colleague_command(original)
     if colleague is not None:
         colleague = await asyncio.to_thread(_quick_normalize_colleague, colleague)
