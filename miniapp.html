@@ -3051,18 +3051,22 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
     </details>
     <details class="sh-help-topic">
       <summary>Напомнить всем о списке</summary>
-      <p>Открыть список → <b>«Напомнить всем»</b> → <b>«Отправить всем»</b>. Бот сразу ставит сообщение в очередь участникам, включая меня.</p>
+      <p>Открыть список → <b>«Напоминания»</b> → <b>«Отправить всем сейчас»</b> → <b>«Отправить всем»</b>. Бот сразу ставит сообщение в очередь участникам, включая меня.</p>
       <p>Получат только вступившие участники с включёнными уведомлениями. Повторить можно через минуту. Если передумал — <b>«Отмена»</b> до отправки.</p>
     </details>
     <details class="sh-help-topic">
       <summary>Напомнить себе</summary>
       <ol>
-        <li>Открыть список → <b>«Напомнить мне»</b>.</li>
+        <li>Открыть список → <b>«Напоминания»</b> → <b>«Личное напоминание»</b>.</li>
         <li>Выбрать весь список или один пункт, поставить дату и время. Время — как на моём устройстве.</li>
         <li>При желании дописать текст → <b>«Сохранить напоминание»</b>.</li>
       </ol>
-      <p>Сообщение приходит <b>только мне в ЛС</b>. Другие участники не видят мои напоминания. Чтобы отменить: снова открыть <b>«Напомнить мне»</b> → <b>«Отменить»</b>.</p>
+      <p>Сообщение приходит <b>только мне в ЛС</b>. Другие участники не видят мои напоминания. Чтобы отменить: снова открыть <b>«Напоминания» → «Личное напоминание»</b> → <b>«Удалить»</b>.</p>
       <p>Выполненный или удалённый пункт отменяет напоминание о нём. Выход из списка и архивирование тоже отменяют напоминания. Кнопка «Без уведомлений» отключает сводки и общие напоминания, а мои личные остаются.</p>
+    </details>
+    <details class="sh-help-topic">
+      <summary>Отправить список по расписанию</summary>
+      <p>Открыть список → <b>«Напоминания»</b>. Выбрать себя или других участников, первую дату и время по МСК, периодичность и состав списка. Нажать <b>«Подтвердить отправку по расписанию»</b>. В этом же окне можно отменить запланированную отправку.</p>
     </details>
     <details class="sh-help-topic">
       <summary>Показать список на «Сегодня»</summary>
@@ -7352,9 +7356,7 @@ function _shRenderList(box, d, people) {
     '<button class="np-action-primary" onclick="shGroupEdit()">📁 Создать группу</button>' +
     '<button onclick="shSaveTemplate()">Сохранить как шаблон</button>' +
     '<button onclick="NPWorkspace.showSharedHistory(' + d.id + ')">🕘 История</button>' +
-    '<button onclick="shPersonalReminders(' + d.id + ')">🔔 Напомнить мне</button>' +
-    '<button onclick="shRemindAll(' + d.id + ')">📣 Напомнить всем</button>' +
-    '<button onclick="shListSchedules(' + d.id + ')">🔔 Отправить список по расписанию</button>' +
+    '<button onclick="shListSchedules(' + d.id + ')">🔔 Напоминания</button>' +
     '<button onclick="shAndroidWidget(' + d.id + ')">На рабочий стол Android</button>' +
     (done.length ? '<button class="np-action-danger" onclick="shClear(' + d.id + ')">🧹 Убрать отмеченное (' + done.length + ')</button>' : '') +
     (d.role === 'owner' && !people ? '<button class="np-action-primary" onclick="shPicker()">➕ Позвать</button>' : '') +
@@ -7445,7 +7447,7 @@ window.shListSchedules = function (listId) {
   var old = document.getElementById('records-sheet'); if (old) old.remove();
   var overlay = document.createElement('div'); overlay.id = 'records-sheet'; overlay.className = 'workspace-sheet';
   var box = document.createElement('div'); box.className = 'workspace-sheet-box';
-  box.setAttribute('role','dialog'); box.setAttribute('aria-modal','true'); box.setAttribute('aria-label','Отправить список по расписанию');
+  box.setAttribute('role','dialog'); box.setAttribute('aria-modal','true'); box.setAttribute('aria-label','Напоминания о списке');
   function node(tag, text) { var x = document.createElement(tag); if (text !== undefined) x.textContent = text; return x; }
   function button(text, action) { var x = node('button',text); x.type = 'button'; x.onclick = action; return x; }
   function alive() { return document.getElementById('records-sheet') === overlay; }
@@ -7468,12 +7470,16 @@ window.shListSchedules = function (listId) {
   var rows = node('div'), listHeading = node('h3','Запланированные отправки');
   var close = button('Закрыть',function(){if(!busy) overlay.remove();});
   var refresh = button('Обновить',load);
+  var personal = button('Личное напоминание',function(){if(!busy&&alive())window.shPersonalReminders(listId);});
+  var sendNow = button('Отправить всем сейчас',function(){if(!busy&&alive())window.shRemindAll(listId);});
+  var quickActions = node('div');quickActions.className='workspace-row';quickActions.style.cssText='display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 12px';quickActions.append(personal,sendNow);
   var save = button('Подтвердить отправку по расписанию',saveSchedule); save.className='np-action-primary'; save.disabled=true;
   var form = node('form'); form.append(recipients,dateLabel,date,repeatLabel,repeat,onlyLabel,preview,error,save);
   form.onsubmit=function(event){event.preventDefault();saveSchedule();};
-  box.append(node('h2','Отправить список по расписанию'),
+  box.append(node('h2','Напоминания о списке'),close,quickActions,
+    node('h3','Отправить список по расписанию'),
     node('p','Бот пришлёт актуальный список выбранным участникам в личные сообщения. Получатель может отключить уведомления или отменить отправку.'),
-    close,form,listHeading,refresh,rows);
+    form,listHeading,refresh,rows);
   overlay.append(box); document.body.append(overlay);
   overlay.addEventListener('keydown',function(event){if(event.key==='Escape'){event.preventDefault();close.click();}});
   function selected(){return controls.filter(function(c){return c.input.checked&&!c.muted;});}
@@ -7482,7 +7488,7 @@ window.shListSchedules = function (listId) {
     save.disabled=busy||!ready||!selected().length||!date.value;
   }
   [date,repeat,onlyOpen].forEach(function(x){x.onchange=updatePreview;});
-  function lock(value){busy=value;[date,repeat,onlyOpen,close,refresh].forEach(function(x){x.disabled=value;});controls.forEach(function(c){c.input.disabled=value||c.muted;});updatePreview();}
+  function lock(value){busy=value;[date,repeat,onlyOpen,close,refresh,personal,sendNow].forEach(function(x){x.disabled=value;});controls.forEach(function(c){c.input.disabled=value||c.muted;});updatePreview();}
   async function request(method,suffix,body){
     var controller=new AbortController(),timer=setTimeout(function(){controller.abort();},20000);
     try {
@@ -21088,7 +21094,7 @@ window._TAB_HELP = [
   ['shop', '🛒 Купить', 'Мои покупки. Записываю, что купить; нажатием отмечаю купленное. ✏️ меняю текст, 🧹 убираю отмеченные покупки.'],
   ['subs', '💳 Подписки', 'Мои регулярные платежи. Сверху вижу ближайшее списание и сумму за 30 дней. Могу написать «яндекс плюс 399 каждый месяц 15-го». «Оплачено до» заполняю, если заплатил наперёд. Выбираю, за сколько дней бот должен напомнить.'],
   ['colleagues', '👔 Коллеги', 'Импортирую XLSX, XLS, CSV, TSV, TXT, DOCX, PDF и фотографии через «Импорт списка · ИИ». Сверяю ФИО и контакты с существующими карточками. Вижу прежние и новые данные, выбираю добавление, обновление или пропуск. При нескольких совпадениях выбираю карточку вручную. Перед повторным сохранением могу нажать «Повторить сверку». Несохранённые поля и правки распознанных карточек остаются в «Мои черновики» на этом устройстве. Мои рабочие контакты. Добавляю имя, должность, контакт и заметку; редактирую и удаляю карточки. Список доступен только моему аккаунту.'],
-  ['shared', '👥 Общие', 'Мои списки вместе с другими. Через «📁 Создать группу» объединяю выбранные пункты под общим названием. Кнопкой ✎ у группы меняю название и состав; при удалении группы её пункты остаются в «Без группы». Стрелки ↑ и ↓ меняют порядок внутри группы. Название и выбранные пункты сохраняются в «Мои черновики» на этом устройстве. Создаю список, приглашаю участников, отмечаю выполненное; вижу, кто добавил запись. «🕘 История» показывает действия участников и время по МСК. На карточке списка вижу дату ближайшего моего напоминания. Через «Напомнить мне» меняю дату, время, текст и пункт или удаляю напоминание. Здесь же ставлю личное напоминание на список или пункт — сообщение приходит только мне в ЛС. «Напомнить всем» отправляет участникам сообщение о списке после моего подтверждения; учитывает выключенные уведомления. Бот собирает чужие изменения в сводку после 5 секунд паузы; при непрерывных правках — за 30 секунд, плюс проверка очереди раз в 5 секунд и доставка Telegram. Нужный список вывожу на «Сегодня» или на рабочий стол Android: открываю список → «На рабочий стол Android», устанавливаю приложение и подключаю виджет по коду.'],
+  ['shared', '👥 Общие', 'Мои списки вместе с другими. Через «📁 Создать группу» объединяю выбранные пункты под общим названием. Кнопкой ✎ у группы меняю название и состав; при удалении группы её пункты остаются в «Без группы». Стрелки ↑ и ↓ меняют порядок внутри группы. Название и выбранные пункты сохраняются в «Мои черновики» на этом устройстве. Создаю список, приглашаю участников, отмечаю выполненное; вижу, кто добавил запись. «🕘 История» показывает действия участников и время по МСК. На карточке списка вижу дату ближайшего моего напоминания. Через «Напоминания» настраиваю отправку списка по расписанию выбранным участникам (включая себя), дату и время по МСК и периодичность. «Личное напоминание» позволяет поставить или изменить личное напоминание на список или пункт с собственным текстом — сообщение приходит только мне в ЛС. «Отправить всем сейчас» отправляет участникам сообщение о списке после моего подтверждения; учитывает выключенные уведомления. Бот собирает чужие изменения в сводку после 5 секунд паузы; при непрерывных правках — за 30 секунд, плюс проверка очереди раз в 5 секунд и доставка Telegram. Нужный список вывожу на «Сегодня» или на рабочий стол Android: открываю список → «На рабочий стол Android», устанавливаю приложение и подключаю виджет по коду.'],
   ['watch', '👁 Слежение', 'Мои наблюдения за ценой или текстом страницы. Задаю условие, например «ниже 5000», и частоту проверки. Бот сообщает об изменении. Ozon проверяю через расширение в моём браузере: выбираю цену с другими банками или с банками-партнёрами. Компьютер и браузер должны работать; кнопка «Проверить» ставит товар в очередь. Установка — в раскрывающемся пункте «Ozon через мой браузер». Яндекс Маркет — только цена. Ссылку могу взять из QR камерой или из галереи.'],
   ['words', '📚 Словарь', 'Мой словарь, общий с /word в боте. ＋ нахожу значение в Викисловаре: значения, пометы, пример, синонимы и источник 📚. Опечатки исправляются автоматически. Если слова нет в словаре, ответ ИИ помечен 🤖 — стоит проверить. 📖 сверяю старые слова; ✍️ записываю своё определение, 🎤 надиктовываю, ✏️ правлю. 🎯 проверяю себя.', 1],
   ['spell', '✍️ Правописание', 'Проверяю слово или короткую фразу, смотрю исправления и правило. Если написание зависит от смысла («в течение дня» / «в течении реки», «также» / «так же»), сравниваю варианты с примерами 📖. Мат тоже проверяется (🔞). Нажатием копирую вариант, в «Недавних» проверяю снова.'],
