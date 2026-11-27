@@ -5867,6 +5867,16 @@ async def api_quick_parse(body: dict, request: Request = None):
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
 
+        if route.kind == "colleague_exact":
+            import quick_colleague_changes
+            try:
+                answer = await asyncio.to_thread(
+                    quick_colleague_changes.preview, DB_PATH, uid, route.command
+                )
+                return {"ok": True, "direct": True, "ai": False, "items": [], "answer": answer}
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+
         if route.kind == "expense_exact":
             import quick_expense_changes
             try:
@@ -6051,6 +6061,20 @@ async def api_quick_parse(body: dict, request: Request = None):
     # ИИ недоступен или ничего не понял — одной заметкой, тип можно сменить в окне
     return {"ok": True, "ai": False, "items": [{"type": "note", "text": text, "when": None, "at_ts": None,
             "needs_review": True, "review_reason": "ИИ не смог надёжно разобрать команду. Проверь тип и текст перед сохранением."}]}
+
+
+@app.post("/api/quick_colleagues/apply")
+async def api_quick_colleagues_apply(body: dict, request: Request):
+    import quick_colleague_changes as edits
+    uid = _strict_uid(request)
+    try:
+        return await asyncio.to_thread(edits.apply, DB_PATH, uid, body)
+    except edits.ColleagueNotFound as error:
+        return JSONResponse({"ok": False, "error": str(error)}, status_code=404)
+    except edits.ColleagueConflict as error:
+        return JSONResponse({"ok": False, "conflict": True, "error": str(error)}, status_code=409)
+    except ValueError as error:
+        return JSONResponse({"ok": False, "error": str(error)}, status_code=422)
 
 
 @app.post("/api/quick_expenses/apply")

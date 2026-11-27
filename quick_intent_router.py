@@ -6,6 +6,7 @@ import quick_task_changes
 import quick_reminder_changes
 import quick_note_changes
 import quick_expense_changes
+import quick_colleague_changes
 
 _DELETE = re.compile(
     r"^(?:(?:пожалуйста|можешь|можете|прошу)[ ,]+)*"
@@ -24,6 +25,9 @@ def select(text, task_now=None, reminder_now=None, *, enabled=True):
         return Route("capture")
     if _DELETE.match(text.strip()):
         raise ValueError("Удаление через ИИ пока не поддерживается. Записи не изменены.")
+    colleague_command = quick_colleague_changes.parse(text)
+    if colleague_command is not None:
+        return Route('colleague_exact', command=colleague_command)
     expense_command = quick_expense_changes.parse(text)
     if expense_command is not None:
         return Route('expense_exact', command=expense_command)

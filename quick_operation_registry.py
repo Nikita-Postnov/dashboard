@@ -28,6 +28,8 @@ TASK_EXACT_ACTIONS = MappingProxyType({
 
 REMINDER_EXACT_ACTIONS = frozenset({"rename", "set_time", "set_date", "set_recurrence"})
 
+COLLEAGUE_EXACT_ACTIONS = frozenset({'name', 'position', 'contact', 'notes', 'pinned'})
+
 EXPENSE_EXACT_ACTIONS = frozenset({'amount', 'category', 'day', 'note'})
 
 NOTE_EXACT_ACTIONS = frozenset({'note_text', 'note_tags_add', 'note_tags_remove', 'note_pinned'})
@@ -51,6 +53,8 @@ def _operations():
         yield Operation("update", "todo", action, True, True)
     for action in REMINDER_ACTIONS | REMINDER_EXACT_ACTIONS:
         yield Operation("update", "reminder", action, True, True)
+    for action in COLLEAGUE_EXACT_ACTIONS:
+        yield Operation("update", "colleague", action, True, True)
     for action in EXPENSE_EXACT_ACTIONS:
         yield Operation("update", "expense", action, True, True)
     for action in NOTE_EXACT_ACTIONS:

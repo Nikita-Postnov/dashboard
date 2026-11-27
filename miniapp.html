@@ -20200,16 +20200,20 @@ window._qaApplyChange = async function () {
     ['amount','category','day','note'].indexOf(change.action) >= 0 &&
     Number.isSafeInteger(change.id) && change.id > 0 &&
     typeof change.expected_revision === 'string' && /^[a-f0-9]{64}$/.test(change.expected_revision);
-  if (!todoChange && !reminderChange && !noteChange && !expenseChange) return;
+  var colleagueChange = change.type === 'colleague' &&
+    ['name','position','contact','notes','pinned'].indexOf(change.action) >= 0 &&
+    Number.isSafeInteger(change.id) && change.id > 0 &&
+    Number.isSafeInteger(change.version) && change.version > 0;
+  if (!todoChange && !reminderChange && !noteChange && !expenseChange && !colleagueChange) return;
   _qaBusy(true); _qaRender();
   try {
-    var result = await _qaPost(expenseChange ? '/api/quick_expenses/apply' : (reminderChange ? '/api/quick_reminders/apply' : '/api/records/bulk'), change);
+    var result = await _qaPost(colleagueChange ? '/api/quick_colleagues/apply' : (expenseChange ? '/api/quick_expenses/apply' : (reminderChange ? '/api/quick_reminders/apply' : '/api/records/bulk')), change);
     if (result.ok !== true) throw new Error('Нет подтверждения сервера');
     _qaAnswer = null; input.value = '';
     window.NPWorkspace?.clearContext('qadd-ov');
     toast('Изменение сохранено');
     if (typeof showTab === 'function' &&
-        (currentTab === 'todos' || currentTab === 'today' || (reminderChange && currentTab === 'reminders') || (noteChange && currentTab === 'notes') || (expenseChange && currentTab === 'expenses'))) showTab(currentTab);
+        (currentTab === 'todos' || currentTab === 'today' || (reminderChange && currentTab === 'reminders') || (noteChange && currentTab === 'notes') || (expenseChange && currentTab === 'expenses') || (colleagueChange && currentTab === 'colleagues'))) showTab(currentTab);
     qaddClose();
   } catch (error) {
     _qaAnswer = null;

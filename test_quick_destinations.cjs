@@ -428,3 +428,17 @@ test('expense change is posted only after confirmation to dedicated route', asyn
   assert.deepEqual(state.calls.map(x=>x.url),['/api/quick_parse','/api/quick_expenses/apply']);
   assert.deepEqual(state.calls[1].body,answer.answer.change);
 });
+
+test('colleague edit requires confirmation and uses the existing card version', async () => {
+  const answer = reminderChangeAnswer();
+  answer.answer.change = {type:'colleague',id:42,action:'position',value:'Инженер <QA>',version:3};
+  answer.answer.lines = ['Было: Тестировщик','Станет: Инженер <QA>'];
+  const state = fixture(url => response(url === '/api/quick_parse' ? answer : {ok:true,count:1}));
+  state.elements.get('qadd-in').value = 'Измени должность коллеги №42 на «Инженер <QA>»';
+  await state.runtime.qaddGo();
+  assert.equal(state.calls.length,1);
+  assert.match(state.elements.get('qadd-items').innerHTML,/&lt;QA&gt;/);
+  await state.runtime._qaApplyChange();
+  assert.deepEqual(state.calls.map(x=>x.url),['/api/quick_parse','/api/quick_colleagues/apply']);
+  assert.deepEqual(state.calls[1].body,answer.answer.change);
+});
