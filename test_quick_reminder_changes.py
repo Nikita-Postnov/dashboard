@@ -127,6 +127,7 @@ class ReminderChangeTests(unittest.TestCase):
         self.assertFalse(q.semantic_candidate("Покажи мои напоминания"))
         self.assertFalse(q.semantic_candidate("Отметь все напоминания выполненными"))
         self.assertFalse(q.semantic_candidate("Отметь напоминание о встрече выполненным и перенеси напоминание о звонке"))
+        self.assertFalse(q.semantic_candidate("Отметь напоминание о встрече выполненным и перенеси напоминание о звонке"))
         self.assertTrue(q.semantic_candidate("Отметь напоминание о совещании выполненным"))
         self.assertEqual(q.parse("Отметь напоминание о совещании выполненным", NOW), None)
 

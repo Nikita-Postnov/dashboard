@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 MSK = timezone(timedelta(hours=3), "MSK")
 _ACTIVE_ACTIONS = {"done", "pause_until", "pause_forever", "resume", "skip", "reschedule"}
+_REPEAT_KINDS = {"every", "weekdays", "weekly", "monthly", "yearly", "multi_weekly"}
 _FIELDS = (
     "id", "user_id", "text", "kind", "weekday_time_hhmm", "interval_seconds",
     "next_run_utc_ts", "enabled", "pause_until_utc_ts", "precompleted_due_ts", "escalate_count",
@@ -324,7 +325,7 @@ def revision(row):
 def _format_ts(value):
     if value is None:
         return "не задано"
-    return datetime.fromtimestamp(int(value), MSK).strftime("%d.%m.%Y %H:%M")
+    return datetime.fromtimestamp(int(value), MSK).strftime("%d.%m.%Y %H:%M") + " МСК"
 
 
 def preview(command, rows, now_ts, enabled_active=1, enabled_paused=2):
@@ -355,8 +356,10 @@ def preview(command, rows, now_ts, enabled_active=1, enabled_paused=2):
         raise ValueError("Напоминание уже активно или недоступно")
     if action in ("done", "skip") and enabled != enabled_active:
         raise ValueError("Сначала возобнови напоминание")
-    if action == "skip" and kind in ("once", "geo", "cron"):
+    if action == "skip" and kind not in _REPEAT_KINDS:
         raise ValueError("Пропустить можно только поддерживаемое повторяющееся напоминание")
+    if action == "done" and kind != "once" and kind not in _REPEAT_KINDS:
+        raise ValueError("Этот тип напоминания нельзя отметить выполненным через ИИ")
     if action == "reschedule" and (kind != "once" or enabled not in (enabled_active, enabled_paused)):
         raise ValueError("Перенос времени через ИИ пока поддерживается только для разовых напоминаний")
     value = command.get("value")
@@ -450,7 +453,7 @@ def apply(database, uid, change, now_ts, compute_skip, audit,
             }
             audit_action = "resume"
         elif action == "skip":
-            if enabled != enabled_active or kind in ("once", "geo", "cron"):
+            if enabled != enabled_active or kind not in _REPEAT_KINDS:
                 raise ReminderConflict("Это напоминание нельзя пропустить в текущем состоянии")
             attempt = conn.execute(
                 "SELECT 1 FROM reminder_delivery_attempts "
@@ -468,6 +471,8 @@ def apply(database, uid, change, now_ts, compute_skip, audit,
         elif action == "done":
             if enabled != enabled_active:
                 raise ReminderConflict("Сначала возобнови напоминание")
+            if kind != "once" and kind not in _REPEAT_KINDS:
+                raise ReminderConflict("Этот тип напоминания нельзя отметить выполненным")
             if kind == "once":
                 updates = {"enabled": enabled_disabled, "escalate_count": 0,
                            "precompleted_due_ts": None}

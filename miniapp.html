@@ -20090,7 +20090,7 @@ window._qaApplyChange = async function () {
     qaddClose();
   } catch (error) {
     _qaAnswer = null;
-    toast('Не удалось подтвердить изменение. Проверь напоминание и разбери команду заново.');
+    toast('Не удалось подтвердить изменение. Проверь запись и разбери команду заново.');
   } finally { _qaBusy(false); _qaRender(); }
 };
 async function _qaSave() {

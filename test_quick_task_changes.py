@@ -41,6 +41,9 @@ class TaskChangeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 q.preview(cmd, rows, self.now)
 
+    def test_reminder_word_prevents_task_mutation_routing(self):
+        self.assertFalse(q.semantic_candidate("Отметь напоминание о задаче с отчётом выполненным"))
+
     def test_semantic_actions_and_exact_target(self):
         phrase = "Пометь задачу проверить сервер как выполненную"
         result = q.semantic_command('{"action":"complete","target":"проверить сервер"}', phrase, self.now)

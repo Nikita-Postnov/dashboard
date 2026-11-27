@@ -65,7 +65,8 @@ def semantic_candidate(text):
     if any(c in text for c in ('№', '«', '»', '"', '\n', '\r', ';')):
         return False
     text = " ".join(text.split())
-    return bool(_SEM_HEAD.match(text) and _TASK_WORD.search(text))
+    return bool(_SEM_HEAD.match(text) and _TASK_WORD.search(text)
+                and not re.search(r"\bнапоминан\w*\b", text))
 
 
 def semantic_prompt(text):
