@@ -440,6 +440,14 @@ def apply(database, uid, change, now_ts, compute_skip, audit,
             raise ReminderConflict("Напоминание изменилось. Получи новый предпросмотр.")
         kind, enabled = current["kind"], int(current["enabled"])
         due = int(current["next_run_utc_ts"])
+        if action in ("done", "pause_until", "pause_forever", "skip", "reschedule"):
+            attempt = conn.execute(
+                "SELECT 1 FROM reminder_delivery_attempts "
+                "WHERE reminder_id=? AND scheduled_ts=? LIMIT 1",
+                (change["id"], due),
+            ).fetchone()
+            if attempt:
+                raise ReminderConflict("Отправка уже началась или завершилась. Обнови напоминание.")
         updates, audit_action = {}, action
         if action in ("pause_until", "pause_forever"):
             if enabled not in (enabled_active, enabled_paused):
@@ -458,13 +466,6 @@ def apply(database, uid, change, now_ts, compute_skip, audit,
         elif action == "skip":
             if enabled != enabled_active or kind not in _REPEAT_KINDS or (kind == "every" and not current.get("interval_seconds")):
                 raise ReminderConflict("Это напоминание нельзя пропустить в текущем состоянии")
-            attempt = conn.execute(
-                "SELECT 1 FROM reminder_delivery_attempts "
-                "WHERE reminder_id=? AND scheduled_ts=? LIMIT 1",
-                (change["id"], due),
-            ).fetchone()
-            if attempt:
-                raise ReminderConflict("Отправка уже началась или завершилась")
             ok, result = compute_skip(kind, current.get("weekday_time_hhmm"),
                                       current.get("interval_seconds"), due)
             if not ok or type(result) is not int or result <= due:

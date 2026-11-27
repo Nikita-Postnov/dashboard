@@ -203,6 +203,18 @@ class ReminderChangeTests(unittest.TestCase):
                 self.assertEqual(conn.execute("SELECT next_run_utc_ts FROM reminders WHERE id=2").fetchone()[0],
                                  NOW_TS + 7 * 86400)
 
+    def test_delivery_attempt_blocks_pause_and_done(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = directory + "/reminders.sqlite"
+            make_db(db)
+            rows = q.list_for_user(db, 10, 1, 2)
+            preview = q.preview(q.parse("Отметь напоминание №1 выполненным", NOW), rows, NOW_TS)
+            with sqlite3.connect(db) as conn:
+                conn.execute("INSERT INTO reminder_delivery_attempts VALUES (1,?,'sending')",
+                             (NOW_TS + 86400,))
+            with self.assertRaises(q.ReminderConflict):
+                q.apply(db, 10, preview["change"], NOW_TS, skip, audit)
+
     def test_done_once_and_recurring(self):
         with tempfile.TemporaryDirectory() as directory:
             db = directory + "/reminders.sqlite"
