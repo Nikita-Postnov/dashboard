@@ -21,7 +21,7 @@ import record_attachments
 import task_fields
 
 KINDS = ('note', 'todo', 'reminder')
-LINK_KINDS = (*KINDS, 'shared_item', 'colleague')
+LINK_KINDS = (*KINDS, 'shared_item', 'colleague', 'calendar_event')
 GROUPS = {'note': 'notes', 'todo': 'todos', 'reminder': 'reminders', 'check': 'checks'}
 STOP = {'что', 'как', 'где', 'когда', 'нужно', 'мне', 'мой', 'мои', 'про', 'для', 'это',
         'все', 'чем', 'найди', 'записи', 'запись', 'the', 'and', 'what', 'with', 'about'}
@@ -88,6 +88,16 @@ class Records:
 
     def collection(self, uid, kind):
         e = self.env
+        if kind == 'calendar_event':
+            # Existing calendar API scopes every event to the authenticated account.
+            with closing(sqlite3.connect(e['DB_PATH'])) as connection:
+                connection.row_factory = sqlite3.Row
+                columns = {row['name'] for row in connection.execute("PRAGMA table_info(np_personal_calendar_events)")}
+                if not columns:
+                    return []
+                identity = 'record_uid' if 'record_uid' in columns else 'NULL AS record_uid'
+                rows = connection.execute('SELECT id,text,datetime_local,'+identity+' FROM np_personal_calendar_events WHERE user_id=? ORDER BY datetime_local,id', (uid,)).fetchall()
+                return [dict(row,type=kind) for row in rows]
         if kind == 'colleague':
             # Only name and stable identity are needed for the link picker.
             with closing(sqlite3.connect(e['DB_PATH'])) as connection:
@@ -161,6 +171,18 @@ class Records:
         if kind == 'shared_item':
             #НП: ID пункта глобален (AUTOINCREMENT), время создания защищает от восстановления из старой БД.
             return self.reference(item)
+        if kind == 'calendar_event':
+            import personal_calendar
+            with closing(personal_calendar._connect(self.env['DB_PATH'])) as db, db:
+                db.execute('BEGIN IMMEDIATE')
+                row = db.execute('SELECT record_uid FROM np_personal_calendar_events WHERE id=? AND user_id=?',(rid,uid)).fetchone()
+                if row is None:
+                    raise HTTPException(404,'Событие удалено или недоступно')
+                value = row['record_uid']
+                if not value:
+                    value = uuid.uuid4().hex
+                    db.execute('UPDATE np_personal_calendar_events SET record_uid=? WHERE id=? AND user_id=?',(value,rid,uid))
+                return f'{kind}:{rid}:{value}'
         if kind == 'colleague':
             import colleagues
             with closing(colleagues.connect(self.env['DB_PATH'])) as db, db:
