@@ -7,7 +7,9 @@ class QuerylessAccessFilter(logging.Filter):
         # Uvicorn emits (client, method, path_with_query, version, status).
         # Suppress unfamiliar formats rather than risk logging credentials.
         args = record.args
-        if not isinstance(args, tuple) or len(args) != 5 or not isinstance(args[2], str):
+        if (record.msg != '%s - "%s %s HTTP/%s" %d'
+                or not isinstance(args, tuple) or len(args) != 5
+                or not isinstance(args[2], str)):
             return False
         client, method, target, version, status = args
         record.args = (client, method, target.partition("?")[0], version, status)
