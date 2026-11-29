@@ -23,6 +23,11 @@ log = logging.getLogger("dashboard")
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 
+# Uvicorn configures its logger before importing the ASGI application.
+# Remove query strings from access records, not from incoming requests.
+import access_log_privacy
+access_log_privacy.install()
+
 app = FastAPI()
 
 
