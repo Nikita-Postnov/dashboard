@@ -167,6 +167,15 @@ def _watch_collect() -> dict:
     for _svc in ("united_bot", "vk_bot", "tg_userbot", "npcore-browsec-proxy", "nginx"):
         if checks[_svc] != "ok":
             fails.append(f"{_svc}: {checks[_svc]}")
+    # An active keeper can deliberately leave the SOCKS5 port closed.
+    # Verify the protected path rather than treating systemd status as readiness.
+    try:
+        from watchdog_browsec import probe_browsec
+        checks["browsec_vpn"] = probe_browsec()
+    except Exception:
+        checks["browsec_vpn"] = "проверка недоступна"
+    if checks["browsec_vpn"] != "ok":
+        fails.append("Browsec VPN: " + checks["browsec_vpn"])
     try:
         _age = now - int(_wos.path.getmtime(VK_HC))
         checks["vk_hc_age_s"] = _age
