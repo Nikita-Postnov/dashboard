@@ -1,4 +1,5 @@
 import sqlite3
+import time
 # Постнов Никита
 # Восстанавливаем соответствие задач и автоматических напоминаний.
 import quick_notes
@@ -6,14 +7,46 @@ import record_attachments
 import todo_auto_reminders
 
 
+
+# Постнов Никита
+# Повторяем сверку при временной блокировке SQLite.
+def _reconcile_with_retry(todos_path, database, chat_for_user):
+    delays = (2, 5)
+
+    for attempt in range(len(delays) + 1):
+        try:
+            with quick_notes._locked(todos_path):
+                _, data = record_attachments._read(todos_path, dict)
+                result = todo_auto_reminders.reconcile(
+                    data, database, chat_for_user
+                )
+            return data, result
+
+        except sqlite3.OperationalError as error:
+            code = getattr(error, "sqlite_errorcode", None)
+
+            if (
+                code is None
+                or (code & 255) != sqlite3.SQLITE_BUSY
+                or attempt >= len(delays)
+            ):
+                raise
+
+            print(
+                "REMINDER_RECONCILIATION_BUSY_RETRY="
+                + str(attempt + 1),
+                flush=True,
+            )
+
+            time.sleep(delays[attempt])
+
+
 def run(todos_path, database, chat_for_user, link_reminder=None):
     # Постнов Никита
     # Сверяем задачи и напоминания под общей блокировкой.
-    with quick_notes._locked(todos_path):
-        _, data = record_attachments._read(todos_path, dict)
-        result = todo_auto_reminders.reconcile(
-            data, database, chat_for_user
-        )
+    data, result = _reconcile_with_retry(
+        todos_path, database, chat_for_user
+    )
 
     # Постнов Никита
     # Восстанавливаем связи после освобождения блокировки задач.
