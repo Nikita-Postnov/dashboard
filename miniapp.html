@@ -2211,14 +2211,17 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #npcore-miniapp body #workspace-today details > summary{min-width:0;max-width:100%}
 #npcore-miniapp body #workspace-today .fx-peek{min-width:0;overflow:hidden;text-overflow:ellipsis}
 /* Flex-wrap keeps full countdown and exchange-rate previews readable on narrow screens. */
+#npcore-miniapp body #since-box > summary,
 #npcore-miniapp body #fx-box > summary,
 #npcore-miniapp body #cd-box > summary{
   display:flex;flex-wrap:wrap;align-items:center;column-gap:8px;row-gap:4px;
 }
+#npcore-miniapp body #since-box > summary > .cd-h,
 #npcore-miniapp body #fx-box > summary > .fx-h,
 #npcore-miniapp body #cd-box > summary > .cd-h{
   flex:0 0 auto;margin-right:auto;max-width:100%;white-space:normal;overflow-wrap:anywhere;
 }
+#npcore-miniapp body #since-box > summary > #since-peek,
 #npcore-miniapp body #fx-box > summary > #fx-peek,
 #npcore-miniapp body #cd-box > summary > #cd-peek{
   flex:0 0 auto;max-width:100%;min-width:0;margin-left:0;padding-left:0;
@@ -2659,7 +2662,7 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
     <div id="cd-form"></div></div>
 </details>
 <details id="since-box" class="rem-settings-details" style="display:none;" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)">
-  <summary>📆 С даты прошло <span id="since-peek" class="fx-peek"></span></summary>
+  <summary><span class="cd-h">📆 С даты прошло</span><span id="since-peek" class="fx-peek"></span></summary>
   <div class="cd-body">
     <div id="since-list"></div>
     <button type="button" class="cd-add-btn np-action-primary" id="since-add" onclick="sinceForm(0)">+ Добавить дату</button>
@@ -22772,19 +22775,21 @@ window.loadDev = async function _devLazy () {
   function render() {
     if(!el('since-list'))return;
     var today=new Date();today=new Date(today.getFullYear(),today.getMonth(),today.getDate());
+    var preview = '';
     el('since-list').innerHTML=items.length?items.map(function (it) {
       var d=dateOf(it.date);if(!d)return '';
       var result=d>today?null:diff(d,today);
       var value=result?[result.years&&result.years+' '+plural(result.years,'год','года','лет'),
           result.months&&result.months+' '+plural(result.months,'месяц','месяца','месяцев'),
           (result.days||(!result.years&&!result.months))&&result.days+' '+plural(result.days,'день','дня','дней')].filter(Boolean).join(' '):'Дата ещё не наступила';
+      if (!preview) preview = it.title ? it.title + ' — ' + value : value;
       var total=result?'Всего '+result.total+' '+plural(result.total,'день','дня','дней'):'';
       return '<div class="cd-row" onclick="sinceForm('+it.id+')"><div class="cd-main">'+
         '<div class="cd-title">'+esc(it.title)+'</div><div class="cd-date">'+
         esc(d.toLocaleDateString('ru-RU'))+'</div></div><div class="cd-left"><b>'+
         esc(value)+'</b>'+esc(total)+'</div></div>';
     }).join(''):'<div style="font-size:13px;color:var(--hint);margin-bottom:8px;">Сохраните дату события — время с неё будет обновляться автоматически.</div>';
-    el('since-peek').textContent=items.length?'· '+items.length:'';
+    el('since-peek').textContent = preview;
   }
   window.sinceLoad=async function () {
     if(!el('since-box'))return;
@@ -22821,11 +22826,15 @@ window.loadDev = async function _devLazy () {
   };
   function boot() {
     var box=el('since-box');if(!box)return;
-    var cd=el('cd-box');
-    var update=function(){if(cd&&getComputedStyle(cd).display!=='none'){box.style.display='';sinceLoad();}
-      else box.style.display='none';};
-    update();
-    if(cd)new MutationObserver(update).observe(cd,{attributes:true,attributeFilter:['style']});
+    function updateVisibility() {
+      var onToday = document.body.dataset.npView === 'today';
+      box.style.display = onToday ? '' : 'none';
+      if (onToday) sinceLoad();
+    }
+    updateVisibility();
+    new MutationObserver(updateVisibility).observe(document.body, {
+      attributes: true, attributeFilter: ['data-np-view']
+    });
     document.addEventListener('visibilitychange',function(){if(!document.hidden&&box.style.display!=='none')sinceLoad();});
     setInterval(function(){if(box.style.display!=='none'){if(loaded)render();else sinceLoad();}},60000);
   }
