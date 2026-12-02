@@ -2478,6 +2478,7 @@ html#npcore-miniapp.np-first-frame-pending body {
     revealed = true;
     clearTimeout(fallback);
     document.documentElement.classList.remove('np-first-frame-pending');
+    window.NPMiniappNext?.focusStartupSearch?.();
   }
   function check() {
     if (!domReady || !todayReady || scheduled || revealed) return;
@@ -6471,7 +6472,7 @@ window.subsSave = async function () {
 
 // Manually maintained, private colleague contacts.
 (function () {
-  let items = [], generation = 0, searchQuery = '', selectionMode=false, selected=new Map(), bulkIntent=null, bulkBusy=false;
+  let items = [], generation = 0, searchQuery = '', selectionMode=false, selected=new Map(), bulkIntent=null, bulkBusy=false, orderBusy=false;
   function node(tag, text) { const el = document.createElement(tag); if (text !== undefined) el.textContent = text; return el; }
   function button(text, action) { const el = node('button', text); el.type = 'button'; el.onclick = action; return el; }
   function searchText(value) {
@@ -6528,14 +6529,27 @@ window.subsSave = async function () {
       const exitSelection=button('Выйти из выбора',()=>{if(bulkBusy||bulkIntent)return;selectionMode=false;selected.clear();updateSelection();});
       bulk.append(selectedCount,selectVisible,clear,removeSelected,removeAll,exitSelection);
       function updateSelection(){
-        const frozen=bulkBusy||!!bulkIntent;choose.textContent=selectionMode?'Завершить выбор':'Выбрать';choose.disabled=add.disabled=importer.disabled=frozen;
+        const frozen=bulkBusy||!!bulkIntent||orderBusy;choose.textContent=selectionMode?'Завершить выбор':'Выбрать';choose.disabled=add.disabled=importer.disabled=frozen;
         bulk.hidden=!selectionMode&&!bulkIntent;selectedCount.textContent='Выбрано: '+selected.size;
         selectVisible.disabled=clear.disabled=exitSelection.disabled=frozen;removeAll.disabled=frozen||!items.length;removeAll.textContent='Удалить всех ('+items.length+')';
         removeSelected.textContent=bulkIntent?'Повторить удаление':'Удалить выбранных';removeSelected.disabled=bulkBusy||!bulkIntent&&!selected.size;
-        cards.forEach(({selection,check,actions,item})=>{selection.hidden=!selectionMode;check.checked=selected.has(item.id);check.disabled=frozen;actions.querySelectorAll('button').forEach(control=>control.disabled=frozen||(selectionMode&&control.classList.contains('colleague-pin')));});
+        cards.forEach(({selection,check,actions,item})=>{selection.hidden=!selectionMode;check.checked=selected.has(item.id);check.disabled=frozen;actions.querySelectorAll('button').forEach(control=>{
+          const move=control.classList.contains('colleague-move');
+          control.disabled=frozen||(selectionMode&&(move||control.classList.contains('colleague-pin')))||(move&&(!!searchQuery.trim()||control.dataset.edge==='1'));
+        });});
+      }
+      async function movePinned(item,delta){
+        if(orderBusy||bulkBusy||bulkIntent||selectionMode||searchQuery.trim())return;
+        const pinned=items.filter(row=>row.pinned), from=pinned.findIndex(row=>row.id===item.id), to=from+delta;
+        if(from<0||to<0||to>=pinned.length)return;
+        [pinned[from],pinned[to]]=[pinned[to],pinned[from]];
+        orderBusy=true;updateSelection();
+        try{await request('/pinned/order','PUT',{items:pinned.map(({id,version})=>({id,version}))});}
+        catch(error){toast(error.message);}
+        finally{orderBusy=false;await loadColleagues();}
       }
       async function deleteMany(all){
-        if(bulkBusy)return;
+        if(bulkBusy||orderBusy)return;
         if(!bulkIntent){
           const rows=all?items.map(({id,version})=>({id,version})):[...selected].map(([id,version])=>({id,version}));
           if(!rows.length)return;
@@ -6548,7 +6562,7 @@ window.subsSave = async function () {
         finally{bulkBusy=false;updateSelection();}
         if(refresh)await loadColleagues();
       }
-      search.oninput=filter;host.replaceChildren(actions,search,status,bulk,feedback);
+      search.oninput=()=>{filter();updateSelection();};host.replaceChildren(actions,search,status,bulk,feedback);
       if (!items.length) host.append(node('p', 'Коллег пока нет'));
       items.forEach(item => {
         const card = node('div'); card.id='colleague-'+item.id; card.className = 'workspace-card';card.classList.toggle('colleague-pinned',Boolean(item.pinned));
@@ -6570,7 +6584,16 @@ window.subsSave = async function () {
         });
         pin.className='colleague-pin';pin.setAttribute('aria-pressed',item.pinned?'true':'false');
         pin.setAttribute('aria-label',(item.pinned?'Открепить ':'Закрепить ')+item.name);
-        actions.append(pin,button('Изменить', () => window.colleagueEdit(item.id)),button('Связанные записи',()=>window.NPRecords?.open('colleague',item.id)),remove); card.append(actions);
+        actions.append(pin);
+        if(item.pinned){
+          const pinned=items.filter(row=>row.pinned), index=pinned.findIndex(row=>row.id===item.id);
+          for(const [delta,label,title,edge] of [[-1,'↑','Выше',index===0],[1,'↓','Ниже',index===pinned.length-1]]){
+            const move=button(label,()=>movePinned(item,delta));move.className='colleague-move';
+            move.dataset.edge=edge?'1':'0';move.title=title;move.setAttribute('aria-label',title+' '+item.name);
+            move.style.minWidth='44px';move.style.minHeight='44px';actions.append(move);
+          }
+        }
+        actions.append(button('Изменить', () => window.colleagueEdit(item.id)),button('Связанные записи',()=>window.NPRecords?.open('colleague',item.id)),remove); card.append(actions);
         cards.push({card,item,selection,check,actions});host.append(card);
       });
       filter();updateSelection();
@@ -17395,6 +17418,7 @@ if (window._appUpdRestore && window._appUpdRestore.tab && document.getElementByI
   //НП: Последняя вкладка и прокрутка из localStorage не меняют стартовую.
   //НП: Обновление уже открытой страницы выше сохраняет вкладку и черновики.
   window.NPBackNavigation?.setInitialTab('today');
+  window._npStartSearch = true;
   showTab('today');
   try { window.scrollTo(0, 0); } catch (_) {}
 }
@@ -22811,7 +22835,7 @@ window.loadDev = async function _devLazy () {
 <script src="/miniapp/record-edit.js" defer></script>
 <script src="/miniapp/resilience.js" defer></script>
 <script src="/miniapp/overview.js?v=20261119-focus-dedup1" defer></script>
-<script src="/miniapp/productivity.js?v=20261119-plan-feedback1" defer></script> <script src="/miniapp/next.js?v=20261119-search-fuzzy-layout1" defer></script>
+<script src="/miniapp/productivity.js?v=20261119-plan-feedback1" defer></script> <script src="/miniapp/next.js?v=20261202-start-search1" defer></script>
 </body>
 </html>
 

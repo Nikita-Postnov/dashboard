@@ -134,3 +134,23 @@ def test_concurrent_migration_does_not_drop_or_duplicate_contacts(tmp_path):
     with ThreadPoolExecutor(max_workers=4) as executor:
         results = list(executor.map(read, range(8)))
     assert results == [[(1, 4, 0)]] * 8
+
+
+def test_manual_pin_order_persists_and_rejects_stale_or_foreign_cards(contacts):
+    client = contacts
+    a, b, c = (_add(client, name) for name in ('Анна', 'Борис', 'Вера'))
+    foreign = _add(client, 'Чужой', headers=OTHER)
+    for rid in (a, b):
+        assert client.patch(f'/api/colleagues/{rid}/pin', json={'version': 1, 'pinned': True}, headers=OWNER).status_code == 200
+    url = '/api/colleagues/pinned/order'
+    order = [{'id': b, 'version': 2}, {'id': a, 'version': 2}]
+    assert client.put(url, json={'items': order}, headers=OWNER).status_code == 200
+    assert [row['id'] for row in _list(client)] == [b, a, c]
+    assert client.put(url, json={'items': order}, headers=OWNER).status_code == 409
+    assert client.put(url, json={'items': [{'id': foreign, 'version': 1}]}, headers=OWNER).status_code == 409
+    assert [row['id'] for row in _list(client, headers=OTHER)] == [foreign]
+    assert client.put(url, json={'items': [order[0], order[0]]}, headers=OWNER).status_code == 422
+    assert [row['id'] for row in _list(client)] == [b, a, c]
+    ver = _list(client)[0]['version']
+    assert client.patch(f'/api/colleagues/{b}/pin', json={'version': ver, 'pinned': False}, headers=OWNER).status_code == 200
+    assert [row['id'] for row in _list(client)] == [a, b, c]

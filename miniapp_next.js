@@ -503,7 +503,23 @@
     if(!document.hidden&&syncEnabled&&retry)N.queueSync();
   });
 
-  function start(){css();buildToolbar();syncLabel();}
+  let startupFocusPending = false;
+  N.focusStartupSearch=function(){
+    if(!startupFocusPending)return;
+    startupFocusPending=false;
+    if(panel&&!panel.hidden&&document.body.dataset.npView==='today'&&
+       (!document.activeElement||document.activeElement===document.body||document.activeElement===queryInput)){
+      queryInput.focus();
+    }
+  };
+  function start(){
+    css();buildToolbar();syncLabel();
+    if(window._npStartSearch===true&&document.body.dataset.npView==='today'){
+      window._npStartSearch=false;
+      startupFocusPending=!!document.documentElement?.classList.contains('np-first-frame-pending');
+      N.openSearch('','');
+    }
+  }
   if(document.readyState==='loading')
     document.addEventListener('DOMContentLoaded',start,{once:true});
   else start();

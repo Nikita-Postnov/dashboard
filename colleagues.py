@@ -31,6 +31,11 @@ def connect(path):
         if 'record_uid' not in {row['name'] for row in db.execute('PRAGMA table_info(colleague_contacts)')}:
             db.execute('ALTER TABLE colleague_contacts ADD COLUMN record_uid TEXT')
         db.commit()
+    if 'pin_rank' not in {row['name'] for row in db.execute('PRAGMA table_info(colleague_contacts)')}:
+        db.execute('BEGIN IMMEDIATE')
+        if 'pin_rank' not in {row['name'] for row in db.execute('PRAGMA table_info(colleague_contacts)')}:
+            db.execute('ALTER TABLE colleague_contacts ADD COLUMN pin_rank INTEGER')
+        db.commit()
     db.execute('CREATE INDEX IF NOT EXISTS colleague_contacts_owner ON colleague_contacts(uid,id)')
     db.execute('CREATE TABLE IF NOT EXISTS colleague_delete_receipts (uid INTEGER NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(uid,request_id))')
     db.execute('CREATE TABLE IF NOT EXISTS colleague_create_receipts (uid INTEGER NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(uid,request_id))')
@@ -77,7 +82,7 @@ def register(app, path, identity):
         uid = identity(request)
         with closing(connect(path())) as db:
             rows = db.execute('SELECT id,name,position,contact,notes,version,pinned FROM colleague_contacts '
-                              'WHERE uid=? ORDER BY pinned DESC,name COLLATE NOCASE,id', (uid,)).fetchall()
+                              'WHERE uid=? ORDER BY pinned DESC,pin_rank IS NULL,pin_rank,name COLLATE NOCASE,id', (uid,)).fetchall()
         return JSONResponse({'ok': True, 'items': [dict(row, pinned=bool(row['pinned'])) for row in rows]},
                             headers={'Cache-Control': 'no-store'})
 
@@ -133,7 +138,7 @@ def register(app, path, identity):
             raise HTTPException(422, 'Обновить список коллег перед закреплением')
         with closing(connect(path())) as db, db:
             changed = db.execute(
-                'UPDATE colleague_contacts SET pinned=?,version=version+1 '
+                'UPDATE colleague_contacts SET pinned=?,pin_rank=NULL,version=version+1 '
                 'WHERE id=? AND uid=? AND version=?',
                 (int(pinned), rid, uid, version),
             ).rowcount
@@ -142,6 +147,35 @@ def register(app, path, identity):
                     raise HTTPException(404, 'Коллега не найден')
                 raise HTTPException(409, 'Карточка изменена на другом устройстве. Обновить список')
         return {'ok': True, 'pinned': pinned, 'version': version + 1}
+
+    @app.put('/api/colleagues/pinned/order')
+    async def reorder_pinned(body: dict, request: Request):
+        uid = identity(request)
+        items = body.get('items')
+        if not isinstance(items, list) or not 1 <= len(items) <= 10000:
+            raise HTTPException(422, 'Обновить список закреплённых коллег')
+        if any(not isinstance(row, dict) or type(row.get('id')) is not int or row['id'] < 1
+               or type(row.get('version')) is not int or row['version'] < 1 for row in items):
+            raise HTTPException(422, 'Неверный порядок коллег')
+        expected = {row['id']: row['version'] for row in items}
+        if len(expected) != len(items):
+            raise HTTPException(422, 'Карточки повторяются')
+        with closing(connect(path())) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            rows = db.execute(
+                'SELECT id,version,pin_rank FROM colleague_contacts WHERE uid=? AND pinned=1',
+                (uid,),
+            ).fetchall()
+            current = {row['id']: row['version'] for row in rows}
+            if current != expected:
+                raise HTTPException(409, 'Закреплённые коллеги изменились. Обновить список')
+            ranks = {row['id']: row['pin_rank'] for row in rows}
+            for rank, item in enumerate(items):
+                rid = item['id']
+                if ranks[rid] != rank:
+                    db.execute('UPDATE colleague_contacts SET pin_rank=?,version=version+1 '
+                               'WHERE uid=? AND id=? AND pinned=1', (rank, uid, rid))
+        return {'ok': True}
 
     @app.post('/api/colleagues/bulk-delete')
     async def delete_contacts(body: dict, request: Request):
