@@ -4962,10 +4962,11 @@ function openGame() {
   try {
     if (window.Telegram && Telegram.WebApp && Telegram.WebApp.openLink) {
       Telegram.WebApp.openLink(url);
+      window.NPMiniappNext?.recordTabVisit?.('game');
       return;
     }
   } catch (e) {}
-  window.open(url, '_blank');
+  if (window.open(url, '_blank')) window.NPMiniappNext?.recordTabVisit?.('game');
 }
 
 let _helpCache = null;
@@ -22835,7 +22836,7 @@ window.loadDev = async function _devLazy () {
 <script src="/miniapp/record-edit.js" defer></script>
 <script src="/miniapp/resilience.js" defer></script>
 <script src="/miniapp/overview.js?v=20261119-focus-dedup1" defer></script>
-<script src="/miniapp/productivity.js?v=20261119-plan-feedback1" defer></script> <script src="/miniapp/next.js?v=20261202-start-search2" defer></script>
+<script src="/miniapp/productivity.js?v=20261119-plan-feedback1" defer></script> <script src="/miniapp/next.js?v=20261202-recent-sections1" defer></script>
 </body>
 </html>
 

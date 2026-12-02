@@ -108,6 +108,7 @@ function mountNavigation(options = {}) {
     };
   }
   const menu = element('div');
+  menu.addEventListener = () => {};
   const parent = {insertBefore(node) { changed.add(node); }};
   menu.parentNode = parent;
   let style;
@@ -369,7 +370,7 @@ test('unified search suggests tabs with mistyped words and wrong layout',()=>{
   assert.equal(f.suggestions.hidden,true);
 });
 
-test('unified search hides suggestions for empty and unmatched queries',()=>{
+test('unified search hides suggestions without visits or query matches',()=>{
   const f=tabSearchFixture();
   assert.equal(f.suggestions.hidden,true);
   f.change('нет такой вкладки');
@@ -426,7 +427,7 @@ test('only unified search is offered, legacy field and handlers are absent', () 
   assert.doesNotMatch(html, /id="np-tab-search-input"|class="np-tab-search"|npcore-tab-search-script/);
   assert.doesNotMatch(html, /np-tab-search-empty|npcore-tab-search-style|NPTabSearch/);
   assert.match(html, /<div class="tabs">/);
-  assert.ok(html.includes('src="/miniapp/next.js?v=20261202-start-search2"'), 'current versioned unified search asset is loaded');
+  assert.ok(html.includes('src="/miniapp/next.js?v=20261202-recent-sections1"'), 'current versioned unified search asset is loaded');
   const {toolbar,api} = mountNavigation();
   assert.equal(toolbar.children.length, 2);
   assert.equal(toolbar.children[1].textContent,'🔎 Поиск');
@@ -445,7 +446,7 @@ test('first paint hides tabs before deferred scripts and toolbar initialization'
   const style = html.slice(critical,closeHead);
   assert.match(style,/body\.np-next-compact:not\(\.np-next-nav-open\) \.tabs/);
   assert.match(style,/display:\s*none\s*!important/);
-  assert.ok(html.includes('src="/miniapp/next.js?v=20261202-start-search2"'), 'current versioned unified search asset is loaded');
+  assert.ok(html.includes('src="/miniapp/next.js?v=20261202-recent-sections1"'), 'current versioned unified search asset is loaded');
 });
 
 test('desktop and old expanded preference cannot open menu on startup', () => {
@@ -496,4 +497,128 @@ test('unified action search does not offer removed New meme command', () => {
   assert.match(code,/N\.matchingCommands=matchingCommands/);
   assert.match(code,/showMatchingTabs\(q\)/);
   assert.match(code,/miniapp\/unified-search/);
+});
+
+function recentSearchPage(userId, sharedStorage) {
+  const {JSDOM} = require('jsdom');
+  const html = fs.readFileSync(__dirname + '/miniapp.html', 'utf8');
+  const menu = html.match(/<div class="tabs">[\s\S]*?<\/div>/)[0];
+  const dom = new JSDOM('<body data-np-view="today">' + menu + '</body>', {
+    url: 'https://miniapp.test', runScripts: 'dangerously'
+  });
+  const w = dom.window, doc = w.document, links = [];
+  if (sharedStorage) Object.defineProperty(w, 'localStorage', {value:sharedStorage});
+  w.Telegram = {WebApp:{initDataUnsafe:{user:{id:userId}}, openLink:url=>links.push(url)}};
+  w.eval(html.slice(html.indexOf('const _CACHE_UID ='), html.indexOf('function _cacheSet(')));
+  w.eval(html.slice(html.indexOf('function openGame()'), html.indexOf('let _helpCache')));
+  w.showTab = id => {
+    doc.body.dataset.npView = id;
+    w.NPMiniappNext.onTab(id);
+  };
+  w._npStartSearch = true;
+  w.eval(code);
+  doc.dispatchEvent(new w.Event('DOMContentLoaded'));
+  const api = w.NPMiniappNext;
+  const find = selector => doc.querySelector(selector);
+  return {
+    w, api, links, find,
+    tab: id => find('.tabs > [data-tab="' + id + '"]'),
+    suggestion: id => find('#np-next-tabs [data-np-nav-tab="' + id + '"]'),
+    suggestions: () => Array.from(doc.querySelectorAll('#np-next-tabs [data-np-nav-tab]'), b=>b.dataset.npNavTab),
+    input(value) {
+      const field = find('#np-next-query');
+      field.value = value;
+      field.dispatchEvent(new w.Event('input', {bubbles:true}));
+    }
+  };
+}
+
+test('empty search shows recent sections in visit order and a tap on the name navigates', () => {
+  const f = recentSearchPage(101);
+  try {
+    assert.deepEqual(f.suggestions(), []);
+    assert.equal(f.w.getComputedStyle(f.find('#np-next-filters')).display, 'none');
+    f.api.closeSearch();
+    for (const id of ['today','notes','expenses','colleagues','notes']) f.tab(id).click();
+    f.api.openSearch();
+    assert.equal(f.find('#np-next-tab-title').textContent, 'Недавние разделы');
+    assert.deepEqual(f.suggestions(), ['notes','colleagues','expenses','today']);
+    f.suggestion('colleagues').querySelector('span:last-child').click();
+    assert.equal(f.w.document.body.dataset.npView, 'colleagues');
+    assert.equal(f.find('#np-next-panel').hidden, true);
+    f.api.openSearch();
+    assert.deepEqual(f.suggestions(), ['colleagues','notes','expenses','today']);
+    f.input('рас');
+    assert.deepEqual(f.suggestions(), ['expenses']);
+    assert.equal(f.find('#np-next-filters').hidden, false);
+    f.api.closeSearch();
+    f.api.openSearch();
+    assert.equal(f.find('#np-next-query').value, '');
+    assert.equal(f.suggestions()[0], 'colleagues');
+  } finally { f.w.close(); }
+});
+
+test('recent sections persist per account, omit unavailable tabs and keep the latest six', () => {
+  const f = recentSearchPage(101);
+  let reopened, other;
+  try {
+    for (const id of ['notes','calendar','expenses','todos','checks2','calculator','map']) f.tab(id).click();
+    reopened = recentSearchPage(101, f.w.localStorage);
+    assert.deepEqual(reopened.suggestions(), ['map','calculator','checks2','todos','expenses','calendar']);
+    reopened.tab('calculator').setAttribute('aria-hidden', 'true');
+    reopened.tab('checks2').classList.add('np-tab-hidden');
+    reopened.tab('todos').disabled = true;
+    reopened.tab('expenses').remove();
+    reopened.suggestion('calculator').click();
+    assert.equal(reopened.w.document.body.dataset.npView, 'today');
+    assert.equal(reopened.find('#np-next-panel').hidden, false);
+    assert.deepEqual(reopened.suggestions(), ['map','calendar','notes']);
+    other = recentSearchPage(102, f.w.localStorage);
+    assert.deepEqual(other.suggestions(), []);
+    other.tab('notes').click();
+    other.api.openSearch();
+    assert.deepEqual(other.suggestions(), ['notes']);
+  } finally { other?.w.close(); reopened?.w.close(); f.w.close(); }
+});
+
+test('recent game uses its native link, including when persistent storage is unavailable', () => {
+  const denied = {getItem(){throw Error('Storage disabled');}, setItem(){throw Error('Storage disabled');}};
+  const f = recentSearchPage(101, denied);
+  try {
+    f.tab('calendar').click();
+    f.tab('game').click();
+    f.w.showTab('calendar'); // Refresh the underlying view after returning from the game.
+    f.api.openSearch();
+    assert.deepEqual(f.suggestions(), ['game','calendar']);
+    f.suggestion('game').querySelector('span:last-child').click();
+    assert.deepEqual(f.links, ['https://miniapp.test/','https://miniapp.test/']);
+    assert.equal(f.find('#np-next-panel').hidden, true);
+    f.w.Telegram.WebApp.initDataUnsafe.user.id = 102;
+    f.api.openSearch();
+    assert.deepEqual(f.suggestions(), []);
+  } finally { f.w.close(); }
+});
+
+test('clearing a record query restores recent links even if an old response arrives later', async () => {
+  const f = recentSearchPage(101);
+  try {
+    const pending = [];
+    f.w.fetch = (url, options) => new Promise(resolve=>pending.push({url,options,resolve}));
+    f.tab('notes').click();
+    f.api.openSearch('', 'встреча');
+    assert.equal(pending.length, 1);
+    f.find('#np-next-filters [data-kind="calendar"]').click();
+    assert.equal(pending.length, 2);
+    assert.equal(f.w.document.body.dataset.npView, 'notes');
+    f.input('   ');
+    assert.equal(pending[1].options.signal.aborted, true);
+    for (const request of pending) {
+      request.resolve({ok:true,json:async()=>({groups:{calendar:[{text:'Старая встреча'}]}})});
+    }
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(f.suggestions(), ['notes']);
+    assert.equal(f.find('#np-next-filters').hidden, true);
+    assert.doesNotMatch(f.find('#np-next-results').textContent, /Старая встреча/);
+    assert.equal(pending.length, 2);
+  } finally { f.w.close(); }
 });

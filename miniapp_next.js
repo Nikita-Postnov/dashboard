@@ -15,8 +15,11 @@
   };
   const store = () => window.NPNextPersonalStorage || null;
   const notify = s => { if (typeof window.toast === 'function') window.toast(s); };
+  const recentTabPrefix = 'recent_tab_v1:', recentTabLimit = 6;
+  const visitTimes = new Map();
+  let visitOwner, lastVisitTime = 0, activeTab = 'today';
   let toolbar, navBtn, contextBar, expanded = false;
-  let panel, queryInput, tabResults, commandResults, results, filter = '', timer, controller;
+  let panel, queryInput, tabResults, commandResults, categories, results, filter = '', timer, controller;
   let startupFocusPending = false, startupFocusTimers = [], startupFocusScheduled = false;
   let syncEnabled = false, syncBusy = false, syncTimer, dirty = 0, retry = false, applying = false;
 
@@ -39,6 +42,7 @@
       '#np-next-head button{background:none;border:0;color:var(--text);font-size:23px}',
       '#np-next-query{margin:11px;padding:10px;min-height:44px;border:1px solid var(--border);border-radius:10px;background:var(--secondary);color:var(--text);font-size:16px}',
       '#np-next-filters{display:flex;flex:0 0 auto;gap:6px;overflow-x:auto;padding:0 10px 8px}',
+      '#np-next-filters[hidden]{display:none!important}',
       '#np-next-filters button{flex:none;font-size:12px;border-radius:15px;padding:7px 9px;background:var(--secondary);color:var(--text);border:1px solid var(--border)}',
       '#np-next-filters button[aria-pressed=true]{border-color:var(--link);color:var(--link)}',
       '#np-next-commands[hidden]{display:none!important}',
@@ -73,6 +77,11 @@
     const tabsMenu = document.querySelector('.tabs');
     if (!tabsMenu || !tabsMenu.parentNode) return;
     if (!tabsMenu.id) tabsMenu.id = 'np-next-tab-menu';
+    // Choosing the already open section is a visit too. Background refreshes are not.
+    tabsMenu.addEventListener('click', event => {
+      const tab = event.target.closest('.tab[data-tab]');
+      if (tab && tab.dataset.tab === activeTab && availableTab(tab)) N.recordTabVisit(activeTab);
+    }, true);
     // The HTML and critical CSS hide tabs from the first paint.
     // Never restore an expanded state from an older session.
     expanded = false;
@@ -116,6 +125,8 @@
   }
 
   N.onTab = function (tab) {
+    if (tab !== activeTab) N.recordTabVisit(tab);
+    activeTab = tab;
     if (!toolbar) return;
     collapseNavigation();
     if(contextBar){
@@ -148,8 +159,8 @@
     commandResults=make('section');commandResults.id='np-next-commands';commandResults.hidden=true;
     commandResults.setAttribute('aria-label','Действия по запросу');
     tabResults=make('section');tabResults.id='np-next-tabs';tabResults.hidden=true;
-    tabResults.setAttribute('aria-label','Найденные вкладки');
-    const categories=make('div');categories.id='np-next-filters';
+    tabResults.setAttribute('aria-labelledby','np-next-tab-title');
+    categories=make('div');categories.id='np-next-filters';
     for(const [id,label] of [['','Все'],...kinds.map(k=>[k,names[k]])]){
       const button=make('button',label);button.type='button';
       button.dataset.kind=id;
@@ -157,17 +168,12 @@
         filter=id;
         for(const b of categories.querySelectorAll('button'))
           b.setAttribute('aria-pressed',String(b===button));
-        runSearch();
+        updateSearch();
       };
       categories.append(button);
     }
     results=make('div');results.id='np-next-results';
-    queryInput.oninput=()=>{
-      clearTimeout(timer);controller?.abort();
-      showMatchingCommands(queryInput.value);
-      showMatchingTabs(queryInput.value);
-      timer=setTimeout(runSearch,300);
-    };
+    queryInput.oninput=()=>updateSearch(300);
     queryInput.addEventListener('keydown',event=>{
       if(event.key!=='Enter')return;
       const first=commandResults.querySelector('button[data-np-action]') ||
@@ -240,14 +246,37 @@
     }
     return 0;
   }
+  function sessionVisits(){
+    const owner=window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
+    if(owner!==visitOwner){visitOwner=owner;visitTimes.clear();}
+    return visitTimes;
+  }
+  N.recordTabVisit=function(id){
+    lastVisitTime=Math.max(Date.now(),lastVisitTime+1);
+    sessionVisits().set(id,lastVisitTime);
+    store()?.setItem(recentTabPrefix+id,String(lastVisitTime));
+  };
+  function availableTab(button){
+    return !button.disabled&&!button.hidden&&!button.classList.contains('np-tab-hidden')&&
+      button.style.display!=='none'&&button.getAttribute('aria-hidden')!=='true';
+  }
+  function availableTabs(){
+    const menu=document.querySelector('.tabs');
+    return menu?Array.from(menu.querySelectorAll(':scope > .tab')).filter(availableTab):[];
+  }
   function matchingTabs(query){
     const forms=searchForms(query);
-    if(!forms[0])return [];
-    const menu=document.querySelector('.tabs');
-    if(!menu)return [];
-    return Array.from(menu.querySelectorAll(':scope > .tab')).filter(button=>
-      !button.hidden&&!button.classList.contains('np-tab-hidden')&&
-      button.style.display!=='none'&&button.getAttribute('aria-hidden')!=='true')
+    const buttons=availableTabs();
+    if(!forms[0]){
+      const visits=sessionVisits(), personal=store();
+      return buttons.map(button=>{
+        const id=button.dataset.tab;
+        const saved=Number(personal?.getItem(recentTabPrefix+id));
+        return {button,at:Math.max(visits.get(id)||0,Number.isFinite(saved)?saved:0)};
+      }).filter(item=>item.at>0).sort((a,b)=>b.at-a.at)
+        .slice(0,recentTabLimit).map(item=>item.button);
+    }
+    return buttons
       .map(button=>({button,score:searchScore(button.querySelector('.tab-label')?.textContent||'',forms)}))
       .filter(item=>item.score>0)
       .sort((a,b)=>b.score-a.score)
@@ -259,7 +288,7 @@
     tabResults.replaceChildren();
     tabResults.hidden=!matches.length;
     if(!matches.length)return;
-    const title=make('div','Вкладки · '+matches.length);
+    const title=make('div',query.trim()?'Вкладки · '+matches.length:'Недавние разделы');
     title.id='np-next-tab-title';
     const grid=make('div');grid.id='np-next-tab-grid';
     for(const tab of matches.slice(0,12)){
@@ -268,14 +297,16 @@
       nav.dataset.npNavTab=tab.dataset.tab;
       nav.setAttribute('data-np-nav-tab',tab.dataset.tab);
       const icon=tab.querySelector('.tab-icon')?.textContent||'';
-      if(icon)nav.append(make('span',icon,'np-next-tab-icon'));
+      if(icon){
+        const symbol=make('span',icon,'np-next-tab-icon');
+        symbol.setAttribute('aria-hidden','true');nav.append(symbol);
+      }
       nav.append(make('span',tab.querySelector('.tab-label').textContent));
       nav.onclick=()=>{
-        // A tab can become hidden between searching and tapping.
-        if(tab.hidden||tab.classList.contains('np-tab-hidden')||
-           tab.style.display==='none')return;
+        const target=availableTabs().find(button=>button.dataset.tab===nav.dataset.npNavTab);
+        if(!target){updateSearch();return;}
         N.closeSearch();
-        tab.click();
+        target.click();
       };
       grid.append(nav);
     }
@@ -325,16 +356,13 @@
 
   N.openSearch=function(kind='',initialQuery){
     modal();filter=kinds.includes(kind)?kind:'';
-    if(typeof initialQuery==='string')queryInput.value=initialQuery.slice(0,150);
+    queryInput.value=typeof initialQuery==='string'?initialQuery.slice(0,150):'';
     for(const b of panel.querySelectorAll('#np-next-filters button'))
       b.setAttribute('aria-pressed',String(b.dataset.kind===filter));
     panel.hidden=false;
-    showMatchingCommands(queryInput.value);
-    showMatchingTabs(queryInput.value);
-    results.replaceChildren(make('span','Ищу с учетом опечаток и неправильной раскладки. Введи минимум два символа.'));
+    updateSearch();
     if(startupFocusPending)N.focusStartupSearch();
     else focusQuery();
-    if(queryInput.value.trim().length>=2)runSearch();
   };
   N.closeSearch=function(){
     cancelStartupFocus();
@@ -405,21 +433,30 @@
     }
     if(!count)results.append(make('div',tabResults&&!tabResults.hidden?'Совпадений в записях нет.':'Ничего не найдено.'));
   }
-  async function runSearch(){
+  function updateSearch(delay=0){
+    clearTimeout(timer);controller?.abort();
     if(!panel||panel.hidden)return;
     const q=queryInput.value.trim();
     showMatchingCommands(q);
     showMatchingTabs(q);
-    if(q.length<2){results.replaceChildren(make('span','Для поиска записей введи минимум два символа.'));return;}
-    controller?.abort();
-    const ctl=controller=new AbortController();
+    categories.hidden=q.length<2;
+    if(categories.hidden){
+      const hint=!q&&tabResults.hidden?'Здесь появятся разделы, которые ты открывал. ':'';
+      results.replaceChildren(make('span',hint+'Для поиска записей введи минимум два символа.'));
+      return;
+    }
     results.replaceChildren(make('span','Ищу по твоим данным…'));
+    if(delay)timer=setTimeout(()=>runSearch(q),delay);
+    else runSearch(q);
+  }
+  async function runSearch(q){
+    const ctl=controller=new AbortController();
     try{
       const r=await fetch('/api/miniapp/unified-search?q='+encodeURIComponent(q),
         {signal:ctl.signal,cache:'no-store'});
       if(!r.ok)throw new Error('HTTP '+r.status);
       const data=await r.json();
-      if(ctl!==controller||panel.hidden)return;
+      if(ctl.signal.aborted||ctl!==controller||panel.hidden)return;
       render(data,q);
     }catch(e){
       if(ctl.signal.aborted)return;
