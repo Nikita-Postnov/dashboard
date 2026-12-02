@@ -78,3 +78,39 @@ test('restored context and non-Today screens do not auto-open search',()=>{
     finally{w.close();}
   }
 });
+
+test('startup focus retries after a WebView rejects the first focus and stops when search closes',async()=>{
+  const w=startup(true);
+  try{
+    const field=w.document.getElementById('np-next-query');
+    const original=field.focus.bind(field);
+    let attempts=0;
+    field.focus=(...args)=>{if(++attempts>1)original(...args);};
+    w.NPMiniappNext.focusStartupSearch();
+    assert.equal(attempts,0,'must not focus while the initial screen is hidden');
+    w.document.documentElement.classList.remove('np-first-frame-pending');
+    w.NPMiniappNext.focusStartupSearch();
+    assert.equal(attempts,1);
+    await new Promise(resolve=>w.setTimeout(resolve,130));
+    assert.equal(w.document.activeElement,field);
+    w.NPMiniappNext.closeSearch();
+    const count=attempts;
+    await new Promise(resolve=>w.setTimeout(resolve,250));
+    assert.equal(attempts,count);
+    assert.equal(field.hasAttribute('autofocus'),false);
+  }finally{w.close();}
+});
+test('startup retries never steal focus from a user interacting with another control',async()=>{
+  const w=startup(true);
+  try{
+    const field=w.document.getElementById('np-next-query');
+    w.document.documentElement.classList.remove('np-first-frame-pending');
+    w.NPMiniappNext.focusStartupSearch();
+    const control=w.document.querySelector('#np-next-head button');
+    control.dispatchEvent(new w.Event('pointerdown',{bubbles:true}));
+    control.focus();
+    await new Promise(resolve=>w.setTimeout(resolve,250));
+    assert.equal(w.document.activeElement,control);
+    assert.equal(field.hasAttribute('autofocus'),false);
+  }finally{w.close();}
+});

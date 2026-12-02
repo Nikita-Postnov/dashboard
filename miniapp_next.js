@@ -17,6 +17,7 @@
   const notify = s => { if (typeof window.toast === 'function') window.toast(s); };
   let toolbar, navBtn, contextBar, expanded = false;
   let panel, queryInput, tabResults, commandResults, results, filter = '', timer, controller;
+  let startupFocusPending = false, startupFocusTimers = [], startupFocusScheduled = false;
   let syncEnabled = false, syncBusy = false, syncTimer, dirty = 0, retry = false, applying = false;
 
   function css() {
@@ -123,6 +124,7 @@
       const label=contextBar.querySelector('.np-next-context');
       if(label)label.textContent='GPT: '+(names[tab]||tab);
     }
+    if(tab!=='today')cancelStartupFocus();
     if(tab==='gpt')N.initGptSync();
   };
 
@@ -139,6 +141,8 @@
     heading.append(close);
     queryInput=make('input');queryInput.id='np-next-query';
     queryInput.type='search';queryInput.maxLength=150;
+    queryInput.setAttribute('inputmode','search');
+    queryInput.setAttribute('enterkeyhint','search');
     queryInput.placeholder='Например: расход, новая задача, встреча…';
     queryInput.setAttribute('aria-label','Единый поиск по действиям, разделам и записям');
     commandResults=make('section');commandResults.id='np-next-commands';commandResults.hidden=true;
@@ -328,10 +332,12 @@
     showMatchingCommands(queryInput.value);
     showMatchingTabs(queryInput.value);
     results.replaceChildren(make('span','Ищу с учетом опечаток и неправильной раскладки. Введи минимум два символа.'));
-    queryInput.focus();
+    if(startupFocusPending)N.focusStartupSearch();
+    else focusQuery();
     if(queryInput.value.trim().length>=2)runSearch();
   };
   N.closeSearch=function(){
+    cancelStartupFocus();
     clearTimeout(timer);controller?.abort();if(panel)panel.hidden=true;
   };
   document.addEventListener('keydown',e=>{
@@ -503,21 +509,62 @@
     if(!document.hidden&&syncEnabled&&retry)N.queueSync();
   });
 
-  let startupFocusPending = false;
-  N.focusStartupSearch=function(){
-    if(!startupFocusPending)return;
+  function focusQuery(){
+    if(!queryInput||!panel||panel.hidden)return;
+    try{queryInput.focus({preventScroll:true});}
+    catch(_){try{queryInput.focus();}catch(__){}}
+  }
+  function cancelStartupFocus(){
     startupFocusPending=false;
-    if(panel&&!panel.hidden&&document.body.dataset.npView==='today'&&
-       (!document.activeElement||document.activeElement===document.body||document.activeElement===queryInput)){
-      queryInput.focus();
+    startupFocusScheduled=false;
+    startupFocusTimers.forEach(clearTimeout);
+    startupFocusTimers=[];
+    queryInput?.removeAttribute('autofocus');
+  }
+  function attemptStartupFocus(){
+    if(!startupFocusPending)return;
+    if(!panel||panel.hidden||document.body.dataset.npView!=='today'){
+      cancelStartupFocus();return;
+    }
+    const active=document.activeElement;
+    if(active&&active!==document.body&&active!==document.documentElement&&active!==queryInput){
+      cancelStartupFocus();return;
+    }
+    if(document.documentElement.classList.contains('np-first-frame-pending'))return;
+    focusQuery();
+  }
+  // НП: Android WebView может принять focus() только после показа страницы.
+  // Повторяем ограниченно после первого кадра; не перехватываем ручной ввод.
+  N.focusStartupSearch=function(){
+    if(!startupFocusPending||document.documentElement.classList.contains('np-first-frame-pending'))return;
+    attemptStartupFocus();
+    if(!startupFocusPending||startupFocusScheduled)return;
+    startupFocusScheduled=true;
+    for(const delay of [60,180,400,800,1500]){
+      startupFocusTimers.push(setTimeout(()=>{
+        attemptStartupFocus();
+        if(delay===1500)cancelStartupFocus();
+      },delay));
     }
   };
+  document.addEventListener('pointerdown',cancelStartupFocus,true);
+  document.addEventListener('touchstart',cancelStartupFocus,true);
+  document.addEventListener('keydown',cancelStartupFocus,true);
+  document.addEventListener('focusin',event=>{
+    if(event.target!==queryInput&&event.target!==document.body&&event.target!==document.documentElement)
+      cancelStartupFocus();
+  },true);
+  window.addEventListener('focus',attemptStartupFocus);
+  document.addEventListener('visibilitychange',()=>{
+    if(!document.hidden)attemptStartupFocus();
+  });
   function start(){
     css();buildToolbar();syncLabel();
     if(window._npStartSearch===true&&document.body.dataset.npView==='today'){
       window._npStartSearch=false;
-      startupFocusPending=!!document.documentElement?.classList.contains('np-first-frame-pending');
+      startupFocusPending=true;
       N.openSearch('','');
+      if(startupFocusPending)queryInput.setAttribute('autofocus','');
     }
   }
   if(document.readyState==='loading')
