@@ -424,7 +424,7 @@ test('only unified search is offered, legacy field and handlers are absent', () 
   assert.doesNotMatch(html, /id="np-tab-search-input"|class="np-tab-search"|npcore-tab-search-script/);
   assert.doesNotMatch(html, /np-tab-search-empty|npcore-tab-search-style|NPTabSearch/);
   assert.match(html, /<div class="tabs">/);
-  assert.match(html, /src="\/miniapp\/next\.js\?v=20261119-search-fuzzy-layout1"/);
+  assert.ok(html.includes('src="/miniapp/next.js?v=20261202-start-search1"'), 'current versioned unified search asset is loaded');
   const {toolbar,api} = mountNavigation();
   assert.equal(toolbar.children.length, 2);
   assert.equal(toolbar.children[1].textContent,'🔎 Поиск');
@@ -443,7 +443,7 @@ test('first paint hides tabs before deferred scripts and toolbar initialization'
   const style = html.slice(critical,closeHead);
   assert.match(style,/body\.np-next-compact:not\(\.np-next-nav-open\) \.tabs/);
   assert.match(style,/display:\s*none\s*!important/);
-  assert.match(html,/src="\/miniapp\/next\.js\?v=20261119-search-fuzzy-layout1"/);
+  assert.ok(html.includes('src="/miniapp/next.js?v=20261202-start-search1"'), 'current versioned unified search asset is loaded');
 });
 
 test('desktop and old expanded preference cannot open menu on startup', () => {
