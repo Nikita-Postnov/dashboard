@@ -99,6 +99,7 @@ function mountNavigation(options = {}) {
       attrs: {}, textContent: '', id: '', className: '', hidden: false,
       append(...children) { this.children.push(...children); },
       setAttribute(key, value) { this.attrs[key] = String(value); },
+      removeAttribute(key) { delete this.attrs[key]; },
       querySelector(selector) {
         return selector === '.np-next-context'
           ? this.children.find(x => x.className === 'np-next-context') || null
@@ -231,6 +232,7 @@ function tabSearchFixture(options = {}) {
       append(...nodes){this.children.push(...nodes);},
       replaceChildren(...nodes){this.children=[...nodes];},
       setAttribute(key,value){this.attrs[key]=String(value);},
+      removeAttribute(key){delete this.attrs[key];},
       getAttribute(key){return this.attrs[key]??null;},
       addEventListener(event,handler){this._events ||= {};this._events[event]=handler;},
       focus(){}, blur(){}, click(){this.onclick?.();},
