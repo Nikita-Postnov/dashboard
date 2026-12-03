@@ -129,3 +129,23 @@ def test_full_session_scope_and_revocation(client, monkeypatch):
     assert client.get("/api/android/devices", headers=cookie).status_code == 401
     assert client.post("/api/android/full/web-session", headers=bearer).status_code == 401
     assert client.get("/api/android/session", headers=legacy).status_code == 200
+
+
+def test_android_original_interface_requires_full_session(client):
+    import android_app_api as A
+    assert client.get("/android/app").status_code == 401
+    legacy, _ = enroll(client)
+    assert client.get("/android/app", headers={"Cookie": A.FULL_COOKIE+"="+legacy["Authorization"][7:]}).status_code == 401
+    code = client.post("/api/android/full/code", headers=signed(),
+                       json={"confirm_full_access": True}).json()["code"]
+    device = client.post("/api/android/full/pair", json={"code":code,"name":"UI test"}).json()
+    response = client.get("/android/app", headers={"Cookie": A.FULL_COOKIE+"="+device["token"]})
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert 'window.NPCoreAndroidUid=' + str(D._ADMIN_USER_ID) in response.text
+    assert '<script src="/android/platform.js"></script>' in response.text
+    assert '<script src="/telegram-web-app.js"></script>' not in response.text
+    assert device["token"] not in response.text
+    assert client.get("/android/platform.js").status_code == 200
+    assert client.post("/api/android/revoke", headers=signed(), json={"device_id":device["device_id"]}).status_code == 200
+    assert client.get("/android/app", headers={"Cookie": A.FULL_COOKIE+"="+device["token"]}).status_code == 401
