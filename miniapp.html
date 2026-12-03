@@ -10445,6 +10445,7 @@ function _androidConnectHtml() {
     '<summary class="sys-hd">📱 NPCore для Android</summary>' +
     '<p>Подключение отдельного приложения. Код действует 10 минут, один раз.</p>' +
     '<button type="button" class="sys-btn" data-android-issue>Получить код</button> ' +
+    (!window.NPCoreAndroid ? '<button type="button" class="sys-btn" data-android-full>Код для полного приложения</button> ' : '') +
     '<button type="button" class="sys-btn" data-android-copy hidden>Копировать код</button> ' +
     '<button type="button" class="sys-btn" data-android-refresh>Обновить</button>' +
     '<div data-android-status role="status"></div><div data-android-devices></div></details>';
@@ -10512,6 +10513,23 @@ function _androidConnectBind() {
     } catch (_) { if (live(g)) devices.textContent = 'Не удалось загрузить устройства'; }
     finally { busy = false; }
   }
+  const full = host.querySelector('[data-android-full]');
+  if (full) full.onclick = async function () {
+    if (busy || !window.confirm('Разрешить новому устройству полный доступ к NPCore, включая управление сервером и личными данными?')) return;
+    clear();
+    busy = true;
+    const g = generation;
+    try {
+      const result = await req('full/code', {confirm_full_access:true});
+      if (!live(g)) return;
+      if (typeof result.code !== 'string' || !/^[A-Za-z0-9_-]{32}$/.test(result.code)) throw new Error('Invalid code');
+      code = result.code;
+      copy.hidden = false;
+      status.textContent = 'Код полного доступа готов. Скопируй его в NPCore Android 0.2.';
+      timer = setTimeout(clear, 600000);
+    } catch (_) { if (live(g)) status.textContent = 'Не удалось получить код полного доступа'; }
+    finally { busy = false; }
+  };
   issue.onclick = async function () {
     if (busy) return;
     clear();
