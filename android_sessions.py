@@ -16,6 +16,8 @@ _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS android_codes (uid INTEGER PRIMARY KEY, digest TEXT UNIQUE NOT NULL, expires INTEGER NOT NULL)",
     "CREATE TABLE IF NOT EXISTS android_devices (id INTEGER PRIMARY KEY, uid INTEGER NOT NULL, digest TEXT UNIQUE NOT NULL, name TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0)",
     "CREATE INDEX IF NOT EXISTS android_devices_uid ON android_devices(uid, revoked, expires)",
+    "CREATE TABLE IF NOT EXISTS android_full_codes (digest TEXT PRIMARY KEY, uid INTEGER UNIQUE NOT NULL, expires INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS android_full_devices (device_id INTEGER PRIMARY KEY)",
 )
 
 
@@ -77,7 +79,15 @@ class Store:
                       (uid, _digest(code), now + PAIR_TTL))
         return {"code": code, "expires_in": PAIR_TTL}
 
-    def pair(self, code, name):
+    def issue_full(self, uid):
+        uid = self._allowed(uid)
+        code = secrets.token_urlsafe(24)
+        with self._transaction() as c:
+            c.execute("INSERT OR REPLACE INTO android_full_codes VALUES (?,?,?)",
+                      (_digest(code), uid, int(self.clock()) + PAIR_TTL))
+        return {"code": code, "expires_in": PAIR_TTL}
+
+    def pair(self, code, name, full=False):
         if not _valid(code, 32):
             raise AccessDenied()
         if not isinstance(name, str):
@@ -88,7 +98,8 @@ class Store:
         token = secrets.token_urlsafe(32)
         with self._transaction() as c:
             now = int(self.clock())
-            row = c.execute("SELECT uid FROM android_codes WHERE digest=? AND expires>?",
+            table = "android_full_codes" if full else "android_codes"
+            row = c.execute(f"SELECT uid FROM {table} WHERE digest=? AND expires>?",
                             (_digest(code), now)).fetchone()
             if row is None:
                 raise AccessDenied()
@@ -97,10 +108,12 @@ class Store:
                               (uid, now)).fetchone()[0]
             if count >= MAX_DEVICES:
                 raise DeviceLimit()
-            c.execute("DELETE FROM android_codes WHERE uid=?", (uid,))
+            c.execute(f"DELETE FROM {table} WHERE uid=?", (uid,))
             cur = c.execute("INSERT INTO android_devices(uid,digest,name,created,expires) VALUES(?,?,?,?,?)",
                             (uid, _digest(token), name, now, now + SESSION_TTL))
             device_id = cur.lastrowid
+            if full:
+                c.execute("INSERT INTO android_full_devices VALUES (?)", (device_id,))
         return {"token": token, "device_id": device_id, "expires_in": SESSION_TTL}
 
     def authenticate(self, token):
@@ -110,6 +123,16 @@ class Store:
             now = int(self.clock())
             row = c.execute("SELECT uid FROM android_devices WHERE digest=? AND revoked=0 AND expires>?",
                             (_digest(token), now)).fetchone()
+            if row is None:
+                raise AccessDenied()
+            return self._allowed(row["uid"])
+
+    def authenticate_full(self, token):
+        if not _valid(token, 43):
+            raise AccessDenied()
+        with self._transaction() as c:
+            row = c.execute("SELECT d.uid FROM android_devices d JOIN android_full_devices f ON f.device_id=d.id WHERE d.digest=? AND d.revoked=0 AND d.expires>?",
+                            (_digest(token), int(self.clock()))).fetchone()
             if row is None:
                 raise AccessDenied()
             return self._allowed(row["uid"])
@@ -134,6 +157,7 @@ class Store:
         uid = self._allowed(uid)
         with self._transaction() as c:
             c.execute("DELETE FROM android_codes WHERE uid=?", (uid,))
+            c.execute("DELETE FROM android_full_codes WHERE uid=?", (uid,))
             c.execute("UPDATE android_devices SET revoked=1 WHERE uid=?", (uid,))
 
     def disconnect(self, token):
