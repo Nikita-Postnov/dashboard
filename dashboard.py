@@ -127,6 +127,14 @@ async def _admin_gate(request, call_next):
                    or request.query_params.get("vkauth", ""))
             if _vk and _verify_vk_sign(_vk) == _VK_ADMIN_ID:
                 uid = _ADMIN_USER_ID
+        if not _gate_uid_ok(uid) and android_app_api.full_cookie_present(request):
+            try:
+                uid = await android_app_api.full_web_uid(request, globals())
+                request.state.android_full = True
+            except HTTPException as error:
+                return JSONResponse(status_code=error.status_code,
+                                    headers={"Cache-Control": "no-store"},
+                                    content={"detail": error.detail})
         if not _gate_uid_ok(uid):
             return JSONResponse(status_code=403,
                                 headers={"X-NPCore-Auth": "reopen"},
@@ -138,7 +146,10 @@ async def _admin_gate(request, call_next):
         _REQ_UID.set(request.state.uid)
         if request.state.uid != _ADMIN_USER_ID and path.startswith(_OWNER_ONLY_PREFIXES):
             return JSONResponse(status_code=403, content={"detail": "Только для владельца"})
-    return await call_next(request)
+    response = await call_next(request)
+    if getattr(request.state, "android_full", False):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 # ── WATCH v1: внешний сторож (GitHub Actions) ─────────────────────────────
 # GET /api/health/watch?key=…  Открыт гейтом (префикс /api/health), защищён ключом
