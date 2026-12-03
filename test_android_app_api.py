@@ -91,3 +91,41 @@ def test_public_apk_only_exact_route(client, monkeypatch, tmp_path):
     assert client.post("/api/android/npcore.apk").status_code == 403
     assert client.get("/api/android/npcore.apk/extra").status_code == 403
     assert client.get("/api/android/devices").status_code == 403
+
+
+def test_full_session_scope_and_revocation(client, monkeypatch):
+    import android_app_api as A
+    legacy, _ = enroll(client)
+    assert client.post("/api/android/full/web-session", headers=legacy).status_code == 401
+    assert client.post("/api/android/full/code", headers=signed(), json={}).status_code == 422
+    assert client.post("/api/android/full/code", headers=signed(12345),
+                       json={"confirm_full_access": True}).status_code == 403
+    response = client.post("/api/android/full/code", headers=signed(),
+                           json={"confirm_full_access": True})
+    assert response.status_code == 200
+    code = response.json()["code"]
+    body = {"code": code, "name": "Full Android synthetic"}
+    assert client.post("/api/android/pair", json=body).status_code == 401
+    paired = client.post("/api/android/full/pair", json=body)
+    assert paired.status_code == 200
+    assert client.post("/api/android/full/pair", json=body).status_code == 401
+    bearer = {"Authorization": "Bearer " + paired.json()["token"]}
+    assert client.get("/api/android/devices", headers=bearer).status_code == 403
+    exchanged = client.post("/api/android/full/web-session", headers=bearer)
+    assert exchanged.status_code == 200
+    assert exchanged.json()["uid"] == D._ADMIN_USER_ID
+    header = exchanged.headers["set-cookie"].lower()
+    for flag in ("httponly", "secure", "samesite=strict", "path=/"):
+        assert flag in header
+    cookie = {"Cookie": A.FULL_COOKIE + "=" + paired.json()["token"]}
+    assert client.get("/api/android/devices", headers=cookie).status_code == 200
+    assert client.post("/api/android/full/code", headers={**cookie, "Origin": A.FULL_ORIGIN},
+                       json={"confirm_full_access": True}).status_code == 403
+    revoke = {"device_id": paired.json()["device_id"]}
+    for origin in ("https://untrusted.invalid", ""):
+        assert client.post("/api/android/revoke", headers={**cookie, "Origin": origin},
+                           json=revoke).status_code == 403
+    assert client.post("/api/android/revoke", headers=signed(), json=revoke).status_code == 200
+    assert client.get("/api/android/devices", headers=cookie).status_code == 401
+    assert client.post("/api/android/full/web-session", headers=bearer).status_code == 401
+    assert client.get("/api/android/session", headers=legacy).status_code == 200
