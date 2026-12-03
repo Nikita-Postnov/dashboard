@@ -1,0 +1,77 @@
+"""Exercise the actual dashboard gate; all Android credentials and records are synthetic."""
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+import dashboard as D
+from test_auth_signatures import keys, telegram  # noqa: F401
+
+
+@pytest.fixture
+def client(monkeypatch, tmp_path, keys):
+    monkeypatch.setattr(D, "_NOTES_PATH", str(tmp_path / "notes.json"))
+    monkeypatch.setattr(D, "_TODOS_PATH", str(tmp_path / "todos.json"))
+    monkeypatch.setattr(D, "_gate_uid_ok", lambda uid: uid in (D._ADMIN_USER_ID, 12345))
+    async def fake_read(request):
+        assert D._cur_uid() == request.state.uid == D._ADMIN_USER_ID
+        return {"items": ["synthetic"]}
+    for name in ("api_notes", "api_todos", "api_reminders_list"):
+        monkeypatch.setattr(D, name, fake_read)
+    return TestClient(D.app)
+
+
+def signed(uid=None):
+    return {"X-Telegram-Init-Data": telegram(user=json.dumps({"id": D._ADMIN_USER_ID if uid is None else uid}))}
+
+
+def enroll(client):
+    issued = client.post("/api/android/code", headers=signed())
+    assert issued.status_code == 200
+    assert issued.headers["cache-control"] == "no-store"
+    code = issued.json()["code"]
+    r = client.post("/api/android/pair", json={"code": code, "name": "Test Android"})
+    assert r.status_code == 200
+    assert r.headers["cache-control"] == "no-store"
+    assert client.post("/api/android/pair", json={"code": code, "name": "Again"}).status_code == 401
+    return {"Authorization": "Bearer " + r.json()["token"]}, r.json()["device_id"]
+
+
+def test_native_read_and_revoke(client):
+    auth, device_id = enroll(client)
+    for path in ("session", "notes", "todos", "reminders"):
+        response = client.get("/api/android/" + path, headers=auth)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        if path != "session":
+            assert response.json() == {"items": ["synthetic"]}
+    devices = client.get("/api/android/devices", headers=signed()).json()["devices"]
+    assert devices[0]["id"] == device_id and "digest" not in devices[0]
+    assert client.post("/api/android/revoke", headers=signed(), json={"device_id": device_id}).json()["ok"]
+    assert client.get("/api/android/session", headers=auth).status_code == 401
+
+
+def test_exact_scope_and_no_cross_credentials(client):
+    auth, device_id = enroll(client)
+    for path in ("/api/system", "/api/vault", "/api/notes", "/api/todos", "/api/reminders",
+                 "/api/android/devices", "/api/android/session/extra", "/api/desk/status"):
+        assert client.get(path, headers=auth).status_code == 403
+    for path in ("/api/android/code", "/api/android/revoke", "/restart/dashboard", "/api/android/notes"):
+        assert client.post(path, headers=auth, json={"device_id": device_id}).status_code == 403
+    assert client.get("/api/android/session", headers=signed()).status_code == 401
+    assert client.get("/api/android/session", params={"token": auth["Authorization"][7:]}).status_code == 401
+    assert client.get("/api/desk/reminders", headers=auth).status_code == 401
+    assert client.get("/api/android/devices", headers=signed(12345)).status_code == 403
+    assert client.post("/api/android/code", headers=signed(12345)).status_code == 403
+    assert client.post("/api/android/revoke", headers=signed(12345), json={"device_id": device_id}).status_code == 403
+    assert client.get("/api/android/session", headers=auth).status_code == 200
+
+
+def test_disconnect_and_invalid_requests(client):
+    auth, _ = enroll(client)
+    assert client.post("/api/android/disconnect", headers=auth).status_code == 200
+    assert client.get("/api/android/session", headers=auth).status_code == 401
+    assert client.get("/api/android/session", headers={"Authorization": "Bearer invalid"}).status_code == 401
+    assert client.post("/api/android/pair", json={"code": "invalid", "name": "Test"}).status_code == 401
+    assert client.post("/api/android/revoke", headers=signed(), json={"device_id": True}).status_code == 422
+    assert client.post("/api/android/revoke", headers=signed(), json={}).status_code == 422
