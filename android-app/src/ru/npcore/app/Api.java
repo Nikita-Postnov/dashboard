@@ -29,11 +29,12 @@ final class Api {
     }
 
     static Object request(String server, String action, String token, JSONObject body) throws Exception {
-        boolean post = "pair".equals(action) || "disconnect".equals(action);
+        boolean pairing = "pair".equals(action) || "full/pair".equals(action);
+        boolean post = pairing || "disconnect".equals(action) || "full/web-session".equals(action);
         if (!post && !("session".equals(action) || "notes".equals(action) ||
                        "todos".equals(action) || "reminders".equals(action)))
             throw new IllegalArgumentException("Unsupported action");
-        if ("pair".equals(action) ? token != null || body == null :
+        if (pairing ? token != null || body == null :
             token == null || !token.matches("[A-Za-z0-9_-]{43}") || body != null)
             throw new IllegalArgumentException("Invalid credentials");
         HttpsURLConnection c = (HttpsURLConnection) new URL(origin(server) + "/api/android/" + action).openConnection();
@@ -62,7 +63,13 @@ final class Api {
                     if (out.size() + n > 8 * 1024 * 1024) throw new java.io.IOException("Response too large");
                     out.write(buf, 0, n);
                 }
-                return new JSONTokener(new String(out.toByteArray(), StandardCharsets.UTF_8)).nextValue();
+                Object result = new JSONTokener(new String(out.toByteArray(), StandardCharsets.UTF_8)).nextValue();
+                if ("full/web-session".equals(action)) {
+                    String cookie = c.getHeaderField("Set-Cookie");
+                    if (cookie == null || !cookie.startsWith("__Host-npcore_android=")) throw new java.io.IOException("Missing session cookie");
+                    return cookie;
+                }
+                return result;
             }
         } finally { c.disconnect(); }
     }
