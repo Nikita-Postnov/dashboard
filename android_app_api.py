@@ -1,6 +1,8 @@
 """Android API v0.1: separate capabilities, explicit read-only data routes."""
 from pathlib import Path
 import stat
+import asyncio
+import re
 
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -13,6 +15,8 @@ _NATIVE = frozenset({
     ("GET", "/api/android/npcore.apk"),
     ("HEAD", "/api/android/npcore.apk"),
     ("POST", "/api/android/pair"),
+    ("POST", "/api/android/full/pair"),
+    ("POST", "/api/android/full/web-session"),
     ("GET", "/api/android/session"),
     ("POST", "/api/android/disconnect"),
     ("GET", "/api/android/notes"),
@@ -25,17 +29,53 @@ def native_route(method, path):
     return (method, path) in _NATIVE
 
 
+FULL_ORIGIN = "https://45-15-252-19.sslip.io"
+FULL_COOKIE = "__Host-npcore_android"
+FULL_COOKIE_TTL = 30 * 86400
+
+
+def owner_allowed(ns, uid):
+    return uid == ns["_ADMIN_USER_ID"] and ns["_gate_uid_ok"](uid)
+
+
+def credential_store(ns):
+    directory = Path(ns["_NOTES_PATH"]).parent / ".android-auth"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    st = directory.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_mode & 0o077:
+        raise HTTPException(503, "Android credential storage unavailable")
+    return sessions.Store(directory / "android_sessions.db", lambda uid: owner_allowed(ns, uid))
+
+
+def full_cookie_present(request):
+    return FULL_COOKIE in request.cookies
+
+
+async def full_web_uid(request, ns):
+    # A full session is available only through the dedicated cookie. Native bearer
+    # credentials and Telegram query parameters cannot silently elevate scope.
+    if not full_cookie_present(request):
+        return None
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        if request.headers.get("origin") != FULL_ORIGIN:
+            raise HTTPException(403, "Недопустимый источник запроса")
+        if request.headers.get("sec-fetch-site", "") not in ("", "same-origin"):
+            raise HTTPException(403, "Недопустимый источник запроса")
+    value = request.cookies.get(FULL_COOKIE, "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", value):
+        raise HTTPException(401, "Подключи NPCore заново")
+    try:
+        return await asyncio.to_thread(credential_store(ns).authenticate_full, value)
+    except sessions.AccessDenied:
+        raise HTTPException(401, "Подключи NPCore заново") from None
+
+
 def register(app, ns):
     def allowed(uid):
-        return uid == ns["_ADMIN_USER_ID"] and ns["_gate_uid_ok"](uid)
+        return owner_allowed(ns, uid)
 
     def store():
-        directory = Path(ns["_NOTES_PATH"]).parent / ".android-auth"
-        directory.mkdir(mode=0o700, exist_ok=True)
-        st = directory.lstat()
-        if not stat.S_ISDIR(st.st_mode) or st.st_mode & 0o077:
-            raise HTTPException(503, "Android credential storage unavailable")
-        return sessions.Store(directory / "android_sessions.db", allowed)
+        return credential_store(ns)
 
     def signed(request):
         uid = getattr(request.state, "uid", None)
@@ -72,6 +112,29 @@ def register(app, ns):
     def code(request: Request):
         return reply({"ok": True, **call("issue", signed(request))})
 
+    @app.post("/api/android/full/code")
+    def full_code(request: Request, body: dict):
+        # Enrollment requires a fresh signed MiniApp launch, never an Android cookie.
+        uid = signed(request)
+        if getattr(request.state, "android_full", False):
+            raise HTTPException(403, "Подтверди подключение в Telegram или VK")
+        if body != {"confirm_full_access": True} or type(body.get("confirm_full_access")) is not bool:
+            raise HTTPException(422, "Подтверди полный доступ")
+        return reply({"ok": True, **call("issue_full", uid)})
+
+    @app.post("/api/android/full/pair")
+    def full_pair(body: dict):
+        return reply({"ok": True, **call("pair", body.get("code"), body.get("name"), True)})
+
+    @app.post("/api/android/full/web-session")
+    def full_web_session(request: Request):
+        value = token(request)
+        uid = call("authenticate_full", value)
+        response = reply({"ok": True, "uid": uid})
+        response.set_cookie(FULL_COOKIE, value, max_age=FULL_COOKIE_TTL,
+                            secure=True, httponly=True, samesite="strict", path="/")
+        return response
+
     @app.get("/api/android/devices")
     def devices(request: Request):
         return reply({"devices": call("devices", signed(request))})
@@ -99,7 +162,7 @@ def register(app, ns):
 
     async def read(request, handler):
         # Native token never authenticates the general MiniApp gate.
-        uid = call("authenticate", token(request))
+        uid = await asyncio.to_thread(call, "authenticate", token(request))
         request.state.uid = uid
         context = ns["_REQ_UID"]
         reset = context.set(uid)
