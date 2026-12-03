@@ -22,7 +22,10 @@ final class Api {
             !(uri.getRawPath().isEmpty() || "/".equals(uri.getRawPath())) ||
             !(uri.getPort() == -1 || uri.getPort() == 443))
             throw new IllegalArgumentException("HTTPS origin required");
-        return new URI("https", null, uri.getHost(), uri.getPort(), null, null, null).toASCIIString();
+        String normalized = new URI("https", null, uri.getHost().toLowerCase(java.util.Locale.ROOT), -1, null, null, null).toASCIIString();
+        if (!BuildOrigin.VALUE.isEmpty() && !normalized.equals(BuildOrigin.VALUE))
+            throw new IllegalArgumentException("Untrusted NPCore origin");
+        return normalized;
     }
 
     static Object request(String server, String action, String token, JSONObject body) throws Exception {
