@@ -7,6 +7,11 @@ import android.graphics.Color;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.*;
+import android.webkit.*;
+import android.net.Uri;
+import android.content.Intent;
+import android.app.DownloadManager;
+import android.os.Environment;
 import android.text.InputType;
 import org.json.*;
 import java.util.concurrent.ExecutorService;
@@ -20,6 +25,9 @@ public final class MainActivity extends Activity {
     private boolean busy;
     private int screen;
     private boolean alive = true;
+    private WebView web;
+    private ValueCallback<Uri[]> chooser;
+    private boolean workspaceReady;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -106,7 +114,7 @@ public final class MainActivity extends Activity {
     }
     private void pairing() {
         page("NPCore");
-        text("Подключи приложение через MiniApp → Система → NPCore для Android.", 16);
+        text("В MiniApp открой Система → NPCore для Android → Код для полного приложения.", 16);
         EditText url = field("https://адрес-сервера", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         if (!BuildOrigin.VALUE.isEmpty()) {
             url.setText(BuildOrigin.VALUE);
@@ -124,7 +132,7 @@ public final class MainActivity extends Activity {
             code.setText("");
             run(() -> {
                 JSONObject body = new JSONObject().put("code", secret).put("name", android.os.Build.MODEL);
-                JSONObject response = (JSONObject) Api.request(origin, "pair", null, body);
+                JSONObject response = (JSONObject) Api.request(origin, "full/pair", null, body);
                 String newToken = response.getString("token");
                 if (!newToken.matches("[A-Za-z0-9_-]{43}")) throw new IllegalArgumentException();
                 credentials.save(origin, newToken);
@@ -135,6 +143,8 @@ public final class MainActivity extends Activity {
     private void home() {
         page("NPCore");
         TextView status = text("Личное рабочее пространство", 16);
+        button("Открыть NPCore", () -> openWorkspace(status));
+        text("Если подключение создано в версии 0.1, отключи его и получи код полного доступа.", 14);
         button("Задачи", () -> records("todos", "Задачи"));
         button("Заметки", () -> records("notes", "Заметки"));
         button("Напоминания", () -> records("reminders", "Напоминания"));
@@ -148,6 +158,8 @@ public final class MainActivity extends Activity {
                     try { Api.request(server, "disconnect", token, null); }
                     catch (Api.HttpError e) { if (e.status != 401) throw e; }
                     credentials.clear();
+                    CookieManager.getInstance().removeAllCookies(null);
+                    CookieManager.getInstance().flush();
                     return null;
                 }, value -> { token = null; server = null; pairing(); }, status)).show();
         });
@@ -155,9 +167,112 @@ public final class MainActivity extends Activity {
             if (busy) return;
             new AlertDialog.Builder(this).setMessage("Ключ на сервере останется действующим до отзыва в MiniApp или истечения срока.")
                 .setNegativeButton("Отмена", null).setPositiveButton("Забыть", (d,w) -> run(() -> {
-                    credentials.clear(); return null;
+                    credentials.clear();
+                    CookieManager.getInstance().removeAllCookies(null);
+                    CookieManager.getInstance().flush(); return null;
                 }, value -> { token = null; server = null; pairing(); }, status)).show();
         });
+    }
+    private void openWorkspace(TextView status) {
+        run(() -> Api.request(server, "full/web-session", token, null), value -> {
+            CookieManager cookies = CookieManager.getInstance();
+            cookies.setAcceptCookie(true);
+            cookies.setCookie(server, (String) value, ok -> {
+                if (!alive) return;
+                if (!Boolean.TRUE.equals(ok)) { status.setText("Не удалось создать защищённую сессию"); return; }
+                cookies.flush();
+                showWorkspace();
+            });
+        }, status);
+    }
+    private boolean trusted(String url) {
+        try {
+            Uri u = Uri.parse(url);
+            Uri base = Uri.parse(server);
+            return "https".equals(u.getScheme()) && base.getHost().equalsIgnoreCase(u.getHost())
+                && (u.getPort() == -1 || u.getPort() == 443) && u.getUserInfo() == null;
+        } catch (Exception e) { return false; }
+    }
+    private void external(String url) {
+        try {
+            Uri u = Uri.parse(url);
+            if ("https".equals(u.getScheme()) || "http".equals(u.getScheme()))
+                startActivity(new Intent(Intent.ACTION_VIEW, u));
+        } catch (Exception e) { Toast.makeText(this, "Не удалось открыть ссылку", Toast.LENGTH_SHORT).show(); }
+    }
+    private void showWorkspace() {
+        screen++;
+        workspaceReady = false;
+        web = new WebView(this);
+        WebView.setWebContentsDebuggingEnabled(false);
+        WebSettings settings = web.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setSafeBrowsingEnabled(true);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setSupportMultipleWindows(false);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
+        web.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                String url = request.getUrl().toString();
+                if (trusted(url)) return false;
+                if (request.isForMainFrame() && request.hasGesture()) external(url);
+                return true;
+            }
+            @Override public void onPageFinished(WebView view, String url) {
+                workspaceReady = trusted(url);
+            }
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest req, WebResourceResponse response) {
+                if (req.isForMainFrame() && (response.getStatusCode()==401 || response.getStatusCode()==403)) {
+                    leaveWorkspace();
+                    Toast.makeText(MainActivity.this,"Подключи NPCore заново",Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (chooser != null) chooser.onReceiveValue(null);
+                chooser = callback;
+                try { startActivityForResult(params.createIntent(), 42); return true; }
+                catch (Exception e) { chooser = null; callback.onReceiveValue(null); return true; }
+            }
+        });
+        web.setDownloadListener((url, ua, disposition, mime, length) -> {
+            if (!trusted(url)) { external(url); return; }
+            try {
+                DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
+                String cookie = CookieManager.getInstance().getCookie(url);
+                // DownloadManager follows redirects outside our WebView policy.
+                // Never attach an owner session to it.
+                if (cookie != null && !cookie.isEmpty()) {
+                    Toast.makeText(this,"Защищённые загрузки пока не поддерживаются",Toast.LENGTH_LONG).show();
+                    return;
+                }
+                request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                request.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS,
+                    android.webkit.URLUtil.guessFileName(url, disposition, mime));
+                ((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).enqueue(request);
+            } catch (Exception e) { Toast.makeText(this,"Загрузка недоступна",Toast.LENGTH_SHORT).show(); }
+        });
+        setContentView(web);
+        web.loadUrl(server + "/android/app");
+    }
+    private void leaveWorkspace() {
+        if (web != null) { web.stopLoading(); web.destroy(); web = null; }
+        workspaceReady = false;
+        home();
+    }
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data) {
+        super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==42 && chooser!=null) {
+            chooser.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode,data));
+            chooser=null;
+        }
     }
     private void records(String action, String title) {
         if (busy) return;
@@ -189,10 +304,19 @@ public final class MainActivity extends Activity {
     }
     @Override public void onBackPressed() {
         if (busy) return;
+        if (web != null) {
+            if (!workspaceReady) { leaveWorkspace(); return; }
+            web.evaluateJavascript("typeof NPCoreAndroidBack==='function' && NPCoreAndroidBack()", result -> {
+                if (!"true".equals(result) && web != null) leaveWorkspace();
+            });
+            return;
+        }
         if (token != null) home(); else super.onBackPressed();
     }
     @Override protected void onDestroy() {
         alive = false;
+        if (chooser != null) chooser.onReceiveValue(null);
+        if (web != null) { web.stopLoading(); web.destroy(); web=null; }
         worker.shutdownNow();
         super.onDestroy();
     }
