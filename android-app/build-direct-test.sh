@@ -12,7 +12,18 @@ bt="$sdk/build-tools/35.0.0"
 jar="$sdk/platforms/android-35/android.jar"
 test -f "$jar"
 test ! -e out
-mkdir -p out/classes out/dex
+mkdir -p out/classes out/dex out/generated/ru/npcore/app
+/usr/bin/python3 - <<'PY_ORIGIN'
+from pathlib import Path
+import os
+import re
+origin = os.environ.get("NPCORE_APP_ORIGIN", "")
+if origin and not re.fullmatch(r"https://[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", origin):
+    raise SystemExit("Invalid NPCORE_APP_ORIGIN")
+Path("out/generated/ru/npcore/app/BuildOrigin.java").write_text(
+    'package ru.npcore.app; final class BuildOrigin { static final String VALUE = "' + origin + '"; }\n',
+    encoding="utf-8")
+PY_ORIGIN
 nice -n 10 "$bt/aapt2" compile --dir res -o out/resources.zip
 nice -n 10 "$bt/aapt2" link -I "$jar" --manifest AndroidManifest.xml \
     --min-sdk-version 26 --target-sdk-version 35 --version-code 1 \
