@@ -1,0 +1,7 @@
+/.gradle/
+/build/
+/dist/
+/local.properties
+*.jks
+*.p12
+*.password
