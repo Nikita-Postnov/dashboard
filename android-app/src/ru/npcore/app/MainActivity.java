@@ -108,6 +108,10 @@ public final class MainActivity extends Activity {
         page("NPCore");
         text("Подключи приложение через MiniApp → Система → NPCore для Android.", 16);
         EditText url = field("https://адрес-сервера", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        if (!BuildOrigin.VALUE.isEmpty()) {
+            url.setText(BuildOrigin.VALUE);
+            url.setEnabled(false);
+        }
         EditText code = field("Одноразовый код", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         TextView status = text("", 15);
         button("Подключить", () -> {
