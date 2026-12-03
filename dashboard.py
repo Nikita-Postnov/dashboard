@@ -101,7 +101,8 @@ async def _admin_gate(request, call_next):
     import desk_link as _desk                 # локальный импорт, как android_widget: гейт тестируется отдельно
     if (android_widget.native_route(request.method, path)
             or browser_watch.native_route(request.method, path)
-            or _desk.native_route(request.method, path)):
+            or _desk.native_route(request.method, path)
+            or android_app_api.native_route(request.method, path)):
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         return response
@@ -12741,3 +12742,8 @@ miniapp_productivity.register(app, globals())
 # Unified search and per-account GPT synchronization.
 import miniapp_next
 miniapp_next.register(app, globals())
+
+
+# Independent Android client uses exact, separately authenticated routes.
+import android_app_api
+android_app_api.register(app, globals())
