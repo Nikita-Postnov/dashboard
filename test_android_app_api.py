@@ -75,3 +75,19 @@ def test_disconnect_and_invalid_requests(client):
     assert client.post("/api/android/pair", json={"code": "invalid", "name": "Test"}).status_code == 401
     assert client.post("/api/android/revoke", headers=signed(), json={"device_id": True}).status_code == 422
     assert client.post("/api/android/revoke", headers=signed(), json={}).status_code == 422
+
+
+def test_public_apk_only_exact_route(client, monkeypatch, tmp_path):
+    import android_app_api as A
+    path = tmp_path / "NPCore_0.1.apk"
+    monkeypatch.setattr(A, "APK_PATH", path)
+    assert client.get("/api/android/npcore.apk").status_code == 503
+    path.write_bytes(b"synthetic APK")
+    result = client.get("/api/android/npcore.apk")
+    assert result.status_code == 200 and result.content == b"synthetic APK"
+    assert result.headers["cache-control"] == "no-store"
+    assert result.headers["content-type"] == "application/vnd.android.package-archive"
+    assert client.head("/api/android/npcore.apk").status_code == 200
+    assert client.post("/api/android/npcore.apk").status_code == 403
+    assert client.get("/api/android/npcore.apk/extra").status_code == 403
+    assert client.get("/api/android/devices").status_code == 403
