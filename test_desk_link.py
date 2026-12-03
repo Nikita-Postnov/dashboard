@@ -381,8 +381,13 @@ def test_quick_parse_and_save_go_through_miniapp_handlers(app, monkeypatch):
     at = int(time.time()) + 7200
     when = time.strftime("%Y-%m-%d %H:%M", time.localtime(at))
     prompts = []
-    monkeypatch.setattr(D, "_quick_llm", lambda prompt: prompts.append(prompt) or json.dumps(
-        {"items": [{"type": "reminder", "text": "Позвонить врачу", "when": when}]}))
+    def fake_llm(prompt, validator=None):
+        prompts.append(prompt)
+        raw = json.dumps({"items": [{"type": "reminder", "text": "Позвонить врачу", "when": when}]})
+        assert validator is not None and validator(raw)
+        return raw
+
+    monkeypatch.setattr(D, "_quick_llm", fake_llm)
     monkeypatch.setattr(D, "_quick_user_tz", lambda uid: D.datetime.now().astimezone().tzinfo)
     bearer = pair_over_http(client, signed)
 
@@ -412,7 +417,10 @@ def test_quick_parse_and_save_go_through_miniapp_handlers(app, monkeypatch):
 def test_quick_routes_reject_bad_input_and_foreign_credentials(app, monkeypatch):
     client, signed, _db, _cleaned = app
     monkeypatch.setattr(D, "_wake_bot", lambda: None)
-    monkeypatch.setattr(D, "_quick_llm", lambda prompt: (_ for _ in ()).throw(RuntimeError("offline")))
+    def offline_llm(prompt, validator=None):
+        raise RuntimeError("offline")
+
+    monkeypatch.setattr(D, "_quick_llm", offline_llm)
     for path in ("/api/desk/quick/parse", "/api/desk/quick/save"):
         assert client.post(path, json={"text": "x"}).status_code == 401
         assert client.post(path, headers=signed, json={"text": "x", "type": "note"}).status_code == 401
