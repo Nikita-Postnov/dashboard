@@ -10420,6 +10420,7 @@ async function loadSystem() {
     if (!r.ok) throw new Error('HTTP ' + r.status);
     var d = await r.json();
     box.innerHTML = _renderSystem(d);
+    _androidConnectBind();
     window.NPPersonal?.renderTabs();
     if (typeof _todayDetailsRestore === 'function') _todayDetailsRestore();
     loadUsers();
@@ -10435,6 +10436,108 @@ async function loadSystem() {
       window.NPDiagnostics.runFull();
     }
   }
+}
+
+// Android pairing codes stay in a closure, not in forms or draft/cache storage.
+let _androidConnectClear = function () {};
+function _androidConnectHtml() {
+  return '<details id="android-connect" class="sys-sec rem-settings-details">' +
+    '<summary class="sys-hd">📱 NPCore для Android</summary>' +
+    '<p>Подключение отдельного приложения. Код действует 10 минут, один раз.</p>' +
+    '<button type="button" class="sys-btn" data-android-issue>Получить код</button> ' +
+    '<button type="button" class="sys-btn" data-android-copy hidden>Копировать код</button> ' +
+    '<button type="button" class="sys-btn" data-android-refresh>Обновить</button>' +
+    '<div data-android-status role="status"></div><div data-android-devices></div></details>';
+}
+function _androidConnectBind() {
+  _androidConnectClear();
+  const host = document.getElementById('android-connect');
+  if (!host) return;
+  const issue = host.querySelector('[data-android-issue]');
+  const copy = host.querySelector('[data-android-copy]');
+  const refresh = host.querySelector('[data-android-refresh]');
+  const status = host.querySelector('[data-android-status]');
+  const devices = host.querySelector('[data-android-devices]');
+  let code = '', timer = null, generation = 0, busy = false;
+  function clear() {
+    generation++;
+    code = '';
+    clearTimeout(timer);
+    timer = null;
+    copy.hidden = true;
+    status.textContent = '';
+  }
+  _androidConnectClear = clear;
+  function live(g) { return host.isConnected && host.open && generation === g; }
+  async function req(path, body) {
+    const response = await fetch('/api/android/' + path, {
+      method: body === undefined ? 'GET' : 'POST',
+      cache: 'no-store', headers: {'Content-Type':'application/json'},
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    return response.json();
+  }
+  async function load() {
+    if (busy) return;
+    busy = true;
+    const g = generation;
+    try {
+      const result = await req('devices');
+      if (!live(g)) return;
+      devices.replaceChildren();
+      for (const device of result.devices || []) {
+        const row = document.createElement('div');
+        row.className = 'sys-row';
+        const label = document.createElement('span');
+        label.textContent = device.name + ' · до ' + new Date(device.expires * 1000).toLocaleDateString('ru-RU');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'sys-btn';
+        button.textContent = 'Отключить';
+        button.onclick = async function () {
+          if (busy || !window.confirm('Отключить это устройство?')) return;
+          busy = true;
+          const g = generation;
+          try {
+            const result = await req('revoke', {device_id: device.id});
+            if (live(g)) status.textContent = result.ok ? 'Устройство отключено' : 'Устройство уже отключено';
+          } catch (_) { if (live(g)) status.textContent = 'Не удалось отключить устройство'; }
+          finally { busy = false; if (host.isConnected && host.open) load(); }
+        };
+        row.append(label, button);
+        devices.append(row);
+      }
+      if (!devices.childElementCount) devices.textContent = 'Нет подключённых устройств';
+    } catch (_) { if (live(g)) devices.textContent = 'Не удалось загрузить устройства'; }
+    finally { busy = false; }
+  }
+  issue.onclick = async function () {
+    if (busy) return;
+    clear();
+    busy = true;
+    const g = generation;
+    try {
+      const result = await req('code', {});
+      if (!live(g)) return;
+      if (typeof result.code !== 'string' || !/^[A-Za-z0-9_-]{32}$/.test(result.code)) throw new Error('Invalid code');
+      code = result.code;
+      copy.hidden = false;
+      status.textContent = 'Код готов. Скопируй его в NPCore Android.';
+      timer = setTimeout(clear, 600000);
+    } catch (_) { if (live(g)) status.textContent = 'Не удалось получить код'; }
+    finally { busy = false; }
+  };
+  copy.onclick = async function () {
+    if (!code || !host.open) return;
+    const g = generation;
+    try {
+      await navigator.clipboard.writeText(code);
+      if (live(g)) status.textContent = 'Код скопирован';
+    } catch (_) { if (live(g)) status.textContent = 'Буфер обмена недоступен. Попробуй снова.'; }
+  };
+  refresh.onclick = load;
+  host.addEventListener('toggle', function () { if (host.open) load(); else clear(); });
 }
 
 function _systemFoldStart(id, title) {
@@ -10718,6 +10821,7 @@ function _renderSystem(d) {
   html += _systemFoldStart('system-metrics', '\ud83d\udcca \u041c\u0435\u0442\u0440\u0438\u043a\u0438 (24\u0447)')
     + '<div id="metrics-chart"><div class="loading" style="padding:8px">\u0417\u0430\u0433\u0440\u0443\u0437\u043a\u0430\u2026</div></div></details>';
   html += '<details id="personal-tabs-section" class="sys-sec rem-settings-details" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)"><summary class="sys-hd">🗂 Мои вкладки</summary><div id="personal-tabs"></div></details>';
+  html += _androidConnectHtml();
   html += _systemFoldStart('system-users', '👤 Пользователи') + '<div id="users-box"></div></details>';
   html += '<details id="system-tab-help" class="sys-sec rem-settings-details" ontoggle="if (window._todayDetailsSave) window._todayDetailsSave(this)"><summary class="sys-hd">📖 Справка по вкладкам</summary>' + _tabHelpHtml() + '</details>';
   html += _systemFoldStart('system-update', '↻ Обновление') + '<div class="sys-ts">Обновлено: ' + escHtml(d.ts || '') +
@@ -12893,6 +12997,7 @@ document.addEventListener('visibilitychange', function () {
   if (document.hidden) { clearTimeout(_npViewTimer); _npSaveView(false); }
 });
 function showTab(tab, focusId) {
+  if (tab !== 'system') _androidConnectClear();
   var recordLoad;
   if (tab === 'recall') tab = 'search';
   if (tab !== 'memes') { window.NPMemes?.leave(); document.getElementById('online-meme-view')?.remove(); }
