@@ -53,6 +53,7 @@ public final class MainActivity extends Activity {
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private void page(String title) {
         screen++;
+        if (android.os.Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(true);
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         content = new LinearLayout(this);
@@ -268,7 +269,31 @@ public final class MainActivity extends Activity {
             try { startActivityForResult(intent, 43); }
             catch (Exception e) { pendingDownload=null; Toast.makeText(this,"Не удалось выбрать место сохранения",Toast.LENGTH_SHORT).show(); }
         });
-        setContentView(web);
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.rgb(14,17,22));
+        root.addView(web, new FrameLayout.LayoutParams(-1,-1));
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(0);
+        }
+        root.setPadding(dp(12),dp(8),dp(12),dp(8));
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            int left=0, top=0, right=0, bottom=0;
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets safe = insets.getInsets(
+                    android.view.WindowInsets.Type.systemBars() |
+                    android.view.WindowInsets.Type.displayCutout());
+                android.graphics.Insets ime = insets.getInsets(android.view.WindowInsets.Type.ime());
+                left=safe.left; top=safe.top; right=safe.right;
+                bottom=Math.max(safe.bottom,ime.bottom);
+            }
+            view.setPadding(left+dp(12),top+dp(8),right+dp(12),bottom+dp(8));
+            return insets;
+        });
+        setContentView(root);
+        root.requestApplyInsets();
         web.loadUrl(server + "/android/app");
     }
     private void leaveWorkspace() {
