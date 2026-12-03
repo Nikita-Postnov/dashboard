@@ -10,8 +10,10 @@ import android.widget.*;
 import android.webkit.*;
 import android.net.Uri;
 import android.content.Intent;
-import android.app.DownloadManager;
-import android.os.Environment;
+import java.net.URL;
+import javax.net.ssl.HttpsURLConnection;
+import java.io.InputStream;
+import java.io.OutputStream;
 import android.text.InputType;
 import org.json.*;
 import java.util.concurrent.ExecutorService;
@@ -28,6 +30,8 @@ public final class MainActivity extends Activity {
     private WebView web;
     private ValueCallback<Uri[]> chooser;
     private boolean workspaceReady;
+    private String pendingDownload;
+    private boolean opening;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -44,7 +48,7 @@ public final class MainActivity extends Activity {
             server = null; token = null;
             Toast.makeText(this, "Не удалось открыть сохранённое подключение", Toast.LENGTH_LONG).show();
         }
-        if (token == null) pairing(); else home();
+        if (token == null) pairing(); else { home(); openWorkspace(connectionStatus); }
     }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private void page(String title) {
@@ -89,7 +93,7 @@ public final class MainActivity extends Activity {
     private interface Job { Object run() throws Exception; }
     private interface Result { void accept(Object result) throws Exception; }
     private void run(Job job, Result result, TextView status) {
-        if (busy) return;
+        if (busy || opening) return;
         busy = true;
         int generation = screen;
         status.setText("Выполняется…");
@@ -123,7 +127,7 @@ public final class MainActivity extends Activity {
         EditText code = field("Одноразовый код", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         TextView status = text("", 15);
         button("Подключить", () -> {
-            if (busy) return;
+            if (busy || opening) return;
             final String origin;
             final String secret = code.getText().toString().trim();
             try { origin = Api.origin(url.getText().toString()); }
@@ -137,12 +141,14 @@ public final class MainActivity extends Activity {
                 if (!newToken.matches("[A-Za-z0-9_-]{43}")) throw new IllegalArgumentException();
                 credentials.save(origin, newToken);
                 return newToken;
-            }, value -> { server = origin; token = (String) value; home(); }, status);
+            }, value -> { server = origin; token = (String) value; home(); openWorkspace(connectionStatus); }, status);
         });
     }
+    private TextView connectionStatus;
     private void home() {
         page("NPCore");
-        TextView status = text("Личное рабочее пространство", 16);
+        TextView status = text("Подключение NPCore", 16);
+        connectionStatus = status;
         button("Открыть NPCore", () -> openWorkspace(status));
         text("Если подключение создано в версии 0.1, отключи его и получи код полного доступа.", 14);
         button("Задачи", () -> records("todos", "Задачи"));
@@ -152,7 +158,7 @@ public final class MainActivity extends Activity {
             () -> Api.request(server, "session", token, null),
             value -> status.setText("Подключение активно"), status));
         button("Отключить устройство", () -> {
-            if (busy) return;
+            if (busy || opening) return;
             new AlertDialog.Builder(this).setMessage("Отозвать ключ этого телефона?")
                 .setNegativeButton("Отмена", null).setPositiveButton("Отключить", (d, w) -> run(() -> {
                     try { Api.request(server, "disconnect", token, null); }
@@ -164,7 +170,7 @@ public final class MainActivity extends Activity {
                 }, value -> { token = null; server = null; pairing(); }, status)).show();
         });
         button("Забыть локальное подключение", () -> {
-            if (busy) return;
+            if (busy || opening) return;
             new AlertDialog.Builder(this).setMessage("Ключ на сервере останется действующим до отзыва в MiniApp или истечения срока.")
                 .setNegativeButton("Отмена", null).setPositiveButton("Забыть", (d,w) -> run(() -> {
                     credentials.clear();
@@ -174,11 +180,15 @@ public final class MainActivity extends Activity {
         });
     }
     private void openWorkspace(TextView status) {
+        if (opening || busy || web != null) return;
         run(() -> Api.request(server, "full/web-session", token, null), value -> {
+            opening = true;
+            final int generation = screen;
             CookieManager cookies = CookieManager.getInstance();
             cookies.setAcceptCookie(true);
             cookies.setCookie(server, (String) value, ok -> {
-                if (!alive) return;
+                opening = false;
+                if (!alive || generation != screen) return;
                 if (!Boolean.TRUE.equals(ok)) { status.setText("Не удалось создать защищённую сессию"); return; }
                 cookies.flush();
                 showWorkspace();
@@ -243,21 +253,20 @@ public final class MainActivity extends Activity {
             }
         });
         web.setDownloadListener((url, ua, disposition, mime, length) -> {
-            if (!trusted(url)) { external(url); return; }
-            try {
-                DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
-                String cookie = CookieManager.getInstance().getCookie(url);
-                // DownloadManager follows redirects outside our WebView policy.
-                // Never attach an owner session to it.
-                if (cookie != null && !cookie.isEmpty()) {
-                    Toast.makeText(this,"Защищённые загрузки пока не поддерживаются",Toast.LENGTH_LONG).show();
-                    return;
-                }
-                request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                request.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS,
-                    android.webkit.URLUtil.guessFileName(url, disposition, mime));
-                ((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).enqueue(request);
-            } catch (Exception e) { Toast.makeText(this,"Загрузка недоступна",Toast.LENGTH_SHORT).show(); }
+            if (!trusted(url) || pendingDownload != null) {
+                Toast.makeText(this,"Этот способ скачивания недоступен",Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String filename = URLUtil.guessFileName(url, disposition, mime);
+            filename = filename.replaceAll("[/\\\\\\p{Cntrl}]", "_");
+            if (filename.length() > 160) filename = filename.substring(0,160);
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("application/octet-stream");
+            intent.putExtra(Intent.EXTRA_TITLE, filename);
+            pendingDownload = url;
+            try { startActivityForResult(intent, 43); }
+            catch (Exception e) { pendingDownload=null; Toast.makeText(this,"Не удалось выбрать место сохранения",Toast.LENGTH_SHORT).show(); }
         });
         setContentView(web);
         web.loadUrl(server + "/android/app");
@@ -267,15 +276,55 @@ public final class MainActivity extends Activity {
         workspaceReady = false;
         home();
     }
+    private void saveDownload(String url, Uri destination) {
+        final String session = CookieManager.getInstance().getCookie(url);
+        worker.execute(() -> {
+            boolean ok = false;
+            HttpsURLConnection c = null;
+            try {
+                if (!trusted(url) || session == null || session.isEmpty()) throw new java.io.IOException();
+                c = (HttpsURLConnection)new URL(url).openConnection();
+                c.setInstanceFollowRedirects(false);
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(30000);
+                c.setRequestProperty("Cookie",session);
+                c.setRequestProperty("Cache-Control","no-store");
+                if(c.getResponseCode()!=200) throw new java.io.IOException();
+                final long limit = 128L*1024*1024;
+                if(c.getContentLengthLong()>limit) throw new java.io.IOException();
+                try(InputStream in=c.getInputStream(); OutputStream out=getContentResolver().openOutputStream(destination,"w")){
+                    if(out==null) throw new java.io.IOException();
+                    byte[] buf=new byte[32768]; long total=0; int n;
+                    while((n=in.read(buf))!=-1) {
+                        total+=n;
+                        if(total>limit || Thread.currentThread().isInterrupted()) throw new java.io.IOException();
+                        out.write(buf,0,n);
+                    }
+                    if(c.getContentLengthLong()>=0 && total!=c.getContentLengthLong()) throw new java.io.IOException();
+                    out.flush();
+                }
+                ok=true;
+            } catch(Exception e) {
+                try { android.provider.DocumentsContract.deleteDocument(getContentResolver(),destination); } catch(Exception ignored) {}
+            } finally { if(c!=null)c.disconnect(); }
+            final boolean success=ok;
+            runOnUiThread(()->{if(alive)Toast.makeText(this,success?"Файл сохранён":"Не удалось сохранить файл",Toast.LENGTH_LONG).show();});
+        });
+    }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data) {
         super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==43) {
+            String url=pendingDownload; pendingDownload=null;
+            if(resultCode==RESULT_OK && data!=null && data.getData()!=null && url!=null) saveDownload(url,data.getData());
+            return;
+        }
         if(requestCode==42 && chooser!=null) {
             chooser.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode,data));
             chooser=null;
         }
     }
     private void records(String action, String title) {
-        if (busy) return;
+        if (busy || opening) return;
         page(title);
         button("← Главная", () -> { if (!busy) home(); });
         TextView status = text("", 15);
@@ -303,7 +352,7 @@ public final class MainActivity extends Activity {
         load.run();
     }
     @Override public void onBackPressed() {
-        if (busy) return;
+        if (busy || opening) return;
         if (web != null) {
             if (!workspaceReady) { leaveWorkspace(); return; }
             web.evaluateJavascript("typeof NPCoreAndroidBack==='function' && NPCoreAndroidBack()", result -> {
