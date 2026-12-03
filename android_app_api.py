@@ -3,11 +3,15 @@ from pathlib import Path
 import stat
 
 from fastapi import HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 import android_sessions as sessions
 
+APK_PATH = Path("/root/npcore-android-releases/0.1/NPCore_0.1.apk")
+
 _NATIVE = frozenset({
+    ("GET", "/api/android/npcore.apk"),
+    ("HEAD", "/api/android/npcore.apk"),
     ("POST", "/api/android/pair"),
     ("GET", "/api/android/session"),
     ("POST", "/api/android/disconnect"),
@@ -55,6 +59,14 @@ def register(app, ns):
 
     def reply(data):
         return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
+    @app.api_route("/api/android/npcore.apk", methods=["GET", "HEAD"])
+    async def download_apk():
+        if not APK_PATH.is_file():
+            raise HTTPException(503, "Установщик пока недоступен")
+        return FileResponse(APK_PATH, media_type="application/vnd.android.package-archive",
+                            filename="NPCore_0.1.apk",
+                            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
     @app.post("/api/android/code")
     def code(request: Request):
