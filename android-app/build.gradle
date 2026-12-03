@@ -1,0 +1,27 @@
+plugins { id 'com.android.application' version '8.9.2' }
+def keyPath = System.getenv('NPCORE_APP_KEYSTORE')
+def passwordPath = System.getenv('NPCORE_APP_PASSWORD_FILE')
+android {
+    namespace 'ru.npcore.app'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'ru.npcore.app'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1'
+    }
+    sourceSets { main { manifest.srcFile 'AndroidManifest.xml'; java.srcDirs = ['src']; res.srcDirs = ['res'] } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
+    signingConfigs {
+        release {
+            if (keyPath && passwordPath) {
+                storeFile file(keyPath)
+                storePassword file(passwordPath).text.trim()
+                keyAlias 'npcore-app'
+                keyPassword file(passwordPath).text.trim()
+            }
+        }
+    }
+    buildTypes { release { minifyEnabled false; signingConfig signingConfigs.release } }
+}
