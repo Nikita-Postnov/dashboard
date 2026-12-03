@@ -5,7 +5,7 @@ import asyncio
 import re
 
 from fastapi import HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
 
 import android_sessions as sessions
 
@@ -121,6 +121,28 @@ def register(app, ns):
         if body != {"confirm_full_access": True} or type(body.get("confirm_full_access")) is not bool:
             raise HTTPException(422, "Подтверди полный доступ")
         return reply({"ok": True, **call("issue_full", uid)})
+
+    @app.get("/android/app")
+    async def android_page(request: Request):
+        uid = await full_web_uid(request, ns)
+        if uid is None:
+            raise HTTPException(401, "Подключи NPCore заново")
+        source = await asyncio.to_thread(Path(ns["_MINIAPP_HTML"]).read_text, encoding="utf-8")
+        marker = '<script src="/telegram-web-app.js"></script>'
+        if source.count(marker) != 1:
+            raise HTTPException(503, "Android interface unavailable")
+        # A non-secret account identifier is needed by existing per-account caches.
+        source = source.replace(marker, '<script>window.NPCoreAndroidUid=' + str(int(uid)) +
+                                ';</script><script src="/android/platform.js"></script>', 1)
+        return HTMLResponse(source, headers={"Cache-Control": "no-store",
+                                             "Referrer-Policy": "no-referrer",
+                                             "X-Frame-Options": "DENY"})
+
+    @app.get("/android/platform.js")
+    async def android_platform():
+        return FileResponse(Path(__file__).parent / "android_platform.js",
+                            media_type="application/javascript",
+                            headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
 
     @app.post("/api/android/full/pair")
     def full_pair(body: dict):
