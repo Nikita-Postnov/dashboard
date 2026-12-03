@@ -48,7 +48,7 @@ public final class MainActivity extends Activity {
             server = null; token = null;
             Toast.makeText(this, "Не удалось открыть сохранённое подключение", Toast.LENGTH_LONG).show();
         }
-        if (token == null) pairing(); else { home(); openWorkspace(connectionStatus); }
+        if (token == null) pairing(); else { startup(); }
     }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private void page(String title) {
@@ -142,10 +142,41 @@ public final class MainActivity extends Activity {
                 if (!newToken.matches("[A-Za-z0-9_-]{43}")) throw new IllegalArgumentException();
                 credentials.save(origin, newToken);
                 return newToken;
-            }, value -> { server = origin; token = (String) value; home(); openWorkspace(connectionStatus); }, status);
+            }, value -> { server = origin; token = (String) value; startup(); }, status);
         });
     }
     private TextView connectionStatus;
+    private void startup() {
+        screen++;
+        LinearLayout splash = new LinearLayout(this);
+        splash.setOrientation(LinearLayout.VERTICAL);
+        splash.setGravity(android.view.Gravity.CENTER);
+        splash.setPadding(dp(24),dp(32),dp(24),dp(32));
+        splash.setBackgroundColor(Color.rgb(14,17,22));
+        setContentView(splash);
+        content = splash;
+        TextView title = text("NPCore", 30);
+        title.setTextColor(Color.WHITE);
+        title.setGravity(android.view.Gravity.CENTER);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        TextView status = text("Подключение…", 15);
+        status.setTextColor(Color.LTGRAY);
+        status.setGravity(android.view.Gravity.CENTER);
+        Button retry = button("Повторить", () -> startup());
+        Button manage = button("Управление подключением", () -> home());
+        retry.setVisibility(View.GONE);
+        manage.setVisibility(View.GONE);
+        status.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
+            public void onTextChanged(CharSequence s,int start,int before,int count) {
+                boolean loading = "Выполняется…".contentEquals(s) || "Подключение…".contentEquals(s);
+                retry.setVisibility(loading ? View.GONE : View.VISIBLE);
+                manage.setVisibility(loading ? View.GONE : View.VISIBLE);
+            }
+            public void afterTextChanged(android.text.Editable e) {}
+        });
+        openWorkspace(status);
+    }
     private void home() {
         page("NPCore");
         TextView status = text("Подключение NPCore", 16);
@@ -381,11 +412,11 @@ public final class MainActivity extends Activity {
         if (web != null) {
             if (!workspaceReady) { leaveWorkspace(); return; }
             web.evaluateJavascript("typeof NPCoreAndroidBack==='function' && NPCoreAndroidBack()", result -> {
-                if (!"true".equals(result) && web != null) leaveWorkspace();
+                if (!"true".equals(result) && web != null) finish();
             });
             return;
         }
-        if (token != null) home(); else super.onBackPressed();
+        super.onBackPressed();
     }
     @Override protected void onDestroy() {
         alive = false;
