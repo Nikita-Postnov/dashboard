@@ -35,7 +35,7 @@ async function loadExpenses() {
   var box = document.getElementById('expenses-list');
   if (!box) return;
   _keepScroll('expenses-list');
-  if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.exp-sum')) box.innerHTML = '<div class="loading">Загрузка...</div>';
+  if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.exp-sum,.empty')) box.innerHTML = '<div class="loading">Загрузка...</div>';
   try {
     var d = await _cachedJson('/api/expenses' + (_expMonth ? '?month=' + encodeURIComponent(_expMonth) : ''));
     if (window.NPWorkspace?.deferRender('expenses')) return;
@@ -43,7 +43,7 @@ async function loadExpenses() {
     _expData = d;
     _expRender(box, d);
   } catch (e) {
-    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing()) box.innerHTML = '<div class="empty">Ошибка загрузки</div>';
+    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.exp-sum,.empty')) box.innerHTML = '<div class="empty">Ошибка загрузки</div>';
   }
 }
 function _expRender(box, d) {
@@ -79,15 +79,15 @@ function _expRender(box, d) {
     var its = day.items.filter(function (it) { return !_expCat || it.category === _expCat; });
     if (!its.length) return '';
     var tot = _expCat ? its.reduce(function (s, it) { return s + it.amount; }, 0) : null;
-    return '<div class="exp-day"><div class="exp-dh"><span>' + escHtml(day.label) + '</span><span>' +
+    return '<div class="exp-day" data-np-group data-np-key="expense-day:' + escHtml(day.label) + '"><div class="exp-dh"><span>' + escHtml(day.label) + '</span><span>' +
       escHtml(tot === null ? day.total_label : _expMoney(tot)) + '</span></div>' +
       its.map(function (it) {
-        return '<div class="exp-row" onclick="expEdit(' + it.id + ')"><span class="e">' + it.emoji + '</span>' +
+        return '<div class="exp-row" data-np-key="expense:' + it.id + '" onclick="expEdit(' + it.id + ')"><span class="e">' + it.emoji + '</span>' +
           '<span class="n">' + (it.receipt ? '🧾 ' : '') + escHtml(it.note) + '</span><span class="a">' + escHtml(it.amount_label) + '</span></div>';
       }).join('') + '</div>';
   }).join('');
   html += days || ('<div class="empty">' + (d.is_current ? 'Записать первую трату: «такси 450»' : 'В этом месяце трат нет') + '</div>');
-  box.innerHTML = html;
+  _npPatchList(box, html);
 }
 function _expWord(n) {
   var a = n % 100, b = n % 10;
@@ -168,7 +168,7 @@ async function loadMeters() {
   var box = document.getElementById('meters-list');
   if (!box) return;
   _keepScroll('meters-list');
-  if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.mtr-card, .mtr-empty')) box.innerHTML = '<div class="loading">Загрузка...</div>';
+  if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.mtr-card,.mtr-empty,.empty')) box.innerHTML = '<div class="loading">Загрузка...</div>';
   try {
     var d = await _cachedJson('/api/meters');
     if (window.NPWorkspace?.deferRender('meters')) return;
@@ -176,14 +176,14 @@ async function loadMeters() {
     _mtrData = d;
     _mtrRender(box, d);
   } catch (e) {
-    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing()) box.innerHTML = '<div class="empty">Ошибка загрузки</div>';
+    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.mtr-card,.mtr-empty,.empty')) box.innerHTML = '<div class="empty">Ошибка загрузки</div>';
   }
 }
 function _mtrRender(box, d) {
   var ms = d.meters || [];
   var html = '';
   if (!ms.length) {
-    box.innerHTML = '<div class="mtr-empty"><div class="t">Счётчиков пока нет</div>' +
+    _npPatchList(box, '<div class="mtr-empty"><div class="t">Счётчиков пока нет</div>' +
       '<div class="h">Добавить воду, свет или газ — потом раз в месяц вносишь цифры, а расход и сравнение с прошлым разом считаются сами.</div>' +
       '<div class="mtr-presets">' +
         '<button onclick="mtrPreset([\'cold\',\'hot\'])">💧🔥 Вода: холодная и горячая</button>' +
@@ -191,7 +191,7 @@ function _mtrRender(box, d) {
         '<button onclick="mtrPreset([\'elec_day\',\'elec_night\'])">☀️🌙 Свет день/ночь</button>' +
         '<button onclick="mtrPreset([\'gas\'])">🔵 Газ</button>' +
         '<button class="np-action-primary" onclick="mtrAddOpen()">＋ Другой</button>' +
-      '</div></div>';
+      '</div></div>');
     return;
   }
   if (d.due) html += '<div class="mtr-due">📅 Пора передать показания за этот месяц</div>';
@@ -205,7 +205,7 @@ function _mtrRender(box, d) {
       '<select id="mtr-p-day" onchange="mtrPrefs()">' + days + '</select>' +
       '<input id="mtr-p-time" type="time" value="' + escHtml(d.prefs.hhmm || '10:00') + '" onchange="mtrPrefs()"' +
         (d.prefs.day ? '' : ' style="display:none"') + '></div>';
-  box.innerHTML = html;
+  _npPatchList(box, html);
 }
 function _mtrCard(m) {
   var last = m.last;
