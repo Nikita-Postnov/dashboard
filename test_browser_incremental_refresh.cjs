@@ -49,9 +49,10 @@ async function observe(page,root,selectors) {
   const host=document.querySelector(root), nodes=selectors.map(s=>host.querySelector(s));
   if(nodes.some(n=>!n))throw Error('Missing observed nodes: '+selectors);
   const old=nodes.map(n=>n.getBoundingClientRect());
-  const observation=window.__observation={host,nodes,old,detached:0,blankFrames:0,frames:0,active:true,scroll:window.scrollY};
+  const observation=window.__observation={host,nodes,old,detached:0,blankFrames:0,frames:0,active:true,scroll:window.scrollY,maxAnchorShift:0};
   const inspect=()=>{if(!observation.active)return;observation.frames++;
    if(!host.children.length||host.querySelector(':scope > .loading'))observation.blankFrames++;
+   nodes.forEach((n,i)=>{if(n.isConnected)observation.maxAnchorShift=Math.max(observation.maxAnchorShift,Math.abs(n.getBoundingClientRect().top-old[i].top));});
    requestAnimationFrame(inspect);
   };
   observation.observer=new MutationObserver(records=>{
@@ -68,7 +69,10 @@ async function verify(page,selectors,{geometry=false,scroll=false}={}){
   return {detached:o.detached,blank:o.blankFrames,frames:o.frames,
    same:selectors.every((s,i)=>o.host.querySelector(s)===o.nodes[i]&&o.nodes[i].isConnected),
    geometry:!geometry||o.nodes.every((n,i)=>Math.abs(n.getBoundingClientRect().top-o.old[i].top)<1),
-   scroll:!scroll||Math.abs(window.scrollY-o.scroll)<1,
+   // A browser may compensate for layout above the viewport via scroll anchoring.
+   // The user-visible position, including intermediate frames, is the invariant.
+   scroll:!scroll||o.maxAnchorShift<=1,
+   maxAnchorShift:o.maxAnchorShift,
    beforeScroll:o.scroll,afterScroll:window.scrollY,positions:o.nodes.map((n,i)=>[o.old[i].top,n.getBoundingClientRect().top])};
  },{selectors,geometry,scroll});
  assert.equal(data.detached,0,JSON.stringify(data));assert.equal(data.blank,0,JSON.stringify(data));
