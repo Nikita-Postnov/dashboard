@@ -7434,6 +7434,22 @@ function _shPatchList(box, html, sameList) {
       if (!prev) return fresh;
       used.add(prev);
       if (localSelectors.includes(identity) || prev.outerHTML===fresh.outerHTML) return prev;
+      if (identity?.startsWith('item:')) {
+        // Image controls are hydrated after the base row has been rendered.
+        // They are not part of the list's server markup.
+        const probe=prev.cloneNode(true), target=fresh.cloneNode(true);
+        probe.querySelectorAll(':scope > .sh-images').forEach(node=>node.remove());
+        const buttons=Array.from(prev.querySelectorAll('.sh-item-move'));
+        const wanted=Array.from(fresh.querySelectorAll('.sh-item-move'));
+        if(buttons.length===wanted.length){
+          probe.querySelectorAll('.sh-item-move').forEach(node=>node.removeAttribute('disabled'));
+          target.querySelectorAll('.sh-item-move').forEach(node=>node.removeAttribute('disabled'));
+          if(probe.outerHTML===target.outerHTML){
+            buttons.forEach((node,index)=>{if(node.disabled!==wanted[index].disabled)node.disabled=wanted[index].disabled;});
+            return prev;
+          }
+        }
+      }
       if (fresh.matches('.sh-item-group') && prev.matches('.sh-item-group')) {
         reconcile(prev,fresh);
         return prev;
