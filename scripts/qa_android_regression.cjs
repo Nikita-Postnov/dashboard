@@ -49,6 +49,7 @@ for(const [input,expect] of [
 let opened=[],created=0;
 function fakeElement(tag) {
   return {tag,children:[],style:{},handlers:{},textContent:'',
+    setAttribute(){},
     appendChild(n){this.children.push(n);return n;},
     append(...nodes){this.children.push(...nodes);},
     addEventListener(name,fn){this.handlers[name]=fn;},
@@ -60,8 +61,8 @@ function fakeElement(tag) {
 const popupBody=fakeElement('body');
 const lastPopup=()=>popupBody.children.filter(x=>x.tag==='dialog').at(-1);
 const choosePopup=index=>lastPopup().children[2].children[index].click();
-const win={NPCoreAndroidUid:12345,matchMedia:()=>({matches:true,addEventListener(){}}),open:(...args)=>opened.push(args)};
-const sandbox={window:win,innerHeight:800,addEventListener(){},location:{href:'https://example.test/android/app',origin:'https://example.test'},document:{body:popupBody,createElement:fakeElement},navigator:{vibrate(){}},alert(){},confirm:()=>false,URL};
+const win={NPCoreAndroidUid:12345,matchMedia:()=>({matches:true,addEventListener(){}}),open:(...args)=>opened.push(args),addEventListener(){},removeEventListener(){}};
+const sandbox={window:win,innerHeight:800,addEventListener(){},location:{href:'https://example.test/android/app',origin:'https://example.test'},document:{body:popupBody,createElement:fakeElement,addEventListener(){},removeEventListener(){}},navigator:{vibrate(){},userAgent:'Test NPCoreAndroidQR/1'},alert(){},confirm:()=>false,URL};
 vm.runInNewContext(adapter,sandbox);
 const W=win.Telegram.WebApp;
 const t=(n,f)=>check('adapter-mock',n,f);
@@ -74,7 +75,12 @@ t('disable',()=>{W.MainButton.disable();return !W.MainButton.isActive;});
 t('progress',()=>{W.MainButton.showProgress();return W.MainButton.isProgressVisible;});
 t('future version',()=>!W.isVersionAtLeast('99.0'));
 t('fullscreen method',()=>typeof W.requestFullscreen==='function');
-t('QR',()=>typeof W.showScanQrPopup==='function');
+t('QR',()=>typeof W.showScanQrPopup==='function'&&typeof W.closeScanQrPopup==='function');
+t('QR old APK gallery fallback',()=>{
+  const old={...win};delete old.Telegram;
+  vm.runInNewContext(adapter,{...sandbox,window:old,navigator:{userAgent:'Old APK'}});
+  return typeof old.Telegram.WebApp.showScanQrPopup==='undefined';
+});
 t('biometrics',()=>!!W.BiometricManager);
 t('popup cancel',()=>{let r;W.showPopup({buttons:[{id:'a'},{id:'b'},{id:'c',type:'cancel'}]},v=>r=v);if(!lastPopup())return r==='c';lastPopup().handlers.cancel({preventDefault(){}});return r==='c';});
 t('third popup option accessible',()=>{let r;W.showPopup({buttons:[{id:'a'},{id:'b'},{id:'c'}]},v=>r=v);if(!lastPopup()||!lastPopup().open)return false;choosePopup(2);return r==='c'&&lastPopup().removed;});
@@ -94,9 +100,22 @@ check('native-source','cleartext disallowed',()=>manifest.includes('android:uses
 check('native-source','debug disabled',()=>java.includes('setWebContentsDebuggingEnabled(false)'));
 check('native-source','no third-party cookies',()=>java.includes('setAcceptThirdPartyCookies(web, false)'));
 check('native-source','IME inset ownership',()=>java.includes('WindowInsets.CONSUMED')&&java.includes('setFocusableInTouchMode(true)'));
-console.log(JSON.stringify({scope:'source and mocked DOM/adapter; no real Android runtime',results},null,2));
+check('native-source','camera permission and origin restriction',()=>manifest.includes('android.permission.CAMERA')&&java.includes('PermissionRequest.RESOURCE_VIDEO_CAPTURE')&&java.includes('hardwareOrigin(permissionOwner,request.getOrigin().toString())')&&java.includes('resources.length != 1'));
+async function finish() {
+  // Permission results can arrive after the dialog is dismissed.
+  let resolveMedia,stopped=0,requestOptions;
+  sandbox.navigator.mediaDevices={getUserMedia(options){requestOptions=options;return new Promise(resolve=>{resolveMedia=resolve;});}};
+  W.showScanQrPopup({text:'Test'},()=>true);
+  const dialog=lastPopup();
+  const handled=win.NPCoreAndroidBack();
+  resolveMedia({getTracks:()=>[{stop(){stopped++;}}]});
+  await Promise.resolve();await Promise.resolve();
+  check('adapter-mock','QR back cancels late camera grant',()=>handled&&dialog.removed&&stopped===1&&requestOptions.audio===false);
+  console.log(JSON.stringify({scope:'source and mocked DOM/adapter; no real Android runtime',results},null,2));
 for(const group of [...new Set(results.map(r=>r.group))]) {
  const rows=results.filter(r=>r.group===group);
  console.error(group+': '+rows.filter(r=>r.status==='PASS').length+'/'+rows.length);
 }
 process.exitCode=results.some(r=>r.status==='FAIL')?1:0;
+}
+finish().catch(e=>{console.error(e);process.exitCode=2;});
