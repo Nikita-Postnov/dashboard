@@ -200,3 +200,20 @@ test('a background refresh cancels any pending older scroll restoration',async()
   assert.deepEqual(jumps,[]);assert.equal(y,240);
  }finally{dom.window.close();}
 });
+
+test('Today retains mounted cards while preceding counters and weather summary change',()=>{
+ const dom=new JSDOM('<div id="today-list"></div>',{runScripts:'outside-only'});
+ try{
+  const w=dom.window,doc=w.document,host=doc.getElementById('today-list');
+  w.eval(section(html,'function _patchTodayCardChildren(','async function loadToday()'));
+  const markup=n=>'<div class="today-head">Day</div><div class="today-sum">Count '+n+'</div><div data-workspace-block="weather">Weather</div><div data-workspace-block="weather" data-today-rates-card>Rates</div><div data-workspace-block="todos"><div class="today-card" onclick="showTab(1)">A</div></div>';
+  w._patchTodayDOM(host,markup(1));const sectionNode=host.querySelector('[data-workspace-block="todos"]'),card=sectionNode.firstElementChild,weather=host.querySelector('[data-workspace-block="weather"]:not([data-today-rates-card])'),rates=host.querySelector('[data-today-rates-card]');
+  const observer=new w.MutationObserver(()=>{});observer.observe(host,{childList:true,subtree:true});
+  w._patchTodayDOM(host,markup(2));const removed=observer.takeRecords().flatMap(r=>Array.from(r.removedNodes));observer.disconnect();
+  assert.equal(host.querySelector('[data-workspace-block="todos"]'),sectionNode);
+  assert.equal(sectionNode.firstElementChild,card);
+  assert.equal(host.querySelector('[data-today-rates-card]'),rates);
+  assert.equal(host.querySelector('[data-workspace-block="weather"]:not([data-today-rates-card])'),weather);
+  assert.ok(!removed.some(n=>[sectionNode,card,weather,rates].includes(n)));
+ }finally{dom.window.close();}
+});
