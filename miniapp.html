@@ -17426,11 +17426,15 @@ function _patchTodosDOM(container, html) {
       // Completing the neighboring task can only change the availability of
       // its move buttons. Update those controls without replacing the card.
       const probe = prev.cloneNode(true);
+      const target = desired.cloneNode(true);
       const buttons = Array.from(probe.querySelectorAll('.todo-move'));
       const wanted = Array.from(desired.querySelectorAll('.todo-move'));
       if (buttons.length === wanted.length) {
-        buttons.forEach((button,index) => { button.disabled = wanted[index].disabled; });
-        if (probe.outerHTML === desired.outerHTML) {
+        // Attribute order differs when the disabled attribute is appended
+        // through a DOM property rather than parsed from the server markup.
+        buttons.forEach(button => button.removeAttribute('disabled'));
+        target.querySelectorAll('.todo-move').forEach(button => button.removeAttribute('disabled'));
+        if (probe.outerHTML === target.outerHTML) {
           prev.querySelectorAll('.todo-move').forEach((button,index) => {
             if (button.disabled !== wanted[index].disabled) button.disabled = wanted[index].disabled;
           });
