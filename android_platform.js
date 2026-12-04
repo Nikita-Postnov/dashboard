@@ -12,7 +12,82 @@
       try { fn(value); } catch (_) {}
     }
   }
-  let activePopup = null;
+  let activePopup = null, activeScanner = null;
+  function showScanner(params, callback) {
+    if(activeScanner || activePopup) return;
+    if(!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia!=='function'){
+      alert('Камера недоступна. Можно выбрать QR-код из галереи.'); return;
+    }
+    const dialog=document.createElement('dialog'), title=document.createElement('h2'),
+      video=document.createElement('video'), status=document.createElement('p'),
+      cancel=document.createElement('button'), canvas=document.createElement('canvas');
+    dialog.style.cssText='box-sizing:border-box;width:min(94%,440px);max-height:85dvh;overflow:auto;border:1px solid var(--border,#555);border-radius:16px;padding:12px;background:var(--bg,#20242c);color:var(--text,#fff)';
+    title.textContent=String(params?.text||'Наведи на QR-код');
+    video.autoplay=true;video.muted=true;video.playsInline=true;
+    video.style.cssText='display:block;width:100%;max-height:50dvh;object-fit:contain;background:#000;border-radius:10px';
+    status.textContent='Подключение камеры…';
+    status.setAttribute('role','status');
+    cancel.type='button';cancel.textContent='Закрыть';cancel.style.cssText='width:100%;min-height:44px';
+    let stream=null,timer=null,closed=false,last='',lastAt=0;
+    const stopTracks=value=>{if(value)for(const track of value.getTracks())track.stop();};
+    const close=()=>{
+      if(closed)return;
+      closed=true; if(timer!==null)clearTimeout(timer);
+      stopTracks(stream);stream=null;video.srcObject=null;
+      document.removeEventListener('visibilitychange',hidden);
+      window.removeEventListener('pagehide',close);
+      dialog.remove();if(activeScanner?.dialog===dialog)activeScanner=null;
+      emit('scanQrPopupClosed',{});
+    };
+    const hidden=()=>{if(document.hidden)close();};
+    const fail=()=>{
+      stopTracks(stream);stream=null;video.srcObject=null;
+      if(!closed)status.textContent='Камера или распознавание недоступны. Закрой окно и выбери QR из галереи.';
+    };
+    const scan=async()=>{
+      if(closed)return;
+      try {
+        if(video.readyState>=2 && video.videoWidth && video.videoHeight){
+          const scale=Math.min(1,960/Math.max(video.videoWidth,video.videoHeight));
+          canvas.width=Math.max(1,Math.round(video.videoWidth*scale));
+          canvas.height=Math.max(1,Math.round(video.videoHeight*scale));
+          const ctx=canvas.getContext('2d',{willReadFrequently:true});
+          ctx.drawImage(video,0,0,canvas.width,canvas.height);
+          const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
+          const decoded=window.jsQR(pixels.data,canvas.width,canvas.height,{inversionAttempts:'attemptBoth'});
+          if(closed)return;
+          const value=String(decoded?.data||'').trim();
+          if(value && (value!==last || Date.now()-lastAt>1500)){
+            last=value;lastAt=Date.now();
+            emit('qrTextReceived',{data:value});
+            if(!closed && typeof callback==='function' && callback(value)===true){close();return;}
+          }
+        }
+        if(!closed)timer=setTimeout(scan,240);
+      }catch(e){if(!closed)fail();}
+    };
+    cancel.addEventListener('click',close);
+    dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
+    dialog.append(title,video,status,cancel);document.body.appendChild(dialog);
+    activeScanner={dialog,close};
+    document.addEventListener('visibilitychange',hidden);
+    window.addEventListener('pagehide',close);
+    try{dialog.showModal();}catch(e){close();return;}
+    (async()=>{
+      try{
+        const acquired=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
+        if(closed){stopTracks(acquired);return;}
+        stream=acquired;
+        if(typeof window._loadJsQR!=='function')throw Error('QR decoder unavailable');
+        await window._loadJsQR();
+        if(closed)return;
+        video.srcObject=stream;await video.play();
+        if(closed)return;
+        status.textContent='Помести QR-код в кадр';
+        scan();
+      }catch(e){if(!closed)fail();}
+    })();
+  }
   function button(event) {
     const b = {isVisible:false,isActive:true,isProgressVisible:false,text:''};
     b.show = () => { b.isVisible=true; return b; };
@@ -65,7 +140,7 @@
     showPopup(p,cb) {
       p=p||{};
       const bs=Array.isArray(p.buttons)&&p.buttons.length?p.buttons.slice(0,3):[{id:'ok',type:'ok'}];
-      if(activePopup){return;}
+      if(activePopup || activeScanner){return;}
       const dialog=document.createElement('dialog');
       const heading=document.createElement('h2'), message=document.createElement('p'), actions=document.createElement('div');
       dialog.style.cssText='box-sizing:border-box;width:min(90%,420px);max-height:85dvh;overflow:auto;border:1px solid var(--border,#555);border-radius:16px;padding:18px;background:var(--bg,#20242c);color:var(--text,#fff);';
@@ -108,9 +183,15 @@
   };
   for(const name of ['setHeaderColor','setBackgroundColor','setBottomBarColor','enableClosingConfirmation',
     'disableClosingConfirmation','disableVerticalSwipes','enableVerticalSwipes','lockOrientation','unlockOrientation']) W[name]=noop;
+  // Old APKs do not have a camera permission handler. Keep their gallery fallback.
+  if(/\bNPCoreAndroidQR\/1\b/.test(navigator.userAgent||'')){
+    W.showScanQrPopup=showScanner;
+    W.closeScanQrPopup=()=>{if(activeScanner)activeScanner.close();};
+  }
   window.Telegram={WebApp:W};
   window.NPCoreAndroid=true;
   window.NPCoreAndroidBack=function(){
+    if(activeScanner){activeScanner.close();return true;}
     if(activePopup){activePopup.dismiss();return true;}
     if(W.BackButton.isVisible && W.BackButton.isActive){emit('backButtonClicked');return true;}
     return false;
