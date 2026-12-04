@@ -1,7 +1,6 @@
 const {chromium,devices}=require('playwright');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
-const path=require('node:path');
 const html=fs.readFileSync('miniapp.html','utf8');
 const fixture=fs.readFileSync('test_workspace.cjs','utf8');
 const start=fixture.indexOf('const fetchMock=async');
@@ -75,12 +74,12 @@ async function verify(page,selectors,{geometry=false,scroll=false}={}){
  return data;
 }
 async function main(){
- const browser=await chromium.launch({headless:true});
+ const browser=await chromium.launch({headless:true,channel:'chrome'});
  try {
  for(const [name,opts] of [['mobile',{...devices['Pixel 7']}],['desktop',{viewport:{width:1280,height:800}}]]){
   const context=await browser.newContext(opts);
   try{
-   await context.addInitScript({content:prelude+mock+suffix});
+   await context.addInitScript({content:'(()=>{'+prelude+mock+suffix+'})();'});
    await context.route('**/*',async route=>{
     const url=new URL(route.request().url());
     if(url.origin!=='https://miniapp.test')return route.abort();
