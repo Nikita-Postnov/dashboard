@@ -4566,7 +4566,7 @@ async function loadChecks(kindFilter, elId) {
   const requestId = Number(el.dataset.checksRequest || 0) + 1;
   el.dataset.checksRequest = String(requestId);
     // НП: При повторной загрузке сохраняем существующие карточки.
-    if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.card')) {
+    if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.card') && !el.querySelector('.rem-toolbar')) {
       el.innerHTML = '<div class="loading">Загрузка...</div>';
     }
   const controller = new AbortController();
@@ -6110,9 +6110,15 @@ function _npPatchList(host, html) {
       const key = keyOf(fresh);
       const bucket = key ? keyed.get(key) : exact.get(fresh.outerHTML);
       const prev = bucket?.find(node => !used.has(node) && node.tagName === fresh.tagName);
+      const source = fresh.outerHTML;
+      if (fresh.hasAttribute('data-np-local')) fresh._npcoreListSource = source;
       if (!prev) return fresh;
       used.add(prev);
-      if (prev.outerHTML === fresh.outerHTML) return prev;
+      if (prev.outerHTML === source ||
+          (fresh.hasAttribute('data-np-local') && prev._npcoreListSource === source)) {
+        if (fresh.hasAttribute('data-np-local')) prev._npcoreListSource = source;
+        return prev;
+      }
       // Only explicitly declared groups are reconciled recursively. Their
       // headers may change while their independent cards remain mounted.
       if (key && prev.hasAttribute('data-np-group') && fresh.hasAttribute('data-np-group')) {
@@ -6204,7 +6210,7 @@ async function loadShop() {
   var box = document.getElementById('shop-list');
   if (!box) return;
   _keepScroll('shop-list');
-  if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.shop-item')) box.innerHTML = '<div class="loading">Загрузка...</div>';
+  if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.shop-add,.empty')) box.innerHTML = '<div class="loading">Загрузка...</div>';
   try {
     var d = await _cachedJson('/api/shop');
     if (window.NPWorkspace?.deferRender('shop')) return;
@@ -8208,7 +8214,7 @@ function _wtRender(box, d) {
       '<button onclick="wtBrowserCopy()">Копировать подключение</button><p>Код действует 10 минут.</p></div>' +
       '<p>' + (d.browser_status?.connected ? 'Браузер подключён' : 'Браузер ещё не подключён') + '</p>' +
       '<p>Проверки идут, пока включены компьютер и браузер. Товар добавляю ниже; выбираю нужную цену.</p></details>' : '') +
-    '<div class="wt-form">' +
+    '<div class="wt-form" data-np-key="watch-form" data-np-local>' +
       (_qrAny() ? '<div class="row" style="margin-top:0"><input id="wt-url" inputmode="url" placeholder="Ссылка на товар или страницу" onkeydown="if(event.key===\'Enter\')wtAdd()"><button class="qr-btn" title="Сканировать QR-код" onclick="qrScan(function(t){var u=document.getElementById(\'wt-url\');u.value=t;u.focus();})">📷 QR</button></div>' : '') +
       (_qrAny() ? '' : '<input id="wt-url" inputmode="url" placeholder="Ссылка на товар или страницу" ' +
         'onkeydown="if(event.key===\'Enter\')wtAdd()">') +
@@ -12827,7 +12833,7 @@ async function loadToday() {
   _todaySharedWidgetBoot();
   var box = document.getElementById('today-list');
   if (!box) return;
-  if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.today-sec')) box.innerHTML = '<div class="loading">Загрузка...</div>';
+  if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.today-sec,.empty')) box.innerHTML = '<div class="loading">Загрузка...</div>';
   var fxSequence = ++_todayFxSequence;
   try {
     var d = await _cachedJson('/api/today');
@@ -12862,7 +12868,7 @@ async function loadToday() {
     _tmTick();
     _updateTodayBadge(d);
   } catch (e) {
-    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing()) box.innerHTML = '<div class="empty">Ошибка загрузки</div>';
+    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.today-sec,.empty')) box.innerHTML = '<div class="empty">Ошибка загрузки</div>';
   } finally {
     // НП: Первый экран уже получил данные либо обработал ошибку.
     // НП: Фоновые загрузки могут начинаться после первичного отображения.
@@ -14617,23 +14623,30 @@ async function snoozeTomorrow(id) {
 // Список рендерится после await (fetch), поэтому ждём реального изменения
 // содержимого контейнера через MutationObserver, затем возвращаем scrollY.
 function _keepScroll(containerId) {
-  if (window._srGotoActive) return;  // переход из поиска — не мешаем целевому скроллу
-  const y = window.scrollY;
-  const el = document.getElementById(containerId);
+  // Background synchronization has its own navigation-aware scroll guard.
+  if (window._srGotoActive || window.NPWorkspace?.isRefreshing?.()) return;
+  const y = window.scrollY, el = document.getElementById(containerId);
   if (!el) return;
-  let restored = false;
+  let finished = false, navigated = false;
+  const events = ['wheel','touchmove','pointerdown','keydown'];
+  const markNavigation = () => { navigated = true; };
+  events.forEach(type => window.addEventListener(type, markNavigation, {passive:true}));
+  const cleanup = () => {
+    if (finished) return;
+    finished = true; obs.disconnect(); clearTimeout(timer);
+    events.forEach(type => window.removeEventListener(type, markNavigation));
+  };
   const restore = () => {
-    if (restored || window._srGotoActive) return;
-    restored = true;
-    window.scrollTo(0, y);
+    if (finished) return;
+    if (!navigated && !window._srGotoActive && Math.abs(window.scrollY-y)>1) window.scrollTo(0,y);
+    cleanup();
   };
   const obs = new MutationObserver(() => {
-    requestAnimationFrame(restore);
     obs.disconnect();
+    requestAnimationFrame(restore);
   });
-  obs.observe(el, { childList: true, subtree: true });
-  // страховка: если за 1с мутации не было — снять наблюдатель
-  setTimeout(() => { obs.disconnect(); }, 1000);
+  const timer = setTimeout(cleanup,1000);
+  obs.observe(el,{childList:true,subtree:true});
 }
 
 function _renderRemTplBtn() {
@@ -16737,7 +16750,7 @@ window.loadNotes = loadNotes;
 async function loadNotes() {
   const el = document.getElementById('notes-list');
   _keepScroll('notes-list');
-  if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.card')) el.innerHTML = '<div class="loading">Загрузка...</div>';
+  if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.card,.empty')) el.innerHTML = '<div class="loading">Загрузка...</div>';
   try {
     // НП: Данные, связи и сортировку загружаем одновременно, сохраняя
     // НП: отложенную отрисовку и поведение при ошибке отдельного запроса.
@@ -17497,7 +17510,7 @@ async function loadTodos() {
   if (window._todosSortDir == null) {
     window._todosSortDir = localStorage.getItem('todos_sort_v1') || 'desc';
   }
-  if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.card')) el.innerHTML = '<div class="loading">Загрузка...</div>';
+  if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.card,.empty,.rem-toolbar')) el.innerHTML = '<div class="loading">Загрузка...</div>';
   try {
     const data = await _cachedJson('/api/todos');
     await window.NPRecords?.loadSummary();
@@ -17587,7 +17600,7 @@ async function loadTodos() {
     });
     _patchTodosDOM(el, toolbar + _body);
   } catch (e) {
-    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing()) el.innerHTML = '<div class="empty">Ошибка загрузки</div>';
+    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.card,.empty,.rem-toolbar')) el.innerHTML = '<div class="empty">Ошибка загрузки</div>';
   }
 }
 async function doneTodo(id) {
