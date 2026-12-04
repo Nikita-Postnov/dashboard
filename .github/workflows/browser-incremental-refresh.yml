@@ -5,6 +5,8 @@ on:
       - test/browser-incremental-refresh-20261204
     paths:
       - miniapp.html
+      - miniapp_shared_images.js
+      - test_shared_images.cjs
       - test_global_incremental_refresh.cjs
       - test_browser_incremental_refresh.cjs
       - .github/workflows/browser-incremental-refresh.yml
@@ -22,7 +24,7 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false --ignore-scripts playwright@latest
       - run: google-chrome --version
-      - run: node --test test_global_incremental_refresh.cjs
+      - run: node --test test_global_incremental_refresh.cjs test_shared_images.cjs test_shared_image_viewer_regression.cjs
       - run: node --check test_browser_incremental_refresh.cjs
       - run: node test_browser_incremental_refresh.cjs
       - uses: actions/upload-artifact@v4
