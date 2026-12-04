@@ -6085,6 +6085,62 @@ window.doUndo = async function () {
 window.loadShop = loadShop;
 
 // Preserve unchanged purchase nodes, input focus and caret during refresh.
+// NPCORE: incremental list rendering. Only opt-in renderers use this helper.
+// Unchanged nodes stay connected; changed records are replaced independently.
+function _npPatchList(host, html) {
+  const template = host.ownerDocument.createElement('template');
+  template.innerHTML = html;
+  const keyOf = node => node.getAttribute('data-np-key') || node.id || null;
+  function patch(parent, freshParent) {
+    const old = Array.from(parent.children);
+    const used = new Set();
+    const keyed = new Map(), exact = new Map();
+    for (const node of old) {
+      const key = keyOf(node);
+      const markup = node.outerHTML;
+      if (key) {
+        if (!keyed.has(key)) keyed.set(key, []);
+        keyed.get(key).push(node);
+      } else {
+        if (!exact.has(markup)) exact.set(markup, []);
+        exact.get(markup).push(node);
+      }
+    }
+    const result = Array.from(freshParent.children).map(fresh => {
+      const key = keyOf(fresh);
+      const bucket = key ? keyed.get(key) : exact.get(fresh.outerHTML);
+      const prev = bucket?.find(node => !used.has(node) && node.tagName === fresh.tagName);
+      if (!prev) return fresh;
+      used.add(prev);
+      if (prev.outerHTML === fresh.outerHTML) return prev;
+      // Only explicitly declared groups are reconciled recursively. Their
+      // headers may change while their independent cards remain mounted.
+      if (key && prev.hasAttribute('data-np-group') && fresh.hasAttribute('data-np-group')) {
+        for (const attr of Array.from(prev.attributes)) {
+          if (attr.name !== 'open' && !fresh.hasAttribute(attr.name)) prev.removeAttribute(attr.name);
+        }
+        for (const attr of Array.from(fresh.attributes)) {
+          if (attr.name !== 'open' && prev.getAttribute(attr.name) !== attr.value) prev.setAttribute(attr.name, attr.value);
+        }
+        patch(prev, fresh);
+        return prev;
+      }
+      if (prev.tagName === 'DETAILS' && fresh.tagName === 'DETAILS') fresh.open = prev.open;
+      return fresh;
+    });
+    const retained = new Set(result);
+    // Remove obsolete siblings first so deleting one item doesn't move all
+    // of the other items (and their focused fields or media).
+    for (const node of Array.from(parent.childNodes)) if (!retained.has(node)) node.remove();
+    let cursor = parent.firstElementChild;
+    for (const node of result) {
+      if (node !== cursor) parent.insertBefore(node, cursor);
+      cursor = node.nextElementSibling;
+    }
+  }
+  patch(host, template.content);
+}
+
 function _shopPatchDOM(box, html) {
   const template = document.createElement('div');
   template.innerHTML = html;
@@ -6298,14 +6354,14 @@ async function loadSubs() {
   var box = document.getElementById('subs-list');
   if (!box) return;
   _keepScroll('subs-list');
-  if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.subs-item, .subs-sum')) box.innerHTML = '<div class="loading">Загрузка...</div>';
+  if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.subs-item,.subs-sum,.empty')) box.innerHTML = '<div class="loading">Загрузка...</div>';
   try {
     var d = await _cachedJson('/api/subs');
     if (window.NPWorkspace?.deferRender('subs')) return;
     if (!d || !d.ok) throw new Error((d && d.detail) || 'bad');
     _subsRender(box, d);
   } catch (e) {
-    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing()) box.innerHTML = '<div class="empty">Ошибка загрузки</div>';
+    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.subs-item,.subs-sum,.empty')) box.innerHTML = '<div class="empty">Ошибка загрузки</div>';
   }
 }
 function _subsRender(box, d) {
@@ -6328,14 +6384,14 @@ function _subsRender(box, d) {
       '<button onclick="subsQuick()" aria-label="Разобрать">→</button>' +
     '</div>';
   if (!items.length) {
-    box.innerHTML = html + '<div class="empty">Подписок нет</div>';
+    _npPatchList(box, html + '<div class="empty">Подписок нет</div>');
     return;
   }
   var active = items.filter(function (s) { return s.status === 'active'; });
   var paused = items.filter(function (s) { return s.status === 'paused'; });
   html += active.map(_subsCard).join('');
   if (paused.length) html += '<div class="subs-grp">На паузе</div>' + paused.map(_subsCard).join('');
-  box.innerHTML = html;
+  _npPatchList(box, html);
 }
 
 function _subsCard(s) {
@@ -8080,14 +8136,14 @@ async function loadWatch() {
   var box = document.getElementById('watch-list');
   if (!box) return;
   _keepScroll('watch-list');
-  if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.wt-card, .wt-form')) box.innerHTML = '<div class="loading">Загрузка...</div>';
+  if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.wt-card,.wt-form,.empty')) box.innerHTML = '<div class="loading">Загрузка...</div>';
   try {
     var d = await _cachedJson('/api/watch');
     if (window.NPWorkspace?.deferRender('watch')) return;
     if (!d || !d.ok) throw new Error('bad');
     _wtRender(box, d);
   } catch (e) {
-    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing()) box.innerHTML = '<div class="empty">Ошибка загрузки</div>';
+    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.wt-card,.wt-form,.empty')) box.innerHTML = '<div class="empty">Ошибка загрузки</div>';
   }
 }
 function _wtRender(box, d) {
@@ -8126,13 +8182,13 @@ function _wtRender(box, d) {
       '<div class="row" style="justify-content:flex-end"><button id="wt-add" onclick="wtAdd()">👁 Следить</button></div>' +
     '</div>';
   if (!items.length) {
-    box.innerHTML = html + '<div class="empty">Сторожей нет</div>';
+    _npPatchList(box, html + '<div class="empty">Сторожей нет</div>');
   } else {
-    box.innerHTML = html + items.map(_wtCard).join('');
+    _npPatchList(box, html + items.map(_wtCard).join(''));
   }
   Object.keys(keep).forEach(function (id) { var el = document.getElementById(id); if (el) el.value = keep[id]; });
   var urlInput = document.getElementById('wt-url');
-  urlInput.addEventListener('input', wtUrlChanged);
+  urlInput.oninput = wtUrlChanged;
   wtUrlChanged();
 }
 
@@ -8684,7 +8740,7 @@ window._wdOpenLink = function (u) {
 function _wdCard(w) {
   var syn = (w.synonyms || []).join(', ');
   var badge = w.own ? '✍️ своё · ' : w.url ? '📚 · ' : w.ai ? '🤖 · ' : '';
-  return '<div class="wd-card' + (_wdOpen === w.word ? ' open' : '') + '" data-w="' + escHtml(w.word) + '" onclick="wdToggle(this.dataset.w)">' +
+  return '<div class="wd-card' + (_wdOpen === w.word ? ' open' : '') + '" data-np-key="word:' + escHtml(w.word) + '" data-w="' + escHtml(w.word) + '" onclick="wdToggle(this.dataset.w)">' +
     '<div class="h"><div class="w">' + escHtml(w.word) + '</div><div class="dt">' + badge + escHtml(String(w.added || '').slice(0, 10)) + '</div></div>' +
     '<div class="def">' + _wdDefHtml(w) + '</div>' +
     '<div class="wd-more">' +
@@ -8709,8 +8765,8 @@ function _wdRender() {
   }) : _wdItems;
   var cnt = document.getElementById('wd-cnt');
   if (cnt) cnt.textContent = q ? ('найдено: ' + list.length + ' из ' + _wdItems.length) : ('слов: ' + _wdItems.length);
-  feed.innerHTML = list.length ? list.map(_wdCard).join('')
-    : '<div class="empty">' + (q ? 'Нет — Enter добавит' : 'Словарь пуст') + '</div>';
+  _npPatchList(feed, list.length ? list.map(_wdCard).join('')
+    : '<div class="empty">' + (q ? 'Нет — Enter добавит' : 'Словарь пуст') + '</div>');
   _wdQuizPaint();
 }
 
@@ -8803,13 +8859,13 @@ function _wdQuizPaint() {
   var box = document.getElementById('wd-quiz');
   if (!box) return;
   var w = _wdQuiz && _wdItems.find(function (x) { return x.word === _wdQuiz.word; });
-  if (!w) { box.innerHTML = ''; return; }
-  box.innerHTML = '<div class="wd-quiz"><div class="w">' + escHtml(w.word) + '</div>' +
+  if (!w) { _npPatchList(box, ''); return; }
+  _npPatchList(box, '<div class="wd-quiz"><div class="w">' + escHtml(w.word) + '</div>' +
     (_wdQuiz.shown
       ? '<div class="d">' + _wdDefHtml(w) + (w.example ? '<div style="color:var(--hint);margin-top:6px">💬 ' + escHtml(w.example) + '</div>' : '') + '</div>'
       : '<div class="d" style="text-align:center;color:var(--hint)">Вспомни значение</div>') +
     '<div class="row">' + (_wdQuiz.shown ? '' : '<button class="pri" onclick="wdQuizShow()">Показать</button>') +
-      '<button onclick="wdQuiz()">Дальше</button><button onclick="wdQuizClose()">✕</button></div></div>';
+      '<button onclick="wdQuiz()">Дальше</button><button onclick="wdQuizClose()">✕</button></div></div>');
 }
 
 window.saveTodosAutoclean = async function () {
@@ -14768,7 +14824,7 @@ async function loadReminders() {
   }
   const el = document.getElementById('reminders-list');
   _keepScroll('reminders-list');
-  if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.card')) el.innerHTML = '<div class="loading">Загрузка...</div>';
+  if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.card,.empty,.rem-toolbar')) el.innerHTML = '<div class="loading">Загрузка...</div>';
   try {
     const data = await _cachedJson('/api/reminders');
     if (window.NPWorkspace?.deferRender('reminders')) return;
@@ -14790,7 +14846,7 @@ async function loadReminders() {
     _renderEscSettings();
 
     if (!items.length) {
-      el.innerHTML = '<div class="empty">Напоминаний нет</div>';
+      _npPatchList(el, '<div class="empty">Напоминаний нет</div>');
       return;
     }
     var _rsLbl = window._remsSortDir === 'desc' ? '\u2193 \u0434\u0430\u043b\u044c\u043d\u0438\u0435' : '\u2191 \u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0438\u0435';
@@ -14870,11 +14926,11 @@ async function loadReminders() {
     var _tpls = items.filter(function(r){ return !!r.tpl; });
     var _rems = items.filter(function(r){ return !r.tpl; });
     var _tplHtml = _tpls.length
-      ? '<details class="rem-settings-details" style="margin-bottom:10px;"><summary >\u2b50 \u0428\u0430\u0431\u043b\u043e\u043d\u044b (' + _tpls.length + ')</summary><div style="margin-top:10px;">' + _tpls.map(_renderRemCard).join('') + '</div></details>'
+      ? '<details class="rem-settings-details" data-np-key="rem-templates" data-np-group style="margin-bottom:10px;"><summary >\u2b50 \u0428\u0430\u0431\u043b\u043e\u043d\u044b (' + _tpls.length + ')</summary><div data-np-key="rem-template-items" data-np-group style="margin-top:10px;">' + _tpls.map(_renderRemCard).join('') + '</div></details>'
       : '';
-    el.innerHTML = _tplHtml + _rsBar + _rems.map(_renderRemCard).join('');
+    _npPatchList(el, _tplHtml + _rsBar + _rems.map(_renderRemCard).join(''));
   } catch (e) {
-    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing()) el.innerHTML = '<div class="empty">Ошибка загрузки</div>';
+    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.card,.empty,.rem-toolbar')) el.innerHTML = '<div class="empty">Ошибка загрузки</div>';
   }
 }
 function _localNowDatetime() {
@@ -16336,7 +16392,7 @@ window._bdayGreetCopy = function () {
 async function loadBirthdays() {
   const el = document.getElementById('birthdays-list');
   _keepScroll('birthdays-list');
-  if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.card')) el.innerHTML = '<div class="loading">Загрузка...</div>';
+  if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.bday-row,.empty')) el.innerHTML = '<div class="loading">Загрузка...</div>';
   try {
     const data = await _cachedJson('/api/birthdays');
     if (window.NPWorkspace?.deferRender('birthdays')) return;
@@ -16345,7 +16401,7 @@ async function loadBirthdays() {
       _bdayCache.length ? _bdayCache.length : '';
     renderBirthdays();
   } catch (e) {
-    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing()) el.innerHTML = '<div class="empty">Ошибка загрузки</div>';
+    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.bday-row,.empty')) el.innerHTML = '<div class="empty">Ошибка загрузки</div>';
   }
 }
 function _bdayAge(day, month, year) {
@@ -16372,7 +16428,7 @@ function renderBirthdays() {
     <button class="btn-primary" style="width:100%;padding:10px;border-radius:10px;cursor:pointer;"
       onclick="openBdayModal()">\u{1F382} Добавить день рождения</button></div>`;
   if (!_bdayCache.length) {
-    el.innerHTML = addBtn + '<div class="empty">Дней рождения нет</div>';
+    _npPatchList(el, addBtn + '<div class="empty">Дней рождения нет</div>');
     return;
   }
   const MON_HDR = ['', 'Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
@@ -16395,7 +16451,7 @@ function renderBirthdays() {
     const _age = _bdayAge(b.day, b.month, b.birth_year);
     const _ageStr = _age !== null ? ' \u00b7 ' + _age + ' ' + _bdayYearWord(_age) : '';
     out += '<div class="bday-row' + (i === 0 ? ' soon' : '') +
-      '" onclick="editBirthday(' + b.idx + ')">' +
+      '" data-np-key="birthday:' + b.idx + '" onclick="editBirthday(' + b.idx + ')">' +
       '<div class="bday-name">' + escHtml(b.name) + '</div>' +
       '<div class="bday-when">' + dateShort + ' \u00b7 ' + when + _ageStr + '</div>' +
       ((b.gifts && b.gifts.length) ? '<span class="bday-gift" title="Идеи подарков">🎁 ' + b.gifts.length + '</span>' : '') +
@@ -16404,7 +16460,7 @@ function renderBirthdays() {
         'onclick="event.stopPropagation();delBirthday(' + b.idx + ')">' + _icon('trash') + '</button>' +
       '</div>';
   });
-  el.innerHTML = out;
+  _npPatchList(el, out);
 }
 
 function openBdayModal() {
