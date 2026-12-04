@@ -329,6 +329,14 @@ body {
 .empty { color: var(--hint); text-align: center; padding: 30px 0; }
 .loading { color: var(--hint); text-align: center; padding: 20px 0; }
 .todo-item { display: flex; gap: 10px; align-items: flex-start; }
+/* Compact Android wrapper only: recover horizontal space without hiding exercise names. */
+html.npcore-android-compact #checks-list .card { padding:9px; }
+html.npcore-android-compact #checks-list .todo-item { gap:4px !important; }
+html.npcore-android-compact #checks-list .todo-item[id^="sub-"] { padding-left:16px !important; }
+html.npcore-android-compact #checks-list .todo-item > .text { min-width:0; flex:1 1 0 !important; min-height:0; }
+html.npcore-android-compact #checks-list .todo-item > .icon-btn { width:30px; height:34px; flex:0 0 30px; }
+html.npcore-android-compact #checks-list .todo-item > .check { width:18px; height:18px; }
+html.npcore-android-compact #checks-list input { min-width:0; }
 .check {
   width: 20px; height: 20px; border-radius: 50%;
   border: 2px solid var(--hint); flex-shrink: 0; cursor: pointer;
@@ -9076,6 +9084,7 @@ function _vaultClearSession() {
 }
 
 async function loadVault() {
+  if (window.NPCoreAndroidTab && !window.NPCoreAndroidTab('vault')) { toast('Не удалось включить защиту паролей'); return; }
   const el = document.getElementById('vault-list');
   if (!window.crypto || !crypto.subtle) {
     el.innerHTML = '<div class="empty">WebCrypto недоступен.<br>Нужен HTTPS.</div>';
@@ -9615,6 +9624,7 @@ async function vaultRekeyRun() {
 // Последний рубеж экспорта: показываем текст в модалке для ручного
 // копирования — когда ни share, ни download на устройстве не сработали.
 function _vaultExportFallback(text, name) {
+  if (window.NPCoreAndroidTab && !window.NPCoreAndroidTab('vault')) { toast('Не удалось включить защиту паролей'); return; }
   try {
     var ov = document.createElement('div');
     ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.85);'
@@ -13015,6 +13025,7 @@ document.addEventListener('visibilitychange', function () {
   if (document.hidden) { clearTimeout(_npViewTimer); _npSaveView(false); }
 });
 function showTab(tab, focusId) {
+  if (window.NPCoreAndroidTab && !window.NPCoreAndroidTab(tab)) { toast('Не удалось включить защиту паролей'); return; }
   if (tab !== 'system') _androidConnectClear();
   var recordLoad;
   if (tab === 'recall') tab = 'search';
