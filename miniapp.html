@@ -14599,10 +14599,14 @@ async function snoozeTomorrow(id) {
 // Список рендерится после await (fetch), поэтому ждём реального изменения
 // содержимого контейнера через MutationObserver, затем возвращаем scrollY.
 function _keepScroll(containerId) {
+  const el = document.getElementById(containerId);
+  if (!el) return;
+  // A newer refresh supersedes a pending scroll restore from an earlier
+  // request, including requests started by background synchronization.
+  el._npScrollCleanup?.();
   // Background synchronization has its own navigation-aware scroll guard.
   if (window._srGotoActive || window.NPWorkspace?.isRefreshing?.()) return;
-  const y = window.scrollY, el = document.getElementById(containerId);
-  if (!el) return;
+  const y = window.scrollY, view = document.body.dataset.npView;
   let finished = false, navigated = false;
   const events = ['wheel','touchmove','pointerdown','keydown'];
   const markNavigation = () => { navigated = true; };
@@ -14611,10 +14615,11 @@ function _keepScroll(containerId) {
     if (finished) return;
     finished = true; obs.disconnect(); clearTimeout(timer);
     events.forEach(type => window.removeEventListener(type, markNavigation));
+    if (el._npScrollCleanup === cleanup) delete el._npScrollCleanup;
   };
   const restore = () => {
     if (finished) return;
-    if (!navigated && !window._srGotoActive && Math.abs(window.scrollY-y)>1) window.scrollTo(0,y);
+    if (!navigated && !window._srGotoActive && !window.NPWorkspace?.isRefreshing?.() && document.body.dataset.npView === view && Math.abs(window.scrollY-y)>1) window.scrollTo(0,y);
     cleanup();
   };
   const obs = new MutationObserver(() => {
@@ -14622,6 +14627,7 @@ function _keepScroll(containerId) {
     requestAnimationFrame(restore);
   });
   const timer = setTimeout(cleanup,1000);
+  el._npScrollCleanup = cleanup;
   obs.observe(el,{childList:true,subtree:true});
 }
 
