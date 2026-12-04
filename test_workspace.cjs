@@ -57,12 +57,12 @@ test('details can toggle before the late save helper loads, then persist user ch
   } finally {w.close();}
 });
 function state() { return {notes:[],todos:[],shop:[],revision:'one',prefs:defaults(),uiPrefs:{personal:{hidden_tabs:[],rest_seconds:90},details:{}},receipts:new Map(),id:0,requests:[],loseReply:false,status:0,waitShop:null}; }
-async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=state(),offline=false,viewport=false}={}) {
+async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=state(),offline=false,viewport=false,fullStyles=false}={}) {
   const errors = [], toasts=[], pending=new Set(), lifecycle=new AbortController();
   function track(task) { const promise=Promise.resolve(task).finally(()=>pending.delete(promise));pending.add(promise);return promise; }
   const vc = new VirtualConsole(); vc.on('jsdomError',e => errors.push(e.message));
   //НП: Убираем CSS только при ускоренном тестировании.
-  const fixtureHtmlSource = process.env.NP_WORKSPACE_FAST === '1'
+  const fixtureHtmlSource = process.env.NP_WORKSPACE_FAST === '1' && !fullStyles
     ? htmlSource.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
     : htmlSource;
   const html = fixtureHtmlSource.replace(/<script\b[^>]*\bsrc=[^>]*>\s*<\/script>/g,'').replace('</body>','<script>'+recordsSource+'</script><script>'+moduleSource+'</script></body>');
@@ -2009,7 +2009,8 @@ test('System tab settings collapse, remember state through refresh and restore o
 test('System owner badge uses the IT emoji and displays the admin role as Пользователь without changing controls',async()=>{
  const server=state();server.users=[{id:507121583,name:'Никита',role:'owner',active:true},{id:333,name:'Администратор',role:'admin',active:true}];
  const f=await fixture({server});try {
-  f.w.showTab('system');await delay(30);
+  f.w.showTab('system');
+  await waitFor(()=>f.$('users-box')?.querySelectorAll('.sys-row').length>=3,'System user rows did not load');
   const rows=f.$('users-box').querySelectorAll('.sys-row');assert.match(rows[0].textContent,/👨‍💻 владелец/);assert.doesNotMatch(f.$('users-box').textContent,/👑/);
   assert.equal(rows[0].querySelector('button.icon-btn.del'),null);assert.ok(rows[0].querySelector('button[aria-label="Изменить имя пользователя"]'));assert.match(rows[1].textContent,/Пользователь/);assert.doesNotMatch(rows[1].textContent,/админ/i);assert.ok(rows[1].querySelector('button[aria-label="Изменить имя пользователя"]'));assert.ok(rows[1].querySelector('button.icon-btn.del'));
  }finally{await delay(50);await f.close();}
@@ -2496,7 +2497,8 @@ test('unchanged Today data preserves existing DOM nodes', async () => {
 
 
 test('workspace keyboard shortcuts do not steal focus from an open note editor',async()=>{
-  const f=await fixture();
+  // The actual CSS z-index determines which editor is on top. Do not remove it in fast mode.
+  const f=await fixture({fullStyles:true});
   try {
     f.W.showToday();
     assert.ok(f.$('workspace-sheet'),'workspace sheet must exist');
