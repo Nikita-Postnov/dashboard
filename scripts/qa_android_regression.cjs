@@ -62,7 +62,21 @@ const popupBody=fakeElement('body');
 const lastPopup=()=>popupBody.children.filter(x=>x.tag==='dialog').at(-1);
 const choosePopup=index=>lastPopup().children[2].children[index].click();
 const win={NPCoreAndroidUid:12345,matchMedia:()=>({matches:true,addEventListener(){}}),open:(...args)=>opened.push(args),addEventListener(){},removeEventListener(){}};
-const sandbox={window:win,innerHeight:800,addEventListener(){},location:{href:'https://example.test/android/app',origin:'https://example.test'},document:{body:popupBody,createElement:fakeElement,addEventListener(){},removeEventListener(){}},navigator:{vibrate(){},userAgent:'Test NPCoreAndroidQR/1'},alert(){},confirm:()=>false,URL};
+let fullState=false,allowFullscreen=true,fileCommands=[],fileBytes=new Uint8Array(0),blobSize=0,rejectChunk=false;
+const sandbox={window:win,innerHeight:800,addEventListener(){},location:{href:'https://example.test/android/app',origin:'https://example.test'},document:{body:popupBody,createElement:fakeElement,addEventListener(){},removeEventListener(){}},navigator:{vibrate(){},userAgent:'Test NPCoreAndroidQR/1 NPCoreAndroidFiles/1'},alert(){},confirm:()=>false,URL,
+  btoa:value=>Buffer.from(value,'binary').toString('base64'),
+  fetch:async()=>({ok:true,blob:async()=>({size:blobSize,arrayBuffer:async()=>fileBytes.slice().buffer})}),
+  prompt:(message,value)=>{
+    if(message==='NPCore:fullscreen:v1'){
+      if(!allowFullscreen)return null;
+      fullState=value==='on';return 'ok';
+    }
+    const p=JSON.parse(value);fileCommands.push(p);
+    if(p.action==='begin')return 'test-transfer';
+    if(p.action==='chunk'&&rejectChunk)return '';
+    return 'ok';
+  }
+};
 vm.runInNewContext(adapter,sandbox);
 const W=win.Telegram.WebApp;
 const t=(n,f)=>check('adapter-mock',n,f);
@@ -74,12 +88,21 @@ t('back independent of main',()=>{let b=0,m=0;W.BackButton.onClick(()=>b++);W.Ma
 t('disable',()=>{W.MainButton.disable();return !W.MainButton.isActive;});
 t('progress',()=>{W.MainButton.showProgress();return W.MainButton.isProgressVisible;});
 t('future version',()=>!W.isVersionAtLeast('99.0'));
-t('fullscreen method',()=>typeof W.requestFullscreen==='function');
+t('fullscreen method',()=>typeof W.requestFullscreen==='function'&&typeof W.exitFullscreen==='function');
+t('fullscreen transitions',()=>{
+  let states=[];const fn=e=>states.push(e.isFullscreen);
+  W.onEvent('fullscreenChanged',fn);W.requestFullscreen();
+  const on=fullState&&W.isFullscreen;W.exitFullscreen();
+  W.offEvent('fullscreenChanged',fn);return on&&!fullState&&!W.isFullscreen&&states.join(',')==='true,false';
+});
+t('fullscreen failure preserves state',()=>{
+  allowFullscreen=false;let failed=0;const fn=()=>failed++;W.onEvent('fullscreenFailed',fn);W.requestFullscreen();W.offEvent('fullscreenFailed',fn);allowFullscreen=true;return failed===1&&!W.isFullscreen;
+});
 t('QR',()=>typeof W.showScanQrPopup==='function'&&typeof W.closeScanQrPopup==='function');
 t('QR old APK gallery fallback',()=>{
   const old={...win};delete old.Telegram;
   vm.runInNewContext(adapter,{...sandbox,window:old,navigator:{userAgent:'Old APK'}});
-  return typeof old.Telegram.WebApp.showScanQrPopup==='undefined';
+  return typeof old.Telegram.WebApp.showScanQrPopup==='undefined'&&typeof old.Telegram.WebApp.requestFullscreen==='undefined';
 });
 t('biometrics',()=>!!W.BiometricManager);
 t('popup cancel',()=>{let r;W.showPopup({buttons:[{id:'a'},{id:'b'},{id:'c',type:'cancel'}]},v=>r=v);if(!lastPopup())return r==='c';lastPopup().handlers.cancel({preventDefault(){}});return r==='c';});
@@ -88,7 +111,7 @@ t('HTTPS link dispatch',()=>{W.openLink('https://example.org');return opened.len
 t('javascript rejected',()=>{W.openLink('javascript:alert(1)');return opened.length===1;});
 t('same-origin download dispatch',()=>{let ok=false;W.downloadFile({url:'/file'},v=>ok=v);return ok&&created===1;});
 t('cross-origin download rejected',()=>{let ok=true;W.downloadFile({url:'https://evil.test/a'},v=>ok=v);return !ok&&created===1;});
-t('blob download',()=>{let ok=false;W.downloadFile({url:'blob:https://example.test/a'},v=>ok=v);return ok;});
+// Blob export tests are asynchronous; run them after the QR cases.
 // Popup regressions must test actual choices, not just a hard-coded confirm response.
 t('popup first option',()=>{let r;W.showPopup({buttons:[{id:'a'},{id:'b'},{id:'c'}]},v=>r=v);if(!lastPopup()?.open)return false;choosePopup(0);return r==='a';});
 t('popup second option',()=>{let r;W.showPopup({buttons:[{id:'a'},{id:'b'},{id:'c'}]},v=>r=v);if(!lastPopup()?.open)return false;choosePopup(1);return r==='b';});
@@ -128,6 +151,26 @@ async function finish() {
   await new Promise(resolve=>setImmediate(resolve));
   check('adapter-mock','QR frame callback closes camera',()=>decoded==='NPCore synthetic QR'&&frames===1&&stopped===2&&lastPopup().removed);
   sandbox.document.createElement=oldCreate;
+  const download=url=>new Promise(resolve=>W.downloadFile({url,file_name:'test.bin'},resolve));
+  fileBytes=Uint8Array.from({length:49153},(_,i)=>i%256);blobSize=fileBytes.length;
+  fileCommands=[];
+  const saved=await download('blob:https://example.test/a');
+  const chunks=fileCommands.filter(p=>p.action==='chunk');
+  check('adapter-mock','blob download',()=>saved&&fileCommands[0].size===49153&&chunks.length===2&&chunks[0].offset===0&&chunks[1].offset===49152&&Buffer.concat(chunks.map(p=>Buffer.from(p.data,'base64'))).equals(Buffer.from(fileBytes))&&fileCommands.at(-1).action==='finish');
+  fileCommands=[];blobSize=8*1024*1024+1;
+  const tooLarge=await download('blob:https://example.test/a');
+  check('adapter-mock','blob size limit',()=>!tooLarge&&fileCommands.length===0);
+  fileCommands=[];blobSize=fileBytes.length;
+  const outside=await download('blob:https://outside.test/a');
+  check('adapter-mock','foreign blob blocked',()=>!outside&&fileCommands.length===0);
+  rejectChunk=true;fileCommands=[];
+  const interrupted=await download('blob:https://example.test/a');rejectChunk=false;
+  check('adapter-mock','blob transfer abort',()=>!interrupted&&fileCommands.at(-1).action==='abort'&&!fileCommands.some(p=>p.action==='finish'));
+  fileBytes=new Uint8Array(0);blobSize=0;fileCommands=[];
+  const empty=await download('blob:https://example.test/a');
+  check('adapter-mock','empty blob export',()=>empty&&fileCommands.length===2&&fileCommands.at(-1).action==='finish');
+  check('native-source','blob export restrictions',()=>java.includes('BLOB_LIMIT=8*1024*1024')&&java.includes('trustedWorkspace(view,url)')&&java.includes('Intent.ACTION_CREATE_DOCUMENT')&&java.includes('java.util.Arrays.fill(bytes,(byte)0)'));
+  check('native-source','fullscreen restoration',()=>java.includes('controller.hide(android.view.WindowInsets.Type.systemBars())')&&java.includes('controller.show(android.view.WindowInsets.Type.systemBars())')&&java.includes('NPCoreAndroidFullscreenChanged(false)'));
   console.log(JSON.stringify({scope:'source and mocked DOM/adapter; no real Android runtime',results},null,2));
 for(const group of [...new Set(results.map(r=>r.group))]) {
  const rows=results.filter(r=>r.group===group);
