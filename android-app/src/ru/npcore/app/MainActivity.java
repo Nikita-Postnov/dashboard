@@ -33,6 +33,8 @@ public final class MainActivity extends Activity {
     private String pendingDownload;
     private boolean opening;
     private boolean fullscreen;
+    // Fail closed after a vault visit: delayed exports can display decrypted text.
+    private boolean vaultCaptureLocked;
     private static final int BLOB_LIMIT=8*1024*1024;
     private static final int BLOB_CHUNK=48*1024;
     private String blobId, blobName;
@@ -68,6 +70,7 @@ public final class MainActivity extends Activity {
     }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private void page(String title) {
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         screen++;
         if (android.os.Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(true);
         ScrollView scroll = new ScrollView(this);
@@ -163,6 +166,7 @@ public final class MainActivity extends Activity {
     }
     private TextView connectionStatus;
     private void startup() {
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         screen++;
         LinearLayout splash = new LinearLayout(this);
         splash.setOrientation(LinearLayout.VERTICAL);
@@ -401,6 +405,7 @@ public final class MainActivity extends Activity {
         });
     }
     private void showWorkspace() {
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         screen++;
         workspaceReady = false;
         web = new WebView(this);
@@ -411,7 +416,8 @@ public final class MainActivity extends Activity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setGeolocationEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1 NPCoreAndroidFiles/1");
+        settings.setTextZoom(90);
+        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1 NPCoreAndroidFiles/1 NPCoreAndroidCompact/1");
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);
@@ -431,11 +437,13 @@ public final class MainActivity extends Activity {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 if (permissionView==view) finishHardwarePermission(false);
                 clearBlob();
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
                 if(fullscreen)setFullscreen(false);
                 workspaceReady=false;
             }
             @Override public void onPageFinished(WebView view, String url) {
                 workspaceReady = trusted(url);
+                if(trustedWorkspace(view,url))view.evaluateJavascript("if(typeof NPCoreAndroidTab==='function' && typeof currentTab==='string')NPCoreAndroidTab(currentTab)",null);
             }
             @Override public void onReceivedHttpError(WebView view, WebResourceRequest req, WebResourceResponse response) {
                 if (req.isForMainFrame() && (response.getStatusCode()==401 || response.getStatusCode()==403)) {
@@ -447,11 +455,19 @@ public final class MainActivity extends Activity {
         final WebView permissionOwner = web;
         web.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onJsPrompt(WebView view,String url,String message,String value,JsPromptResult result){
-                if(!"NPCore:files:v1".equals(message)&&!"NPCore:fullscreen:v1".equals(message))
+                if(!"NPCore:files:v1".equals(message)&&!"NPCore:fullscreen:v1".equals(message)&&!"NPCore:capture:v1".equals(message))
                     return super.onJsPrompt(view,url,message,value,result);
                 if(!trustedWorkspace(view,url)||value==null||value.length()>70000){result.cancel();return true;}
                 try{
-                    if("NPCore:fullscreen:v1".equals(message)){
+                    if("NPCore:capture:v1".equals(message)){
+                        if("vault".equals(value)){
+                            vaultCaptureLocked=true;
+                            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                        }else if("regular".equals(value)){
+                            if(!vaultCaptureLocked)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                        }else{result.cancel();return true;}
+                        result.confirm("ok");
+                    }else if("NPCore:fullscreen:v1".equals(message)){
                         if(!"on".equals(value)&&!"off".equals(value)){result.cancel();return true;}
                         setFullscreen("on".equals(value));result.confirm("ok");
                     }else result.confirm(blobCommand(new JSONObject(value)));
@@ -521,7 +537,7 @@ public final class MainActivity extends Activity {
         } else {
             getWindow().getDecorView().setSystemUiVisibility(0);
         }
-        root.setPadding(dp(12),dp(8),dp(12),dp(8));
+        root.setPadding(dp(6),dp(8),dp(6),dp(8));
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             int left=0, top=0, right=0, bottom=0;
             if (android.os.Build.VERSION.SDK_INT >= 30) {
@@ -532,7 +548,7 @@ public final class MainActivity extends Activity {
                 left=safe.left; top=safe.top; right=safe.right;
                 bottom=Math.max(safe.bottom,ime.bottom);
             }
-            int l=left+dp(12), t=top+dp(8), r=right+dp(12), b=bottom+dp(8);
+            int l=left+dp(6), t=top+dp(8), r=right+dp(6), b=bottom+dp(8);
             if (view.getPaddingLeft()!=l || view.getPaddingTop()!=t ||
                 view.getPaddingRight()!=r || view.getPaddingBottom()!=b) {
                 view.setPadding(l,t,r,b);
