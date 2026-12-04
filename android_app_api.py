@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
 
 import android_sessions as sessions
 
-APK_PATH = Path("/root/npcore-android-releases/0.2.6/NPCore_0.2.6.apk")
+APK_PATH = Path("/root/npcore-android-releases/0.2.7/NPCore_0.2.7.apk")
 
 _NATIVE = frozenset({
     ("GET", "/api/android/npcore.apk"),
@@ -105,7 +105,7 @@ def register(app, ns):
         if not APK_PATH.is_file():
             raise HTTPException(503, "Установщик пока недоступен")
         return FileResponse(APK_PATH, media_type="application/vnd.android.package-archive",
-                            filename="NPCore_0.2.6.apk",
+                            filename="NPCore_0.2.7.apk",
                             headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
     @app.post("/api/android/code")
