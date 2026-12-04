@@ -393,6 +393,7 @@ public final class MainActivity extends Activity {
                 if(out==null)throw new java.io.IOException();
                 out.write(bytes);out.flush();ok=true;
             }catch(Exception e){
+                ok=false;
                 try{android.provider.DocumentsContract.deleteDocument(getContentResolver(),destination);}catch(Exception ignored){}
             }finally{java.util.Arrays.fill(bytes,(byte)0);}
             final boolean success=ok;
@@ -593,9 +594,15 @@ public final class MainActivity extends Activity {
             blobPicker=false;
             byte[] bytes=blobBytes;
             blobBytes=null;clearBlob();
-            if(bytes!=null&&resultCode==RESULT_OK&&data!=null&&data.getData()!=null&&web!=null&&trustedWorkspace(web,web.getUrl()))
-                saveBlob(bytes,data.getData());
-            else if(bytes!=null)java.util.Arrays.fill(bytes,(byte)0);
+            if(resultCode==RESULT_OK&&data!=null&&data.getData()!=null){
+                Uri destination=data.getData();
+                if(bytes!=null&&web!=null&&trustedWorkspace(web,web.getUrl()))saveBlob(bytes,destination);
+                else {
+                    if(bytes!=null)java.util.Arrays.fill(bytes,(byte)0);
+                    worker.execute(()->{try{android.provider.DocumentsContract.deleteDocument(getContentResolver(),destination);}catch(Exception ignored){}});
+                    Toast.makeText(this,"Сохранение отменено: страница изменилась",Toast.LENGTH_LONG).show();
+                }
+            }else if(bytes!=null)java.util.Arrays.fill(bytes,(byte)0);
             return;
         }
         if(requestCode==43) {
