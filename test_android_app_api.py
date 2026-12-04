@@ -149,3 +149,68 @@ def test_android_original_interface_requires_full_session(client):
     assert client.get("/android/platform.js").status_code == 200
     assert client.post("/api/android/revoke", headers=signed(), json={"device_id":device["device_id"]}).status_code == 200
     assert client.get("/android/app", headers={"Cookie": A.FULL_COOKIE+"="+device["token"]}).status_code == 401
+
+
+def test_full_android_vault_owner_only(client, monkeypatch, tmp_path):
+    import base64
+    import sqlite3
+    import android_app_api as A
+
+    # No production vault data or real credentials are used.
+    db = tmp_path / "synthetic_vault.db"
+    monkeypatch.setattr(D, "VAULT_DB", str(db))
+    with sqlite3.connect(db) as c:
+        c.executescript("""
+        CREATE TABLE meta (user_id INTEGER PRIMARY KEY, salt BLOB, check_blob BLOB,
+            hint TEXT, dek_master BLOB, salt_recovery BLOB, dek_recovery BLOB, fmt INTEGER);
+        CREATE TABLE items (id INTEGER PRIMARY KEY, user_id INTEGER, title TEXT,
+            nonce BLOB, blob BLOB, created INTEGER, fav INTEGER DEFAULT 0);
+        """)
+        c.execute("INSERT INTO meta VALUES (?,?,?,?,?,?,?,?)",
+                  (D._ADMIN_USER_ID,b"synthetic-salt",b"synthetic-check","",b"",b"",b"",1))
+        c.execute("INSERT INTO items VALUES (?,?,?,?,?,?,?)",
+                  (100,12345,"other synthetic account",b"0"*12,b"other",0,0))
+
+    legacy, _ = enroll(client)
+    code = client.post("/api/android/full/code", headers=signed(),
+                       json={"confirm_full_access": True}).json()["code"]
+    device = client.post("/api/android/full/pair", json={"code":code,"name":"Vault test"}).json()
+    bearer = {"Authorization": "Bearer " + device["token"]}
+    assert client.post("/api/android/full/web-session",headers=bearer).status_code == 200
+    cookie = {"Cookie": A.FULL_COOKIE+"="+device["token"]}
+    write = {**cookie,"Origin":A.FULL_ORIGIN,"Sec-Fetch-Site":"same-origin"}
+    body = {"title":"synthetic entry","nonce":base64.b64encode(b"1"*12).decode(),
+            "blob":base64.b64encode(b"synthetic ciphertext").decode()}
+
+    for headers in ({}, signed(12345), legacy, bearer,
+                    {"Cookie":A.FULL_COOKIE+"="+legacy["Authorization"][7:]},
+                    {"Cookie":A.FULL_COOKIE+"="+"x"*43},
+                    {"X-User-Id":str(D._ADMIN_USER_ID)}):
+        for endpoint in ("/api/vault/meta","/api/vault/items"):
+            assert client.get(endpoint,headers=headers).status_code in (401,403)
+        assert client.post("/api/vault/item",headers=headers,json=body).status_code in (401,403)
+
+    for headers in (signed(),cookie):
+        meta=client.get("/api/vault/meta",headers=headers)
+        assert meta.status_code==200 and meta.json()["ok"]
+        assert client.get("/api/vault/items",headers=headers).json()==[]
+    assert client.get("/api/vault/meta",headers=cookie).headers["cache-control"]=="no-store"
+
+    for headers in (cookie,{**cookie,"Origin":"https://evil.invalid"},
+                    {**write,"Sec-Fetch-Site":"cross-site"}):
+        assert client.post("/api/vault/item",headers=headers,json=body).status_code==403
+
+    created=client.post("/api/vault/item",headers=write,json=body)
+    assert created.status_code==200 and created.json()["ok"]
+    item_id=created.json()["id"]
+    items=client.get("/api/vault/items",headers=cookie).json()
+    assert len(items)==1 and items[0]["id"]==item_id and items[0]["blob"]==body["blob"]
+    assert client.delete("/api/vault/item/100",headers=write).json()=={"ok":False}
+    assert client.delete(f"/api/vault/item/{item_id}",headers=write).json()=={"ok":True}
+
+    assert client.post("/api/android/revoke",headers=signed(),
+                       json={"device_id":device["device_id"]}).json()["ok"]
+    assert client.get("/api/vault/meta",headers=cookie).status_code==401
+    assert client.post("/api/vault/item",headers=write,json=body).status_code==401
+    with sqlite3.connect(db) as c:
+        assert c.execute("SELECT id FROM items").fetchall()==[(100,)]
