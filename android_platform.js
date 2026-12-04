@@ -255,6 +255,19 @@
       saveBlob(url,a.download).catch(reportBlobError);
     },true);
   }
+  if(/\bNPCoreAndroidCompact\/1\b/.test(navigator.userAgent||'')){
+    document.documentElement.classList.add('npcore-android-compact');
+    let captureMode='';
+    window.NPCoreAndroidTab=function(tab){
+      const mode=tab==='vault'?'vault':'regular';
+      if(mode===captureMode)return true;
+      // Do not display secrets if the native protection cannot be established.
+      try{
+        if(prompt('NPCore:capture:v1',mode)!=='ok')return mode!=='vault';
+        captureMode=mode;return true;
+      }catch(_){return mode!=='vault';}
+    };
+  }
   window.Telegram={WebApp:W};
   window.NPCoreAndroid=true;
   window.NPCoreAndroidBack=function(){
