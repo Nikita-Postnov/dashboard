@@ -109,8 +109,25 @@ async function finish() {
   const dialog=lastPopup();
   const handled=win.NPCoreAndroidBack();
   resolveMedia({getTracks:()=>[{stop(){stopped++;}}]});
-  await Promise.resolve();await Promise.resolve();
+  await new Promise(resolve=>setImmediate(resolve));
   check('adapter-mock','QR back cancels late camera grant',()=>handled&&dialog.removed&&stopped===1&&requestOptions.audio===false);
+  // A synthetic frame tests the actual decode callback and track cleanup,
+  // not camera hardware or the jsQR algorithm itself.
+  let decoded='',frames=0;
+  sandbox.navigator.mediaDevices.getUserMedia=()=>Promise.resolve({getTracks:()=>[{stop(){stopped++;}}]});
+  const oldCreate=sandbox.document.createElement;
+  sandbox.document.createElement=tag=>{
+    const node=oldCreate(tag);
+    if(tag==='video')Object.assign(node,{readyState:2,videoWidth:640,videoHeight:480,play:()=>Promise.resolve()});
+    if(tag==='canvas')node.getContext=()=>({drawImage(){frames++;},getImageData(){return {data:new Uint8Array(4)};}});
+    return node;
+  };
+  win._loadJsQR=()=>Promise.resolve();
+  win.jsQR=()=>({data:'NPCore synthetic QR'});
+  W.showScanQrPopup({},value=>{decoded=value;return true;});
+  await new Promise(resolve=>setImmediate(resolve));
+  check('adapter-mock','QR frame callback closes camera',()=>decoded==='NPCore synthetic QR'&&frames===1&&stopped===2&&lastPopup().removed);
+  sandbox.document.createElement=oldCreate;
   console.log(JSON.stringify({scope:'source and mocked DOM/adapter; no real Android runtime',results},null,2));
 for(const group of [...new Set(results.map(r=>r.group))]) {
  const rows=results.filter(r=>r.group===group);
