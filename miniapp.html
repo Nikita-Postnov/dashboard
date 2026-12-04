@@ -6646,21 +6646,23 @@ window.subsSave = async function () {
     const host = document.getElementById('colleagues-list'), current = ++generation;
     try {
       const data = await request('');
-      if (current !== generation) return;
+      if (current !== generation || window.NPWorkspace?.deferRender?.('colleagues')) return;
+      const previous = host._npcoreColleaguesView;
+      const oldCards = new Map((previous?.cards || []).map(entry => [entry.item.id, entry]));
       items = (data.items||[]).slice().sort((a,b)=>Number(Boolean(b.pinned))-Number(Boolean(a.pinned)));
       const badge=document.getElementById('colleagues-count');if(badge)badge.textContent=items.length?String(items.length):'';
       const currentIds=new Set(items.map(item=>item.id));if(!bulkIntent)for(const id of selected.keys())if(!currentIds.has(id))selected.delete(id);
-      const actions = node('div'); actions.className = 'colleague-actions';
-      const add = button('Добавить коллегу', () => window.colleagueEdit()); add.className = 'colleague-primary';
-      const importer=button('Импорт списка · ИИ', () => window.colleagueImport()),choose=button('Выбрать',()=>{if(bulkBusy||bulkIntent)return;selectionMode=!selectionMode;if(!selectionMode)selected.clear();updateSelection();});actions.append(add,importer,choose);
-      const search=searchInput('colleagues-search'),status=node('p'),cards=[];search.value=searchQuery;status.setAttribute('role','status');
+      let actions = node('div'); actions.className = 'colleague-actions';
+      let add = button('Добавить коллегу', () => window.colleagueEdit()); add.className = 'colleague-primary';
+      let importer=button('Импорт списка · ИИ', () => window.colleagueImport()),choose=button('Выбрать',()=>{if(bulkBusy||bulkIntent)return;selectionMode=!selectionMode;if(!selectionMode)selected.clear();updateSelection();});actions.append(add,importer,choose);
+      let search=searchInput('colleagues-search'),status=node('p'),cards=[];search.value=searchQuery;status.setAttribute('role','status');
       function filter(){searchQuery=search.value;let count=0;cards.forEach(({card,item})=>{card.hidden=!matchesSearch(item,searchQuery);if(!card.hidden)count++;});status.textContent=searchQuery.trim()?(count?'Найдено: '+count+' из '+items.length:'Найдено: 0 из '+items.length):'Всего коллег: '+items.length;}
-      const bulk=node('div');bulk.className='colleague-actions';bulk.id='colleague-bulk-actions';
-      const selectedCount=node('span'),feedback=node('p');feedback.setAttribute('role','status');
-      const selectVisible=button('Выбрать найденных',()=>{if(bulkBusy||bulkIntent)return;cards.filter(entry=>!entry.card.hidden).forEach(({item})=>selected.set(item.id,item.version));updateSelection();});
-      const clear=button('Снять выбор',()=>{if(bulkBusy||bulkIntent)return;selected.clear();updateSelection();});
-      const removeSelected=button('Удалить выбранных',()=>deleteMany(false)),removeAll=button('Удалить всех',()=>deleteMany(true));removeSelected.className=removeAll.className='colleague-delete';
-      const exitSelection=button('Выйти из выбора',()=>{if(bulkBusy||bulkIntent)return;selectionMode=false;selected.clear();updateSelection();});
+      let bulk=node('div');bulk.className='colleague-actions';bulk.id='colleague-bulk-actions';
+      let selectedCount=node('span'),feedback=node('p');feedback.setAttribute('role','status');
+      let selectVisible=button('Выбрать найденных',()=>{if(bulkBusy||bulkIntent)return;cards.filter(entry=>!entry.card.hidden).forEach(({item})=>selected.set(item.id,item.version));updateSelection();});
+      let clear=button('Снять выбор',()=>{if(bulkBusy||bulkIntent)return;selected.clear();updateSelection();});
+      let removeSelected=button('Удалить выбранных',()=>deleteMany(false)),removeAll=button('Удалить всех',()=>deleteMany(true));removeSelected.className=removeAll.className='colleague-delete';
+      let exitSelection=button('Выйти из выбора',()=>{if(bulkBusy||bulkIntent)return;selectionMode=false;selected.clear();updateSelection();});
       bulk.append(selectedCount,selectVisible,clear,removeSelected,removeAll,exitSelection);
       function updateSelection(){
         const frozen=bulkBusy||!!bulkIntent||orderBusy;choose.textContent=selectionMode?'Завершить выбор':'Выбрать';choose.disabled=add.disabled=importer.disabled=frozen;
@@ -6696,11 +6698,24 @@ window.subsSave = async function () {
         finally{bulkBusy=false;updateSelection();}
         if(refresh)await loadColleagues();
       }
-      search.oninput=()=>{filter();updateSelection();};host.replaceChildren(actions,search,status,bulk,feedback);
-      if (!items.length) host.append(node('p', 'Коллег пока нет'));
+      // Rebind event handlers to the current data, keeping the actual search
+      // and bulk controls mounted rather than rebuilding the whole section.
+      const rebind = (old, fresh) => { old.onclick = fresh.onclick; return old; };
+      if (previous && previous.actions.parentNode === host) {
+        add=rebind(previous.add,add); importer=rebind(previous.importer,importer); choose=rebind(previous.choose,choose);
+        selectVisible=rebind(previous.selectVisible,selectVisible); clear=rebind(previous.clear,clear);
+        removeSelected=rebind(previous.removeSelected,removeSelected); removeAll=rebind(previous.removeAll,removeAll);
+        exitSelection=rebind(previous.exitSelection,exitSelection);
+        actions=previous.actions; search=previous.search; status=previous.status;
+        bulk=previous.bulk; selectedCount=previous.selectedCount; feedback=previous.feedback;
+        if (search.value !== searchQuery) search.value=searchQuery;
+      }
+      search.oninput=()=>{filter();updateSelection();};
+      const desired=[actions,search,status,bulk,feedback];
+      if (!items.length) desired.push(previous?.empty || node('p', 'Коллег пока нет'));
       items.forEach(item => {
         const card = node('div'); card.id='colleague-'+item.id; card.className = 'workspace-card';card.classList.toggle('colleague-pinned',Boolean(item.pinned));
-        const selection=node('label'),check=node('input');check.type='checkbox';check.setAttribute('aria-label','Выбрать коллегу '+item.name);check.onchange=()=>{if(bulkBusy||bulkIntent)return;if(check.checked)selected.set(item.id,item.version);else selected.delete(item.id);updateSelection();};selection.append(check,node('span',' Выбрать'));card.append(selection,node('h3', item.name));
+        const selection=node('label'),check=node('input');check.type='checkbox';check.setAttribute('aria-label','Выбрать коллегу '+item.name);check.onchange=function(){if(bulkBusy||bulkIntent)return;if(this.checked)selected.set(item.id,item.version);else selected.delete(item.id);updateSelection();};selection.append(check,node('span',' Выбрать'));card.append(selection,node('h3', item.name));
         if(item.pinned){const mark=node('span','📌 Закреплён');mark.className='colleague-pin-label';card.append(mark);}
         ['position','contact','notes'].forEach(field => { if (item[field]) { const p = node('p', item[field]); p.className = 'colleague-details'; card.append(p); } });
         const actions = node('div'); actions.className = 'colleague-actions';
@@ -6728,10 +6743,32 @@ window.subsSave = async function () {
           }
         }
         actions.append(button('Изменить', () => window.colleagueEdit(item.id)),button('Связанные записи',()=>window.NPRecords?.open('colleague',item.id)),remove); card.append(actions);
-        cards.push({card,item,selection,check,actions});host.append(card);
+        const signature=JSON.stringify([item,Array.from(actions.querySelectorAll('.colleague-move')).map(e=>e.dataset.edge)]);
+        const old=oldCards.get(item.id);
+        let entry={card,item,selection,check,actions,signature};
+        if (old && old.signature===signature && old.card.parentNode===host) {
+          old.check.onchange=check.onchange;
+          const freshButtons=actions.querySelectorAll('button'), oldButtons=old.actions.querySelectorAll('button');
+          if (freshButtons.length===oldButtons.length) {
+            freshButtons.forEach((control,i)=>{oldButtons[i].onclick=control.onclick;});
+            entry={...old,item,signature};
+          }
+        }
+        cards.push(entry);desired.push(entry.card);
       });
+      const retained=new Set(desired);
+      for(const child of Array.from(host.children))if(!retained.has(child))child.remove();
+      let cursor=host.firstElementChild;
+      for(const child of desired){if(child!==cursor)host.insertBefore(child,cursor);cursor=child.nextElementSibling;}
+      host._npcoreColleaguesView={actions,add,importer,choose,search,status,bulk,selectedCount,feedback,selectVisible,clear,removeSelected,removeAll,exitSelection,cards,empty:items.length?null:desired[5]};
       filter();updateSelection();
-    } catch (error) { if (current === generation) { host.replaceChildren(node('p', error.message), button('Повторить', loadColleagues)); } }
+    } catch (error) {
+      if (current !== generation) return;
+      window.NPWorkspace?.refreshFailed?.();
+      if (host._npcoreColleaguesView && error.status!==401 && error.status!==403) { toast(error.message); return; }
+      delete host._npcoreColleaguesView;
+      host.replaceChildren(node('p', error.message), button('Повторить', loadColleagues));
+    }
   };
   window.revealLinkedColleague = async function(id) {
     searchQuery='';
