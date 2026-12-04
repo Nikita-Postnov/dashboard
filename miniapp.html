@@ -17056,7 +17056,6 @@ function _patchNotesDOM(container, html) {
   }
 
   const result = [];
-  let cursor = container.firstChild;
 
   for (const desired of Array.from(template.children)) {
     let node = desired;
@@ -17081,18 +17080,19 @@ function _patchNotesDOM(container, html) {
       node._notesRenderedHTML = desired.outerHTML;
     }
 
-    if (cursor !== node) {
-      container.insertBefore(node, cursor);
-    }
-
     result.push(node);
-    cursor = node.nextSibling;
   }
 
   const retained = new Set(result);
 
   for (const node of Array.from(container.childNodes)) {
     if (!retained.has(node)) node.remove();
+  }
+
+  let cursor = container.firstElementChild;
+  for (const node of result) {
+    if (cursor !== node) container.insertBefore(node,cursor);
+    cursor = node.nextElementSibling;
   }
 
   for (const id of expandedIds) {
@@ -17411,56 +17411,45 @@ window.loadTodos = loadTodos;
 
 //НП: Сохраняем неизменённые карточки и панель задач при обновлении.
 function _patchTodosDOM(container, html) {
-  const template = document.createElement('div');
+  const template = document.createElement('template');
   template.innerHTML = html;
-
-  const oldCards = new Map();
-  for (const node of container.children) {
-    if (node.id && node.id.startsWith('todo-') &&
-        node.classList.contains('card')) {
-      oldCards.set(node.id, node);
-    }
-  }
-
-  const desiredNodes = Array.from(template.children);
-  const result = [];
-
-  for (let i = 0; i < desiredNodes.length; i++) {
-    const desired = desiredNodes[i];
-    let node = desired;
-
-    if (desired.id && oldCards.has(desired.id)) {
-      const existing = oldCards.get(desired.id);
-
-      if (existing.outerHTML === desired.outerHTML) {
-        node = existing;
+  const old = Array.from(container.children), used = new Set();
+  const result = Array.from(template.content.children).map(desired => {
+    const card = desired.id && desired.classList.contains('card');
+    const prev = old.find(node => !used.has(node) &&
+      (card ? node.id === desired.id && node.classList.contains('card') :
+        !node.id && node.outerHTML === desired.outerHTML));
+    if (!prev) return desired;
+    used.add(prev);
+    if (prev.outerHTML === desired.outerHTML) return prev;
+    if (card) {
+      // Completing the neighboring task can only change the availability of
+      // its move buttons. Update those controls without replacing the card.
+      const probe = prev.cloneNode(true);
+      const buttons = Array.from(probe.querySelectorAll('.todo-move'));
+      const wanted = Array.from(desired.querySelectorAll('.todo-move'));
+      if (buttons.length === wanted.length) {
+        buttons.forEach((button,index) => { button.disabled = wanted[index].disabled; });
+        if (probe.outerHTML === desired.outerHTML) {
+          prev.querySelectorAll('.todo-move').forEach((button,index) => {
+            if (button.disabled !== wanted[index].disabled) button.disabled = wanted[index].disabled;
+          });
+          return prev;
+        }
       }
     }
-
-    //НП: Сохраняем неизменённые элементы панели управления.
-    if (!desired.id && desired.classList.contains('rem-toolbar')) {
-      const existing = Array.from(container.children).find(
-        el => el.classList.contains('rem-toolbar') &&
-              el.outerHTML === desired.outerHTML &&
-              !result.includes(el)
-      );
-      if (existing) node = existing;
-    }
-
-    result.push(node);
-  }
-
-  //НП: Устанавливаем нужный порядок без пересоздания сохранённых элементов.
-  for (let i = 0; i < result.length; i++) {
-    const node = result[i];
-    const current = container.children[i];
-    if (current !== node) container.insertBefore(node, current || null);
-  }
-
+    return desired;
+  });
   const retained = new Set(result);
-
-  for (const node of Array.from(container.children)) {
+  // Remove obsolete cards and section headers first, otherwise insertion of
+  // a replacement header needlessly disconnects every following sibling.
+  for (const node of Array.from(container.childNodes)) {
     if (!retained.has(node)) node.remove();
+  }
+  let cursor = container.firstElementChild;
+  for (const node of result) {
+    if (node !== cursor) container.insertBefore(node,cursor);
+    cursor = node.nextElementSibling;
   }
 }
 
