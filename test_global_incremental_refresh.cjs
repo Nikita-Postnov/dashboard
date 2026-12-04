@@ -154,7 +154,7 @@ test('task completion preserves neighboring cards even when move availability an
  try{
   const w=dom.window,doc=w.document,host=doc.getElementById('host');
   w.eval(section(html,'function _patchTodosDOM(container, html) {','\nasync function loadTodos()'));
-  const card=(id,disabled=false,done=false)=>'<div id="todo-'+id+'" class="card"><button class="todo-move"'+(disabled?' disabled':'')+'>↓</button><span>'+ (done?'done':'open')+'</span></div>';
+  const card=(id,disabled=false,done=false)=>'<div id="todo-'+id+'" class="card"><button class="todo-move"'+(disabled?' disabled':'')+' onclick="moveTask()">↓</button><span>'+ (done?'done':'open')+'</span></div>';
   const header=n=>'<div class="todo-group-hd">Tasks '+n+'</div>';
   w._patchTodosDOM(host,header(3)+card(3)+card(2)+card(1,true));
   const two=doc.getElementById('todo-2'),three=doc.getElementById('todo-3'),button=two.querySelector('button');
