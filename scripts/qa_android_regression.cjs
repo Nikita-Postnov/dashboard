@@ -1,0 +1,85 @@
+#!/usr/bin/env node
+// Read-only source regression. No network, credentials, live data or APK installation.
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const root = path.resolve(process.argv[2] || '.');
+const read = name => fs.readFileSync(path.join(root,name),'utf8');
+const results = [];
+function check(group,name,fn) {
+  try { if (!fn()) throw Error('Assertion failed'); results.push({group,name,status:'PASS'}); }
+  catch(e) { results.push({group,name,status:'FAIL',detail:String(e.message)}); }
+}
+const html=read('miniapp.html');
+const adapter=read('android_platform.js');
+const java=read('android-app/src/ru/npcore/app/MainActivity.java');
+const manifest=read('android-app/AndroidManifest.xml');
+const tabs=[...html.matchAll(/<button class="tab(?: active)?" data-tab="([^"]+)" onclick="([^"]+)"/g)].map(m=>m[1]);
+const nav=html.slice(html.indexOf('function showTab(tab, focusId)'),html.indexOf('var _translatorState ='));
+for(const tab of tabs) check('structure',tab,()=>tab==='game'?/function openGame\(/.test(html):new RegExp('id=["\\x27]'+tab+'-list["\\x27]').test(html)&&nav.includes("'"+tab+"'"));
+for(const [i,m] of [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)].entries()) {
+  if(/\bsrc=["']|\btype=["'](?:application\/json|module)/.test(m[1])) continue;
+  check('syntax','inline '+(i+1),()=>{new vm.Script(m[2]);return true;});
+}
+for(const file of ['miniapp_workspace.js','miniapp_records.js','miniapp_shared_images.js','miniapp_today_shared_widget.js','miniapp_calculator.js','miniapp_voice_silence.js','miniapp_performance.js','miniapp_record_edit.js','miniapp_resilience.js','miniapp_overview.js','miniapp_productivity.js','miniapp_next.js','miniapp_spell.js','miniapp_finance.js','miniapp_aiops_status.js']) check('syntax',file,()=>{new vm.Script(read(file));return true;});
+let elements={}, calls=[];
+const el=id=>elements[id]||(elements[id]={id,style:{},dataset:{},remove(){},firstElementChild:{},classList:{toggle(){}}});
+const required=new Set([...tabs.filter(x=>x!=='game').map(t=>t+'-list'),'recall-list','notes-filter','fab','map-info']);
+const document={getElementById:id=>required.has(id)?el(id):null,querySelectorAll:()=>[],body:el('body')};
+const names=[...new Set([...nav.matchAll(/\b(load\w+|gptInit|_androidConnectClear|_clearCardFocus|_npSaveView|_mapLiveStop|_tmTick|_scrollToCard)\(/g)].map(x=>x[1]).filter(x=>x!=='loadMemes'))];
+const window={dispatchEvent(){},loadMemes(){calls.push('loadMemes');},NPCalculator:{init(){calls.push('calculator');}}};
+const showTab=new Function('window','document','Event','_navWatch',...names,'var currentTab;'+nav+';return showTab;')(window,document,function(){},null,...names.map(n=>()=>calls.push(n)));
+for(const tab of tabs.filter(x=>x!=='game'))check('navigation-mock',tab,()=>{
+  calls=[];showTab(tab);
+  return el(tab+'-list').style.display===''&&tabs.filter(x=>x!==tab&&x!=='game').every(x=>el(x+'-list').style.display==='none')&&calls.some(x=>x.startsWith('load')||x==='gptInit'||x==='calculator');
+});
+const parser=html.slice(html.indexOf('window._remSmartParse = function'),html.indexOf('window._remSmartPreview = function'));
+const parse=new Function('window','_cpad2','_remMoscowNow','_remQuickDate',parser+';return window._remSmartParse;')({},n=>String(n).padStart(2,'0'),()=>({date:'2026-12-04',time:'14:00'}),n=>new Date(Date.UTC(2026,11,4+n)).toISOString().slice(0,10));
+for(const [input,expect] of [
+  ['Позвонить клиенту',x=>x===null],
+  ['Напомни завтра в 15:00 позвонить клиенту',x=>x?.datetime==='2026-12-05T15:00'&&x.text==='позвонить клиенту'],
+  ['Напомни сегодня в 12:00 позвонить',x=>!!x?.error],
+  ['Напомни завтра в 25:00 позвонить',x=>!!x?.error],
+  ['Напомни послезавтра в 8 вечера позвонить',x=>x?.datetime==='2026-12-06T20:00'],
+  ['Напомни через неделю в 09:30 проверить',x=>x?.datetime==='2026-12-11T09:30'],
+  ['Напомни завтра в 15:00',x=>!!x?.error],
+  ['Напомни в 09:00 проверить',x=>x?.datetime==='2026-12-05T09:00']
+])check('reminder-parser',input,()=>expect(parse(input,null,'09:00')));
+let opened=[],created=0;
+const win={NPCoreAndroidUid:12345,matchMedia:()=>({matches:true,addEventListener(){}}),open:(...args)=>opened.push(args)};
+const sandbox={window:win,innerHeight:800,addEventListener(){},location:{href:'https://example.test/android/app',origin:'https://example.test'},document:{createElement:()=>({click(){created++;}})},navigator:{vibrate(){}},alert(){},confirm:()=>false,URL};
+vm.runInNewContext(adapter,sandbox);
+const W=win.Telegram.WebApp;
+const t=(n,f)=>check('adapter-mock',n,f);
+t('identity',()=>W.initData===''&&W.initDataUnsafe.user.id===12345);
+t('back hidden',()=>!win.NPCoreAndroidBack());
+t('back visible',()=>{W.BackButton.show();return win.NPCoreAndroidBack();});
+t('unsubscribe',()=>{let n=0;const cb=()=>n++;W.onEvent('backButtonClicked',cb);W.offEvent('backButtonClicked',cb);win.NPCoreAndroidBack();return n===0;});
+t('back independent of main',()=>{let b=0,m=0;W.BackButton.onClick(()=>b++);W.MainButton.onClick(()=>m++);win.NPCoreAndroidBack();return b===1&&m===0;});
+t('disable',()=>{W.MainButton.disable();return !W.MainButton.isActive;});
+t('progress',()=>{W.MainButton.showProgress();return W.MainButton.isProgressVisible;});
+t('future version',()=>!W.isVersionAtLeast('99.0'));
+t('fullscreen method',()=>typeof W.requestFullscreen==='function');
+t('QR',()=>typeof W.showScanQrPopup==='function');
+t('biometrics',()=>!!W.BiometricManager);
+t('popup cancel',()=>{let r;W.showPopup({buttons:[{id:'a'},{id:'b'},{id:'c',type:'cancel'}]},v=>r=v);return r==='c';});
+t('third popup option accessible',()=>{let r;W.showPopup({buttons:[{id:'a'},{id:'b'},{id:'c'}]},v=>r=v);return r==='c';});
+t('HTTPS link dispatch',()=>{W.openLink('https://example.org');return opened.length===1&&opened[0][0]==='https://example.org/';});
+t('javascript rejected',()=>{W.openLink('javascript:alert(1)');return opened.length===1;});
+t('same-origin download dispatch',()=>{let ok=false;W.downloadFile({url:'/file'},v=>ok=v);return ok&&created===1;});
+t('cross-origin download rejected',()=>{let ok=true;W.downloadFile({url:'https://evil.test/a'},v=>ok=v);return !ok&&created===1;});
+t('blob download',()=>{let ok=false;W.downloadFile({url:'blob:https://example.test/a'},v=>ok=v);return ok;});
+check('native-source','microphone permission and handling',()=>manifest.includes('android.permission.RECORD_AUDIO')&&java.includes('onPermissionRequest'));
+check('native-source','location permission and handling',()=>/android.permission.ACCESS_(FINE|COARSE)_LOCATION/.test(manifest)&&java.includes('onGeolocationPermissionsShowPrompt'));
+check('native-source','push notification capability',()=>manifest.includes('android.permission.POST_NOTIFICATIONS')&&/FirebaseMessaging|NotificationManager/.test(java));
+check('native-source','cleartext disallowed',()=>manifest.includes('android:usesCleartextTraffic="false"'));
+check('native-source','debug disabled',()=>java.includes('setWebContentsDebuggingEnabled(false)'));
+check('native-source','no third-party cookies',()=>java.includes('setAcceptThirdPartyCookies(web, false)'));
+check('native-source','IME inset ownership',()=>java.includes('WindowInsets.CONSUMED')&&java.includes('setFocusableInTouchMode(true)'));
+console.log(JSON.stringify({scope:'source and mocked DOM/adapter; no real Android runtime',results},null,2));
+for(const group of [...new Set(results.map(r=>r.group))]) {
+ const rows=results.filter(r=>r.group===group);
+ console.error(group+': '+rows.filter(r=>r.status==='PASS').length+'/'+rows.length);
+}
+process.exitCode=results.some(r=>r.status==='FAIL')?1:0;
