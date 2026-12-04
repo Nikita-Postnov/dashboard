@@ -181,3 +181,22 @@ test('notes retain other cards when an obsolete header and first note are replac
   assert.ok(!removed.includes(two)&&!removed.includes(three));
  }finally{dom.window.close();}
 });
+
+test('a background refresh cancels any pending older scroll restoration',async()=>{
+ const dom=new JSDOM('<div id="host"></div>',{runScripts:'outside-only',pretendToBeVisual:true});
+ try{
+  const w=dom.window,doc=w.document,host=doc.getElementById('host'),frames=[],jumps=[];
+  let y=0,refreshing=false;
+  Object.defineProperty(w,'scrollY',{get:()=>y});
+  w.scrollTo=(x,next)=>{jumps.push(next);y=next;};
+  w.requestAnimationFrame=fn=>{frames.push(fn);return frames.length;};
+  w.NPWorkspace={isRefreshing:()=>refreshing};
+  doc.body.dataset.npView='shop';
+  w.eval(section(html,'function _keepScroll(containerId) {','\nfunction _renderRemTplBtn()'));
+  w._keepScroll('host');host.append(doc.createElement('span'));
+  await Promise.resolve();
+  assert.equal(frames.length,1,'first render schedules restoration');
+  y=240;refreshing=true;w._keepScroll('host');frames.shift()();
+  assert.deepEqual(jumps,[]);assert.equal(y,240);
+ }finally{dom.window.close();}
+});
