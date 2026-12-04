@@ -2,8 +2,8 @@
 (function(){
   const node=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
   const button=(text,fn)=>{const e=node('button',text);e.type='button';e.onclick=fn;return e;};
-  const urls=new Map();let sequence=0;
-  function cleanup(){for(const value of urls.values())URL.revokeObjectURL(value);urls.clear();}
+  const urls=new Map(),urlDigests=new Map();let sequence=0;
+  function cleanup(){for(const value of urls.values())URL.revokeObjectURL(value);urls.clear();urlDigests.clear();}
   window.addEventListener('pagehide',cleanup);
   async function json(url,options){const response=await fetch(url,options);let data;try{data=await response.json();}catch(_){throw Error('Сервер вернул HTTP '+response.status+'. Повторить попытку.');}if(!response.ok||!data.ok){const error=Error(data.detail||data.error||'Не удалось выполнить действие');error.status=response.status;throw error;}return data;}
   const path=(lid,iid,aid)=>'/api/shared/'+lid+'/items/'+iid+'/images'+(aid?'/'+aid:'');
@@ -109,7 +109,7 @@
           body
         });
         const key=lid+':'+image.id;
-        if(urls.has(key)){URL.revokeObjectURL(urls.get(key));urls.delete(key);}
+        if(urls.has(key)){URL.revokeObjectURL(urls.get(key));urls.delete(key);urlDigests.delete(key);}
         wrap.remove();
         await refreshShared(lid);
       }catch(failure){
@@ -126,20 +126,77 @@
     document.body.append(wrap);
   }
   async function hydrate(box,detail,ticket){
-    const panels=new Map();box.querySelectorAll('[data-sh-image-item]').forEach(row=>{const iid=Number(row.dataset.shImageItem),host=row.closest('.sh-shop-entry,.sh-task-entry');if(!host)return;const panel=node('div');panel.className='sh-images';const add=button('📷 Фото',()=>upload(detail.id,iid,panel._images?.length||0));add.className='sh-photo-add';panel.append(add);host.append(panel);panels.set(String(iid),{panel,add});});
+    const panels=new Map();
+    box.querySelectorAll('[data-sh-image-item]').forEach(row=>{
+      const iid=Number(row.dataset.shImageItem),host=row.closest('.sh-shop-entry,.sh-task-entry');
+      if(!host)return;
+      let panel=host.querySelector(':scope > .sh-images');
+      if(!panel){panel=node('div');panel.className='sh-images';host.append(panel);}
+      let add=panel.querySelector(':scope > .sh-photo-add');
+      if(!add){add=button('📷 Фото',()=>upload(detail.id,iid,panel._images?.length||0));add.className='sh-photo-add';panel.prepend(add);}
+      panels.set(String(iid),{panel,add});
+    });
     if(!panels.size)return;
-    try{const data=await json('/api/shared/'+detail.id+'/images');if(ticket!==sequence||!box.isConnected)return;
-      for(const[iid,{panel,add}]of panels){const images=data.items[iid]||[];panel._images=images;add.textContent=images.length?'📷 '+images.length+' фото':'📷 Фото';add.disabled=images.length>=4;
-        for(let index=0;index<images.length;index++){const image=images[index],group=node('div');group.className='sh-image-cell';const preview=button('',()=>open(detail.id,iid,images,index,preview));preview.className='sh-image-preview';preview.setAttribute('aria-label','Открыть изображение '+image.name);const img=node('img');img.alt=image.name;img.loading='lazy';preview.append(img);group.append(preview);
+    try{
+      const data=await json('/api/shared/'+detail.id+'/images');
+      if(ticket!==sequence||!box.isConnected)return;
+      if(!data.items||typeof data.items!=='object')throw Error('Не удалось получить список изображений');
+      box.querySelectorAll(':scope > [data-sh-images-error]').forEach(message=>message.remove());
+      for(const[iid,{panel,add}]of panels){
+        if(ticket!==sequence||!panel.isConnected)return;
+        const images=data.items[iid]||[];
+        const signature=JSON.stringify(images);
+        if(panel._imagesSignature===signature)continue;
+        // Keep the mounted photo controls and thumbnails until changed data
+        // has been prepared; an unchanged list never remounts its images.
+        const groups=[];
+        let complete=true;
+        for(let index=0;index<images.length;index++){
+          const image=images[index],group=node('div');group.className='sh-image-cell';
+          const preview=button('',()=>open(detail.id,iid,images,index,preview));preview.className='sh-image-preview';preview.setAttribute('aria-label','Открыть изображение '+image.name);
+          const img=node('img');img.alt=image.name;img.loading='lazy';preview.append(img);group.append(preview);
           const replace=button('↻',()=>replaceImage(detail.id,iid,image));
           replace.className='icon-btn';
           replace.setAttribute('aria-label','Заменить изображение '+image.name);
           group.append(replace);
-          const remove=button('×',async()=>{if(!confirm('Удалить изображение «'+image.name+'»?'))return;remove.disabled=true;try{await json(path(detail.id,iid,image.id),{method:'DELETE'});await refreshShared(detail.id);}catch(error){toast(error.message);remove.disabled=false;}});remove.className='icon-btn del';remove.setAttribute('aria-label','Удалить изображение '+image.name);group.append(remove);panel.append(group);
-          const key=detail.id+':'+image.id;try{const url=urls.get(key)||await bytes(path(detail.id,iid,image.id)+'?thumb=true');if(ticket!==sequence){if(!urls.has(key))URL.revokeObjectURL(url);continue;}urls.set(key,url);img.src=url;}catch(error){preview.textContent='Фото недоступно';preview.disabled=true;}
+          const remove=button('×',async()=>{if(!confirm('Удалить изображение «'+image.name+'»?'))return;remove.disabled=true;try{await json(path(detail.id,iid,image.id),{method:'DELETE'});await refreshShared(detail.id);}catch(error){toast(error.message);remove.disabled=false;}});
+          remove.className='icon-btn del';remove.setAttribute('aria-label','Удалить изображение '+image.name);group.append(remove);
+          groups.push(group);
+          const key=detail.id+':'+image.id,digest=String(image.digest||'');
+          try{
+            let url=urls.get(key);
+            if(!url||urlDigests.get(key)!==digest){
+              const loaded=await bytes(path(detail.id,iid,image.id)+'?thumb=true');
+              if(ticket!==sequence||!panel.isConnected){URL.revokeObjectURL(loaded);return;}
+              if(url)URL.revokeObjectURL(url);
+              url=loaded;urls.set(key,url);urlDigests.set(key,digest);
+            }
+            img.src=url;
+          }catch(error){complete=false;preview.textContent='Фото недоступно';preview.disabled=true;}
+        }
+        if(ticket!==sequence||!panel.isConnected)return;
+        panel._images=images;
+        panel._imagesSignature=complete?signature:null;
+        const caption=images.length?'📷 '+images.length+' фото':'📷 Фото';
+        if(add.textContent!==caption)add.textContent=caption;
+        if(add.disabled!==(images.length>=4))add.disabled=images.length>=4;
+        // Keep the add control mounted and replace only changed thumbnail rows.
+        for(const child of Array.from(panel.children))if(child!==add)child.remove();
+        if(groups.length)panel.append(...groups);
+      }
+    }catch(error){
+      if(ticket!==sequence||!Array.from(panels.values()).some(({panel})=>panel.isConnected))return;
+      if(error.status===401||error.status===403){
+        cleanup();
+        for(const {panel,add}of panels.values()){
+          for(const child of Array.from(panel.children))if(child!==add)child.remove();
+          panel._images=[];panel._imagesSignature=null;add.disabled=true;
         }
       }
-    }catch(error){if(ticket===sequence){const message=node('p',error.message);message.setAttribute('role','status');box.append(message);}}
+      let message=box.querySelector(':scope > [data-sh-images-error]');
+      if(!message){message=node('p');message.setAttribute('role','status');message.setAttribute('data-sh-images-error','');box.append(message);}
+      if(message.textContent!==error.message)message.textContent=error.message;
+    }
   }
   let prepared=null;
   function syncNewPhoto(lid){
