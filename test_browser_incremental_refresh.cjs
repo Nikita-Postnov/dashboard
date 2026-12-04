@@ -28,6 +28,7 @@ window.fetch=async (input,opt={})=>{
  const json=d=>new Response(JSON.stringify(d),{headers:{'Content-Type':'application/json'}});
  if(u.origin!==location.origin)return new Response('',{status:404});
  if(p==='/api/checks/toggle'){
+  server.requests.push([p,opt.method,opt.body]);
   const b=JSON.parse(opt.body), cl=server.checks.find(c=>c.name===b.name);
   cl.items[b.idx].d=!cl.items[b.idx].d;cl.done=cl.items.filter(x=>x.d).length;
   return json({ok:true});
@@ -110,8 +111,14 @@ async function main(){
    await page.locator('#itm-7-0 .check').scrollIntoViewIfNeeded();
    const trainingSelectors=['#check-card-7','#check-card-8'];
    await observe(page,'#checks-list',trainingSelectors);
+   await page.evaluate(()=>{
+    window.__clickTrace=[];
+    document.addEventListener('click',e=>__clickTrace.push({target:e.target.id,markup:e.target.outerHTML.slice(0,200),phase:e.eventPhase}),true);
+   });
+   await page.waitForFunction(()=>!NPWorkspace.isRefreshing()&&!NPWorkspace.isWriting());
    await page.locator('#itm-7-0 .check').click();
-   await page.waitForFunction(()=>document.querySelector('#itm-7-0').classList.contains('done'));
+   console.log(name,'checkbox trace',await page.evaluate(()=>({clicks:__clickTrace,markup:document.querySelector('#itm-7-0')?.outerHTML.slice(0,600),cache:window._checksCache?.[7],server:__browserServer.checks[7],requests:__browserServer.requests.slice(-20)})));
+   await page.waitForFunction(()=>document.querySelector('#itm-7-0').classList.contains('done'),null,{timeout:5000});
    await page.evaluate(async()=>{__browserServer.delayChecks=250;await loadChecks('sport','checks-list');__browserServer.delayChecks=0;});
    console.log(name,'training checkbox + refresh',await verify(page,trainingSelectors,{geometry:true,scroll:true}));
    await page.locator('#new-check-name').scrollIntoViewIfNeeded();
