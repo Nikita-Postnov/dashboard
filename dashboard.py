@@ -449,9 +449,14 @@ def _verify_init_data(init_data: str) -> int | None:
 
 
 def _require_admin(request) -> None:
-    """Барьер: пускает только владельца. initData берётся из заголовка
-    X-Telegram-Init-Data. Иначе HTTPException 403."""
+    """Vault owner only: signed Telegram/VK launch or verified full Android session."""
     from fastapi import HTTPException
+    # The middleware has already verified the dedicated full-scope cookie,
+    # including owner binding, expiry, revocation and write-origin checks.
+    # Do not accept native read-only tokens or client-supplied user identifiers.
+    if (getattr(request.state, "android_full", False) is True
+            and getattr(request.state, "uid", None) == _ADMIN_USER_ID):
+        return
     init_data = request.headers.get("X-Telegram-Init-Data", "")
     uid = _verify_init_data(init_data)
     if uid != _ADMIN_USER_ID:
