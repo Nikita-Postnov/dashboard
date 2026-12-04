@@ -32,6 +32,15 @@ public final class MainActivity extends Activity {
     private boolean workspaceReady;
     private String pendingDownload;
     private boolean opening;
+    private boolean fullscreen;
+    private static final int BLOB_LIMIT=8*1024*1024;
+    private static final int BLOB_CHUNK=48*1024;
+    private String blobId, blobName;
+    private int blobExpected, blobOffset;
+    private byte[] blobBytes;
+    private boolean blobPicker;
+    private final android.os.Handler blobHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable blobTimeout=()->{if(!blobPicker)clearBlob();};
     private static final int WEB_PERMISSION = 44;
     private PermissionRequest pendingMedia;
     private String pendingMediaResource;
@@ -309,6 +318,87 @@ public final class MainActivity extends Activity {
             finishHardwarePermission(results.length>0);
         }
     }
+    private boolean trustedWorkspace(WebView view,String url) {
+        return hardwareOrigin(view,server) && trusted(url) &&
+            "/android/app".equals(Uri.parse(url).getPath());
+    }
+    private void setFullscreen(boolean enabled) {
+        fullscreen=enabled;
+        if(android.os.Build.VERSION.SDK_INT>=30){
+            android.view.WindowInsetsController controller=getWindow().getInsetsController();
+            if(controller!=null){
+                controller.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                if(enabled)controller.hide(android.view.WindowInsets.Type.systemBars());
+                else controller.show(android.view.WindowInsets.Type.systemBars());
+            }
+        }else{
+            getWindow().getDecorView().setSystemUiVisibility(enabled?
+                View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY:0);
+        }
+        getWindow().getDecorView().requestApplyInsets();
+    }
+    private void clearBlob() {
+        blobHandler.removeCallbacks(blobTimeout);
+        if(blobBytes!=null)java.util.Arrays.fill(blobBytes,(byte)0);
+        blobBytes=null;blobId=null;blobName=null;blobExpected=0;blobOffset=0;
+    }
+    private String safeName(String name) {
+        StringBuilder out=new StringBuilder();
+        for(int i=0;i<name.length()&&out.length()<160;i++){
+            char ch=name.charAt(i);
+            out.append(ch=='/'||ch==92||Character.isISOControl(ch)?'_':ch);
+        }
+        String cleaned=out.toString().trim();
+        return cleaned.isEmpty()||cleaned.equals(".")||cleaned.equals("..")?"file":cleaned;
+    }
+    private String blobCommand(JSONObject p) throws Exception {
+        String action=p.getString("action");
+        if("begin".equals(action)){
+            if(blobPicker||blobId!=null||pendingDownload!=null)return "";
+            int size=p.getInt("size");
+            if(size<0||size>BLOB_LIMIT)return "";
+            blobName=safeName(p.optString("name","file"));
+            blobExpected=size;blobOffset=0;blobBytes=new byte[size];
+            blobId=java.util.UUID.randomUUID().toString();
+            blobHandler.postDelayed(blobTimeout,30000);
+            return blobId;
+        }
+        if(blobId==null||!blobId.equals(p.optString("id"))||blobPicker)return "";
+        if("abort".equals(action)){clearBlob();return "ok";}
+        if("chunk".equals(action)){
+            String encoded=p.getString("data");
+            if(encoded.length()>65536||p.getInt("offset")!=blobOffset){clearBlob();return "";}
+            byte[] part=android.util.Base64.decode(encoded,android.util.Base64.NO_WRAP);
+            if(part.length==0||part.length>BLOB_CHUNK||part.length>blobExpected-blobOffset){
+                java.util.Arrays.fill(part,(byte)0);clearBlob();return "";
+            }
+            System.arraycopy(part,0,blobBytes,blobOffset,part.length);
+            blobOffset+=part.length;java.util.Arrays.fill(part,(byte)0);
+            return "ok";
+        }
+        if("finish".equals(action)&&blobOffset==blobExpected){
+            Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("application/octet-stream");intent.putExtra(Intent.EXTRA_TITLE,blobName);
+            blobPicker=true;blobHandler.removeCallbacks(blobTimeout);
+            try{startActivityForResult(intent,45);return "ok";}
+            catch(Exception e){blobPicker=false;clearBlob();return "";}
+        }
+        clearBlob();return "";
+    }
+    private void saveBlob(byte[] bytes,Uri destination) {
+        worker.execute(()->{
+            boolean ok=false;
+            try(OutputStream out=getContentResolver().openOutputStream(destination,"w")){
+                if(out==null)throw new java.io.IOException();
+                out.write(bytes);out.flush();ok=true;
+            }catch(Exception e){
+                try{android.provider.DocumentsContract.deleteDocument(getContentResolver(),destination);}catch(Exception ignored){}
+            }finally{java.util.Arrays.fill(bytes,(byte)0);}
+            final boolean success=ok;
+            runOnUiThread(()->{if(alive)Toast.makeText(this,success?"Файл сохранён":"Не удалось сохранить файл",Toast.LENGTH_LONG).show();});
+        });
+    }
     private void showWorkspace() {
         screen++;
         workspaceReady = false;
@@ -320,7 +410,7 @@ public final class MainActivity extends Activity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setGeolocationEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1");
+        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1 NPCoreAndroidFiles/1");
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);
@@ -339,6 +429,8 @@ public final class MainActivity extends Activity {
             }
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 if (permissionView==view) finishHardwarePermission(false);
+                clearBlob();
+                if(fullscreen)setFullscreen(false);
                 workspaceReady=false;
             }
             @Override public void onPageFinished(WebView view, String url) {
@@ -353,6 +445,18 @@ public final class MainActivity extends Activity {
         });
         final WebView permissionOwner = web;
         web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onJsPrompt(WebView view,String url,String message,String value,JsPromptResult result){
+                if(!"NPCore:files:v1".equals(message)&&!"NPCore:fullscreen:v1".equals(message))
+                    return super.onJsPrompt(view,url,message,value,result);
+                if(!trustedWorkspace(view,url)||value==null||value.length()>70000){result.cancel();return true;}
+                try{
+                    if("NPCore:fullscreen:v1".equals(message)){
+                        if(!"on".equals(value)&&!"off".equals(value)){result.cancel();return true;}
+                        setFullscreen("on".equals(value));result.confirm("ok");
+                    }else result.confirm(blobCommand(new JSONObject(value)));
+                }catch(Exception e){if(!blobPicker)clearBlob();result.cancel();}
+                return true;
+            }
             @Override public void onPermissionRequest(PermissionRequest request) {
                 String[] resources = request.getResources();
                 if (!hardwareOrigin(permissionOwner,request.getOrigin().toString()) ||
@@ -392,13 +496,12 @@ public final class MainActivity extends Activity {
             }
         });
         web.setDownloadListener((url, ua, disposition, mime, length) -> {
-            if (!trusted(url) || pendingDownload != null) {
+            if (!trusted(url) || pendingDownload != null || blobId != null || blobPicker) {
                 Toast.makeText(this,"Этот способ скачивания недоступен",Toast.LENGTH_SHORT).show();
                 return;
             }
             String filename = URLUtil.guessFileName(url, disposition, mime);
-            filename = filename.replaceAll("[/\\\\\\p{Cntrl}]", "_");
-            if (filename.length() > 160) filename = filename.substring(0,160);
+            filename = safeName(filename);
             Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType("application/octet-stream");
@@ -444,6 +547,7 @@ public final class MainActivity extends Activity {
     }
     private void leaveWorkspace() {
         finishHardwarePermission(false);
+        clearBlob();if(fullscreen)setFullscreen(false);
         if (web != null) { web.stopLoading(); web.destroy(); web = null; }
         workspaceReady = false;
         home();
@@ -485,6 +589,15 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data) {
         super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==45){
+            blobPicker=false;
+            byte[] bytes=blobBytes;
+            blobBytes=null;clearBlob();
+            if(bytes!=null&&resultCode==RESULT_OK&&data!=null&&data.getData()!=null&&web!=null&&trustedWorkspace(web,web.getUrl()))
+                saveBlob(bytes,data.getData());
+            else if(bytes!=null)java.util.Arrays.fill(bytes,(byte)0);
+            return;
+        }
         if(requestCode==43) {
             String url=pendingDownload; pendingDownload=null;
             if(resultCode==RESULT_OK && data!=null && data.getData()!=null && url!=null) saveDownload(url,data.getData());
@@ -528,7 +641,12 @@ public final class MainActivity extends Activity {
         if (web != null) {
             if (!workspaceReady) { leaveWorkspace(); return; }
             web.evaluateJavascript("typeof NPCoreAndroidBack==='function' && NPCoreAndroidBack()", result -> {
-                if (!"true".equals(result) && web != null) finish();
+                if (!"true".equals(result) && web != null) {
+                    if(fullscreen){
+                        setFullscreen(false);
+                        web.evaluateJavascript("if(typeof NPCoreAndroidFullscreenChanged==='function') NPCoreAndroidFullscreenChanged(false)",null);
+                    }else finish();
+                }
             });
             return;
         }
@@ -536,6 +654,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onDestroy() {
         alive = false;
+        clearBlob();
         finishHardwarePermission(false);
         if (chooser != null) chooser.onReceiveValue(null);
         if (web != null) { web.stopLoading(); web.destroy(); web=null; }
