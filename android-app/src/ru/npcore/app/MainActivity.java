@@ -32,6 +32,11 @@ public final class MainActivity extends Activity {
     private boolean workspaceReady;
     private String pendingDownload;
     private boolean opening;
+    private static final int WEB_PERMISSION = 44;
+    private PermissionRequest pendingAudio;
+    private GeolocationPermissions.Callback pendingLocation;
+    private String pendingLocationOrigin;
+    private WebView permissionView;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -242,6 +247,55 @@ public final class MainActivity extends Activity {
                 startActivity(new Intent(Intent.ACTION_VIEW, u));
         } catch (Exception e) { Toast.makeText(this, "Не удалось открыть ссылку", Toast.LENGTH_SHORT).show(); }
     }
+    // Only the authenticated NPCore page may use hardware. Never grant camera,
+    // protected media, or any permission to an external origin or an old WebView.
+    private boolean hardwareOrigin(WebView view, String origin) {
+        if (!alive || isFinishing() || view != web || view == null ||
+                !trusted(origin) || !trusted(view.getUrl())) return false;
+        Uri u = Uri.parse(origin);
+        String p = u.getPath();
+        return (p == null || p.isEmpty() || "/".equals(p)) &&
+            u.getQuery() == null && u.getFragment() == null &&
+            "/android/app".equals(Uri.parse(view.getUrl()).getPath());
+    }
+    private boolean hasPermission(String name) {
+        return checkSelfPermission(name) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+    private boolean locationGranted() {
+        return hasPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) ||
+            hasPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION);
+    }
+    private boolean hardwarePending() {
+        return pendingAudio != null || pendingLocation != null;
+    }
+    private void finishHardwarePermission(boolean allow) {
+        PermissionRequest audio = pendingAudio;
+        GeolocationPermissions.Callback location = pendingLocation;
+        String origin = pendingLocationOrigin;
+        WebView view = permissionView;
+        pendingAudio = null; pendingLocation = null;
+        pendingLocationOrigin = null; permissionView = null;
+        if (audio != null) {
+            try {
+                if (allow && hardwareOrigin(view,audio.getOrigin().toString()) &&
+                    hasPermission(android.Manifest.permission.RECORD_AUDIO))
+                    audio.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                else audio.deny();
+            } catch (Exception ignored) {}
+        }
+        if (location != null) {
+            try { location.invoke(origin,allow && hardwareOrigin(view,origin) && locationGranted(),false); }
+            catch (Exception ignored) {}
+        }
+    }
+    private void askHardware(String[] permissions) {
+        try { requestPermissions(permissions,WEB_PERMISSION); }
+        catch (Exception e) { finishHardwarePermission(false); }
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results) {
+        super.onRequestPermissionsResult(code,permissions,results);
+        if(code==WEB_PERMISSION) finishHardwarePermission(results.length>0);
+    }
     private void showWorkspace() {
         screen++;
         workspaceReady = false;
@@ -252,6 +306,7 @@ public final class MainActivity extends Activity {
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
+        settings.setGeolocationEnabled(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);
@@ -278,7 +333,38 @@ public final class MainActivity extends Activity {
                 }
             }
         });
+        final WebView permissionOwner = web;
         web.setWebChromeClient(new WebChromeClient() {
+            @Override public void onPermissionRequest(PermissionRequest request) {
+                String[] resources = request.getResources();
+                if (!hardwareOrigin(permissionOwner,request.getOrigin().toString()) ||
+                    hardwarePending() || resources.length != 1 ||
+                    !PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resources[0])) {
+                    request.deny(); return;
+                }
+                if (hasPermission(android.Manifest.permission.RECORD_AUDIO)) {
+                    request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE}); return;
+                }
+                pendingAudio=request; permissionView=permissionOwner;
+                askHardware(new String[]{android.Manifest.permission.RECORD_AUDIO});
+            }
+            @Override public void onPermissionRequestCanceled(PermissionRequest request) {
+                if(pendingAudio==request){pendingAudio=null;permissionView=null;}
+            }
+            @Override public void onGeolocationPermissionsShowPrompt(String origin,GeolocationPermissions.Callback callback) {
+                if (!hardwareOrigin(permissionOwner,origin) || hardwarePending()) {
+                    callback.invoke(origin,false,false); return;
+                }
+                if (locationGranted()) { callback.invoke(origin,true,false); return; }
+                pendingLocation=callback; pendingLocationOrigin=origin; permissionView=permissionOwner;
+                askHardware(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION,
+                    android.Manifest.permission.ACCESS_COARSE_LOCATION});
+            }
+            @Override public void onGeolocationPermissionsHidePrompt() {
+                if(permissionView==permissionOwner && pendingLocation!=null) {
+                    pendingLocation=null; pendingLocationOrigin=null; permissionView=null;
+                }
+            }
             @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
                 if (chooser != null) chooser.onReceiveValue(null);
                 chooser = callback;
@@ -338,6 +424,7 @@ public final class MainActivity extends Activity {
         web.loadUrl(server + "/android/app");
     }
     private void leaveWorkspace() {
+        finishHardwarePermission(false);
         if (web != null) { web.stopLoading(); web.destroy(); web = null; }
         workspaceReady = false;
         home();
@@ -430,6 +517,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onDestroy() {
         alive = false;
+        finishHardwarePermission(false);
         if (chooser != null) chooser.onReceiveValue(null);
         if (web != null) { web.stopLoading(); web.destroy(); web=null; }
         worker.shutdownNow();
