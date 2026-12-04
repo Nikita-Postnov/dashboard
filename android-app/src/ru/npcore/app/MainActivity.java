@@ -37,6 +37,7 @@ public final class MainActivity extends Activity {
     private GeolocationPermissions.Callback pendingLocation;
     private String pendingLocationOrigin;
     private WebView permissionView;
+    private boolean permissionPromptInFlight;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -266,7 +267,7 @@ public final class MainActivity extends Activity {
             hasPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION);
     }
     private boolean hardwarePending() {
-        return pendingAudio != null || pendingLocation != null;
+        return permissionPromptInFlight || pendingAudio != null || pendingLocation != null;
     }
     private void finishHardwarePermission(boolean allow) {
         PermissionRequest audio = pendingAudio;
@@ -289,12 +290,16 @@ public final class MainActivity extends Activity {
         }
     }
     private void askHardware(String[] permissions) {
+        permissionPromptInFlight=true;
         try { requestPermissions(permissions,WEB_PERMISSION); }
-        catch (Exception e) { finishHardwarePermission(false); }
+        catch (Exception e) { permissionPromptInFlight=false; finishHardwarePermission(false); }
     }
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results) {
         super.onRequestPermissionsResult(code,permissions,results);
-        if(code==WEB_PERMISSION) finishHardwarePermission(results.length>0);
+        if(code==WEB_PERMISSION) {
+            permissionPromptInFlight=false;
+            finishHardwarePermission(results.length>0);
+        }
     }
     private void showWorkspace() {
         screen++;
@@ -322,6 +327,10 @@ public final class MainActivity extends Activity {
                 if (trusted(url)) return false;
                 if (request.isForMainFrame() && request.hasGesture()) external(url);
                 return true;
+            }
+            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                if (permissionView==view) finishHardwarePermission(false);
+                workspaceReady=false;
             }
             @Override public void onPageFinished(WebView view, String url) {
                 workspaceReady = trusted(url);
