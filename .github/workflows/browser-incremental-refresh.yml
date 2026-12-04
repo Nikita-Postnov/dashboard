@@ -1,0 +1,30 @@
+name: Real browser incremental refresh
+on:
+  push:
+    branches:
+      - test/browser-incremental-refresh-20261204
+    paths:
+      - test_browser_incremental_refresh.cjs
+      - .github/workflows/browser-incremental-refresh.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  chromium:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - run: node --check test_browser_incremental_refresh.cjs
+      - run: node test_browser_incremental_refresh.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-refresh-screenshots
+          path: browser-*.png
+          if-no-files-found: ignore
