@@ -116,3 +116,35 @@ test('remaining previously whole-list renderers explicitly use the incremental h
     [finance,'function _mtrRender(box, d) {','\nfunction _mtrCard(']
   ]) assert.match(section(src,start,end),/_npPatchList\(/,start);
 });
+
+test('shared detail never detaches a retained input or an unchanged nested item during a refresh',()=>{
+  const dom=new JSDOM('<div id="shared-list"></div>',{runScripts:'outside-only'});
+  try{
+    const w=dom.window,doc=w.document,host=doc.getElementById('shared-list');
+    w.eval(section(html,'function _shPatchList(box, html, sameList) {','\nfunction _shRenderList('));
+    const markup=text=>'<div class="sh-head">Список</div><div class="sh-add"><input id="sh-add-in"></div><section class="sh-item-group" data-np-key="group-open:1"><div class="sh-shop-entry"><span data-sh-image-item="1">'+text+'</span></div><div class="sh-shop-entry"><span data-sh-image-item="2">B</span></div></section>';
+    w._shPatchList(host,markup('A'),false);
+    const input=doc.getElementById('sh-add-in'),form=input.parentElement,group=host.querySelector('section'),second=host.querySelector('[data-sh-image-item="2"]').parentElement;
+    input.focus();input.value='draft';
+    const observer=new w.MutationObserver(()=>{});observer.observe(host,{childList:true,subtree:true});
+    w._shPatchList(host,markup('A revised'),true);
+    const removed=observer.takeRecords().flatMap(record=>Array.from(record.removedNodes));observer.disconnect();
+    assert.equal(doc.activeElement,input);assert.equal(input.value,'draft');assert.equal(host.querySelector('section'),group);
+    assert.ok(!removed.some(node=>node===form||node===group||node===second));
+  }finally{dom.window.close();}
+});
+test('Today retains the existing section and untouched neighboring record without disconnecting either',()=>{
+  const dom=new JSDOM('<div id="today-list"></div>',{runScripts:'outside-only'});
+  try{
+    const w=dom.window,doc=w.document,host=doc.getElementById('today-list');
+    w.eval(section(html,'function _patchTodayCardChildren(','async function loadToday()'));
+    const markup=text=>'<div data-workspace-block="todos"><div class="today-card" onclick="showTab(1)">'+text+'</div><div class="today-card" onclick="showTab(2)">B</div></div>';
+    w._patchTodayDOM(host,markup('A'));
+    const sectionNode=host.firstElementChild,second=sectionNode.children[1];
+    const observer=new w.MutationObserver(()=>{});observer.observe(host,{childList:true,subtree:true});
+    w._patchTodayDOM(host,markup('A revised'));
+    const removed=observer.takeRecords().flatMap(record=>Array.from(record.removedNodes));observer.disconnect();
+    assert.equal(host.firstElementChild,sectionNode);assert.equal(sectionNode.children[1],second);
+    assert.ok(!removed.includes(sectionNode));assert.ok(!removed.includes(second));
+  }finally{dom.window.close();}
+});
