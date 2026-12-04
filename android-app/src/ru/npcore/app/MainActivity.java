@@ -33,7 +33,8 @@ public final class MainActivity extends Activity {
     private String pendingDownload;
     private boolean opening;
     private static final int WEB_PERMISSION = 44;
-    private PermissionRequest pendingAudio;
+    private PermissionRequest pendingMedia;
+    private String pendingMediaResource;
     private GeolocationPermissions.Callback pendingLocation;
     private String pendingLocationOrigin;
     private WebView permissionView;
@@ -248,8 +249,8 @@ public final class MainActivity extends Activity {
                 startActivity(new Intent(Intent.ACTION_VIEW, u));
         } catch (Exception e) { Toast.makeText(this, "Не удалось открыть ссылку", Toast.LENGTH_SHORT).show(); }
     }
-    // Only the authenticated NPCore page may use hardware. Never grant camera,
-    // protected media, or any permission to an external origin or an old WebView.
+    // Only the authenticated NPCore page may use hardware. Never grant protected
+    // media or any permission to an external origin or an old WebView.
     private boolean hardwareOrigin(WebView view, String origin) {
         if (!alive || isFinishing() || view != web || view == null ||
                 !trusted(origin) || !trusted(view.getUrl())) return false;
@@ -262,26 +263,33 @@ public final class MainActivity extends Activity {
     private boolean hasPermission(String name) {
         return checkSelfPermission(name) == android.content.pm.PackageManager.PERMISSION_GRANTED;
     }
+    private String mediaPermission(String resource) {
+        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) return android.Manifest.permission.RECORD_AUDIO;
+        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) return android.Manifest.permission.CAMERA;
+        return null;
+    }
     private boolean locationGranted() {
         return hasPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) ||
             hasPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION);
     }
     private boolean hardwarePending() {
-        return permissionPromptInFlight || pendingAudio != null || pendingLocation != null;
+        return permissionPromptInFlight || pendingMedia != null || pendingLocation != null;
     }
     private void finishHardwarePermission(boolean allow) {
-        PermissionRequest audio = pendingAudio;
+        PermissionRequest media = pendingMedia;
+        String resource = pendingMediaResource;
         GeolocationPermissions.Callback location = pendingLocation;
         String origin = pendingLocationOrigin;
         WebView view = permissionView;
-        pendingAudio = null; pendingLocation = null;
+        pendingMedia = null; pendingMediaResource=null; pendingLocation = null;
         pendingLocationOrigin = null; permissionView = null;
-        if (audio != null) {
+        if (media != null) {
             try {
-                if (allow && hardwareOrigin(view,audio.getOrigin().toString()) &&
-                    hasPermission(android.Manifest.permission.RECORD_AUDIO))
-                    audio.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
-                else audio.deny();
+                String permission=mediaPermission(resource);
+                if (allow && permission!=null && hardwareOrigin(view,media.getOrigin().toString()) &&
+                    hasPermission(permission))
+                    media.grant(new String[]{resource});
+                else media.deny();
             } catch (Exception ignored) {}
         }
         if (location != null) {
@@ -312,6 +320,7 @@ public final class MainActivity extends Activity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setGeolocationEnabled(true);
+        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1");
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);
@@ -347,18 +356,19 @@ public final class MainActivity extends Activity {
             @Override public void onPermissionRequest(PermissionRequest request) {
                 String[] resources = request.getResources();
                 if (!hardwareOrigin(permissionOwner,request.getOrigin().toString()) ||
-                    hardwarePending() || resources.length != 1 ||
-                    !PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resources[0])) {
+                    hardwarePending() || resources.length != 1) {
                     request.deny(); return;
                 }
-                if (hasPermission(android.Manifest.permission.RECORD_AUDIO)) {
-                    request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE}); return;
+                String permission=mediaPermission(resources[0]);
+                if(permission==null){request.deny();return;}
+                if (hasPermission(permission)) {
+                    request.grant(new String[]{resources[0]}); return;
                 }
-                pendingAudio=request; permissionView=permissionOwner;
-                askHardware(new String[]{android.Manifest.permission.RECORD_AUDIO});
+                pendingMedia=request; pendingMediaResource=resources[0]; permissionView=permissionOwner;
+                askHardware(new String[]{permission});
             }
             @Override public void onPermissionRequestCanceled(PermissionRequest request) {
-                if(pendingAudio==request){pendingAudio=null;permissionView=null;}
+                if(pendingMedia==request){pendingMedia=null;pendingMediaResource=null;permissionView=null;}
             }
             @Override public void onGeolocationPermissionsShowPrompt(String origin,GeolocationPermissions.Callback callback) {
                 if (!hardwareOrigin(permissionOwner,origin) || hardwarePending()) {
