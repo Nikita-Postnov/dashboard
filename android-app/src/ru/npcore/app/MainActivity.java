@@ -246,6 +246,8 @@ public final class MainActivity extends Activity {
         screen++;
         workspaceReady = false;
         web = new WebView(this);
+        web.setFocusable(true);
+        web.setFocusableInTouchMode(true);
         WebView.setWebContentsDebuggingEnabled(false);
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -302,6 +304,7 @@ public final class MainActivity extends Activity {
         });
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.rgb(14,17,22));
+        root.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
         root.addView(web, new FrameLayout.LayoutParams(-1,-1));
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         if (android.os.Build.VERSION.SDK_INT >= 30) {
@@ -320,10 +323,17 @@ public final class MainActivity extends Activity {
                 left=safe.left; top=safe.top; right=safe.right;
                 bottom=Math.max(safe.bottom,ime.bottom);
             }
-            view.setPadding(left+dp(12),top+dp(8),right+dp(12),bottom+dp(8));
+            int l=left+dp(12), t=top+dp(8), r=right+dp(12), b=bottom+dp(8);
+            if (view.getPaddingLeft()!=l || view.getPaddingTop()!=t ||
+                view.getPaddingRight()!=r || view.getPaddingBottom()!=b) {
+                view.setPadding(l,t,r,b);
+            }
+            // The root owns these insets; do not apply them again in WebView.
+            if (android.os.Build.VERSION.SDK_INT >= 30) return android.view.WindowInsets.CONSUMED;
             return insets;
         });
         setContentView(root);
+        web.requestFocus(View.FOCUS_FORWARD);
         root.requestApplyInsets();
         web.loadUrl(server + "/android/app");
     }
