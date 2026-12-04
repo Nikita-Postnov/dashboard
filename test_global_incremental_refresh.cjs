@@ -148,3 +148,36 @@ test('Today retains the existing section and untouched neighboring record withou
     assert.ok(!removed.includes(sectionNode));assert.ok(!removed.includes(second));
   }finally{dom.window.close();}
 });
+
+test('task completion preserves neighboring cards even when move availability and group count change',()=>{
+ const dom=new JSDOM('<div id="host"></div>',{runScripts:'outside-only'});
+ try{
+  const w=dom.window,doc=w.document,host=doc.getElementById('host');
+  w.eval(section(html,'function _patchTodosDOM(container, html) {','\nasync function loadTodos()'));
+  const card=(id,disabled=false,done=false)=>'<div id="todo-'+id+'" class="card"><button class="todo-move"'+(disabled?' disabled':'')+'>↓</button><span>'+ (done?'done':'open')+'</span></div>';
+  const header=n=>'<div class="todo-group-hd">Tasks '+n+'</div>';
+  w._patchTodosDOM(host,header(3)+card(3)+card(2)+card(1,true));
+  const two=doc.getElementById('todo-2'),three=doc.getElementById('todo-3'),button=two.querySelector('button');
+  const observer=new w.MutationObserver(()=>{});observer.observe(host,{childList:true,subtree:true});
+  w._patchTodosDOM(host,header(2)+card(3)+card(2,true)+header(1)+card(1,true,true));
+  const removed=observer.takeRecords().flatMap(record=>Array.from(record.removedNodes));observer.disconnect();
+  assert.equal(doc.getElementById('todo-2'),two);assert.equal(doc.getElementById('todo-3'),three);
+  assert.equal(two.querySelector('button'),button);assert.equal(button.disabled,true);
+  assert.ok(!removed.includes(two)&&!removed.includes(three));
+ }finally{dom.window.close();}
+});
+test('notes retain other cards when an obsolete header and first note are replaced',()=>{
+ const dom=new JSDOM('<div id="host"></div>',{runScripts:'outside-only'});
+ try{
+  const w=dom.window,doc=w.document,host=doc.getElementById('host');
+  w.eval(section(html,'function _patchNotesDOM(container, html) {','\nfunction renderNotes()'));
+  const card=(id,text)=>'<div class="card" id="note-'+id+'">'+text+'</div>';
+  w._patchNotesDOM(host,'<div class="note-grp">Tag (3)</div>'+card(1,'A')+card(2,'B')+card(3,'C'));
+  const two=doc.getElementById('note-2'),three=doc.getElementById('note-3');
+  const observer=new w.MutationObserver(()=>{});observer.observe(host,{childList:true,subtree:true});
+  w._patchNotesDOM(host,'<div class="note-grp">New tag (3)</div>'+card(1,'Edited')+card(2,'B')+card(3,'C'));
+  const removed=observer.takeRecords().flatMap(record=>Array.from(record.removedNodes));observer.disconnect();
+  assert.equal(doc.getElementById('note-2'),two);assert.equal(doc.getElementById('note-3'),three);
+  assert.ok(!removed.includes(two)&&!removed.includes(three));
+ }finally{dom.window.close();}
+});
