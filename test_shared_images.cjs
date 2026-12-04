@@ -1,7 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),{JSDOM}=require('jsdom');
 const source=fs.readFileSync(__dirname+'/miniapp_shared_images.js','utf8');
 const tick=async()=>{for(let n=0;n<30;n++)await new Promise(r=>setImmediate(r));};
-function fixture(images=[{id:'a'.repeat(32),name:'<img src=x onerror=evil()> фото.png'}]){const dom=new JSDOM('<div id="shared-list"></div>',{url:'https://test.local',runScripts:'outside-only'}),w=dom.window,requests=[],viewers=[];let lost=false,refreshes=0;w.Response=Response;w.toast=()=>{};w.confirm=()=>true;w.URL.createObjectURL=()=> 'blob:test';w.URL.revokeObjectURL=()=>{};w._shOpen=1;w._shLoadList=async()=>{refreshes++;};w.openAttachLightbox=(...args)=>{viewers.push(args);const viewer=w.document.createElement('div');viewer.id='attach-lightbox';w.document.body.append(viewer);};w._shRenderList=(box,detail)=>{box.innerHTML=detail.kind==='shop'?'<div class="sh-shop-entry"><div class="shop-item" data-sh-image-item="7"></div><div class="sh-quantity-controls"></div></div>':'<div class="sh-task-entry"><div class="shop-item" data-sh-image-item="7"></div></div>';};w.fetch=async(url,opt={})=>{requests.push({url,opt});if(opt.method==='POST'||opt.method==='PUT'){if(lost){lost=false;throw new w.TypeError('Reply lost');}return new Response('{"ok":true}');}if(url.endsWith('/images'))return new Response(JSON.stringify({ok:true,items:{7:images}}));return new Response('bytes',{headers:{'Content-Type':'image/png'}});};w.eval(source);return{w,requests,viewers,lose:()=>lost=true,refreshCount:()=>refreshes,box:w.document.getElementById('shared-list'),btn:t=>[...w.document.querySelectorAll('button')].find(b=>b.textContent===t),close:()=>w.close()};}
+function fixture(images=[{id:'a'.repeat(32),name:'<img src=x onerror=evil()> фото.png'}],incremental=false){const dom=new JSDOM('<div id="shared-list"></div>',{url:'https://test.local',runScripts:'outside-only'}),w=dom.window,requests=[],viewers=[];let lost=false,refreshes=0;w.Response=Response;w.toast=()=>{};w.confirm=()=>true;w.URL.createObjectURL=()=> 'blob:test';w.URL.revokeObjectURL=()=>{};w._shOpen=1;w._shLoadList=async()=>{refreshes++;};w.openAttachLightbox=(...args)=>{viewers.push(args);const viewer=w.document.createElement('div');viewer.id='attach-lightbox';w.document.body.append(viewer);};if(incremental){const a=html.indexOf('function _shPatchList(box, html, sameList) {'),b=html.indexOf('\nfunction _shRenderList(',a);w.eval(html.slice(a,b));}w._shRenderList=(box,detail)=>{const markup=detail.kind==='shop'?'<div class="sh-shop-entry"><div class="shop-item" data-sh-image-item="7"></div><div class="sh-quantity-controls"></div></div>':'<div class="sh-task-entry"><div class="shop-item" data-sh-image-item="7"></div></div>';if(incremental)w._shPatchList(box,'<div class="sh-head">List</div>'+markup,!!box.querySelector('.sh-head'));else box.innerHTML=markup;};w.fetch=async(url,opt={})=>{requests.push({url,opt});if(opt.method==='POST'||opt.method==='PUT'){if(lost){lost=false;throw new w.TypeError('Reply lost');}return new Response('{"ok":true}');}if(url.endsWith('/images'))return new Response(JSON.stringify({ok:true,items:{7:images}}));return new Response('bytes',{headers:{'Content-Type':'image/png'}});};w.eval(source);return{w,requests,viewers,lose:()=>lost=true,refreshCount:()=>refreshes,box:w.document.getElementById('shared-list'),btn:t=>[...w.document.querySelectorAll('button')].find(b=>b.textContent===t),close:()=>w.close()};}
 test('shared previews use private fetch, escaped names and a separate full-image gallery',async()=>{const f=fixture();try{f.w._shRenderList(f.box,{id:1},null);await tick();assert.equal(f.box.querySelectorAll('img').length,1);assert.equal(f.box.querySelector('img').src,'blob:test');assert.equal(f.box.querySelectorAll('script').length,0);assert.ok(f.requests.some(r=>r.url.endsWith('?thumb=true')));f.box.querySelector('.sh-image-preview').click();await tick();assert.equal(f.viewers.length,1);assert.ok(f.requests.some(r=>r.url.endsWith('a'.repeat(32))));}finally{f.close();}});
 test('a lost upload response keeps the file and retries the same nonce; no mark or create request occurs',async()=>{const f=fixture();try{f.w._shRenderList(f.box,{id:1},null);await tick();f.box.querySelector('.sh-photo-add').click();const file=f.w.document.querySelector('#shared-image-sheet input');Object.defineProperty(file,'files',{value:[new f.w.File(['picture'],'photo.png',{type:'image/png'})]});f.lose();f.btn('Загрузить').click();await tick();assert.ok(f.w.document.getElementById('shared-image-sheet'));assert.equal(file.disabled,true);const first=f.requests.find(r=>r.opt.method==='POST');f.btn('Повторить загрузку').click();await tick();const posts=f.requests.filter(r=>r.opt.method==='POST');assert.equal(posts.length,2);assert.equal(posts[1].opt.headers['X-NPCore-Image-Request'],first.opt.headers['X-NPCore-Image-Request']);assert.equal(f.w.document.getElementById('shared-image-sheet'),null);assert.ok(posts.every(r=>r.url==='/api/shared/1/items/7/images'));}finally{f.close();}});
 
@@ -138,5 +138,26 @@ test('replacing an existing shared image keeps its id, sends expected digest and
   assert.equal(put.opt.headers['X-NPCore-Image-Expected-Digest'],image.digest);
   assert.equal(f.refreshCount(),1);
   assert.equal(f.w.document.getElementById('shared-image-replace-sheet'),null);
+ }finally{f.close();}
+});
+
+test('unchanged hydrated shared row, image preview and controls remain mounted across refresh',async()=>{
+ const images=[{id:'a'.repeat(32),name:'photo.png',digest:'1'.repeat(64)}],f=fixture(images,true);
+ try{
+  f.w._shRenderList(f.box,{id:1,kind:'shop'},null);await tick();
+  const row=f.box.querySelector('.sh-shop-entry'),panel=row.querySelector('.sh-images'),preview=row.querySelector('.sh-image-preview'),image=row.querySelector('img'),add=row.querySelector('.sh-photo-add');
+  assert.ok(image);
+  const observer=new f.w.MutationObserver(()=>{});observer.observe(f.box,{childList:true,subtree:true});
+  f.w._shRenderList(f.box,{id:1,kind:'shop'},null);await tick();
+  assert.equal(f.box.querySelector('.sh-shop-entry'),row);assert.equal(row.querySelectorAll('.sh-images').length,1);
+  assert.equal(row.querySelector('.sh-images'),panel);assert.equal(panel.querySelector('.sh-photo-add'),add);
+  assert.equal(panel.querySelector('.sh-image-preview'),preview);assert.equal(panel.querySelector('img'),image);
+  assert.equal(observer.takeRecords().flatMap(r=>Array.from(r.removedNodes)).length,0);observer.disconnect();
+  assert.equal(f.requests.filter(r=>r.url.endsWith('?thumb=true')).length,1);
+  images[0]={...images[0],digest:'2'.repeat(64)};
+  f.w._shRenderList(f.box,{id:1,kind:'shop'},null);await tick();
+  assert.equal(f.box.querySelector('.sh-shop-entry'),row);assert.equal(row.querySelector('.sh-images'),panel);
+  assert.equal(panel.querySelector('.sh-photo-add'),add);assert.notEqual(panel.querySelector('img'),image);
+  assert.equal(f.requests.filter(r=>r.url.endsWith('?thumb=true')).length,2);
  }finally{f.close();}
 });
