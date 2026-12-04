@@ -7413,73 +7413,39 @@ function _shPatchList(box, html, sameList) {
     box.innerHTML = html;
     return;
   }
-
-  //НП: Запоминаем активное поле до любых изменений DOM.
-  const activeField = box.contains(document.activeElement)
-    ? document.activeElement : null;
-  let selection = null;
-  if (activeField && typeof activeField.selectionStart === 'number') {
-    selection = [activeField.selectionStart, activeField.selectionEnd];
-  }
-
   const template = document.createElement('div');
   template.innerHTML = html;
-
-  //НП: Сохраняем поля, курсор и выбранную фотографию новой записи.
-  for (const selector of [
-    '.sh-add',
-    '#sh-new-photo-meta',
-    '.sh-add-quantity'
-  ]) {
-    const existing = box.querySelector(selector);
-    const desired = template.querySelector(selector);
-    if (existing && desired) desired.replaceWith(existing);
-  }
-
-  //НП: Неизменённые карточки не пересоздаются при синхронизации.
-  const entries = new Map();
-  for (const entry of box.querySelectorAll(
-    '.sh-task-entry, .sh-shop-entry'
-  )) {
-    const item = entry.querySelector('[data-sh-image-item]');
-    if (item) entries.set(item.getAttribute('data-sh-image-item'), entry);
-  }
-
-  for (const desired of template.querySelectorAll(
-    '.sh-task-entry, .sh-shop-entry'
-  )) {
-    const item = desired.querySelector('[data-sh-image-item]');
-    if (!item) continue;
-    const previous = entries.get(item.getAttribute('data-sh-image-item'));
-    if (previous && previous.outerHTML === desired.outerHTML) {
-      desired.replaceWith(previous);
+  // Do not move mounted form or unchanged cards into the detached template.
+  const localSelectors = ['.sh-add','#sh-new-photo-meta','.sh-add-quantity'];
+  function reconcile(parent, desiredParent) {
+    const old = Array.from(parent.children);
+    const used = new Set();
+    function key(node) {
+      const item = node.matches('.sh-task-entry,.sh-shop-entry') && node.querySelector('[data-sh-image-item]');
+      if (item) return 'item:' + item.getAttribute('data-sh-image-item');
+      if (node.matches('.sh-item-group')) {
+        return node.getAttribute('data-np-key') || 'group:' + (node.querySelector('.sh-group-head h3')?.textContent || '');
+      }
+      return localSelectors.find(selector=>node.matches(selector)) || null;
     }
+    const result = Array.from(desiredParent.children).map(fresh => {
+      const identity=key(fresh);
+      const prev=old.find(node=>!used.has(node) && (identity ? key(node)===identity : !key(node)&&node.outerHTML===fresh.outerHTML));
+      if (!prev) return fresh;
+      used.add(prev);
+      if (localSelectors.includes(identity) || prev.outerHTML===fresh.outerHTML) return prev;
+      if (fresh.matches('.sh-item-group') && prev.matches('.sh-item-group')) {
+        reconcile(prev,fresh);
+        return prev;
+      }
+      return fresh;
+    });
+    const retained=new Set(result);
+    for(const node of Array.from(parent.childNodes))if(!retained.has(node))node.remove();
+    let cursor=parent.firstElementChild;
+    for(const node of result){if(node!==cursor)parent.insertBefore(node,cursor);cursor=node.nextElementSibling;}
   }
-
-  //НП: Перемещаем только нужные узлы, не отсоединяя активную форму.
-  const desiredNodes = Array.from(template.children);
-  const retained = new Set(desiredNodes);
-
-  //НП: Сначала удаляем устаревшие узлы, сохраняя подключённую форму.
-  for (const node of Array.from(box.children)) {
-    if (!retained.has(node)) node.remove();
-  }
-
-  for (let index = desiredNodes.length - 1; index >= 0; index--) {
-    const node = desiredNodes[index];
-    const next = desiredNodes[index + 1] || null;
-    if (node.parentNode !== box || node.nextSibling !== next) {
-      box.insertBefore(node, next);
-    }
-  }
-
-  //НП: Восстанавливаем фокус без прокрутки страницы.
-  //НП: Восстанавливаем активное поле и курсор без изменения прокрутки.
-  if (activeField && activeField.isConnected &&
-      document.activeElement !== activeField) {
-    activeField.focus({preventScroll:true});
-    if (selection) activeField.setSelectionRange(...selection);
-  }
+  reconcile(box,template);
 }
 
 function _shRenderList(box, d, people) {
@@ -7538,7 +7504,7 @@ function _shRenderList(box, d, people) {
     sections.forEach(function(group) {
       var entries=open.filter(item=>(item.group_id || null)===group.id);
       if (!group.id && !entries.length) return;
-      html += '<section class="sh-item-group"><div class="sh-group-head"><h3>' + escHtml(group.title) + '</h3>' +
+      html += '<section class="sh-item-group" data-np-key="group-open:' + (group.id || 0) + '"><div class="sh-group-head"><h3>' + escHtml(group.title) + '</h3>' +
         '<span class="sh-group-count">' + entries.length + '</span>' +
         (group.id ? '<button class="icon-btn" onclick="shGroupEdit(' + group.id + ')" aria-label="Изменить группу">✎</button>' +
         '<button class="icon-btn del" onclick="shGroupDelete(' + group.id + ')" aria-label="Удалить группу">' + _icon('trash') + '</button>' : '') + '</div>' +
@@ -7548,7 +7514,7 @@ function _shRenderList(box, d, people) {
       html += '<h3 class="sh-completed-title">Выполнено</h3>';
       sections.forEach(function(group) {
         var entries=done.filter(item=>(item.group_id || null)===group.id);if(!entries.length)return;
-        html += '<section class="sh-item-group"><div class="sh-group-head"><h3>' + escHtml(group.title) + '</h3></div>' + entries.map(renderItem).join('') + '</section>';
+        html += '<section class="sh-item-group" data-np-key="group-done:' + (group.id || 0) + '"><div class="sh-group-head"><h3>' + escHtml(group.title) + '</h3></div>' + entries.map(renderItem).join('') + '</section>';
       });
     }
   }
@@ -12733,28 +12699,21 @@ function _todayFxApply(data, sequence) {
 // Постнов Никита
 // Сохраняем неизменившиеся карточки по идентификатору записи.
 function _patchTodayCardChildren(oldSection, newSection) {
-  const cards = new Map();
-
-  for (const card of oldSection.querySelectorAll(':scope > .today-card')) {
-    const key = card.getAttribute('onclick');
-    if (key) cards.set(key, card);
-  }
-
-  for (const wanted of newSection.querySelectorAll(':scope > .today-card')) {
-    const key = wanted.getAttribute('onclick');
-    const old = key && cards.get(key);
-    const source = wanted.outerHTML;
-
-    if (old && (
-      old._npcoreCardSource === source ||
-      (!old._npcoreCardSource && old.outerHTML === source)
-    )) {
-      old._npcoreCardSource = source;
-      wanted.replaceWith(old);
-    } else {
-      wanted._npcoreCardSource = source;
-    }
-  }
+  const old=Array.from(oldSection.children),used=new Set();
+  const result=Array.from(newSection.children).map(wanted=>{
+    const key=wanted.matches('.today-card') && wanted.getAttribute('onclick');
+    const source=wanted.outerHTML;
+    const prev=old.find(node=>!used.has(node) && (key ? node.matches('.today-card')&&node.getAttribute('onclick')===key : !node.matches('.today-card')&&node.outerHTML===source));
+    if(prev)used.add(prev);
+    const node=prev && (key ? (prev._npcoreCardSource || prev.outerHTML)===source : prev.outerHTML===source) ? prev : wanted;
+    if(key)node._npcoreCardSource=source;
+    return node;
+  });
+  const retained=new Set(result);
+  for(const node of Array.from(oldSection.childNodes))if(!retained.has(node))node.remove();
+  let cursor=oldSection.firstElementChild;
+  for(const node of result){if(node!==cursor)oldSection.insertBefore(node,cursor);cursor=node.nextElementSibling;}
+  return oldSection;
 }
 
 function _patchTodayDOM(container, html) {
@@ -12766,7 +12725,8 @@ function _patchTodayDOM(container, html) {
     if (key) existing.set(key, node);
   }
   const result = [];
-  let cursor = container.firstChild;
+  const timer = container.querySelector(':scope > #tm-box');
+  let cursor = timer === container.firstChild ? timer?.nextSibling || null : container.firstChild;
   for (const desired of Array.from(template.children)) {
     const key = desired.getAttribute('data-workspace-block');
     const old = key && existing.get(key);
@@ -12774,17 +12734,17 @@ function _patchTodayDOM(container, html) {
     // Сравниваем с последней серверной разметкой, а не с DOM,
     // где пользователь мог изменить локальное состояние.
     const sourceMarkup = desired.outerHTML;
-    const node = old && (
+    let node = old && (
       old._npcoreSourceMarkup === sourceMarkup ||
       (!old._npcoreSourceMarkup && old.outerHTML === sourceMarkup)
     ) ? old : desired;
-    node._npcoreSourceMarkup = sourceMarkup;
-    // Постнов Никита
-    // Не пересоздаём неизменившиеся карточки внутри секции.
+    // Keep the existing section mounted while its cards are patched.
     if (node === desired && old &&
-        (key === 'todos' || key === 'reminders')) {
-      _patchTodayCardChildren(old, desired);
+        (key === 'todos' || key === 'reminders') &&
+        (old.querySelector('.today-card') || desired.querySelector('.today-card'))) {
+      node = _patchTodayCardChildren(old, desired);
     }
+    node._npcoreSourceMarkup = sourceMarkup;
 
     // Постнов Никита
     // Запоминаем серверную разметку новых карточек.
@@ -12801,6 +12761,7 @@ function _patchTodayDOM(container, html) {
     cursor = node.nextSibling;
   }
   const keep = new Set(result);
+  if (timer) keep.add(timer);
   for (const node of Array.from(container.childNodes)) {
     if (!keep.has(node)) node.remove();
   }
@@ -12852,7 +12813,6 @@ async function loadToday() {
       // Постнов Никита
       // Сохраняем таймер и секундомер вне обновляемых карточек.
       const timerBox = box.querySelector('#tm-box');
-      if (timerBox) timerBox.remove();
       try {
         _patchTodayDOM(box, markup);
         box._npcoreTodayMarkup = markup;
