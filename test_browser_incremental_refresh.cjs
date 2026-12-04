@@ -94,9 +94,13 @@ async function main(){
    });
    const page=await context.newPage();
    const errors=[];page.on('pageerror',e=>errors.push(e.message));
+   try {
    await page.goto('https://miniapp.test/miniapp',{waitUntil:'domcontentloaded'});
    await page.waitForFunction(()=>window.NPWorkspace?.ready&&typeof loadChecks==='function');
    await page.evaluate(async()=>{await NPWorkspace.ready;await NPWorkspace.sync();});
+   // The app intentionally opens unified search at startup. Dismiss it as a user would.
+   const searchClose=page.getByRole('button',{name:'Закрыть поиск',exact:true});
+   if(await searchClose.isVisible())await searchClose.click();
    await page.evaluate(async()=>{
     const s=window.__browserServer;
     s.checks=Array.from({length:18},(_,i)=>({name:'Test training '+i,kind:'sport',done:0,total:1,items:[{t:'Exercise '+i,d:false}]}));
@@ -144,6 +148,10 @@ async function main(){
    console.log(name,'editor stacking PASS');
    if(errors.length)console.log(name,'PAGE_ERRORS',JSON.stringify(errors));
    await page.screenshot({path:'browser-'+name+'.png'});
+   }catch(error){
+    await page.screenshot({path:'browser-'+name+'-failure.png'}).catch(()=>{});
+    console.log(name,'PAGE_ERRORS',JSON.stringify(errors));throw error;
+   }
   }finally{await context.close();}
  }
  }finally{await browser.close();}
