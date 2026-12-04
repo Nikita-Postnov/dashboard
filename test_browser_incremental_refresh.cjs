@@ -39,6 +39,7 @@ window.fetch=async (input,opt={})=>{
   return json({ok:true});
  }
  if(p==='/api/shared/1'&&server.sharedDetail)return json(server.sharedDetail);
+ if(p==='/api/reminders')return json({ok:true,items:server.reminders||[]});
  if(p==='/api/shared')return json({ok:true,lists:server.sharedLists||[],invites:[]});
  if(p.startsWith('/api/')||p==='/miniapp/version')return fetchMock(input,opt);
  return nativeFetch(input,opt);
@@ -161,6 +162,40 @@ async function main(){
    await page.evaluate(async()=>{__browserServer.notes[0].text='Updated note';await loadNotes();});
    await page.waitForFunction(()=>document.querySelector('#note-1')?.textContent.includes('Updated note'));
    console.log(name,'notes update',await verify(page,['#note-2','#note-3']));
+   await page.evaluate(async()=>{
+    const s=__browserServer;
+    s.reminders=Array.from({length:6},(_,i)=>({id:i+1,text:'Reminder '+i,kind:'once',status:'active',next_run_utc_ts:Math.floor(Date.now()/1000)+3600*(i+1),attachments:[]}));
+    showTab('reminders');await loadReminders();
+   });
+   await page.locator('#rem-3').waitFor();
+   await observe(page,'#reminders-list',['#rem-2','#rem-3']);
+   await page.evaluate(async()=>{__browserServer.reminders[0].status='paused';await loadReminders();});
+   await page.waitForFunction(()=>document.querySelector('#rem-1')?.classList.contains('paused'));
+   console.log(name,'reminders refresh',await verify(page,['#rem-2','#rem-3'],{geometry:false}));
+   await page.evaluate(async()=>{
+    const s=__browserServer;
+    s.sharedDetail={ok:true,id:1,title:'Browser shared list',kind:'shop',role:'owner',rev:1,groups:[{id:1,title:'Test group'}],members:[],
+     items:Array.from({length:4},(_,i)=>({id:i+1,text:'Item '+i,group_id:1,version:1,quantity:1,unit:'шт',done:false,added_by:'Test'}))};
+    s.sharedLists=[{id:1,title:'Browser shared list',kind:'shop',role:'owner',open:4,total:4}];
+    showTab('shared');await shOpen(1);
+   });
+   await page.locator('#sh-item-4').waitFor();
+   await page.locator('#sh-add-in').fill('Shared draft');
+   await page.locator('#sh-add-in').focus();
+   await page.evaluate(()=>document.querySelector('#sh-add-in').setSelectionRange(2,5));
+   const sharedSelectors=['#sh-add-in','[data-np-key="group-open:1"]','#sh-item-2','#sh-item-3'];
+   await observe(page,'#shared-list',sharedSelectors);
+   await page.evaluate(async()=>{const d=__browserServer.sharedDetail;d.items[0].text='Updated item';d.items[0].version++;d.rev++;await _shLoadList(true);});
+   await page.waitForFunction(()=>document.querySelector('#sh-item-1')?.textContent.includes('Updated item'));
+   console.log(name,'shared background refresh',await verify(page,sharedSelectors));
+   assert.deepEqual(await page.locator('#sh-add-in').evaluate(n=>[n.value,n.selectionStart,n.selectionEnd,document.activeElement===n]),['Shared draft',2,5,true]);
+   await page.evaluate(async()=>{document.activeElement?.blur();showTab('today');await loadToday();});
+   const todaySelectors=['[data-workspace-block="todos"]','[onclick="showTab(\'todos\',2)"]','[onclick="showTab(\'todos\',3)"]'];
+   await page.locator(todaySelectors[1]).waitFor();
+   await observe(page,'#today-list',todaySelectors);
+   await page.evaluate(async()=>{__browserServer.todos.find(t=>t.id===1).text='Updated Today task';await loadToday();});
+   await page.waitForFunction(()=>document.querySelector('#today-list')?.textContent.includes('Updated Today task'));
+   console.log(name,'Today refresh',await verify(page,todaySelectors));
    await page.evaluate(()=>{NPWorkspace.showToday();qcOpen('note');_focusField('qc-text');});
    assert.equal(await page.locator('#qc-text').evaluate(n=>document.activeElement===n),true,'editor focus above workspace');
    await page.locator('#qc-text').press('Shift+Tab');
