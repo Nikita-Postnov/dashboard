@@ -68,7 +68,8 @@ async function verify(page,selectors,{geometry=false,scroll=false}={}){
   return {detached:o.detached,blank:o.blankFrames,frames:o.frames,
    same:selectors.every((s,i)=>o.host.querySelector(s)===o.nodes[i]&&o.nodes[i].isConnected),
    geometry:!geometry||o.nodes.every((n,i)=>Math.abs(n.getBoundingClientRect().top-o.old[i].top)<1),
-   scroll:!scroll||Math.abs(window.scrollY-o.scroll)<1};
+   scroll:!scroll||Math.abs(window.scrollY-o.scroll)<1,
+   beforeScroll:o.scroll,afterScroll:window.scrollY,positions:o.nodes.map((n,i)=>[o.old[i].top,n.getBoundingClientRect().top])};
  },{selectors,geometry,scroll});
  assert.equal(data.detached,0,JSON.stringify(data));assert.equal(data.blank,0,JSON.stringify(data));
  assert.ok(data.same&&data.geometry&&data.scroll,JSON.stringify(data));assert.ok(data.frames>0);
@@ -108,15 +109,23 @@ async function main(){
     showTab('checks');await loadChecks('sport','checks-list');
    });
    await page.locator('#check-card-17').waitFor();
-   await page.locator('#itm-7-0 .check').scrollIntoViewIfNeeded();
+   await page.waitForFunction(()=>!NPWorkspace.isRefreshing()&&!NPWorkspace.isWriting());
+   const checkbox=page.locator('#itm-7-0 .check');
+   // Center the item once; later tap at its coordinates without Playwright
+   // auto-scrolling after the baseline has been captured.
+   await checkbox.evaluate(n=>n.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}));
+   await page.waitForTimeout(300);
+   const target=await checkbox.boundingBox();
+   assert.ok(target,'checkbox coordinates');
+   const point={x:target.x+target.width/2,y:target.y+target.height/2};
+   assert.equal(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)===document.querySelector('#itm-7-0 .check'),point),true,'checkbox must be hittable');
    const trainingSelectors=['#check-card-7','#check-card-8'];
    await observe(page,'#checks-list',trainingSelectors);
    await page.evaluate(()=>{
     window.__clickTrace=[];
     document.addEventListener('click',e=>__clickTrace.push({target:e.target.id,markup:e.target.outerHTML.slice(0,200),phase:e.eventPhase}),true);
    });
-   await page.waitForFunction(()=>!NPWorkspace.isRefreshing()&&!NPWorkspace.isWriting());
-   await page.locator('#itm-7-0 .check').click();
+   if(opts.hasTouch)await page.touchscreen.tap(point.x,point.y);else await page.mouse.click(point.x,point.y);
    console.log(name,'checkbox trace',await page.evaluate(()=>({clicks:__clickTrace,markup:document.querySelector('#itm-7-0')?.outerHTML.slice(0,600),cache:window._checksCache?.[7],server:__browserServer.checks[7],requests:__browserServer.requests.slice(-20)})));
    await page.waitForFunction(()=>document.querySelector('#itm-7-0').classList.contains('done'),null,{timeout:5000});
    await page.evaluate(async()=>{__browserServer.delayChecks=250;await loadChecks('sport','checks-list');__browserServer.delayChecks=0;});
