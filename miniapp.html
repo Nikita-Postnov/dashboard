@@ -12735,17 +12735,15 @@ function _patchTodayCardChildren(oldSection, newSection) {
 function _patchTodayDOM(container, html) {
   const template = document.createElement('div');
   template.innerHTML = html;
-  const existing = new Map();
-  for (const node of Array.from(container.children)) {
-    const key = node.getAttribute('data-workspace-block');
-    if (key) existing.set(key, node);
-  }
+  const identity = node => node.hasAttribute('data-today-rates-card') ? 'weather:rates' : node.getAttribute('data-workspace-block');
+  const existing = Array.from(container.children), used = new Set();
   const result = [];
   const timer = container.querySelector(':scope > #tm-box');
-  let cursor = timer === container.firstChild ? timer?.nextSibling || null : container.firstChild;
   for (const desired of Array.from(template.children)) {
     const key = desired.getAttribute('data-workspace-block');
-    const old = key && existing.get(key);
+    const old = existing.find(node => node !== timer && !used.has(node) &&
+      (identity(desired) ? identity(node) === identity(desired) : !identity(node) && (node._npcoreSourceMarkup || node.outerHTML) === desired.outerHTML));
+    if(old)used.add(old);
     // Постнов Никита
     // Сравниваем с последней серверной разметкой, а не с DOM,
     // где пользователь мог изменить локальное состояние.
@@ -12772,14 +12770,18 @@ function _patchTodayDOM(container, html) {
       }
     }
 
-    if (node !== cursor) container.insertBefore(node, cursor);
     result.push(node);
-    cursor = node.nextSibling;
   }
   const keep = new Set(result);
   if (timer) keep.add(timer);
   for (const node of Array.from(container.childNodes)) {
     if (!keep.has(node)) node.remove();
+  }
+  let cursor = container.firstElementChild;
+  for(const node of result){
+    if(cursor === timer)cursor=timer?.nextElementSibling || null;
+    if(node!==cursor)container.insertBefore(node,cursor);
+    cursor=node.nextElementSibling;
   }
 }
 // НП: Начальный showTab('today') выполняется до defer-модуля общих списков.
