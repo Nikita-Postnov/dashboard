@@ -47,8 +47,21 @@ for(const [input,expect] of [
   ['Напомни в 09:00 проверить',x=>x?.datetime==='2026-12-05T09:00']
 ])check('reminder-parser',input,()=>expect(parse(input,null,'09:00')));
 let opened=[],created=0;
+function fakeElement(tag) {
+  return {tag,children:[],style:{},handlers:{},textContent:'',
+    appendChild(n){this.children.push(n);return n;},
+    append(...nodes){this.children.push(...nodes);},
+    addEventListener(name,fn){this.handlers[name]=fn;},
+    click(){if(tag==='a')created++;this.handlers.click?.();},
+    showModal(){this.open=true;},
+    remove(){this.removed=true;this.open=false;}
+  };
+}
+const popupBody=fakeElement('body');
+const lastPopup=()=>popupBody.children.filter(x=>x.tag==='dialog').at(-1);
+const choosePopup=index=>lastPopup().children[2].children[index].click();
 const win={NPCoreAndroidUid:12345,matchMedia:()=>({matches:true,addEventListener(){}}),open:(...args)=>opened.push(args)};
-const sandbox={window:win,innerHeight:800,addEventListener(){},location:{href:'https://example.test/android/app',origin:'https://example.test'},document:{createElement:()=>({click(){created++;}})},navigator:{vibrate(){}},alert(){},confirm:()=>false,URL};
+const sandbox={window:win,innerHeight:800,addEventListener(){},location:{href:'https://example.test/android/app',origin:'https://example.test'},document:{body:popupBody,createElement:fakeElement},navigator:{vibrate(){}},alert(){},confirm:()=>false,URL};
 vm.runInNewContext(adapter,sandbox);
 const W=win.Telegram.WebApp;
 const t=(n,f)=>check('adapter-mock',n,f);
@@ -63,13 +76,17 @@ t('future version',()=>!W.isVersionAtLeast('99.0'));
 t('fullscreen method',()=>typeof W.requestFullscreen==='function');
 t('QR',()=>typeof W.showScanQrPopup==='function');
 t('biometrics',()=>!!W.BiometricManager);
-t('popup cancel',()=>{let r;W.showPopup({buttons:[{id:'a'},{id:'b'},{id:'c',type:'cancel'}]},v=>r=v);return r==='c';});
-t('third popup option accessible',()=>{let r;W.showPopup({buttons:[{id:'a'},{id:'b'},{id:'c'}]},v=>r=v);return r==='c';});
+t('popup cancel',()=>{let r;W.showPopup({buttons:[{id:'a'},{id:'b'},{id:'c',type:'cancel'}]},v=>r=v);if(!lastPopup())return r==='c';lastPopup().handlers.cancel({preventDefault(){}});return r==='c';});
+t('third popup option accessible',()=>{let r;W.showPopup({buttons:[{id:'a'},{id:'b'},{id:'c'}]},v=>r=v);if(!lastPopup()||!lastPopup().open)return false;choosePopup(2);return r==='c'&&lastPopup().removed;});
 t('HTTPS link dispatch',()=>{W.openLink('https://example.org');return opened.length===1&&opened[0][0]==='https://example.org/';});
 t('javascript rejected',()=>{W.openLink('javascript:alert(1)');return opened.length===1;});
 t('same-origin download dispatch',()=>{let ok=false;W.downloadFile({url:'/file'},v=>ok=v);return ok&&created===1;});
 t('cross-origin download rejected',()=>{let ok=true;W.downloadFile({url:'https://evil.test/a'},v=>ok=v);return !ok&&created===1;});
 t('blob download',()=>{let ok=false;W.downloadFile({url:'blob:https://example.test/a'},v=>ok=v);return ok;});
+// Popup regressions must test actual choices, not just a hard-coded confirm response.
+t('popup first option',()=>{let r;W.showPopup({buttons:[{id:'a'},{id:'b'},{id:'c'}]},v=>r=v);if(!lastPopup()?.open)return false;choosePopup(0);return r==='a';});
+t('popup second option',()=>{let r;W.showPopup({buttons:[{id:'a'},{id:'b'},{id:'c'}]},v=>r=v);if(!lastPopup()?.open)return false;choosePopup(1);return r==='b';});
+t('back dismisses popup once',()=>{let r,n=0;W.showPopup({buttons:[{id:'a'},{id:'cancel',type:'cancel'}]},v=>{r=v;n++;});if(!lastPopup()?.open)return false;return win.NPCoreAndroidBack()&&r==='cancel'&&n===1&&lastPopup().removed;});
 check('native-source','microphone permission and handling',()=>manifest.includes('android.permission.RECORD_AUDIO')&&java.includes('onPermissionRequest'));
 check('native-source','location permission and handling',()=>/android.permission.ACCESS_(FINE|COARSE)_LOCATION/.test(manifest)&&java.includes('onGeolocationPermissionsShowPrompt'));
 check('native-source','push notification capability',()=>manifest.includes('android.permission.POST_NOTIFICATIONS')&&/FirebaseMessaging|NotificationManager/.test(java));
