@@ -509,7 +509,10 @@
       const tab = typeof currentTab !== 'undefined' ? currentTab : 'today', loader = window[LOADERS[tab]];
       if (typeof loader !== 'function') { revision = data.revision; deferred = false; return; }
       W.captureAll(); const y = window.scrollY, oldFields = fields($(tab+'-list') || document.body);
-      const details = Array.from(document.querySelectorAll('details[id]')).map(e => [e.id,e.open]);
+      // A retained input already holds its own live value and cursor. Only
+      // restore fields that the renderer actually had to replace.
+      const oldNodes = new Map(Object.keys(oldFields).map(id => [id,$(id)]));
+      const details = Array.from(document.querySelectorAll('details[id]')).map(e => [e.id,e.open,e]);
       //НП: Учитываем прокрутку пользователя во время запроса, чтобы фоновое обновление не возвращало экран назад.
       let userNavigated = false;
       const markNavigation = () => { userNavigated = true; };
@@ -522,8 +525,15 @@
         scrollInputs.forEach(type => window.removeEventListener(type,markNavigation));
       }
       if (!refreshSkipped) {
-        const root = $(tab+'-list'); if (root) apply(root,{fields:oldFields});
-        details.forEach(([id,open]) => { if ($(id)) $(id).open = open; });
+        const root = $(tab+'-list');
+        if (root && !userNavigated) {
+          const replaced = Object.fromEntries(Object.entries(oldFields).filter(([id]) => $(id) !== oldNodes.get(id)));
+          apply(root,{fields:replaced});
+        }
+        if (!userNavigated) details.forEach(([id,open,old]) => {
+          const current = $(id);
+          if (current && current !== old && current.open !== open) current.open = open;
+        });
         // НП: На тренировке не возвращаем прокрутку принудительно.
         // НП: Остальные вкладки сохраняют прежнее поведение.
         if (!['checks','checks2'].includes(tab) && !userNavigated && Math.abs(window.scrollY-y)>1) window.scrollTo(0,y);
