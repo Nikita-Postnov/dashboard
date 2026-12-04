@@ -13,6 +13,53 @@
     }
   }
   let activePopup = null, activeScanner = null;
+  const nativeFiles=/\bNPCoreAndroidFiles\/1\b/.test(navigator.userAgent||'');
+  let blobBusy=false;
+  const BLOB_LIMIT=8*1024*1024, BLOB_CHUNK=48*1024;
+  function nativeFile(payload){
+    return prompt('NPCore:files:v1',JSON.stringify(payload));
+  }
+  async function saveBlob(url,name){
+    if(blobBusy)throw Error('Другой файл уже сохраняется');
+    if(!nativeFiles||url.protocol!=='blob:'||url.origin!==location.origin)throw Error('Недопустимый источник файла');
+    blobBusy=true;
+    let id=null,bytes=null;
+    try{
+      const response=await fetch(url.href);
+      if(!response.ok)throw Error('Файл недоступен');
+      const blob=await response.blob();
+      if(blob.size>BLOB_LIMIT)throw Error('Размер сформированного файла превышает 8 МиБ');
+      bytes=new Uint8Array(await blob.arrayBuffer());
+      id=nativeFile({action:'begin',name:String(name||'file').slice(0,160),size:bytes.length});
+      if(!id)throw Error('Не удалось начать сохранение');
+      for(let offset=0;offset<bytes.length;offset+=BLOB_CHUNK){
+        let binary='';
+        const part=bytes.subarray(offset,offset+BLOB_CHUNK);
+        for(let i=0;i<part.length;i++)binary+=String.fromCharCode(part[i]);
+        if(nativeFile({action:'chunk',id,offset,data:btoa(binary)})!=='ok')throw Error('Не удалось передать файл');
+      }
+      if(nativeFile({action:'finish',id})!=='ok')throw Error('Не удалось открыть окно сохранения');
+      id=null;
+    }finally{
+      if(id)try{nativeFile({action:'abort',id});}catch(_){}
+      if(bytes)bytes.fill(0);
+      blobBusy=false;
+    }
+  }
+  function reportBlobError(e){
+    const message=String(e?.message||'Не удалось сохранить файл');
+    if(typeof window.toast==='function')window.toast(message);else alert(message);
+  }
+  function fullscreenChanged(value){
+    W.isFullscreen=Boolean(value);
+    emit('fullscreenChanged',{isFullscreen:W.isFullscreen});
+  }
+  function fullscreenRequest(value){
+    try{
+      if(prompt('NPCore:fullscreen:v1',value?'on':'off')!=='ok')throw Error();
+      fullscreenChanged(value);
+    }catch(_){emit('fullscreenFailed',{error:'UNAVAILABLE'});}
+  }
   function showScanner(params, callback) {
     if(activeScanner || activePopup) return;
     if(!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia!=='function'){
@@ -175,7 +222,12 @@
     downloadFile(o,cb) {
       try {
         const u=new URL(o.url,location.href);
-        if(u.origin!==location.origin || u.protocol!=='https:') throw Error();
+        if(u.origin!==location.origin) throw Error();
+        if(u.protocol==='blob:'&&nativeFiles){
+          saveBlob(u,o.file_name).then(()=>{if(cb)cb(true);},e=>{reportBlobError(e);if(cb)cb(false);});
+          return;
+        }
+        if(u.protocol!=='https:')throw Error();
         const a=document.createElement('a');a.href=u.href;a.download=o.file_name||'file';a.click();
         if(cb)cb(true);
       } catch(_) {if(cb)cb(false);}
@@ -187,6 +239,21 @@
   if(/\bNPCoreAndroidQR\/1\b/.test(navigator.userAgent||'')){
     W.showScanQrPopup=showScanner;
     W.closeScanQrPopup=()=>{if(activeScanner)activeScanner.close();};
+  }
+  if(nativeFiles){
+    W.requestFullscreen=()=>fullscreenRequest(true);
+    W.exitFullscreen=()=>fullscreenRequest(false);
+    window.NPCoreAndroidFullscreenChanged=fullscreenChanged;
+    // Existing MiniApp exports also use ordinary <a download> Blob links.
+    document.addEventListener('click',event=>{
+      const a=event.target?.closest?.('a[download]');
+      if(!a)return;
+      let url;
+      try{url=new URL(a.href,location.href);}catch(_){return;}
+      if(url.protocol!=='blob:')return;
+      event.preventDefault();
+      saveBlob(url,a.download).catch(reportBlobError);
+    },true);
   }
   window.Telegram={WebApp:W};
   window.NPCoreAndroid=true;
