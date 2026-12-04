@@ -31,8 +31,8 @@ Path("out/generated/ru/npcore/app/BuildOrigin.java").write_text(
 PY_ORIGIN
 nice -n 10 "$bt/aapt2" compile --dir res -o out/resources.zip
 nice -n 10 "$bt/aapt2" link -I "$jar" --manifest AndroidManifest.xml \
-    --min-sdk-version 26 --target-sdk-version 35 --version-code 5 \
-    --version-name 0.2.3 --java out -o out/resources.apk out/resources.zip
+    --min-sdk-version 26 --target-sdk-version 35 --version-code 6 \
+    --version-name 0.2.4 --java out -o out/resources.apk out/resources.zip
 echo RESOURCES=PASS
 find src out -type f -name '*.java' > out/sources.txt
 nice -n 10 "$JAVA_HOME/bin/javac" -J-Xmx256m -encoding UTF-8 \
