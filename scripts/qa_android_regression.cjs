@@ -29,10 +29,16 @@ const required=new Set([...tabs.filter(x=>x!=='game').map(t=>t+'-list'),'recall-
 const document={getElementById:id=>required.has(id)?el(id):null,querySelectorAll:()=>[],body:el('body')};
 const names=[...new Set([...nav.matchAll(/\b(load\w+|gptInit|_androidConnectClear|_clearCardFocus|_npSaveView|_mapLiveStop|_tmTick|_scrollToCard)\(/g)].map(x=>x[1]).filter(x=>x!=='loadMemes'))];
 const window={dispatchEvent(){},loadMemes(){calls.push('loadMemes');},NPCalculator:{init(){calls.push('calculator');}}};
-const showTab=new Function('window','document','Event','_navWatch',...names,'var currentTab;'+nav+';return showTab;')(window,document,function(){},null,...names.map(n=>()=>calls.push(n)));
+const showTab=new Function('window','document','Event','_navWatch','toast',...names,'var currentTab;'+nav+';return showTab;')(window,document,function(){},null,()=>{},...names.map(n=>()=>calls.push(n)));
 for(const tab of tabs.filter(x=>x!=='game'))check('navigation-mock',tab,()=>{
   calls=[];showTab(tab);
   return el(tab+'-list').style.display===''&&tabs.filter(x=>x!==tab&&x!=='game').every(x=>el(x+'-list').style.display==='none')&&calls.some(x=>x.startsWith('load')||x==='gptInit'||x==='calculator');
+});
+check('navigation-mock','vault denied before rendering',()=>{
+  showTab('today');calls=[];
+  window.NPCoreAndroidTab=tab=>tab!=='vault';
+  try{showTab('vault');return el('vault-list').style.display==='none'&&el('today-list').style.display===''&&!calls.includes('loadVault');}
+  finally{delete window.NPCoreAndroidTab;}
 });
 const parser=html.slice(html.indexOf('window._remSmartParse = function'),html.indexOf('window._remSmartPreview = function'));
 const parse=new Function('window','_cpad2','_remMoscowNow','_remQuickDate',parser+';return window._remSmartParse;')({},n=>String(n).padStart(2,'0'),()=>({date:'2026-12-04',time:'14:00'}),n=>new Date(Date.UTC(2026,11,4+n)).toISOString().slice(0,10));
@@ -63,10 +69,12 @@ const lastPopup=()=>popupBody.children.filter(x=>x.tag==='dialog').at(-1);
 const choosePopup=index=>lastPopup().children[2].children[index].click();
 const win={NPCoreAndroidUid:12345,matchMedia:()=>({matches:true,addEventListener(){}}),open:(...args)=>opened.push(args),addEventListener(){},removeEventListener(){}};
 let fullState=false,allowFullscreen=true,fileCommands=[],fileBytes=new Uint8Array(0),blobSize=0,rejectChunk=false;
-const sandbox={window:win,innerHeight:800,addEventListener(){},location:{href:'https://example.test/android/app',origin:'https://example.test'},document:{body:popupBody,createElement:fakeElement,addEventListener(){},removeEventListener(){}},navigator:{vibrate(){},userAgent:'Test NPCoreAndroidQR/1 NPCoreAndroidFiles/1'},alert(){},confirm:()=>false,URL,
+let captureCommands=[],allowCapture=true,compactClass=false;
+const sandbox={window:win,innerHeight:800,addEventListener(){},location:{href:'https://example.test/android/app',origin:'https://example.test'},document:{body:popupBody,documentElement:{classList:{add(name){compactClass=name==='npcore-android-compact';}}},createElement:fakeElement,addEventListener(){},removeEventListener(){}},navigator:{vibrate(){},userAgent:'Test NPCoreAndroidQR/1 NPCoreAndroidFiles/1 NPCoreAndroidCompact/1'},alert(){},confirm:()=>false,URL,
   btoa:value=>Buffer.from(value,'binary').toString('base64'),
   fetch:async()=>({ok:true,blob:async()=>({size:blobSize,arrayBuffer:async()=>fileBytes.slice().buffer})}),
   prompt:(message,value)=>{
+    if(message==='NPCore:capture:v1'){captureCommands.push(value);return allowCapture?'ok':null;}
     if(message==='NPCore:fullscreen:v1'){
       if(!allowFullscreen)return null;
       fullState=value==='on';return 'ok';
@@ -100,11 +108,15 @@ t('fullscreen failure preserves state',()=>{
 });
 t('QR',()=>typeof W.showScanQrPopup==='function'&&typeof W.closeScanQrPopup==='function');
 t('QR old APK gallery fallback',()=>{
-  const old={...win};delete old.Telegram;
+  const old={...win};delete old.Telegram;delete old.NPCoreAndroidTab;
   vm.runInNewContext(adapter,{...sandbox,window:old,navigator:{userAgent:'Old APK'}});
-  return typeof old.Telegram.WebApp.showScanQrPopup==='undefined'&&typeof old.Telegram.WebApp.requestFullscreen==='undefined';
+  return typeof old.Telegram.WebApp.showScanQrPopup==='undefined'&&typeof old.Telegram.WebApp.requestFullscreen==='undefined'&&typeof old.NPCoreAndroidTab==='undefined';
 });
 t('biometrics',()=>!!W.BiometricManager);
+t('compact Android class',()=>compactClass);
+t('capture normal tabs',()=>win.NPCoreAndroidTab('today')&&win.NPCoreAndroidTab('checks')&&captureCommands.join(',')==='regular');
+t('capture denied vault blocks navigation',()=>{allowCapture=false;const blocked=!win.NPCoreAndroidTab('vault');allowCapture=true;return blocked&&captureCommands.at(-1)==='vault';});
+t('capture vault handshake and regular return',()=>win.NPCoreAndroidTab('vault')&&win.NPCoreAndroidTab('checks')&&captureCommands.slice(-2).join(',')==='vault,regular');
 t('popup cancel',()=>{let r;W.showPopup({buttons:[{id:'a'},{id:'b'},{id:'c',type:'cancel'}]},v=>r=v);if(!lastPopup())return r==='c';lastPopup().handlers.cancel({preventDefault(){}});return r==='c';});
 t('third popup option accessible',()=>{let r;W.showPopup({buttons:[{id:'a'},{id:'b'},{id:'c'}]},v=>r=v);if(!lastPopup()||!lastPopup().open)return false;choosePopup(2);return r==='c'&&lastPopup().removed;});
 t('HTTPS link dispatch',()=>{W.openLink('https://example.org');return opened.length===1&&opened[0][0]==='https://example.org/';});
@@ -171,6 +183,9 @@ async function finish() {
   check('adapter-mock','empty blob export',()=>empty&&fileCommands.length===2&&fileCommands.at(-1).action==='finish');
   check('native-source','blob export restrictions',()=>java.includes('BLOB_LIMIT=8*1024*1024')&&java.includes('trustedWorkspace(view,url)')&&java.includes('Intent.ACTION_CREATE_DOCUMENT')&&java.includes('java.util.Arrays.fill(bytes,(byte)0)'));
   check('native-source','fullscreen restoration',()=>java.includes('controller.hide(android.view.WindowInsets.Type.systemBars())')&&java.includes('controller.show(android.view.WindowInsets.Type.systemBars())')&&java.includes('NPCoreAndroidFullscreenChanged(false)'));
+  check('native-source','compact text and side insets',()=>java.includes('settings.setTextZoom(90)')&&java.includes('root.setPadding(dp(6),dp(8),dp(6),dp(8))')&&java.includes('left+dp(6)')&&java.includes('right+dp(6)'));
+  check('native-source','vault capture lock is sticky',()=>java.includes('vaultCaptureLocked=true;')&&java.includes('if(!vaultCaptureLocked)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE)')&&!/vaultCaptureLocked\s*=\s*false/.test(java));
+  check('structure','compact workout preserves text and controls',()=>html.includes('html.npcore-android-compact #checks-list .todo-item > .text { min-width:0; flex:1 1 0 !important; min-height:0; }')&&html.includes('flex:0 0 30px')&&html.includes('padding-left:16px !important'));
   console.log(JSON.stringify({scope:'source and mocked DOM/adapter; no real Android runtime',results},null,2));
 for(const group of [...new Set(results.map(r=>r.group))]) {
  const rows=results.filter(r=>r.group===group);
