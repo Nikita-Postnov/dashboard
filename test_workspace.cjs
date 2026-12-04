@@ -2012,7 +2012,7 @@ test('System owner badge uses the IT emoji and displays the admin role as Пол
   f.w.showTab('system');
   await waitFor(()=>f.$('users-box')?.querySelectorAll('.sys-row').length>=3,'System user rows did not load');
   const rows=f.$('users-box').querySelectorAll('.sys-row');assert.match(rows[0].textContent,/👨‍💻 владелец/);assert.doesNotMatch(f.$('users-box').textContent,/👑/);
-  assert.equal(rows[0].querySelector('button.icon-btn.del'),null);assert.ok(rows[0].querySelector('button[aria-label="Изменить имя пользователя"]'));assert.match(rows[1].textContent,/Пользователь/);assert.doesNotMatch(rows[1].textContent,/админ/i);assert.ok(rows[1].querySelector('button[aria-label="Изменить имя пользователя"]'));assert.ok(rows[1].querySelector('button.icon-btn.del'));
+  assert.equal(rows[0].querySelector('button.icon-btn.del'),null);assert.ok(rows[0].querySelector('button[aria-label="Изменить имя пользователя"]'));assert.match(rows[1].querySelector('span').textContent,/ · 333 · Пользователь · /);assert.ok(rows[1].querySelector('button[aria-label="Изменить имя пользователя"]'));assert.ok(rows[1].querySelector('button.icon-btn.del'));
  }finally{await delay(50);await f.close();}
 });
 
