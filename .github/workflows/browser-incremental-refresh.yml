@@ -31,3 +31,27 @@ jobs:
           name: browser-refresh-screenshots
           path: browser-*.png
           if-no-files-found: ignore
+  regression:
+    name: Full incremental and workspace regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      NP_WORKSPACE_FAST: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run existing and new regression tests
+        run: |
+          node --test --test-concurrency=1 \
+            test_global_incremental_refresh.cjs \
+            test_training*.cjs \
+            test_colleague*.cjs \
+            test_shared*incremental.cjs \
+            test_today_cards_incremental.cjs \
+            test_today_local_render.cjs \
+            test_calendar_today.cjs \
+            test_workspace.cjs
