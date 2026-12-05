@@ -9,6 +9,7 @@ from test_auth_signatures import keys  # noqa: F401
 
 @pytest.fixture
 def pilot(client, monkeypatch, tmp_path):
+    monkeypatch.delenv("NPCORE_ANDROID_USERS_ENABLED", raising=False)
     monkeypatch.setenv("NPCORE_ANDROID_USER_PILOT", "12345,67890")
     monkeypatch.setattr(D, "_USERS_ISOLATION_READY", True)
     monkeypatch.setattr(D, "_gate_uid_ok", lambda uid: uid in (D._ADMIN_USER_ID, 12345, 67890, 45678))
@@ -105,3 +106,50 @@ def test_pilot_removal_revokes_access(pilot, monkeypatch):
     monkeypatch.setenv("NPCORE_ANDROID_USER_PILOT", "67890")
     assert pilot.get("/android/app", headers=cookie).status_code == 401
     assert pilot.post("/api/android/full/web-session", headers=bearer).status_code == 401
+
+
+def test_public_user_apk_is_separate(pilot, monkeypatch, tmp_path):
+    owner = tmp_path / "owner.apk"
+    user = tmp_path / "user.apk"
+    monkeypatch.setattr(A, "APK_PATH", owner)
+    monkeypatch.setattr(A, "USER_APK_PATH", user)
+    owner.write_bytes(b"synthetic owner APK")
+    assert pilot.get("/api/android/user.apk").status_code == 503
+    user.write_bytes(b"synthetic user APK")
+    result = pilot.get("/api/android/user.apk")
+    assert result.status_code == 200 and result.content == b"synthetic user APK"
+    assert "NPCore_User_0.3.0.apk" in result.headers["content-disposition"]
+    assert pilot.head("/api/android/user.apk").status_code == 200
+    assert pilot.get("/api/android/npcore.apk").content == b"synthetic owner APK"
+    assert pilot.post("/api/android/user.apk").status_code == 403
+    assert pilot.get("/api/android/user.apk/extra").status_code == 403
+
+
+def test_user_edition_cannot_redeem_owner_code_or_session(pilot):
+    code = pilot.post("/api/android/full/code", headers=signed(),
+                      json={"confirm_full_access": True}).json()["code"]
+    body = {"code": code, "name": "Synthetic phone"}
+    assert pilot.post("/api/android/full/user-pair", json=body).status_code == 401
+    owner = pilot.post("/api/android/full/pair", json=body)
+    assert owner.status_code == 200
+    owner_auth = {"Authorization": "Bearer " + owner.json()["token"]}
+    assert pilot.post("/api/android/full/user-web-session", headers=owner_auth).status_code == 401
+    assert pilot.post("/api/android/full/web-session", headers=owner_auth).status_code == 200
+    user_code = pilot.post("/api/android/full/code", headers=signed(12345),
+                           json={"confirm_full_access": True}).json()["code"]
+    body["code"] = user_code
+    user = pilot.post("/api/android/full/user-pair", json=body)
+    assert user.status_code == 200
+    assert pilot.post("/api/android/full/user-pair", json=body).status_code == 401
+    user_auth = {"Authorization": "Bearer " + user.json()["token"]}
+    assert pilot.post("/api/android/full/user-web-session", headers=user_auth).json()["uid"] == 12345
+    cookie = {"Cookie": A.FULL_COOKIE + "=" + user.json()["token"]}
+    assert pilot.get("/api/users", headers=cookie).status_code == 403
+
+
+def test_registered_rollout_requires_isolation_and_registry(pilot, monkeypatch):
+    monkeypatch.setenv("NPCORE_ANDROID_USERS_ENABLED", "1")
+    assert pilot.get("/api/android/availability", headers=signed(45678)).json()["available"] is True
+    assert pilot.get("/api/android/availability", headers=signed(99999)).status_code == 403
+    monkeypatch.setattr(D, "_USERS_ISOLATION_READY", False)
+    assert pilot.get("/api/android/availability", headers=signed(45678)).json()["available"] is False
