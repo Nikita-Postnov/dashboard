@@ -1,0 +1,107 @@
+"""Pilot for the complete existing user MiniApp UI, with synthetic accounts only."""
+import json
+import pytest
+import android_app_api as A
+import dashboard as D
+from test_android_app_api import client, signed  # noqa: F401
+from test_auth_signatures import keys  # noqa: F401
+
+
+@pytest.fixture
+def pilot(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("NPCORE_ANDROID_USER_PILOT", "12345,67890")
+    monkeypatch.setattr(D, "_USERS_ISOLATION_READY", True)
+    monkeypatch.setattr(D, "_gate_uid_ok", lambda uid: uid in (D._ADMIN_USER_ID, 12345, 67890, 45678))
+    (tmp_path / "notes.json").write_text(json.dumps([
+        {"id": 1, "user_id": D._ADMIN_USER_ID, "text": "owner-only"},
+        {"id": 2, "user_id": 12345, "text": "user-one"},
+        {"id": 3, "user_id": 67890, "text": "user-two"},
+        {"id": 4, "text": "legacy-owner"}
+    ]), encoding="utf-8")
+    (tmp_path / "todos.json").write_text(json.dumps({
+        str(D._ADMIN_USER_ID): {"list": [{"id": 1, "text": "owner-task"}]},
+        "12345": {"list": [{"id": 2, "text": "one-task"}]},
+        "67890": {"list": [{"id": 3, "text": "two-task"}]}
+    }), encoding="utf-8")
+    return client
+
+
+def enroll_full(c, uid):
+    response = c.post("/api/android/full/code", headers=signed(uid),
+                      json={"confirm_full_access": True})
+    assert response.status_code == 200
+    code = response.json()["code"]
+    body = {"code": code, "name": "Synthetic phone"}
+    assert c.post("/api/android/pair", json=body).status_code == 401
+    result = c.post("/api/android/full/pair", json=body)
+    assert result.status_code == 200
+    assert c.post("/api/android/full/pair", json=body).status_code == 401
+    rec = result.json()
+    bearer = {"Authorization": "Bearer " + rec["token"]}
+    session = c.post("/api/android/full/web-session", headers=bearer)
+    assert session.status_code == 200 and session.json()["uid"] == uid
+    return rec, bearer, {"Cookie": A.FULL_COOKIE + "=" + rec["token"]}
+
+
+def test_pilot_default_deny(pilot, monkeypatch):
+    monkeypatch.delenv("NPCORE_ANDROID_USER_PILOT")
+    assert pilot.get("/api/android/availability", headers=signed(12345)).json()["available"] is False
+    assert pilot.post("/api/android/full/code", headers=signed(12345),
+                      json={"confirm_full_access": True}).status_code == 403
+    assert pilot.get("/api/android/availability", headers=signed()).json()["available"] is True
+
+
+def test_pilot_registry_and_isolation_gate(pilot, monkeypatch):
+    assert pilot.get("/api/android/availability", headers=signed(45678)).json()["available"] is False
+    assert pilot.post("/api/android/full/code", headers=signed(45678),
+                      json={"confirm_full_access": True}).status_code == 403
+    monkeypatch.setattr(D, "_USERS_ISOLATION_READY", False)
+    assert pilot.get("/api/android/availability", headers=signed(12345)).json()["available"] is False
+    assert pilot.get("/api/android/availability", headers=signed()).json()["available"] is True
+
+
+def test_user_full_account_and_private_data(pilot):
+    one, bearer_one, cookie_one = enroll_full(pilot, 12345)
+    two, bearer_two, cookie_two = enroll_full(pilot, 67890)
+    owner, _, cookie_owner = enroll_full(pilot, D._ADMIN_USER_ID)
+    for uid, cookie, note, task in (
+        (12345, cookie_one, "user-one", "one-task"),
+        (67890, cookie_two, "user-two", "two-task"),
+    ):
+        page = pilot.get("/android/app", headers=cookie)
+        assert page.status_code == 200
+        assert "window.NPCoreAndroidUid=" + str(uid) + ";" in page.text
+        assert one["token"] not in page.text and two["token"] not in page.text
+        assert [x["text"] for x in pilot.get("/api/notes", headers=cookie).json()] == [note]
+        assert [x["text"] for x in pilot.get("/api/todos", headers=cookie).json()] == [task]
+        for path in ("/api/system", "/api/users", "/api/monitor", "/api/vault/meta",
+                     "/api/storage", "/api/words", "/api/dev/test", "/api/metrics",
+                     "/api/aiops", "/api/doctor", "/restart/dashboard"):
+            assert pilot.get(path, headers=cookie).status_code == 403, path
+    assert {x["text"] for x in pilot.get("/api/notes", headers=cookie_owner).json()} == {"owner-only", "legacy-owner"}
+    assert pilot.get("/api/android/notes", headers=bearer_one).status_code == 403
+    assert pilot.post("/api/android/code", headers=signed(12345)).status_code == 403
+    assert pilot.get("/api/notes", headers=bearer_two).status_code == 403
+    devices = pilot.get("/api/android/devices", headers=cookie_one).json()["devices"]
+    assert [d["id"] for d in devices] == [one["device_id"]]
+    write = {**cookie_one, "Origin": A.FULL_ORIGIN, "Sec-Fetch-Site": "same-origin"}
+    assert pilot.post("/api/android/revoke", headers=write,
+                      json={"device_id": two["device_id"]}).json()["ok"] is False
+    assert pilot.post("/api/android/revoke", headers=write,
+                      json={"device_id": owner["device_id"]}).json()["ok"] is False
+    assert pilot.get("/android/app", headers=cookie_two).status_code == 200
+    assert pilot.post("/api/android/full/code", headers=write,
+                      json={"confirm_full_access": True}).status_code == 403
+    assert pilot.post("/api/android/revoke", headers={**cookie_one, "Origin": "https://evil.invalid"},
+                      json={"device_id": one["device_id"]}).status_code == 403
+    assert pilot.post("/api/android/revoke", headers=write,
+                      json={"device_id": one["device_id"]}).json()["ok"] is True
+    assert pilot.get("/android/app", headers=cookie_one).status_code == 401
+    assert pilot.get("/android/app", headers=cookie_two).status_code == 200
+
+
+def test_pilot_removal_revokes_access(pilot, monkeypatch):
+    _, bearer, cookie = enroll_full(pilot, 12345)
+    monkeypatch.setenv("NPCORE_ANDROID_USER_PILOT", "67890")
+    assert pilot.get("/android/app", headers=cookie).status_code == 401
+    assert pilot.post("/api/android/full/web-session", headers=bearer).status_code == 401
