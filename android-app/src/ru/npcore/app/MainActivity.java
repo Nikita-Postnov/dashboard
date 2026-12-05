@@ -145,7 +145,7 @@ public final class MainActivity extends Activity {
     }
     private void pairing() {
         page("NPCore");
-        text("В MiniApp открой Система → NPCore для Android → Код для полного приложения.", 16);
+        text("Открой MiniApp под своим аккаунтом: Команды → NPCore для Android → Код для полного приложения. Для владельца подключение также доступно в разделе Система.", 16);
         EditText url = field("https://адрес-сервера", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         if (!BuildOrigin.VALUE.isEmpty()) {
             url.setText(BuildOrigin.VALUE);
