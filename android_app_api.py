@@ -1,6 +1,7 @@
 """Android API v0.1: separate capabilities, explicit read-only data routes."""
 from pathlib import Path
 import stat
+import os
 import asyncio
 import re
 
@@ -38,13 +39,25 @@ def owner_allowed(ns, uid):
     return uid == ns["_ADMIN_USER_ID"] and ns["_gate_uid_ok"](uid)
 
 
+def user_android_allowed(ns, uid):
+    """Explicit, fail-closed pilot gate. Registry membership alone cannot enable Android."""
+    if type(uid) is not int or uid <= 0 or not ns["_gate_uid_ok"](uid):
+        return False
+    if uid == ns["_ADMIN_USER_ID"]:
+        return True
+    if ns.get("_USERS_ISOLATION_READY") is not True:
+        return False
+    pilot = os.environ.get("NPCORE_ANDROID_USER_PILOT", "")
+    return str(uid) in {part.strip() for part in pilot.split(",") if part.strip().isdigit()}
+
+
 def credential_store(ns):
     directory = Path(ns["_NOTES_PATH"]).parent / ".android-auth"
     directory.mkdir(mode=0o700, exist_ok=True)
     st = directory.lstat()
     if not stat.S_ISDIR(st.st_mode) or st.st_mode & 0o077:
         raise HTTPException(503, "Android credential storage unavailable")
-    return sessions.Store(directory / "android_sessions.db", lambda uid: owner_allowed(ns, uid))
+    return sessions.Store(directory / "android_sessions.db", lambda uid: user_android_allowed(ns, uid))
 
 
 def full_cookie_present(request):
@@ -71,16 +84,14 @@ async def full_web_uid(request, ns):
 
 
 def register(app, ns):
-    def allowed(uid):
-        return owner_allowed(ns, uid)
-
     def store():
         return credential_store(ns)
 
-    def signed(request):
+    def signed(request, owner_only=False):
         uid = getattr(request.state, "uid", None)
-        if not allowed(uid):
-            raise HTTPException(403, "Только для владельца")
+        permitted = owner_allowed(ns, uid) if owner_only else user_android_allowed(ns, uid)
+        if not permitted:
+            raise HTTPException(403, "Подключение Android недоступно для этого аккаунта")
         return uid
 
     def token(request):
@@ -108,9 +119,15 @@ def register(app, ns):
                             filename="NPCore_0.2.11.apk",
                             headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
+    @app.get("/api/android/availability")
+    def availability(request: Request):
+        uid = getattr(request.state, "uid", None)
+        return reply({"available": user_android_allowed(ns, uid),
+                      "owner": owner_allowed(ns, uid)})
+
     @app.post("/api/android/code")
     def code(request: Request):
-        return reply({"ok": True, **call("issue", signed(request))})
+        return reply({"ok": True, **call("issue", signed(request, owner_only=True))})
 
     @app.post("/api/android/full/code")
     def full_code(request: Request, body: dict):
@@ -185,6 +202,8 @@ def register(app, ns):
     async def read(request, handler):
         # Native token never authenticates the general MiniApp gate.
         uid = await asyncio.to_thread(call, "authenticate", token(request))
+        if not owner_allowed(ns, uid):
+            raise HTTPException(403, "Открой личные записи в основном приложении")
         request.state.uid = uid
         context = ns["_REQ_UID"]
         reset = context.set(uid)
