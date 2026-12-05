@@ -29,8 +29,9 @@ final class Api {
     }
 
     static Object request(String server, String action, String token, JSONObject body) throws Exception {
-        boolean pairing = "pair".equals(action) || "full/pair".equals(action);
-        boolean post = pairing || "disconnect".equals(action) || "full/web-session".equals(action);
+        boolean pairing = "pair".equals(action) || "full/pair".equals(action) || "full/user-pair".equals(action);
+        boolean webSession = "full/web-session".equals(action) || "full/user-web-session".equals(action);
+        boolean post = pairing || "disconnect".equals(action) || webSession;
         if (!post && !("session".equals(action) || "notes".equals(action) ||
                        "todos".equals(action) || "reminders".equals(action)))
             throw new IllegalArgumentException("Unsupported action");
@@ -64,7 +65,7 @@ final class Api {
                     out.write(buf, 0, n);
                 }
                 Object result = new JSONTokener(new String(out.toByteArray(), StandardCharsets.UTF_8)).nextValue();
-                if ("full/web-session".equals(action)) {
+                if (webSession) {
                     String cookie = c.getHeaderField("Set-Cookie");
                     if (cookie == null || !cookie.startsWith("__Host-npcore_android=")) throw new java.io.IOException("Missing session cookie");
                     return cookie;
