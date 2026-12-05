@@ -35,6 +35,8 @@ public final class MainActivity extends Activity {
     private boolean fullscreen;
     // Fail closed after a vault visit: delayed exports can display decrypted text.
     private boolean vaultCaptureLocked;
+    private boolean vaultVisible;
+    private VaultBiometrics vaultBiometrics;
     private static final int BLOB_LIMIT=8*1024*1024;
     private static final int BLOB_CHUNK=48*1024;
     private String blobId, blobName;
@@ -55,6 +57,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         credentials = new Credentials(this);
+        if(android.os.Build.VERSION.SDK_INT>=30) vaultBiometrics=new VaultBiometrics(this);
         try {
             JSONObject saved = credentials.load();
             if (saved != null) {
@@ -215,6 +218,9 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("Отмена", null).setPositiveButton("Отключить", (d, w) -> run(() -> {
                     try { Api.request(server, "disconnect", token, null); }
                     catch (Api.HttpError e) { if (e.status != 401) throw e; }
+                    if(android.os.Build.VERSION.SDK_INT>=30) {
+                        try { VaultBiometrics.forget(this,server,token); } catch(Exception ignored) {}
+                    }
                     credentials.clear();
                     CookieManager.getInstance().removeAllCookies(null);
                     CookieManager.getInstance().flush();
@@ -225,6 +231,9 @@ public final class MainActivity extends Activity {
             if (busy || opening) return;
             new AlertDialog.Builder(this).setMessage("Ключ на сервере останется действующим до отзыва в MiniApp или истечения срока.")
                 .setNegativeButton("Отмена", null).setPositiveButton("Забыть", (d,w) -> run(() -> {
+                    if(android.os.Build.VERSION.SDK_INT>=30) {
+                        try { VaultBiometrics.forget(this,server,token); } catch(Exception ignored) {}
+                    }
                     credentials.clear();
                     CookieManager.getInstance().removeAllCookies(null);
                     CookieManager.getInstance().flush(); return null;
@@ -417,7 +426,7 @@ public final class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setGeolocationEnabled(true);
         settings.setTextZoom(90);
-        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1 NPCoreAndroidFiles/1 NPCoreAndroidCompact/1");
+        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1 NPCoreAndroidFiles/1 NPCoreAndroidCompact/1 NPCoreAndroidBio/1");
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);
@@ -435,6 +444,8 @@ public final class MainActivity extends Activity {
                 return true;
             }
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                vaultVisible=false;
+                if(vaultBiometrics!=null)vaultBiometrics.cancel();
                 if (permissionView==view) finishHardwarePermission(false);
                 clearBlob();
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
@@ -455,6 +466,11 @@ public final class MainActivity extends Activity {
         final WebView permissionOwner = web;
         web.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onJsPrompt(WebView view,String url,String message,String value,JsPromptResult result){
+                if("NPCore:bio:v1".equals(message)){
+                    if(vaultBiometrics==null||value==null||!vaultVisible||!trustedWorkspace(view,url)){result.cancel();return true;}
+                    vaultBiometrics.handle(server,token,value,result,()->vaultVisible&&trustedWorkspace(view,url));
+                    return true;
+                }
                 if(!"NPCore:files:v1".equals(message)&&!"NPCore:fullscreen:v1".equals(message)&&!"NPCore:capture:v1".equals(message))
                     return super.onJsPrompt(view,url,message,value,result);
                 if(!trustedWorkspace(view,url)||value==null||value.length()>70000){result.cancel();return true;}
@@ -462,8 +478,11 @@ public final class MainActivity extends Activity {
                     if("NPCore:capture:v1".equals(message)){
                         if("vault".equals(value)){
                             vaultCaptureLocked=true;
+                            vaultVisible=true;
                             getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
                         }else if("regular".equals(value)){
+                            vaultVisible=false;
+                            if(vaultBiometrics!=null)vaultBiometrics.cancel();
                             if(!vaultCaptureLocked)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
                         }else{result.cancel();return true;}
                         result.confirm("ok");
@@ -563,6 +582,8 @@ public final class MainActivity extends Activity {
         web.loadUrl(server + "/android/app");
     }
     private void leaveWorkspace() {
+        vaultVisible=false;
+        if(vaultBiometrics!=null)vaultBiometrics.cancel();
         finishHardwarePermission(false);
         clearBlob();if(fullscreen)setFullscreen(false);
         if (web != null) { web.stopLoading(); web.destroy(); web = null; }
@@ -675,7 +696,13 @@ public final class MainActivity extends Activity {
         }
         super.onBackPressed();
     }
+    @Override protected void onStop() {
+        if(vaultBiometrics!=null)vaultBiometrics.cancel();
+        super.onStop();
+    }
     @Override protected void onDestroy() {
+        vaultVisible=false;
+        if(vaultBiometrics!=null)vaultBiometrics.cancel();
         alive = false;
         clearBlob();
         finishHardwarePermission(false);

@@ -21000,7 +21000,7 @@ window.vaultBioOn = function () {
 window.vaultBioOff = function () {
   _bioInit(function (m) {
     if (!m) return;
-    m.updateBiometricToken('', function () { _lsSet(_BIO_FP, null); toast('Выключено'); _bioRow(); });
+    m.updateBiometricToken('', function (ok) { if (!ok) { toast('Не удалось выключить биометрию'); _bioRow(); return; } _lsSet(_BIO_FP, null); toast('Выключено'); _bioRow(); });
   });
 };
 async function _bioVerify(key) {

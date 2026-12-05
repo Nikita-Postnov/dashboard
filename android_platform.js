@@ -264,9 +264,52 @@
       // Do not display secrets if the native protection cannot be established.
       try{
         if(prompt('NPCore:capture:v1',mode)!=='ok')return mode!=='vault';
-        captureMode=mode;return true;
+        captureMode=mode;
+        if(mode==='vault'&&W.BiometricManager)W.BiometricManager.isInited=false;
+        return true;
       }catch(_){return mode!=='vault';}
     };
+  }
+  // Native vault biometrics. The only persisted secret is encrypted by Android Keystore.
+  if(/\bNPCoreAndroidBio\/1\b/.test(navigator.userAgent||'')){
+    const nativeBio=(action,token)=>{
+      try { return prompt('NPCore:bio:v1',JSON.stringify(token===undefined?{action}:{action,token}))||''; }
+      catch(_) { return ''; }
+    };
+    const bio={isInited:false,isBiometricAvailable:false,biometricType:'finger',
+      isAccessRequested:false,isAccessGranted:false,isBiometricTokenSaved:false};
+    function refreshBio(){
+      bio.isInited=true;
+      bio.isBiometricAvailable=bio.isBiometricTokenSaved=bio.isAccessGranted=false;
+      try {
+        const state=JSON.parse(nativeBio('status'));
+        bio.isBiometricAvailable=state.available===true;
+        bio.isBiometricTokenSaved=state.saved===true;
+        bio.isAccessGranted=bio.isBiometricAvailable&&bio.isBiometricTokenSaved;
+      } catch(_) {}
+    }
+    bio.init=cb=>{refreshBio();if(typeof cb==='function')cb();return bio;};
+    // requestAccess checks readiness only. Explicit consent and key storage both
+    // happen in the native authenticated store operation, never in JavaScript.
+    bio.requestAccess=(options,cb)=>{refreshBio();if(typeof cb==='function')cb(bio.isBiometricAvailable);return bio;};
+    bio.updateBiometricToken=(token,cb)=>{
+      let ok=false;
+      if(typeof token==='string'&&token.length<=256){
+        ok=nativeBio(token?'store':'erase',token||undefined)==='ok';
+      }
+      refreshBio();if(typeof cb==='function')cb(ok);return bio;
+    };
+    bio.authenticate=(options,cb)=>{
+      refreshBio();
+      let token=bio.isAccessGranted?nativeBio('authenticate'):'';
+      try {
+        const rec=JSON.parse(token);
+        if(rec.v!==1||typeof rec.k!=='string'||!/^[A-Za-z0-9+/]{43}=$/.test(rec.k))token='';
+      } catch(_) { token=''; }
+      refreshBio();if(typeof cb==='function')cb(Boolean(token),token);return bio;
+    };
+    bio.openSettings=noop;
+    W.BiometricManager=bio;
   }
   window.Telegram={WebApp:W};
   window.NPCoreAndroid=true;
