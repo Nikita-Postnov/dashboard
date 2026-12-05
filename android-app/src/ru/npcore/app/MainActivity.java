@@ -143,6 +143,7 @@ public final class MainActivity extends Activity {
             });
         });
     }
+    private boolean userEdition() { return "ru.npcore.user".equals(getPackageName()); }
     private void pairing() {
         page("NPCore");
         text("Открой MiniApp под своим аккаунтом: Команды → NPCore для Android → Код для полного приложения. Для владельца подключение также доступно в разделе Система.", 16);
@@ -163,7 +164,7 @@ public final class MainActivity extends Activity {
             code.setText("");
             run(() -> {
                 JSONObject body = new JSONObject().put("code", secret).put("name", android.os.Build.MODEL);
-                JSONObject response = (JSONObject) Api.request(origin, "full/pair", null, body);
+                JSONObject response = (JSONObject) Api.request(origin, userEdition() ? "full/user-pair" : "full/pair", null, body);
                 String newToken = response.getString("token");
                 if (!newToken.matches("[A-Za-z0-9_-]{43}")) throw new IllegalArgumentException();
                 credentials.save(origin, newToken);
@@ -210,15 +211,17 @@ public final class MainActivity extends Activity {
         connectionStatus = status;
         button("Открыть NPCore", () -> openWorkspace(status));
         text("Если подключение создано в версии 0.1, отключи его и получи код полного доступа.", 14);
-        button("Задачи", () -> records("todos", "Задачи"));
-        button("Заметки", () -> records("notes", "Заметки"));
-        button("Напоминания", () -> records("reminders", "Напоминания"));
+        if (!userEdition()) {
+            button("Задачи", () -> records("todos", "Задачи"));
+            button("Заметки", () -> records("notes", "Заметки"));
+            button("Напоминания", () -> records("reminders", "Напоминания"));
+        }
         button("Проверить подключение", () -> run(
             () -> Api.request(server, "session", token, null),
             value -> status.setText("Подключение активно"), status));
         button("Отключить устройство", () -> {
             if (busy || opening) return;
-            new AlertDialog.Builder(this).setMessage("Отозвать ключ этого телефона?")
+            new AlertDialog.Builder(this).setMessage(userEdition() ? "Отозвать ключ этого телефона и удалить локальные черновики и кэш приложения? Серверные записи сохранятся." : "Отозвать ключ этого телефона?")
                 .setNegativeButton("Отмена", null).setPositiveButton("Отключить", (d, w) -> run(() -> {
                     try { Api.request(server, "disconnect", token, null); }
                     catch (Api.HttpError e) { if (e.status != 401) throw e; }
@@ -229,11 +232,11 @@ public final class MainActivity extends Activity {
                     CookieManager.getInstance().removeAllCookies(null);
                     CookieManager.getInstance().flush();
                     return null;
-                }, value -> { token = null; server = null; pairing(); }, status)).show();
+                }, value -> { token = null; server = null; if(userEdition()) WebStorage.getInstance().deleteAllData(); pairing(); }, status)).show();
         });
         button("Забыть локальное подключение", () -> {
             if (busy || opening) return;
-            new AlertDialog.Builder(this).setMessage("Ключ на сервере останется действующим до отзыва в MiniApp или истечения срока.")
+            new AlertDialog.Builder(this).setMessage(userEdition() ? "Удалить локальное подключение, черновики и кэш? Серверные записи сохранятся. Ключ останется действующим до отзыва или истечения срока." : "Ключ на сервере останется действующим до отзыва в MiniApp или истечения срока.")
                 .setNegativeButton("Отмена", null).setPositiveButton("Забыть", (d,w) -> run(() -> {
                     if(android.os.Build.VERSION.SDK_INT>=30) {
                         try { VaultBiometrics.forget(this,server,token); } catch(Exception ignored) {}
@@ -241,12 +244,12 @@ public final class MainActivity extends Activity {
                     credentials.clear();
                     CookieManager.getInstance().removeAllCookies(null);
                     CookieManager.getInstance().flush(); return null;
-                }, value -> { token = null; server = null; pairing(); }, status)).show();
+                }, value -> { token = null; server = null; if(userEdition()) WebStorage.getInstance().deleteAllData(); pairing(); }, status)).show();
         });
     }
     private void openWorkspace(TextView status) {
         if (opening || busy || web != null) return;
-        run(() -> Api.request(server, "full/web-session", token, null), value -> {
+        run(() -> Api.request(server, userEdition() ? "full/user-web-session" : "full/web-session", token, null), value -> {
             opening = true;
             final int generation = screen;
             CookieManager cookies = CookieManager.getInstance();
