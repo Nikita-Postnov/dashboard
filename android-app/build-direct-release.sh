@@ -18,6 +18,30 @@ test -f "$NPCORE_APP_KEYSTORE"
 test -f "$NPCORE_APP_PASSWORD_FILE"
 test ! -e out
 mkdir -p out/classes out/dex out/generated/ru/npcore/app
+variant="${NPCORE_APP_VARIANT:-owner}"
+manifest=AndroidManifest.xml
+package=ru.npcore.app
+version_code=13
+version_name=0.2.11
+case "$variant" in
+  owner) ;;
+  user)
+    manifest=out/user-manifest.xml
+    package=ru.npcore.user
+    version_code=1
+    version_name=0.3.0
+    /usr/bin/python3 - <<'PY_USER'
+from pathlib import Path
+src = Path("AndroidManifest.xml").read_text(encoding="utf-8")
+assert src.count('package="ru.npcore.app"') == 1
+assert src.count('android:name=".MainActivity"') == 1
+src = src.replace('package="ru.npcore.app"', 'package="ru.npcore.user"')
+src = src.replace('android:name=".MainActivity"', 'android:name="ru.npcore.app.MainActivity"')
+Path("out/user-manifest.xml").write_text(src, encoding="utf-8")
+PY_USER
+    ;;
+  *) echo "Invalid NPCore variant" >&2; exit 2 ;;
+esac
 /usr/bin/python3 - <<'PY_ORIGIN'
 from pathlib import Path
 import os
@@ -30,9 +54,9 @@ Path("out/generated/ru/npcore/app/BuildOrigin.java").write_text(
     encoding="utf-8")
 PY_ORIGIN
 nice -n 10 "$bt/aapt2" compile --dir res -o out/resources.zip
-nice -n 10 "$bt/aapt2" link -I "$jar" --manifest AndroidManifest.xml \
-    --min-sdk-version 26 --target-sdk-version 35 --version-code 13 \
-    --version-name 0.2.11 --java out -o out/resources.apk out/resources.zip
+nice -n 10 "$bt/aapt2" link -I "$jar" --manifest "$manifest" \
+    --min-sdk-version 26 --target-sdk-version 35 --version-code "$version_code" \
+    --version-name "$version_name" --custom-package ru.npcore.app --java out -o out/resources.apk out/resources.zip
 echo RESOURCES=PASS
 find src out -type f -name '*.java' > out/sources.txt
 nice -n 10 "$JAVA_HOME/bin/javac" -J-Xmx256m -encoding UTF-8 \
@@ -65,7 +89,9 @@ echo ZIPALIGN=PASS
     --out out/npcore.apk out/aligned.apk
 "$bt/apksigner" verify --verbose --print-certs out/npcore.apk
 "$bt/aapt" dump badging out/npcore.apk > out/badging.txt
-grep -Fq "name='ru.npcore.app'" out/badging.txt
+grep -Fq "name='$package'" out/badging.txt
+grep -Fq "versionCode='$version_code'" out/badging.txt
+grep -Fq "versionName='$version_name'" out/badging.txt
 grep -Fq "launchable-activity: name='ru.npcore.app.MainActivity'" out/badging.txt
 head -n 15 out/badging.txt
 ls -lh out/npcore.apk
