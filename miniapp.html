@@ -9231,6 +9231,7 @@ function _vaultClearSession() {
 }
 
 async function loadVault() {
+  if (window.NPCoreAndroidAfterTab && currentTab !== 'vault') return;
   if (window.NPCoreAndroidTab && !window.NPCoreAndroidTab('vault')) { toast('Не удалось включить защиту паролей'); return; }
   const el = document.getElementById('vault-list');
   if (!window.crypto || !crypto.subtle) {
@@ -9771,6 +9772,7 @@ async function vaultRekeyRun() {
 // Последний рубеж экспорта: показываем текст в модалке для ручного
 // копирования — когда ни share, ни download на устройстве не сработали.
 function _vaultExportFallback(text, name) {
+  if (window.NPCoreAndroidAfterTab && currentTab !== 'vault') return;
   if (window.NPCoreAndroidTab && !window.NPCoreAndroidTab('vault')) { toast('Не удалось включить защиту паролей'); return; }
   try {
     var ov = document.createElement('div');
@@ -13314,6 +13316,7 @@ function showTab(tab, focusId) {
   if (focusId != null && (tab === 'reminders' || tab === 'todos')) {
     _scrollToCard(tab === 'reminders' ? ('rem-' + focusId) : ('todo-' + focusId));
   }
+  window.NPCoreAndroidAfterTab?.(tab);
   return recordLoad;
 }
 

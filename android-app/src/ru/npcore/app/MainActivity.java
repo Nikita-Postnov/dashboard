@@ -35,6 +35,10 @@ public final class MainActivity extends Activity {
     private boolean fullscreen;
     // Fail closed after a vault visit: delayed exports can display decrypted text.
     private boolean vaultCaptureLocked;
+    private boolean captureReady;
+    private boolean captureResetPending;
+    private long captureEpoch;
+    private String captureRestoreTab;
     private boolean vaultVisible;
     private VaultBiometrics vaultBiometrics;
     private static final int BLOB_LIMIT=8*1024*1024;
@@ -413,7 +417,45 @@ public final class MainActivity extends Activity {
             runOnUiThread(()->{if(alive)Toast.makeText(this,success?"Файл сохранён":"Не удалось сохранить файл",Toast.LENGTH_LONG).show();});
         });
     }
+    // A vault-bearing WebView must never be unprotected. Destroy it first.
+    private void allowRegularCapture(WebView view) {
+        final long epoch=++captureEpoch;
+        if(!captureReady||vaultCaptureLocked||vaultVisible||!trustedWorkspace(view,view.getUrl()))return;
+        view.postVisualStateCallback(epoch,new WebView.VisualStateCallback(){
+            @Override public void onComplete(long id){
+                view.post(()->{
+                    if(epoch==captureEpoch&&captureReady&&!vaultCaptureLocked&&!vaultVisible&&
+                        trustedWorkspace(view,view.getUrl()))
+                        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                });
+            }
+        });
+    }
+    private void resetCaptureWorkspace(WebView view,String tab) {
+        if(view!=web||!vaultCaptureLocked||vaultVisible||!trustedWorkspace(view,view.getUrl())||
+            hardwarePending()||chooser!=null||blobPicker||blobId!=null||pendingDownload!=null)return;
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        captureEpoch++;
+        captureReady=false;
+        if(vaultBiometrics!=null)vaultBiometrics.cancel();
+        finishHardwarePermission(false);
+        clearBlob();
+        if(fullscreen)setFullscreen(false);
+        web=null;
+        view.stopLoading();
+        android.view.ViewParent parent=view.getParent();
+        if(parent instanceof android.view.ViewGroup)((android.view.ViewGroup)parent).removeView(view);
+        view.destroy();
+        captureRestoreTab=tab;
+        showWorkspace();
+    }
     private void showWorkspace() {
+        if(web!=null)return;
+        captureEpoch++;
+        captureReady=false;
+        captureResetPending=false;
+        vaultCaptureLocked=false;
+        vaultVisible=false;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         screen++;
         workspaceReady = false;
@@ -426,7 +468,7 @@ public final class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setGeolocationEnabled(true);
         settings.setTextZoom(90);
-        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1 NPCoreAndroidFiles/1 NPCoreAndroidCompact/1 NPCoreAndroidBio/1");
+        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1 NPCoreAndroidFiles/1 NPCoreAndroidCompact/1 NPCoreAndroidBio/1 NPCoreAndroidCapture/2");
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);
@@ -444,6 +486,9 @@ public final class MainActivity extends Activity {
                 return true;
             }
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                if(view!=web)return;
+                captureEpoch++;
+                captureReady=false;
                 vaultVisible=false;
                 if(vaultBiometrics!=null)vaultBiometrics.cancel();
                 if (permissionView==view) finishHardwarePermission(false);
@@ -453,10 +498,20 @@ public final class MainActivity extends Activity {
                 workspaceReady=false;
             }
             @Override public void onPageFinished(WebView view, String url) {
+                if(view!=web)return;
                 workspaceReady = trusted(url);
-                if(trustedWorkspace(view,url))view.evaluateJavascript("if(typeof NPCoreAndroidTab==='function' && typeof currentTab==='string')NPCoreAndroidTab(currentTab)",null);
+                if(trustedWorkspace(view,url)){
+                    captureReady=true;
+                    String restore=captureRestoreTab;
+                    captureRestoreTab=null;
+                    String script="";
+                    if(restore!=null)script="if(typeof showTab==='function' && typeof currentTab==='string' && currentTab!=="+
+                        JSONObject.quote(restore)+")showTab("+JSONObject.quote(restore)+");";
+                    view.evaluateJavascript(script+"if(typeof NPCoreAndroidCaptureReady==='function')NPCoreAndroidCaptureReady();else if(typeof NPCoreAndroidTab==='function' && typeof currentTab==='string')NPCoreAndroidTab(currentTab);",null);
+                }
             }
             @Override public void onReceivedHttpError(WebView view, WebResourceRequest req, WebResourceResponse response) {
+                if(view!=web)return;
                 if (req.isForMainFrame() && (response.getStatusCode()==401 || response.getStatusCode()==403)) {
                     leaveWorkspace();
                     Toast.makeText(MainActivity.this,"Подключи NPCore заново",Toast.LENGTH_LONG).show();
@@ -477,13 +532,22 @@ public final class MainActivity extends Activity {
                 try{
                     if("NPCore:capture:v1".equals(message)){
                         if("vault".equals(value)){
+                            captureEpoch++;
                             vaultCaptureLocked=true;
                             vaultVisible=true;
                             getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
                         }else if("regular".equals(value)){
                             vaultVisible=false;
                             if(vaultBiometrics!=null)vaultBiometrics.cancel();
-                            if(!vaultCaptureLocked)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                            allowRegularCapture(view);
+                        }else if(value.matches("reset:[a-z0-9]{1,32}")&&!"reset:vault".equals(value)){
+                            if(!vaultCaptureLocked||vaultVisible||captureResetPending||hardwarePending()||
+                                chooser!=null||blobPicker||blobId!=null||pendingDownload!=null){result.cancel();return true;}
+                            captureResetPending=true;
+                            String next=value.substring(6);
+                            result.confirm("ok");
+                            view.post(()->{captureResetPending=false;resetCaptureWorkspace(view,next);});
+                            return true;
                         }else{result.cancel();return true;}
                         result.confirm("ok");
                     }else if("NPCore:fullscreen:v1".equals(message)){
@@ -582,6 +646,9 @@ public final class MainActivity extends Activity {
         web.loadUrl(server + "/android/app");
     }
     private void leaveWorkspace() {
+        captureEpoch++;
+        captureReady=false;
+        captureRestoreTab=null;
         vaultVisible=false;
         if(vaultBiometrics!=null)vaultBiometrics.cancel();
         finishHardwarePermission(false);
@@ -701,6 +768,8 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy() {
+        captureEpoch++;
+        captureReady=false;
         vaultVisible=false;
         if(vaultBiometrics!=null)vaultBiometrics.cancel();
         alive = false;

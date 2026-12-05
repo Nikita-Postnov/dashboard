@@ -257,7 +257,18 @@
   }
   if(/\bNPCoreAndroidCompact\/1\b/.test(navigator.userAgent||'')){
     document.documentElement.classList.add('npcore-android-compact');
-    let captureMode='';
+    let captureMode='', everVault=false;
+    const captureV2=/\bNPCoreAndroidCapture\/2\b/.test(navigator.userAgent||'');
+    if(captureV2){
+      window.NPCoreAndroidCaptureReady=function(){
+        if(typeof currentTab!=='string')return;
+        captureMode='';window.NPCoreAndroidTab(currentTab);
+      };
+      window.NPCoreAndroidAfterTab=function(tab){
+        if(!everVault||tab==='vault'||captureMode!=='regular'||!/^[a-z0-9]{1,32}$/.test(tab))return;
+        try{prompt('NPCore:capture:v1','reset:'+tab);}catch(_){}
+      };
+    }
     window.NPCoreAndroidTab=function(tab){
       const mode=tab==='vault'?'vault':'regular';
       if(mode===captureMode)return true;
@@ -265,6 +276,7 @@
       try{
         if(prompt('NPCore:capture:v1',mode)!=='ok')return mode!=='vault';
         captureMode=mode;
+        if(mode==='vault')everVault=true;
         if(mode==='vault'&&W.BiometricManager)W.BiometricManager.isInited=false;
         return true;
       }catch(_){return mode!=='vault';}
