@@ -1,5 +1,6 @@
 """Exercise the actual dashboard gate; all Android credentials and records are synthetic."""
 import json
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,6 +11,7 @@ from test_auth_signatures import keys, telegram  # noqa: F401
 
 @pytest.fixture
 def client(monkeypatch, tmp_path, keys):
+    monkeypatch.setattr(D, "_MINIAPP_HTML", str(Path(__file__).with_name("miniapp.html")))
     monkeypatch.setattr(D, "_NOTES_PATH", str(tmp_path / "notes.json"))
     monkeypatch.setattr(D, "_TODOS_PATH", str(tmp_path / "todos.json"))
     monkeypatch.setattr(D, "_gate_uid_ok", lambda uid: uid in (D._ADMIN_USER_ID, 12345))
