@@ -1817,7 +1817,7 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
       var _tg = window.Telegram && window.Telegram.WebApp;
       var _uid = _tg && _tg.initDataUnsafe && _tg.initDataUnsafe.user && _tg.initDataUnsafe.user.id;
       if (_uid && _uid !== 507121583) {
-        ['storage', 'words', 'system', 'dev'].forEach(function (t) {
+        ['storage', 'words', 'system', 'dev', 'vault'].forEach(function (t) {
           var b = document.querySelector('.tab[data-tab="' + t + '"]');
           if (b) b.style.display = 'none';
         });
@@ -5129,6 +5129,13 @@ function renderHelp() {
   if (!box) {
     el.innerHTML = '<input id="help-search" placeholder="Поиск команды..." oninput="renderHelp()" style="width:100%;padding:9px 12px;border-radius:8px;border:1px solid var(--border);background:var(--input-bg);color:var(--text);font-size:14px;margin-bottom:12px;box-sizing:border-box;"><div id="help-sections"></div>';
     box = document.getElementById('help-sections');
+  }
+  // Separate user-facing connection panel; no owner-only system API is called.
+  if (!_monitorOwner() && !document.getElementById('android-connect')) {
+    const panel = document.createElement('div');
+    panel.innerHTML = _androidConnectHtml(false);
+    el.insertBefore(panel, box);
+    _androidConnectBind();
   }
   const sections = _parseHelp();
   const q = (document.getElementById('help-search') ? document.getElementById('help-search').value : '').toLowerCase().trim();
@@ -10599,11 +10606,12 @@ async function loadSystem() {
 
 // Android pairing codes stay in a closure, not in forms or draft/cache storage.
 let _androidConnectClear = function () {};
-function _androidConnectHtml() {
+function _androidConnectHtml(owner = true) {
   return '<details id="android-connect" class="sys-sec rem-settings-details">' +
     '<summary class="sys-hd">📱 NPCore для Android</summary>' +
     '<p>Подключение отдельного приложения. Код действует 10 минут, один раз.</p>' +
-    '<button type="button" class="sys-btn" data-android-issue>Получить код</button> ' +
+    (owner ? '<button type="button" class="sys-btn" data-android-issue>Получить код</button> ' : '') +
+    '<p><a href="/api/android/npcore.apk" download>Скачать NPCore для Android</a></p>' +
     (!window.NPCoreAndroid ? '<button type="button" class="sys-btn" data-android-full>Код для полного приложения</button> ' : '') +
     '<button type="button" class="sys-btn" data-android-copy hidden>Копировать код</button> ' +
     '<button type="button" class="sys-btn" data-android-refresh>Обновить</button>' +
@@ -10618,6 +10626,12 @@ function _androidConnectBind() {
   const refresh = host.querySelector('[data-android-refresh]');
   const status = host.querySelector('[data-android-status]');
   const devices = host.querySelector('[data-android-devices]');
+  if (!_monitorOwner()) {
+    host.hidden = true;
+    fetch('/api/android/availability', {cache:'no-store'}).then(r => r.ok ? r.json() : null)
+      .then(d => { if (host.isConnected && d && d.available === true) host.hidden = false; })
+      .catch(() => {});
+  }
   let code = '', timer = null, generation = 0, busy = false;
   function clear() {
     generation++;
@@ -10674,7 +10688,10 @@ function _androidConnectBind() {
   }
   const full = host.querySelector('[data-android-full]');
   if (full) full.onclick = async function () {
-    if (busy || !window.confirm('Разрешить новому устройству полный доступ к NPCore, включая управление сервером и личными данными?')) return;
+    const message = _monitorOwner()
+      ? 'Разрешить новому устройству полный доступ к NPCore, включая управление сервером и личными данными?'
+      : 'Подключить устройство к своему аккаунту NPCore? Не передавай код другим людям.';
+    if (busy || !window.confirm(message)) return;
     clear();
     busy = true;
     const g = generation;
@@ -10689,7 +10706,7 @@ function _androidConnectBind() {
     } catch (_) { if (live(g)) status.textContent = 'Не удалось получить код полного доступа'; }
     finally { busy = false; }
   };
-  issue.onclick = async function () {
+  if (issue) issue.onclick = async function () {
     if (busy) return;
     clear();
     busy = true;
@@ -13170,8 +13187,11 @@ document.addEventListener('visibilitychange', function () {
   if (document.hidden) { clearTimeout(_npViewTimer); _npSaveView(false); }
 });
 function showTab(tab, focusId) {
+  if (!_monitorOwner() && ['storage','words','system','dev','vault'].includes(tab)) {
+    toast('Раздел доступен только владельцу'); return;
+  }
   if (window.NPCoreAndroidTab && !window.NPCoreAndroidTab(tab)) { toast('Не удалось включить защиту паролей'); return; }
-  if (tab !== 'system') _androidConnectClear();
+  if (tab !== (_monitorOwner() ? 'system' : 'help')) _androidConnectClear();
   var recordLoad;
   if (tab === 'recall') tab = 'search';
   if (tab !== 'memes') { window.NPMemes?.leave(); document.getElementById('online-meme-view')?.remove(); }
