@@ -1,0 +1,32 @@
+name: Android user account isolation
+on:
+  push:
+    branches: [feature/android-user-app-20261205]
+  pull_request:
+    paths:
+      - android_app_api.py
+      - android_sessions.py
+      - dashboard.py
+      - miniapp.html
+      - android-app/**
+      - test_android_user_pilot.py
+      - test_android_app_api.py
+      - test_android_sessions.py
+      - .github/workflows/android-user-isolation.yml
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt pytest
+      - run: env -u NPCORE_ANDROID_USER_PILOT python -m pytest -q test_android_sessions.py test_android_app_api.py test_android_user_pilot.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test test_android_biometrics.cjs test_android_capture.cjs
