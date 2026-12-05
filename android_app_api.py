@@ -11,10 +11,15 @@ from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
 import android_sessions as sessions
 
 APK_PATH = Path("/root/npcore-android-releases/0.2.11/NPCore_0.2.11.apk")
+USER_APK_PATH = Path("/root/npcore-android-releases/user/0.3.0/NPCore_User_0.3.0.apk")
 
 _NATIVE = frozenset({
     ("GET", "/api/android/npcore.apk"),
     ("HEAD", "/api/android/npcore.apk"),
+    ("GET", "/api/android/user.apk"),
+    ("HEAD", "/api/android/user.apk"),
+    ("POST", "/api/android/full/user-pair"),
+    ("POST", "/api/android/full/user-web-session"),
     ("POST", "/api/android/pair"),
     ("POST", "/api/android/full/pair"),
     ("POST", "/api/android/full/web-session"),
@@ -47,17 +52,21 @@ def user_android_allowed(ns, uid):
         return True
     if ns.get("_USERS_ISOLATION_READY") is not True:
         return False
+    if os.environ.get("NPCORE_ANDROID_USERS_ENABLED") == "1":
+        return True
     pilot = os.environ.get("NPCORE_ANDROID_USER_PILOT", "")
     return str(uid) in {part.strip() for part in pilot.split(",") if part.strip().isdigit()}
 
 
-def credential_store(ns):
+def credential_store(ns, user_only=False):
     directory = Path(ns["_NOTES_PATH"]).parent / ".android-auth"
     directory.mkdir(mode=0o700, exist_ok=True)
     st = directory.lstat()
     if not stat.S_ISDIR(st.st_mode) or st.st_mode & 0o077:
         raise HTTPException(503, "Android credential storage unavailable")
-    return sessions.Store(directory / "android_sessions.db", lambda uid: user_android_allowed(ns, uid))
+    return sessions.Store(directory / "android_sessions.db",
+                          lambda uid: user_android_allowed(ns, uid)
+                          and (not user_only or uid != ns["_ADMIN_USER_ID"]))
 
 
 def full_cookie_present(request):
@@ -84,8 +93,8 @@ async def full_web_uid(request, ns):
 
 
 def register(app, ns):
-    def store():
-        return credential_store(ns)
+    def store(user_only=False):
+        return credential_store(ns, user_only=user_only)
 
     def signed(request, owner_only=False):
         uid = getattr(request.state, "uid", None)
@@ -98,9 +107,9 @@ def register(app, ns):
         value = request.headers.get("Authorization", "")
         return value[7:] if value.startswith("Bearer ") else ""
 
-    def call(method, *args):
+    def call(method, *args, user_only=False):
         try:
-            return getattr(store(), method)(*args)
+            return getattr(store(user_only=user_only), method)(*args)
         except sessions.AccessDenied:
             raise HTTPException(401, "Подключи NPCore заново") from None
         except sessions.DeviceLimit:
@@ -117,6 +126,14 @@ def register(app, ns):
             raise HTTPException(503, "Установщик пока недоступен")
         return FileResponse(APK_PATH, media_type="application/vnd.android.package-archive",
                             filename="NPCore_0.2.11.apk",
+                            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+    @app.api_route("/api/android/user.apk", methods=["GET", "HEAD"])
+    async def download_user_apk():
+        if not USER_APK_PATH.is_file():
+            raise HTTPException(503, "Пользовательская сборка пока недоступна")
+        return FileResponse(USER_APK_PATH, media_type="application/vnd.android.package-archive",
+                            filename="NPCore_User_0.3.0.apk",
                             headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
     @app.get("/api/android/availability")
@@ -165,14 +182,25 @@ def register(app, ns):
     def full_pair(body: dict):
         return reply({"ok": True, **call("pair", body.get("code"), body.get("name"), True)})
 
-    @app.post("/api/android/full/web-session")
-    def full_web_session(request: Request):
+    @app.post("/api/android/full/user-pair")
+    def full_user_pair(body: dict):
+        return reply({"ok": True, **call("pair", body.get("code"), body.get("name"), True, user_only=True)})
+
+    def issue_web_cookie(request, user_only=False):
         value = token(request)
-        uid = call("authenticate_full", value)
+        uid = call("authenticate_full", value, user_only=user_only)
         response = reply({"ok": True, "uid": uid})
         response.set_cookie(FULL_COOKIE, value, max_age=FULL_COOKIE_TTL,
                             secure=True, httponly=True, samesite="strict", path="/")
         return response
+
+    @app.post("/api/android/full/web-session")
+    def full_web_session(request: Request):
+        return issue_web_cookie(request)
+
+    @app.post("/api/android/full/user-web-session")
+    def full_user_web_session(request: Request):
+        return issue_web_cookie(request, user_only=True)
 
     @app.get("/api/android/devices")
     def devices(request: Request):
