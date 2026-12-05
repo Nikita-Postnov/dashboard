@@ -19,6 +19,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      NPCORE_BOT_DIR: ${{ runner.temp }}/npcore-isolated-bot
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
