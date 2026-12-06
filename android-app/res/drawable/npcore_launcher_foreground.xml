@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 108dp layer, centered 66dp logo. Fractional insets preserve scale at every density. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@mipmap/npcore_launcher"
+    android:inset="19.4444%"/>
