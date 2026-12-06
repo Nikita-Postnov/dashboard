@@ -21,15 +21,15 @@ mkdir -p out/classes out/dex out/generated/ru/npcore/app
 variant="${NPCORE_APP_VARIANT:-owner}"
 manifest=AndroidManifest.xml
 package=ru.npcore.app
-version_code=14
-version_name=0.2.12
+version_code=15
+version_name=0.2.13
 case "$variant" in
   owner) ;;
   user)
     manifest=out/user-manifest.xml
     package=ru.npcore.user
-    version_code=2
-    version_name=0.3.1
+    version_code=3
+    version_name=0.3.2
     /usr/bin/python3 - <<'PY_USER'
 from pathlib import Path
 src = Path("AndroidManifest.xml").read_text(encoding="utf-8")
