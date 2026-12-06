@@ -10,8 +10,8 @@ from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
 
 import android_sessions as sessions
 
-APK_PATH = Path("/root/npcore-android-releases/0.2.12/NPCore_0.2.12.apk")
-USER_APK_PATH = Path("/root/npcore-android-releases/user/0.3.1/NPCore_User_0.3.1.apk")
+APK_PATH = Path("/root/npcore-android-releases/0.2.13/NPCore_0.2.13.apk")
+USER_APK_PATH = Path("/root/npcore-android-releases/user/0.3.2/NPCore_User_0.3.2.apk")
 
 _NATIVE = frozenset({
     ("GET", "/api/android/npcore.apk"),
@@ -125,7 +125,7 @@ def register(app, ns):
         if not APK_PATH.is_file():
             raise HTTPException(503, "Установщик пока недоступен")
         return FileResponse(APK_PATH, media_type="application/vnd.android.package-archive",
-                            filename="NPCore_0.2.12.apk",
+                            filename="NPCore_0.2.13.apk",
                             headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
     @app.api_route("/api/android/user.apk", methods=["GET", "HEAD"])
@@ -133,7 +133,7 @@ def register(app, ns):
         if not USER_APK_PATH.is_file():
             raise HTTPException(503, "Пользовательская сборка пока недоступна")
         return FileResponse(USER_APK_PATH, media_type="application/vnd.android.package-archive",
-                            filename="NPCore_User_0.3.1.apk",
+                            filename="NPCore_User_0.3.2.apk",
                             headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
     @app.get("/api/android/availability")
