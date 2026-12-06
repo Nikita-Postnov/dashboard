@@ -118,7 +118,7 @@ def test_public_user_apk_is_separate(pilot, monkeypatch, tmp_path):
     user.write_bytes(b"synthetic user APK")
     result = pilot.get("/api/android/user.apk")
     assert result.status_code == 200 and result.content == b"synthetic user APK"
-    assert "NPCore_User_0.3.0.apk" in result.headers["content-disposition"]
+    assert "NPCore_User_0.3.1.apk" in result.headers["content-disposition"]
     assert pilot.head("/api/android/user.apk").status_code == 200
     assert pilot.get("/api/android/npcore.apk").content == b"synthetic owner APK"
     assert pilot.post("/api/android/user.apk").status_code == 403
