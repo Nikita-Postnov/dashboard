@@ -10224,13 +10224,13 @@ async def api_reminder_done(rid: int, request: Request = None):
     import reminder_tg_cleanup as _cleanup
     conn = sqlite3.connect(DB_PATH, timeout=15)
     try:
-        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT kind, weekday_time_hhmm, interval_seconds, next_run_utc_ts "
             "FROM reminders WHERE id = ? AND user_id = ? AND enabled IN (?, ?)",
             (rid, _uid, ENABLED_ACTIVE, ENABLED_PAUSED),
         ).fetchone()
         if not row:
+            conn.execute("BEGIN IMMEDIATE")
             if not _cleanup.acknowledge_delivered_once(conn, _uid, rid):
                 return {"ok": False, "error": "not found"}
             _cleanup.stage(conn, rid)
