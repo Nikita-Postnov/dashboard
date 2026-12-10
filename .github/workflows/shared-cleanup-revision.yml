@@ -1,0 +1,19 @@
+name: Shared cleanup refresh regression
+on:
+  pull_request:
+    paths:
+      - miniapp.html
+      - test_shared_cleanup_revision.cjs
+      - .github/workflows/shared-cleanup-revision.yml
+permissions:
+  contents: read
+jobs:
+  shared-cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --test test_shared_cleanup_revision.cjs test_shared_detail_incremental.cjs test_shared_incremental.cjs test_global_incremental_refresh.cjs
