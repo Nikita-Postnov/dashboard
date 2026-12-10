@@ -284,6 +284,9 @@ def ack_delivered_once(reminders_db, uid, rid, now=None):
                 "INSERT OR IGNORE INTO fired_action_claims "
                 "(rem_id,chat_id,msg_id,active) VALUES(?,?,?,1)", match,
             )
+            if inserted.rowcount == 1:
+                import reminder_tg_cleanup
+                reminder_tg_cleanup.stage(c, rid)
             c.commit()
             return inserted.rowcount == 1
         except sqlite3.OperationalError as e:
