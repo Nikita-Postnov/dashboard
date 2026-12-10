@@ -630,6 +630,9 @@ def apply(database, uid, change, now_ts, compute_skip, audit,
         audit.clear(conn, change["id"], tagged)
         if cur.rowcount != 1:
             raise ReminderConflict("Напоминание изменилось во время подтверждения")
+        if action == "done":
+            import reminder_tg_cleanup
+            reminder_tg_cleanup.stage(conn, change["id"])
         conn.commit()
         return {"ok": True, "action": action, "id": change["id"],
                 "next_run_utc_ts": updates.get("next_run_utc_ts", due),
