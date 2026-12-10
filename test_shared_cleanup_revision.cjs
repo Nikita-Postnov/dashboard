@@ -73,11 +73,12 @@ test('slow older response cannot resurrect completed items',async()=>{
 test('changing lists during invite lookup prevents wrong list render',async()=>{
   const {ctx,requests,rendered}=setup();
   ctx._shPicker=true;
-  let resolve;
-  ctx._shInvitable=()=>new Promise(r=>resolve=r);
+  let resolve, entered;
+  const ready = new Promise(r=>entered=r);
+  ctx._shInvitable=()=>new Promise(r=>{resolve=r;entered();});
   const first=ctx._shLoadList(false);
   requests[0].resolve(snapshot(4));
-  await Promise.resolve();
+  await ready;
   ctx._shOpen=8;ctx._shRev=-1;
   resolve([]);
   await first;
