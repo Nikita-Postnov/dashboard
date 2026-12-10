@@ -7413,12 +7413,15 @@ async function _shLoadList(force) {
   var box = document.getElementById('shared-list');
   if (!box || !_shOpen) return;
   var id = _shOpen;
+  var requestedRev = _shRev;
   try {
     var url='/api/shared/' + id + (force ? '' : '?rev=' + _shRev);
     var d = window.NPWorkspace?.readJson ? await window.NPWorkspace.readJson(url) : await (await fetch(url)).json();
     if (_shOpen !== id) return;
+    if (!d.unchanged && Number(d.rev) < Number(_shRev)) return;
     if (!d.ok) { toast(d.error || 'Ошибка'); return; }
     if (d.unchanged) {
+      if (_shRev !== requestedRev) return;
       if (Array.isArray(d.personal_reminder_summary)) {
         var previous = box.querySelector('[data-sh-reminder-badge]');
         var badge = _shReminderBadge({id:id,personal_reminder_summary:d.personal_reminder_summary});
@@ -7427,10 +7430,11 @@ async function _shLoadList(force) {
       }
       return;
     }
-    _shRev = d.rev;
     var people = _shPicker && d.role === 'owner' ? await _shInvitable(id) : null;
+    if (_shOpen !== id || Number(d.rev) < Number(_shRev)) return;
     if (window.NPWorkspace?.deferRender("shared")) return;
     _shRenderList(box, d, people);
+    _shRev = d.rev;
   } catch (e) {
     window.NPWorkspace?.snapshot(box);
     toast('Не удалось обновить список. Введённый текст остаётся в форме');
