@@ -10072,23 +10072,48 @@ async function vaultCardClick(event, id) {
   const key = _vaultKey;
   if (!it || !key) return;
   _vaultCardBusy.add(id);
+  const current = () => _vaultKey === key && _vaultItems.includes(it);
   try {
-    const raw = await _vaultDecrypt(key, _b64ToBytes(it.nonce), _b64ToBytes(it.blob));
-    if (_vaultKey !== key || !_vaultItems.includes(it)) return;
-    const parts = _vaultUnpackPayload(raw).parts;
-    const passwords = [];
-    if (parts.length >= 2 && parts[1].trim()) passwords.push(parts[1]);
-    else if (parts.length === 1 && parts[0].trim()) passwords.push(parts[0]);
-    parts.slice(2).forEach(function (field) {
-      const pair = _vfSplit(field);
-      if (/^(?:пароль|password)(?:\s*\d+)?$/i.test(pair.k) && pair.v) {
-        passwords.push(pair.v);
-      }
-    });
-    if (passwords.length === 1) copyNoteText(_vaultPasswordOnly(passwords[0]));
-    else await vaultShow(id);
+    const result = (async function () {
+      const raw = await _vaultDecrypt(key, _b64ToBytes(it.nonce), _b64ToBytes(it.blob));
+      if (!current()) return {action:'cancel'};
+      const parts = _vaultUnpackPayload(raw).parts;
+      const passwords = [];
+      if (parts.length >= 2 && parts[1].trim()) passwords.push(_vaultPasswordOnly(parts[1]));
+      else if (parts.length === 1 && parts[0].trim()) passwords.push(_vaultPasswordOnly(parts[0]));
+      parts.slice(2).forEach(function (field) {
+        const pair = _vfSplit(field);
+        if (/^(?:пароль|password)(?:\s*\d+)?$/i.test(pair.k) && pair.v) passwords.push(pair.v);
+      });
+      const nonempty = passwords.filter(p => p.length);
+      return nonempty.length === 1 ? {action:'copy', password:nonempty[0]} : {action:'show'};
+    })();
+    // WebKit and embedded browsers can require the clipboard request to start
+    // during the click, not after WebCrypto's asynchronous decryption.
+    let write = null;
+    if (navigator.clipboard && typeof navigator.clipboard.write === 'function'
+        && typeof ClipboardItem === 'function' && typeof Blob === 'function') {
+      const blob = result.then(value => {
+        if (!current() || value.action !== 'copy') throw Error('Clipboard cancelled');
+        return new Blob([value.password], {type:'text/plain'});
+      });
+      blob.catch(() => {});
+      try {
+        write = Promise.resolve(navigator.clipboard.write([
+          new ClipboardItem({'text/plain':blob})
+        ])).then(() => true, () => false);
+      } catch (_) {}
+    }
+    const value = await result;
+    if (!current() || value.action === 'cancel') return;
+    if (value.action === 'show') { await vaultShow(id); return; }
+    if (write && await write) {
+      if (current()) toast('⎘ Скопировано');
+    } else if (current()) {
+      await copyNoteText(value.password);
+    }
   } catch (_) {
-    toast('Не удалось расшифровать');
+    if (current()) toast('Не удалось расшифровать');
   } finally {
     _vaultCardBusy.delete(id);
   }
@@ -12972,10 +12997,16 @@ window.todayMore = function (btn) {
     prev.parentNode.removeChild(prev);
   }
 };
+const _todayDoneRemPending = new Set();
 window.todayDoneRem = async function (id) {
-  try { await fetch('/api/reminders/' + id + '/done', { method: 'POST' }); }
-  catch (e) {}
-  loadToday();
+  if (_todayDoneRemPending.has(id)) return;
+  _todayDoneRemPending.add(id);
+  try {
+    const response = await fetch('/api/reminders/' + id + '/done', { method: 'POST' });
+    const data = await response.json();
+    if (!response.ok || !data.ok) toast('Не удалось отметить: ' + (data.error || 'ошибка'));
+  } catch (e) { toast('Ошибка сети'); }
+  finally { _todayDoneRemPending.delete(id); loadToday(); }
 };
 window.todaySkipRem = async function (id) {
   try { await fetch('/api/reminders/' + id + '/skip', { method: 'POST' }); }
@@ -16685,28 +16716,36 @@ function copyNotesPreset() {
   }
   fallback();
 }
-function copyNoteText(text) {
+async function copyNoteText(text) {
   var t = String(text || '');
-  if (!t) return;
-  function _ok() { if (typeof toast === 'function') toast('\u2398 \u0421\u043a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u043d\u043e'); }
-  function _fallback() {
-    try {
-      var ta = document.createElement('textarea');
-      ta.value = t;
-      ta.style.cssText = 'position:fixed;left:-9999px;top:0;';
-      document.body.appendChild(ta);
-      ta.focus(); ta.select();
-      var done = document.execCommand('copy');
-      document.body.removeChild(ta);
-      if (done) { _ok(); return; }
-    } catch (e) {}
-    if (typeof toast === 'function') toast('\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0441\u043a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u0442\u044c');
+  if (!t) return false;
+  function _ok() { if (typeof toast === 'function') toast('⎘ Скопировано'); return true; }
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(t);
+      return _ok();
+    }
+  } catch (_) {}
+  var ta, previousFocus;
+  try {
+    previousFocus = document.activeElement;
+    ta = document.createElement('textarea');
+    ta.value = t;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+    document.body.appendChild(ta);
+    ta.focus(); ta.select();
+    if (typeof ta.setSelectionRange === 'function') ta.setSelectionRange(0, t.length);
+    if (document.execCommand('copy')) return _ok();
+  } catch (_) {}
+  finally {
+    if (ta && ta.parentNode) ta.parentNode.removeChild(ta);
+    if (previousFocus && typeof previousFocus.focus === 'function') {
+      try { previousFocus.focus({preventScroll:true}); } catch (_) {}
+    }
   }
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(t).then(_ok).catch(_fallback);
-  } else {
-    _fallback();
-  }
+  if (typeof toast === 'function') toast('Не удалось скопировать');
+  return false;
 }
 // Тексты активных напоминаний — чтобы подсветить колокол на записях,
 // у которых уже есть напоминание. Сверка по тексту (простое совпадение).
