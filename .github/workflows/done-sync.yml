@@ -31,4 +31,4 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install pytest starlette
       - run: python -m py_compile dashboard.py reminder_tg_cleanup.py quick_reminder_changes.py desk_link.py todo_auto_reminders.py
-      - run: python -m pytest -q test_reminder_tg_cleanup.py test_reminder_done_no_double_skip.py test_reminder_precomplete.py test_todo_reminder_reconciliation.py
+      - run: python -m pytest --noconftest -q test_reminder_tg_cleanup.py test_reminder_done_no_double_skip.py test_reminder_precomplete.py test_todo_reminder_reconciliation.py
