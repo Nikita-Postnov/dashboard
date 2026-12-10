@@ -16716,7 +16716,8 @@ function copyNotesPreset() {
   }
   fallback();
 }
-async function copyNoteText(text) {
+function copyNoteText(text) {
+  return (async function () {
   var t = String(text || '');
   if (!t) return false;
   function _ok() { if (typeof toast === 'function') toast('⎘ Скопировано'); return true; }
@@ -16746,6 +16747,7 @@ async function copyNoteText(text) {
   }
   if (typeof toast === 'function') toast('Не удалось скопировать');
   return false;
+  })();
 }
 // Тексты активных напоминаний — чтобы подсветить колокол на записях,
 // у которых уже есть напоминание. Сверка по тексту (простое совпадение).
