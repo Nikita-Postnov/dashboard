@@ -32,7 +32,7 @@ jobs:
       - name: Check Python syntax
         run: python -m py_compile dashboard.py reminder_schedule_audit.py test_reminder_precomplete.py
       - name: Isolated reminder API regression
-        run: python -m pytest -q test_reminder_precomplete.py test_reminder_done_no_double_skip.py
+        run: python -m pytest --noconftest -q test_reminder_precomplete.py test_reminder_done_no_double_skip.py
       - name: MiniApp reminder UI regression
         run: |
           node --test --test-concurrency=1 \
