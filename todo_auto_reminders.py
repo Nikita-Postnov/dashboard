@@ -59,6 +59,13 @@ def sync(uid, todo, database, chat_for_user, removed=False):
                     "WHERE id=? AND user_id=? AND enabled IN (1,2)",
                     (rid, uid),
                 )
+                if removed or todo.get("done"):
+                    owned = connection.execute(
+                        "SELECT 1 FROM reminders WHERE id=? AND user_id=?", (rid, uid)
+                    ).fetchone()
+                    if owned:
+                        import reminder_tg_cleanup
+                        reminder_tg_cleanup.stage(connection, rid)
                 connection.execute(
                     "DELETE FROM todo_auto_reminders "
                     "WHERE user_id=? AND record_uid=?",

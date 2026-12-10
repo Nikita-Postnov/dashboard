@@ -10178,60 +10178,37 @@ async def api_reminder_skip(rid: int, request: Request = None):
 
 
 def _tg_cleanup_rem_msgs(rid: int) -> int:
-    """Гасит сообщения напоминания в чате.
+    import reminder_tg_cleanup
+    return reminder_tg_cleanup.drain(DB_PATH, _bot_token(), _groq_proxy_url(), rid)
 
-    У самого первого (оригинального) снимает кнопки,
-    остальные повторы удаляет.
-    """
-    import logging
-    import httpx
-    log = logging.getLogger("dashboard")
-    token = _bot_token()
-    if not token:
-        log.warning("rem cleanup: no bot token")
-        return 0
-    conn = sqlite3.connect(DB_PATH)
-    try:
-        rows = conn.execute(
-            "SELECT chat_id, msg_id, ts FROM rem_msgs WHERE rem_id=? ORDER BY ts ASC, msg_id ASC",
-            (rid,)).fetchall()
-    except Exception as e:
-        log.warning("rem cleanup: select failed id=%s err=%r", rid, e)
-        rows = []
-    finally:
-        conn.close()
-    log.info("rem cleanup start | id=%s rows=%s %s", rid, len(rows),
-             [(r[1], r[2]) for r in rows])
-    if not rows:
-        return 0
-    base = "https://api.telegram.org/bot%s/" % token
-    done = 0
-    try:
-        with httpx.Client(proxy=_groq_proxy_url(), timeout=15) as c:
-            for idx, (cid, mid, _ts) in enumerate(rows):
-                act = "editMessageReplyMarkup" if idx == 0 else "deleteMessage"
-                try:
-                    r = c.post(base + act, json={"chat_id": cid, "message_id": mid})
-                    if r.status_code == 200:
-                        done += 1
-                    else:
-                        log.warning("rem cleanup: %s mid=%s -> %s %s",
-                                    act, mid, r.status_code, r.text[:200])
-                except Exception as e:
-                    log.warning("rem cleanup: %s mid=%s err=%r", act, mid, e)
-    except Exception as e:
-        log.warning("rem cleanup: client failed id=%s err=%r", rid, e)
-    # Чистим таблицу только после обработки.
-    conn = sqlite3.connect(DB_PATH)
-    try:
-        conn.execute("DELETE FROM rem_msgs WHERE rem_id=?", (rid,))
-        conn.commit()
-    except Exception as e:
-        log.warning("rem cleanup: delete rows failed id=%s err=%r", rid, e)
-    finally:
-        conn.close()
-    log.info("rem cleanup done | id=%s ok=%s/%s", rid, done, len(rows))
-    return done
+
+_tg_done_retry_task = None
+
+
+@app.on_event("startup")
+async def _start_tg_done_retry():
+    global _tg_done_retry_task
+    async def loop():
+        import reminder_tg_cleanup
+        while True:
+            try:
+                await asyncio.to_thread(reminder_tg_cleanup.drain, DB_PATH,
+                                        _bot_token(), _groq_proxy_url())
+            except Exception:
+                import logging
+                logging.getLogger("dashboard").warning("Telegram Done retry failed")
+            await asyncio.sleep(15)
+    if _tg_done_retry_task is None or _tg_done_retry_task.done():
+        _tg_done_retry_task = asyncio.create_task(loop())
+
+
+@app.on_event("shutdown")
+async def _stop_tg_done_retry():
+    global _tg_done_retry_task
+    if _tg_done_retry_task is not None:
+        _tg_done_retry_task.cancel()
+        await asyncio.gather(_tg_done_retry_task, return_exceptions=True)
+        _tg_done_retry_task = None
 
 
 @app.post("/api/reminders/{rid}/done")
@@ -10244,7 +10221,8 @@ async def api_reminder_done(rid: int, request: Request = None):
     утечёт в следующий цикл.
     """
     import time as _t
-    conn = sqlite3.connect(DB_PATH)
+    import reminder_tg_cleanup as _cleanup
+    conn = sqlite3.connect(DB_PATH, timeout=15)
     try:
         row = conn.execute(
             "SELECT kind, weekday_time_hhmm, interval_seconds, next_run_utc_ts "
@@ -10252,7 +10230,14 @@ async def api_reminder_done(rid: int, request: Request = None):
             (rid, _uid, ENABLED_ACTIVE, ENABLED_PAUSED),
         ).fetchone()
         if not row:
-            return {"ok": False, "error": "not found"}
+            conn.execute("BEGIN IMMEDIATE")
+            if not _cleanup.acknowledge_delivered_once(conn, _uid, rid):
+                return {"ok": False, "error": "not found"}
+            _cleanup.stage(conn, rid)
+            conn.commit()
+            conn.close()
+            removed = await asyncio.to_thread(_tg_cleanup_rem_msgs, rid)
+            return {"ok": True, "next_run": None, "removed": removed}
         kind, wt, interval, cur_ts = row[0], row[1], row[2], row[3]
         now_ts = int(_t.time())
         if str(kind) == "once":
@@ -10286,8 +10271,10 @@ async def api_reminder_done(rid: int, request: Request = None):
                 (int(nxt), ENABLED_ACTIVE, rid, _uid, int(cur_ts)),
             )
         _rem_audit.clear(conn, rid, _tagged)
-        conn.commit()
         affected = cur.rowcount
+        if affected:
+            _cleanup.stage(conn, rid)
+        conn.commit()
     finally:
         conn.close()
     if not affected:

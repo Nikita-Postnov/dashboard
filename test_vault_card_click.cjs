@@ -181,3 +181,78 @@ test('card markup routes clicks, does not open edit on hold or copy title', () =
   assert.doesNotMatch(renderSource,/_vaultPressStart|_vaultPressEnd|oncontextmenu/);
   assert.doesNotMatch(renderSource,/copyNoteText\(this\.dataset\.full\)/);
 });
+
+test('additional password containing a colon and space is copied verbatim', async () => {
+  const f=setup('user |  | Пароль: prefix: secret-value');
+  await f.context.vaultCardClick(f.evt,7);
+  assert.deepEqual(f.copyWrites,['prefix: secret-value']);
+});
+
+test('clipboard write starts before slow decryption resolves', async () => {
+  const f=setup('user | only-pass');
+  let unlock, calls=0;
+  f.context._vaultDecrypt=()=>new Promise(resolve=>{unlock=resolve;});
+  f.context.Blob=Blob;
+  f.context.ClipboardItem=class { constructor(data){this.data=data;} };
+  f.context.navigator.clipboard.write=async items=>{
+    calls++;
+    const blob=await items[0].data['text/plain'];
+    f.copyWrites.push(await blob.text());
+  };
+  const pending=f.context.vaultCardClick(f.evt,7);
+  assert.equal(calls,1);
+  assert.deepEqual(f.copyWrites,[]);
+  unlock('user | only-pass');
+  await pending;
+  assert.deepEqual(f.copyWrites,['only-pass']);
+  assert.deepEqual(f.notifications,['⎘ Скопировано']);
+});
+
+test('deferred clipboard never copies or clears data with multiple passwords', async () => {
+  const f=setup('user | main | Пароль: second');
+  f.context.Blob=Blob;
+  f.context.ClipboardItem=class {constructor(data){this.data=data;}};
+  f.context.navigator.clipboard.write=async items=>{
+    const blob=await items[0].data['text/plain'];
+    f.copyWrites.push(await blob.text());
+  };
+  await f.context.vaultCardClick(f.evt,7);
+  assert.deepEqual(f.copyWrites,[]);
+  assert.deepEqual(f.expanded,[7]);
+});
+
+test('deferred clipboard refuses a password after locking the vault', async () => {
+  const f=setup('user | secret');
+  let unlock;
+  f.context._vaultDecrypt=()=>new Promise(resolve=>{unlock=resolve;});
+  f.context.Blob=Blob;
+  f.context.ClipboardItem=class {constructor(data){this.data=data;}};
+  f.context.navigator.clipboard.write=async items=>{
+    const blob=await items[0].data['text/plain'];
+    f.copyWrites.push(await blob.text());
+  };
+  const pending=f.context.vaultCardClick(f.evt,7);
+  f.context._vaultKey=null;
+  unlock('user | secret');
+  await pending;
+  assert.deepEqual(f.copyWrites,[]);
+});
+
+test('native clipboard synchronous failure still uses safe fallback', async () => {
+  const f=setup('user | secret');
+  let removed=false, value='';
+  const body={
+    appendChild(ta){ta.parentNode=this;},
+    removeChild(ta){removed=true;ta.parentNode=null;},
+  };
+  f.context.navigator.clipboard.writeText=()=>{throw new Error('Unsupported');};
+  f.context.document={
+    body,
+    createElement(){return {style:{},setAttribute(){},focus(){},select(){value=this.value;}};},
+    execCommand(cmd){assert.equal(cmd,'copy');return true;},
+  };
+  await f.context.vaultCardClick(f.evt,7);
+  assert.equal(value,'secret');
+  assert.equal(removed,true);
+  assert.deepEqual(f.notifications,['⎘ Скопировано']);
+});
