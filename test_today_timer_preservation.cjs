@@ -18,6 +18,7 @@ function setup() {
   w.eval(`
     var _todayFxSequence = 0;
     function loadSharedWidget(){}
+    function _todaySharedWidgetBoot(){loadSharedWidget(false);}
     async function _cachedJson(){return {reminders:[],todos:[]};}
     function _renderToday(){return '<div class="today-sec">Новые данные</div>';}
     function _patchTodayDOM(box,markup){box.innerHTML=markup;}
