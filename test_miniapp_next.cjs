@@ -143,11 +143,11 @@ function mountNavigation(options = {}) {
   return {toolbar, body, style, menu, api:window.NPMiniappNext, pref, windowCallbacks};
 }
 
-test('main navigation has only two equal, large, bold buttons', () => {
+test('main navigation has three equal, large, bold buttons', () => {
   const {toolbar, style} = mountNavigation();
-  assert.equal(toolbar.children.length, 2);
+  assert.equal(toolbar.children.length, 3);
   assert.deepEqual(toolbar.children.map(button => button.textContent),
-    ['☰ Разделы', '🔎 Поиск']);
+    ['☰ Разделы', '🔎 Поиск', '＋ Добавить']);
   assert.match(style.textContent, /flex:1 1 0/);
   assert.match(style.textContent, /min-height:56px/);
   assert.match(style.textContent, /font-weight:750/);
@@ -324,7 +324,7 @@ function tabSearchFixture(options = {}) {
   vm.runInNewContext(code,{window,document,navigator:{onLine:false},
     setTimeout(){return 1;},clearTimeout(){},console,
     fetch:async()=>({ok:true,json:async()=>({groups:{}})}),
-    AbortController});
+    AbortController,URLSearchParams});
   listeners.DOMContentLoaded();
   const api=window.NPMiniappNext;
   api.openSearch();
@@ -413,9 +413,9 @@ test('navigation suggestion uses text nodes, not raw user-controlled HTML',()=>{
 
 test('compact navigation works without legacy tab-search widget', () => {
   const {toolbar,body,menu} = mountNavigation();
-  assert.equal(toolbar.children.length, 2);
+  assert.equal(toolbar.children.length, 3);
   assert.equal(menu.id, 'np-next-tab-menu');
-  assert.match(code, /tabsMenu\.parentNode\.insertBefore\(toolbar,tabsMenu\)/);
+  assert.match(code, /tabsMenu\.parentNode\.insertBefore\(toolbar,pins\)/);
   assert.doesNotMatch(code, /np-tab-search|NPTabSearch/);
   assert.equal(body.classList.contains('np-next-compact'), true);
   toolbar.children[0].onclick();
@@ -429,7 +429,7 @@ test('only unified search is offered, legacy field and handlers are absent', () 
   assert.match(html, /<div class="tabs">/);
   assert.ok(html.includes('src="/miniapp/next.js?v=20261202-recent-sections1"'), 'current versioned unified search asset is loaded');
   const {toolbar,api} = mountNavigation();
-  assert.equal(toolbar.children.length, 2);
+  assert.equal(toolbar.children.length, 3);
   assert.equal(toolbar.children[1].textContent,'🔎 Поиск');
   assert.equal(typeof api.openSearch,'function');
 });
