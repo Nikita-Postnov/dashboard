@@ -672,7 +672,7 @@
     if(!button){button=make('button');button.id='np-next-continue';button.type='button';button.style.gridColumn='1 / -1';host.append(button);}
     const previous=matchingTabs('').find(tab=>!['today','game'].includes(tab.dataset.tab));
     button.hidden=activeTab!=='today'||!previous;
-    if(previous){button.textContent='Продолжить: '+previous.querySelector('.tab-label').textContent;button.onclick=()=>{if(availableTab(previous))previous.click();};}
+    if(previous){button.textContent='Продолжить: '+previous.querySelector('.tab-label').textContent;button.onclick=()=>{if(searchableTabs().includes(previous))previous.click();};}
   };
   function actionDialog(title){
     document.getElementById('np-ux-sheet')?.remove();document.getElementById('np-trash-sheet')?.remove();

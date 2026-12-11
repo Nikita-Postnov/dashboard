@@ -291,7 +291,15 @@
     }
     composer.append(context,input,file,actions);history({replace:true});
   }
-  function open(){if(dialog.open)return;dialog.showModal();showList();timer=setInterval(()=>{if(dialog.open&&!document.hidden&&mode==='chat'&&!search&&!busy&&!editing)history({replace:rows.size===0});},8000);}
+  function open(){
+    if(dialog.open)return;
+    dialog.showModal();
+    // This dialog is outside the normal tab switcher. Record only a real open.
+    try{
+      window.NPMiniappNext?.recordTabVisit?.('android-telegram');
+      window.NPMiniappNext?.refreshContinue?.();
+    }catch(_){}
+    showList();timer=setInterval(()=>{if(dialog.open&&!document.hidden&&mode==='chat'&&!search&&!busy&&!editing)history({replace:rows.size===0});},8000);}
   window.NPCoreTelegramBack=()=>{if(!dialog.open)return false;if(viewer){closeViewer();return true;}if(mode==='list')dialog.close();else showList();return true;};
   dialog.addEventListener('close',()=>{epoch++;clearInterval(timer);stopRecording();clearMedia();rows.clear();drafts.clear();body.replaceChildren();composer.replaceChildren();status.textContent='';mode='';peer=null;});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stopRecording();});
