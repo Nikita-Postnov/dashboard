@@ -88,9 +88,6 @@ def _read(path, expected_type):
 
 def _write(path, raw, data, *, removed_versions=None, restored=(), trash=None):
     path = Path(path)
-    if trash is not None:
-        import record_trash
-        record_trash.capture_json(trash[0], path, raw, data, trash[1])
     record_history.prepare(path, raw, data, removed_versions=removed_versions, restored=restored)
     metadata = path.stat() if path.exists() else None
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".attachment-create-", suffix=".tmp")
@@ -105,7 +102,19 @@ def _write(path, raw, data, *, removed_versions=None, restored=(), trash=None):
         current = path.read_bytes() if path.exists() else b""
         if current != raw:
             raise quick_notes.NoteConflict("Записи изменились во время сохранения; повтори запрос")
-        os.replace(temporary, path)
+        tokens = []
+        if trash is not None:
+            import record_trash
+            tokens = record_trash.capture_json(trash[0], path, raw, data, trash[1])
+        try:
+            os.replace(temporary, path)
+        except OSError:
+            if tokens:
+                try:
+                    record_trash.discard_unpublished(trash[0], tokens)
+                except Exception:
+                    pass
+            raise
     finally:
         Path(temporary).unlink(missing_ok=True)
 
