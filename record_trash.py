@@ -120,6 +120,12 @@ def protected_ids(db, kind):
             "SELECT rid FROM np_personal_trash WHERE kind=? AND deleted_at>?", (kind, int(time.time()) - TTL))}
 
 
+def next_todo_id(db, uid, ids):
+    with closing(connect(db)) as conn:
+        row = conn.execute("SELECT COALESCE(MAX(rid),0) FROM np_personal_trash WHERE uid=? AND kind='todo'", (uid,)).fetchone()
+        return max([int(row[0]), 0, *ids]) + 1
+
+
 def tokens_for(db, uid, kind, ids):
     if not ids:
         return []
@@ -211,8 +217,15 @@ class Trash:
                 payload = json.loads(row["payload"])
                 item, rid = payload["record"], row["rid"]
                 raw, data = record_attachments._read(path, list if kind == "note" else dict)
-                if any(existing == rid for _, existing, _, _ in record_history.entries(data, kind)):
-                    raise HTTPException(409, "Номер записи уже занят; восстановление не выполнено")
+                for owner, existing, _, other in record_history.entries(data, kind):
+                    if existing != rid:
+                        continue
+                    if kind == "note" or owner == str(uid):
+                        raise HTTPException(409, "Номер записи уже занят; восстановление не выполнено")
+                    own_files = {a.get("id") for a in item.get("attachments") or [] if isinstance(a, dict) and a.get("id")}
+                    foreign_files = {a.get("id") for a in other.get("attachments") or [] if isinstance(a, dict) and a.get("id")}
+                    if own_files & foreign_files:
+                        raise HTTPException(409, "Идентификаторы вложений совпадают; восстановление остановлено")
                 if kind == "note":
                     if not self.env["_note_owned"](item, uid):
                         raise HTTPException(409, "Владелец записи не совпадает")
