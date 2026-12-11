@@ -1,0 +1,29 @@
+name: NPCore assistant plans
+on:
+  pull_request:
+    paths:
+      - dashboard.py
+      - miniapp.html
+      - miniapp_overview.js
+      - quick_assistant_plan.py
+      - test_quick_assistant_plan.py
+      - test_miniapp_assistant_plan.cjs
+      - .github/workflows/npcore-assistant-plans.yml
+  workflow_dispatch:
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: python -m pip install fastapi
+      - run: npm ci
+      - run: python -m py_compile dashboard.py quick_assistant_plan.py
+      - run: python -m unittest -v test_quick_assistant_plan.py test_quick_task_changes.py test_quick_task_edit.py test_quick_intent_router.py
+      - run: node --test test_miniapp_assistant_plan.cjs test_quick_destinations.cjs test_quick_draft.cjs test_quick_shared_entry.cjs test_quick_voice_ai_ui.cjs test_miniapp_overview.cjs test_miniapp_next.cjs

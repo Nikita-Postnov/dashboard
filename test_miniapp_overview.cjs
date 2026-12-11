@@ -139,7 +139,7 @@ test('all 30 real MiniApp navigation sections and six creation commands appear',
   const paths = actual.filter(item=>item.id.startsWith('tab:'));
   assert.equal(paths.length, sampleNav.length);
   assert.deepEqual(Array.from(paths, item=>item.id), sampleNav.map(row=>'tab:'+row[0]));
-  const create = actual.filter(item=>!item.id.startsWith('tab:'));
+  const create = actual.filter(item=>item.category==='create');
   assert.deepEqual(Array.from(create, item=>item.id),
     ['voice','text','reminder','todo','note','expense']);
   assert.equal(actual.some(item => item.id === 'tab:memes'), true,
@@ -148,7 +148,7 @@ test('all 30 real MiniApp navigation sections and six creation commands appear',
     'the New meme quick action must not be shown');
   const menu = openCenter(f.window);
   assert.equal(menu.hidden,false);
-  assert.equal(menu.querySelectorAll('[data-action-id]').length,36);
+  assert.equal(menu.querySelectorAll('[data-action-id]').length,37);
   assert.match(menu.textContent,/Создать и добавить/);
   assert.match(menu.textContent,/Финансы и покупки/);
   assert.match(menu.textContent,/Система и настройки/);
@@ -167,7 +167,7 @@ test('All Actions opens the shared search and routes real creation handlers', ()
   assert.equal(menu.hidden,true,'only the unified search should remain open');
   assert.equal(f.window.document.getElementById('np-actions-trigger').getAttribute('aria-expanded'),'false');
   openCenter(f.window);
-  assert.equal(menu.querySelectorAll('[data-action-id]').length,36);
+  assert.equal(menu.querySelectorAll('[data-action-id]').length,37);
 
   menu.querySelector('[data-action-id="expense"]').click();
   assert.deepEqual(f.navigation,[['expenses',undefined]]);
@@ -194,7 +194,7 @@ test('hidden and unavailable tabs cannot be searched or launched', async () => {
   nav.querySelector('[data-tab="notes"]').classList.remove('np-tab-hidden');
   await new Promise(resolve=>f.window.setTimeout(resolve,0));
   const expected = f.window.NPMiniappOverview.listActions();
-  assert.equal(expected.length,33);
+  assert.equal(expected.length,34);
   assert.equal(menu.querySelectorAll('[data-action-id]').length,expected.length);
   assert.equal(f.window.NPMiniappOverview.listActions().some(a=>a.id==='note'),true);
 });
@@ -295,5 +295,23 @@ test('planning is available only through the existing actions menu, not a new To
     assert.equal(menu.hidden,true);
     f.window.document.querySelector('[data-tab="today"]').classList.add('np-tab-hidden');
     assert.equal(f.window.NPMiniappOverview.listActions().some(a=>a.id==='planning-tools'),false);
+  } finally {f.dom.window.close();}
+});
+
+test('assistant uses the existing QuickAdd overlay without adding a Today launcher', () => {
+  const f=fixture(null,navigationMarkup());
+  try {
+    const menu=openCenter(f.window);
+    const action=menu.querySelector('[data-action-id="assistant"]');
+    assert.ok(action);
+    action.click();
+    assert.equal(menu.hidden,true);
+    assert.equal(f.voice.length,1);
+    assert.equal(f.voice[0].autoVoice,false);
+    assert.equal(f.voice[0].assistant,true);
+    assert.deepEqual(f.navigation,[]);
+    assert.equal(f.window.document.getElementById('np-assistant-launch'),null);
+    f.window.document.querySelector('[data-tab="today"]').hidden=true;
+    assert.equal(f.window.NPMiniappOverview.listActions().some(a=>a.id==='assistant'),false);
   } finally {f.dom.window.close();}
 });

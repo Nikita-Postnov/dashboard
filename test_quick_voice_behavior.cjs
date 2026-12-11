@@ -9,7 +9,7 @@ const end = html.indexOf('\n</script>', start);
 assert.ok(start >= 0 && end > start);
 const source = html.slice(start, end);
 
-async function scenario(answer, initial = '') {
+async function scenario(answer, initial = '', plan = null) {
   let recorder;
   let parses = 0;
   const elements = {};
@@ -69,6 +69,8 @@ async function scenario(answer, initial = '') {
     setTimeout() {},
     qaddGo() { parses++; },
     _qaResetParsed() {},
+    _qaPlanIdle() { return Boolean(plan && plan.active === null); },
+    _qaPlanStep() { return plan && plan.active !== null ? plan.steps[plan.active] : null; },
     toast() {},
   };
   context.window = context;
@@ -76,8 +78,10 @@ async function scenario(answer, initial = '') {
   vm.runInContext(source, context);
 
   await context.qaddMic();
-  recorder.ondataavailable({data: {size: 1}});
-  await recorder.onstop();
+  if (recorder) {
+    recorder.ondataavailable({data: {size: 1}});
+    await recorder.onstop();
+  }
 
   return {
     text: element('qadd-in').value,
@@ -129,4 +133,13 @@ test('Неизвестная ошибка не выводит бессмысле
   const r = await scenario({ok: false});
   assert.match(r.message, /Не удалось распознать речь/);
   assert.equal(r.parses, 0);
+});
+
+test('Ожидающий выбора шаг или частично выполненный шаг не запускает микрофон', async () => {
+  for (const plan of [{active:null,steps:[]},{active:0,steps:[{partial:true}]}]) {
+    const r = await scenario({ok:true,text:'Купить молоко'},'Текущий план',plan);
+    assert.deepEqual(r.requests,[]);
+    assert.equal(r.text,'Текущий план');
+    assert.equal(r.parses,0);
+  }
 });

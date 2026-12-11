@@ -20033,6 +20033,7 @@ window._storagePreview=function(rel,name,kind){
       </div>
     </div>
     <div id="qadd-voice-error" role="status" aria-live="polite" style="display:none;margin-bottom:8px;font-weight:600;">Не удалось распознать речь</div>
+    <div id="qadd-assistant-plan" hidden style="margin-bottom:10px;overflow-wrap:anywhere"></div>
     <textarea id="qadd-in" placeholder="Что записать?" spellcheck="true" lang="ru" oninput="_qaVoiceError(false);_qaResetParsed()"></textarea>
     <div class="qadd-row">
       <button class="qadd-mic" id="qadd-mic" onclick="qaddMic()" title="Голосом">🎤</button>
@@ -20163,12 +20164,125 @@ window._storagePreview=function(rel,name,kind){
 var _qaItems = [];
 var _qaAnswer = null;
 var _qaFiles = [];
+var _qaAssistantMode = false, _qaPlan = null, _qaAssistantOwner = null;
+function _qaOwnerNow() {
+  var uid = Number(window.Telegram?.WebApp?.initDataUnsafe?.user?.id);
+  return Number.isSafeInteger(uid) && uid > 0 ? uid : null;
+}
+function _qaGuardOwner() {
+  if (!_qaAssistantMode || _qaAssistantOwner === _qaOwnerNow()) return true;
+  _qaPlan = null; _qaAnswer = null; _qaItems = []; _qaFiles = [];
+  _qaAssistantMode = false; _qaAssistantOwner = null;
+  document.getElementById('qadd-in').value = '';
+  toast('Аккаунт изменился. Открой помощник заново.');
+  return false;
+}
+function _qaPlanIdle() { return Boolean(_qaPlan && _qaPlan.active === null); }
+function _qaPlanStep() { return _qaPlan && _qaPlan.active !== null ? _qaPlan.steps[_qaPlan.active] : null; }
+function _qaRenderPlan() {
+  var host = document.getElementById('qadd-assistant-plan');
+  if (!host) return;
+  var input = document.getElementById('qadd-in');
+  var busy = document.getElementById('qadd-go').disabled;
+  var step = _qaPlanStep();
+  host.hidden = !_qaAssistantMode;
+  // Do not touch ordinary QuickAdd controls unless this mode previously owned them.
+  if (!_qaAssistantMode) {
+    if (host.dataset.active === '1') {
+      input.readOnly = false; host.dataset.active = '';
+      host.replaceChildren();
+    }
+    return;
+  }
+  host.dataset.active = '1';
+  input.readOnly = _qaPlanIdle() || Boolean(step && step.partial);
+  input.placeholder = _qaPlanIdle() ? 'Выбери шаг плана' : 'Что выполнить или узнать?';
+  var mode = document.getElementById('qadd-route-mode');
+  if (mode && _qaPlan) mode.disabled = true;
+  var disabled = busy ? ' disabled' : '';
+  if (!_qaPlan) {
+    host.innerHTML = '<div class="qadd-it"><strong>✨ ИИ-помощник NPCore</strong>' +
+      '<div class="qadd-note">Напиши или надиктуй одну либо несколько команд. Несколько команд можно разделить точкой с запятой или словами «затем», «и напомни». Перед изменением покажу предпросмотр.</div>' +
+      '<div class="qadd-note">Пример: Перенеси все просроченные задачи на завтра в 09:00; напомни мне проверить задачи завтра в 09:00.</div></div>';
+    return;
+  }
+  var completed = _qaPlan.steps.filter(function (entry) { return entry.status === 'done'; }).length;
+  var nextIndex = _qaPlan.steps.findIndex(function (entry) { return entry.status === 'pending'; });
+  var pending = nextIndex !== -1;
+  var labels = {pending:'Ожидает проверки',done:'Подтверждён',queued:'В очереди, сервер ещё не подтвердил',skipped:'Пропущен',partial:'Частично выполнен'};
+  host.innerHTML = '<div class="qadd-it"><strong>План действий · ' + completed + ' из ' + _qaPlan.steps.length + ' подтверждено</strong>' +
+    '<div class="qadd-note">Шаги проверяются и сохраняются отдельно. Отмена плана не отменяет уже подтверждённые операции.</div>' +
+    _qaPlan.steps.map(function (entry, i) {
+      var active = _qaPlan.active === i;
+      return '<div class="qadd-destination" style="border-top:1px solid var(--border,#555);padding-top:8px;margin-top:8px">' +
+        '<strong>' + (i + 1) + '. ' + escHtml(entry.text) + '</strong>' +
+        '<div class="qadd-note">' + (active ? 'В работе' : labels[entry.status]) + '</div>' +
+        (i === nextIndex && _qaPlan.active === null ? '<button type="button"' + disabled +
+          ' onclick="_qaPlanSelect(' + i + ')">Проверить шаг</button>' : '') + '</div>';
+    }).join('') +
+    (step ? '<div class="qadd-note">Активный шаг: ' + (_qaPlan.active + 1) + '. ' +
+      (step.partial ? 'Часть записей уже сохранена. Проверь оставшиеся перед повторной отправкой.' : 'Проверь результат ниже. Никаких изменений без твоего подтверждения.') + '</div>' +
+      '<button type="button"' + disabled + ' onclick="_qaPlanSkip()">Пропустить оставшуюся часть шага</button>'
+      : '<button type="button"' + disabled + ' onclick="_qaPlanEnd()">' +
+      (pending ? 'Отменить оставшиеся шаги' : 'Завершить план') + '</button>') + '</div>';
+}
+window._qaPlanSelect = function (index) {
+  if (!_qaGuardOwner()) { _qaRender(); return; }
+  if (!_qaPlanIdle() || document.getElementById('qadd-go').disabled ||
+      _qaItems.length || _qaFiles.length || !Number.isInteger(index) ||
+      !_qaPlan.steps[index] || _qaPlan.steps[index].status !== 'pending' ||
+      index !== _qaPlan.steps.findIndex(function (entry) { return entry.status === 'pending'; })) return;
+  _qaPlan.active = index;
+  _qaAnswer = null;
+  document.getElementById('qadd-in').value = _qaPlan.steps[index].text;
+  _qaRender();
+  return qaddGo({assistantStep:true});
+};
+function _qaPlanFinish(status) {
+  var step = _qaPlanStep();
+  if (!step) return false;
+  step.status = status === 'done' && step.queued ? 'queued' : status;
+  _qaPlan.active = null;
+  _qaAnswer = null; _qaItems = [];
+  document.getElementById('qadd-in').value = '';
+  window._qaNoAi = false;
+  window.NPWorkspace?.clearContext('qadd-ov');
+  _qaRender();
+  return true;
+}
+window._qaPlanReadDone = function () {
+  if (!_qaGuardOwner()) { _qaRender(); return; }
+  var answer = _qaAnswer;
+  if (!_qaPlanStep() || !answer || answer.change || _qaItems.length ||
+      document.getElementById('qadd-go').disabled ||
+      document.getElementById('qadd-in').value.trim() !== answer.input) return;
+  _qaPlanFinish('done');
+};
+window._qaPlanSkip = function () {
+  if (!_qaGuardOwner()) { _qaRender(); return; }
+  var step = _qaPlanStep();
+  if (!step || document.getElementById('qadd-go').disabled || _qaFiles.length ||
+      _qaItems.some(function (item) { return item.files && item.files.length; })) return;
+  if (!window.confirm('Пропустить этот шаг? Уже сохранённые записи не будут отменены.')) return;
+  _qaPlanFinish(step.partial ? 'partial' : 'skipped');
+};
+window._qaPlanEnd = function () {
+  if (!_qaGuardOwner()) { _qaRender(); return; }
+  if (!_qaPlanIdle() || document.getElementById('qadd-go').disabled) return;
+  if (_qaPlan.steps.some(function (step) { return step.status === 'pending'; }) &&
+      !window.confirm('Отменить оставшиеся шаги? Подтверждённые изменения сохранятся.')) return;
+  _qaPlan = null;
+  _qaRender();
+};
 window._qaResetParsed = function () {
+  if (!_qaGuardOwner()) { _qaRender(); return; }
+  if (_qaPlanStep() && _qaPlanStep().partial) return;
   _qaItems.forEach(function (item) { _qaFiles = _qaFiles.concat(item.files || []); });
   _qaItems = []; _qaAnswer = null; _qaRender();
 };
 window._qaChooseFiles = function (input, index) {
   if (document.getElementById('qadd-go').disabled) return;
+  if (_qaPlan) { input.value = ''; toast('Вложения добавляются вне плана действий'); return; }
   _qaAnswer = null;
   if (index == null && _qaItems.length) {
     _qaItems.push({ type: 'note', text: '', files: [] }); index = _qaItems.length - 1;
@@ -20232,6 +20346,7 @@ function _qaQuickRouteRender() {
     : 'Каждая строка — отдельный пункт. Проверишь записи перед сохранением.';
 }
 window._qaQuickModeChanged = function (mode) {
+  if (_qaPlan) { _qaRender(); return; }
   var go = document.getElementById('qadd-go');
   if ((go && go.disabled) || _qaItems.length) {
     toast('Сначала сохрани или убери разобранные записи');
@@ -20417,6 +20532,7 @@ window.qaddExample = function (button) {
   var go = document.getElementById('qadd-go');
   var command = button && button.getAttribute('data-command');
   if (!input || !go || !command) return;
+  if (_qaPlanIdle() || (_qaPlanStep() && _qaPlanStep().partial)) return;
   if (input.disabled || go.disabled || _qaItems.length) {
     toast('Сначала заверши работу с разобранными записями');
     return;
@@ -20431,6 +20547,7 @@ window.qaddExample = function (button) {
   }
 };
 window.qaddOpen = function (options) {
+  _qaGuardOwner();
   var ov = document.getElementById('qadd-ov');
   var autoVoice = !(options && options.autoVoice === false);
   var alreadyOpen = ov.classList.contains('show');
@@ -20439,6 +20556,15 @@ window.qaddOpen = function (options) {
     _qaQuickMode = 'auto';
     _qaQuickSharedId = null;
   }
+  if (_qaPlan) { _qaAssistantMode = true; autoVoice = false; }
+  else if (options && options.assistant === true) {
+    if (_qaQuickMode === 'auto' && !_qaItems.length && !_qaFiles.length) {
+      _qaAssistantMode = true; _qaAssistantOwner = _qaOwnerNow(); autoVoice = false;
+    } else {
+      toast('Сначала заверши текущий черновик');
+      autoVoice = false;
+    }
+  } else if (!alreadyOpen) _qaAssistantMode = false;
   var qb = document.getElementById('qadd-qr'); if (qb) qb.style.display = _qrAny() ? '' : 'none';
   ov.classList.add('show'); window.NPWorkspace?.formOpened('qadd-ov');
   if (!document.getElementById('qadd-go').disabled) _qaRender();
@@ -20452,6 +20578,7 @@ window.qaddOpen = function (options) {
 };
 // QR is untrusted input: preview literal data, never parse/save/open it on scan.
 window._qaQrPreview = function (text) {
+  if (_qaPlan) { toast('QR-коды добавляются вне плана действий'); return; }
   if (typeof text !== 'string' || !text.trim()) return;
   if (document.getElementById('qadd-go').disabled) { toast('Дождусь завершения текущей операции'); return; }
   var overlay = document.getElementById('qadd-ov');
@@ -20467,7 +20594,10 @@ window._qaQrPreview = function (text) {
   _focusField(input);
   if (typeof input.setSelectionRange === 'function') input.setSelectionRange(input.value.length, input.value.length);
 };
-window.qaddClose = function () {
+window.qaddClose = function (completed) {
+  if (completed !== true && _qaAssistantMode && document.getElementById('qadd-go').disabled) {
+    toast('Дождись завершения текущего шага'); return;
+  }
   if (_qaAnswer && _qaAnswer.change) _qaAnswer = null;
   //НП: Отменяем даже ожидающий разрешения запрос микрофона.
   window._qaMicRequest = (window._qaMicRequest || 0) + 1;
@@ -20484,6 +20614,7 @@ document.addEventListener('keydown', function (e) {
   }
 });
 function _qaRender() {
+  _qaGuardOwner();
   window.NPWorkspace?.scheduleFiles();
   var box = document.getElementById('qadd-items');
   var go = document.getElementById('qadd-go');
@@ -20492,6 +20623,7 @@ function _qaRender() {
   var cursor = focusId ? active.selectionStart : null;
   var disabled = go.disabled ? ' disabled' : '';
   _qaQuickRouteRender();
+  _qaRenderPlan();
   var fileBox = document.getElementById('qadd-files-list');
   if (fileBox) fileBox.innerHTML = _draftFilesMarkup(_qaFiles, '_qaRemoveFile.bind(null,null)');
   if (!_qaItems.length) {
@@ -20504,6 +20636,7 @@ function _qaRender() {
         (answer.section !== "expenses" && answer.section !== "mutation" && Number.isSafeInteger(answer.count) && answer.count >= 0 ? '<div class="qadd-note">Всего записей: ' + answer.count + '</div>' : '') +
         (answer.count > lines.length ? '<div class="qadd-note">Показано ' + lines.length + ' из ' + Number(answer.count) + '</div>' : '') +
         '<div class="qadd-note">Только просмотр. Записи не изменены.</div>' +
+        (_qaPlanStep() && !answer.change ? '<button type="button"' + disabled + ' onclick="_qaPlanReadDone()">Готово, вернуться к плану</button>' : '') +
         (answer.change && !_qaFiles.length ? '<button type="button"' + disabled + ' onclick="_qaApplyChange()">' + (['colleague','expense','note','todo','reminder','shared_item'].indexOf(answer.change.type) >= 0 && answer.change.action === 'delete' ? 'Подтвердить удаление' : (['colleague','expense','note','todo','reminder','shared_item'].indexOf(answer.change.type) >= 0 && answer.change.action === 'restore' ? 'Подтвердить восстановление' : 'Подтвердить изменение')) + '</button>' : '') + '</div>';
     }
     go.textContent = _qaQuickMode === 'shared' ? 'Просмотреть' : (_qaFiles.length ? 'Продолжить' : 'Разобрать'); return;
@@ -20596,9 +20729,15 @@ window._qaSet = function (i, k, v, quiet) {
 };
 window._qaDel = function (i) { if (!document.getElementById('qadd-go').disabled) { _draftReleaseFiles(_qaItems[i].files); _qaItems.splice(i, 1); _qaBusy(false); _qaRender(); } };
 window.qaddGo = async function (options) {
+  if (!_qaGuardOwner()) { _qaRender(); return; }
   var go = document.getElementById('qadd-go');
   if (go.disabled) return;
+  if (_qaPlanIdle()) { toast('Выбери шаг плана'); return; }
   if (_qaItems.length) return _qaSave();
+  if (_qaPlanStep() && _qaPlanStep().partial) {
+    toast('Часть записей сохранена. Не разбирай шаг повторно: заверши его или пропусти остаток.');
+    return;
+  }
   _qaAnswer = null;
   var text = document.getElementById('qadd-in').value.trim();
   if (_qaQuickMode === 'shared') {
@@ -20632,12 +20771,32 @@ window.qaddGo = async function (options) {
   if (!text) { document.getElementById('qadd-in').focus(); return; }
   _qaBusy(true); go.textContent = '⏳';
   try {
+    if (_qaAssistantMode && !_qaPlan && !_qaFiles.length && _qaQuickMode === 'auto') {
+      var planResponse = await fetch('/api/assistant/plan', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({text:text})});
+      var planData = await planResponse.json();
+      if (!_qaGuardOwner()) return;
+      if (!planResponse.ok || !planData.ok || !Array.isArray(planData.steps) ||
+          !planData.steps.length || planData.steps.length > 8 ||
+          planData.steps.some(function (entry) { return typeof entry !== 'string' || !entry.trim(); })) {
+        toast(planData.error || 'Не удалось подготовить план'); return;
+      }
+      if (planData.steps.length > 1) {
+        _qaPlan = {active:null, steps:planData.steps.map(function (entry) { return {text:entry,status:'pending'}; })};
+        document.getElementById('qadd-in').value = '';
+        return;
+      }
+    }
     var r = await fetch('/api/quick_parse', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                              body: JSON.stringify({ text: text, source: options && options.source === 'voice' ? 'voice' : 'text', assistant_queries: !_qaFiles.length }) });
+                                              body: JSON.stringify({ text: text, source: options && options.source === 'voice' ? 'voice' : 'text', assistant_queries: !_qaFiles.length, ...(_qaAssistantMode && !_qaFiles.length ? {assistant_bulk:true} : {}) }) });
     var d = await r.json();
+    if (!_qaGuardOwner()) return;
     if (!d.ok) { toast(d.error || 'Не вышло'); return; }
     if (d.answer && typeof d.answer === 'object') {
       _qaAnswer = d.answer; _qaAnswer.input = text; _qaItems = []; window._qaNoAi = false; return;
+    }
+    if (_qaAssistantMode && !_qaFiles.length && !d.ai && !d.direct &&
+        Array.isArray(d.items) && d.items.some(function (item) { return item.needs_review; })) {
+      toast('Не удалось однозначно разобрать команду. Уточни действие. Записи не изменены.'); return;
     }
     _qaItems = d.items || []; window._qaNoAi = !d.ai && !d.direct;
     if (_qaFiles.length) {
@@ -20645,16 +20804,24 @@ window.qaddGo = async function (options) {
       else _qaItems.unshift({ type: 'note', text: '', files: _qaFiles });
       _qaFiles = [];
     }
-  } catch (e) { _qaItems = [{type:'note',text:text,files:_qaFiles}]; _qaFiles = []; window._qaNoAi = true; toast('Нет связи. Выбрать раздел вручную'); }
+  } catch (e) {
+    if (_qaAssistantMode && !_qaFiles.length) {
+      toast('Не удалось подготовить команду. Записи не изменены.');
+    } else {
+      _qaItems = [{type:'note',text:text,files:_qaFiles}]; _qaFiles = []; window._qaNoAi = true; toast('Нет связи. Выбрать раздел вручную');
+    }
+  }
   finally { _qaBusy(false); _qaRender(); }
 };
 async function _qaPost(url, body) {
   var r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   var d = await r.json().catch(function () { return {}; });
   if (!r.ok || d.ok === false) throw new Error(d.error || d.detail || ('ошибка ' + r.status));
+  if (_qaPlanStep() && d.queued === true) _qaPlanStep().queued = true;
   return d;
 }
 window._qaApplyChange = async function () {
+  if (!_qaGuardOwner()) { _qaRender(); return; }
   var go = document.getElementById('qadd-go');
   var input = document.getElementById('qadd-in');
   var answer = _qaAnswer;
@@ -20665,8 +20832,15 @@ window._qaApplyChange = async function () {
   // Each record type uses its own owner-scoped, revision-checked API.
   var todoChange = change.type === 'todo' &&
     ['done','priority','deadline_at','text'].indexOf(change.action) >= 0 &&
-    Array.isArray(change.ids) && change.ids.length === 1 &&
-    Array.isArray(change.expected) && change.expected.length === 1;
+    Array.isArray(change.ids) &&
+    (change.ids.length === 1 || (_qaAssistantMode && answer.bulk === true &&
+      change.action !== 'text' && change.ids.length >= 2 && change.ids.length <= 100)) &&
+    new Set(change.ids).size === change.ids.length &&
+    change.ids.every(function (id) { return Number.isSafeInteger(id) && id > 0; }) &&
+    Array.isArray(change.expected) && change.expected.length === change.ids.length &&
+    change.ids.every(function (id) {
+      return change.expected.some(function (entry) { return entry && entry.id === id && /^[a-f0-9]{64}$/.test(entry.revision); });
+    });
   var reminderChange = change.type === 'reminder' &&
     ['done','pause_until','pause_forever','resume','skip','reschedule','rename','set_recurrence'].indexOf(change.action) >= 0 &&
     Number.isSafeInteger(change.id) && change.id > 0 &&
@@ -20710,19 +20884,21 @@ window._qaApplyChange = async function () {
   _qaBusy(true); _qaRender();
   try {
     var result = await _qaPost(sharedArchive ? '/api/quick_shared/archive/apply' : reminderArchive ? '/api/quick_reminders/archive/apply' : taskArchive ? '/api/quick_tasks/archive/apply' : noteArchive ? '/api/quick_notes/archive/apply' : colleagueChange ? '/api/quick_colleagues/apply' : (expenseChange ? '/api/quick_expenses/apply' : (reminderChange ? '/api/quick_reminders/apply' : '/api/records/bulk')), change);
+    if (!_qaGuardOwner()) return;
     if (result.ok !== true) throw new Error('Нет подтверждения сервера');
     _qaAnswer = null; input.value = '';
     window.NPWorkspace?.clearContext('qadd-ov');
     toast(sharedArchive ? (change.action === 'delete' ? 'Пункт удалён' : 'Пункт восстановлен, №' + result.id) : reminderArchive ? (change.action === 'delete' ? 'Напоминание удалено' : 'Напоминание восстановлено') : taskArchive ? (change.action === 'delete' ? 'Задача удалена' : 'Задача восстановлена') : noteArchive ? (change.action === 'delete' ? 'Заметка удалена' : 'Заметка восстановлена') : expenseChange && change.action === 'delete' ? 'Расход удалён' : (expenseChange && change.action === 'restore' ? 'Расход восстановлен, №' + result.id : (colleagueChange && change.action === 'delete' ? 'Карточка удалена' : (colleagueChange && change.action === 'restore' ? 'Карточка восстановлена' : 'Изменение сохранено'))));
     if (typeof showTab === 'function' &&
         (currentTab === 'todos' || currentTab === 'today' || (sharedArchive && currentTab === 'shared') || ((reminderChange || reminderArchive) && currentTab === 'reminders') || ((noteChange || noteArchive) && currentTab === 'notes') || (expenseChange && currentTab === 'expenses') || (colleagueChange && currentTab === 'colleagues'))) showTab(currentTab);
-    qaddClose();
+    if (!_qaPlanFinish('done')) qaddClose(true);
   } catch (error) {
     _qaAnswer = null;
     toast('Не удалось подтвердить изменение. Проверь запись и разбери команду заново.');
   } finally { _qaBusy(false); _qaRender(); }
 };
 async function _qaSave() {
+  if (!_qaGuardOwner()) { _qaRender(); return; }
   var go = document.getElementById('qadd-go');
   _qaBusy(true); _qaRender(); go.textContent = '⏳';
   var done = [], left = [];
@@ -20819,14 +20995,23 @@ async function _qaSave() {
       }
       else if (it.type === 'note') await _qaPost('/api/notes', { text: text });
       else throw new Error('Выбрать раздел записи');
+      if (!_qaGuardOwner()) { _qaBusy(false); _qaRender(); return; }
       done.push(it);
-    } catch (e) { it.err = e.message || 'не сохранилось'; left.push(it); }
+    } catch (e) {
+      if (!_qaGuardOwner()) { _qaBusy(false); _qaRender(); return; }
+      it.err = e.message || 'не сохранилось'; left.push(it);
+    }
   }
   _qaItems = left;
+  if (_qaPlanStep() && done.length && left.length) _qaPlanStep().partial = true;
   _qaBusy(false);
   if (done.length) {
     var kinds = {}; done.forEach(function (x) { kinds[x.type] = (kinds[x.type] || 0) + 1; });
-    toast('Сохранено: ' + Object.keys(kinds).map(function (k) { return _QA_T[k].split(' ')[0] + (kinds[k] > 1 ? '×' + kinds[k] : ''); }).join(' '));
+    if (_qaPlanStep() && _qaPlanStep().queued) {
+      toast('Операция в очереди. Проверь отправку в «Мои черновики».');
+    } else {
+      toast('Сохранено: ' + Object.keys(kinds).map(function (k) { return _QA_T[k].split(' ')[0] + (kinds[k] > 1 ? '×' + kinds[k] : ''); }).join(' '));
+    }
     if (typeof loadCounts === 'function') loadCounts();
     var map = { reminder: 'reminders', todo: 'todos', note: 'notes', note_append: 'notes', shop: 'shop', shared: 'shared', expense: 'expenses', colleague: 'colleagues' };
     if (done.some(function (x) { return map[x.type] === currentTab || currentTab === 'today'; })) showTab(currentTab);
@@ -20836,7 +21021,7 @@ async function _qaSave() {
     window.NPWorkspace?.clearContext('qadd-ov');
     window._qaNoAi = false;
     _qaRender();
-    qaddClose(); return;
+    if (!_qaPlanFinish('done')) qaddClose(); return;
   }
   _qaRender();
 }
@@ -20847,6 +21032,7 @@ window._qaVoiceError = function (visible, message) {
   el.style.display = visible ? '' : 'none';
 };
 window.qaddMic = async function () {
+  if (_qaPlanIdle() || (_qaPlanStep() && _qaPlanStep().partial)) { toast('Выбери другой шаг плана'); return; }
   window._qaVoiceError(false);
   var btn = document.getElementById('qadd-mic');
   if (window._qaRec && window._qaRec.state === 'recording') { window._qaRec.stop(); return; }
@@ -21534,7 +21720,7 @@ window.wdOwnSave = async function () {
 // ─────── TABHELP v2: справка по вкладкам — один список, тест сверяет его с вкладками ───────
 // [вкладка, заголовок, текст, только владельцу]. Добавил вкладку — добавить строку (иначе упадёт test_tab_help.py).
 window._TAB_HELP = [
-  ['today', '☀️ Сегодня', 'Мой день: напоминания, задачи и дни рождения. В «Мой экран» выбираю блоки, порядок и компактный вид. Настройки запоминаются на всех устройствах. Погоду и курс смотрю здесь; в Конвертер валют ввожу сумму, валюту пересчитываю по курсу ЦБ, ⇅ меняю направление. QR беру камерой или из галереи («Галерея») — текст попадёт в ✨. Отсчёт помогает помнить об отпуске и праздниках, таймер и секундомер — следить за временем. Раскрыт блок или свёрнут — запоминается на всех устройствах. В «Планирование и цели» находятся шесть инструментов: «План дня», «Проекты», «Бюджеты», «Финансовые цели», «Контроль и уведомления» и «Ответственные». «План дня» предлагает 30-минутные интервалы для просроченных задач, задач со сроком на выбранный день и задач с высоким приоритетом. Подбор не добавляет их в календарь автоматически — использую «Добавить в календарь».'],
+  ['today', '☀️ Сегодня', 'Мой день: напоминания, задачи и дни рождения. В «Мой экран» выбираю блоки, порядок и компактный вид. Настройки запоминаются на всех устройствах. Погоду и курс смотрю здесь; в Конвертер валют ввожу сумму, валюту пересчитываю по курсу ЦБ, ⇅ меняю направление. QR беру камерой или из галереи («Галерея») — текст попадёт в ✨. Отсчёт помогает помнить об отпуске и праздниках, таймер и секундомер — следить за временем. Раскрыт блок или свёрнут — запоминается на всех устройствах. В «Все действия» → «Планирование и цели» находятся шесть инструментов: «План дня», «Проекты», «Бюджеты», «Финансовые цели», «Контроль и уведомления» и «Ответственные». «План дня» предлагает 30-минутные интервалы для просроченных задач, задач со сроком на выбранный день и задач с высоким приоритетом. Подбор не добавляет их в календарь автоматически — использую «Добавить в календарь».'],
   ['reminders', '🔔 Напоминания', 'Мои напоминания: записываю, что сделать, выбираю дату, время и повтор. Могу добавить второе время, вложение или надиктовать текст. ⭐ сохраняю шаблон, ✏️ правлю запись, ⧉ делаю копию, ⎘ копирую текст. +1ч, +3ч и «Завтра» переносят напоминание.'],
   ['notes', '📝 Заметки', 'Мои заметки: мысли, ссылки и материалы. 🕘 смотрю историю правок и возвращаю прежний текст. «Выбрать» — меняю теги или удаляю несколько заметок. Добавляю теги и вложения, надиктовываю текст. Markdown: Ж — жирный, К — курсив, код; «- [ ]» — чекбокс. ✏️ правлю, ⧉ делаю копию вместе с файлами. Длинный текст раскрываю и сворачиваю сверху или снизу.'],
   ['memes', '😂 Мемы', 'Ищу мемы в интернете: картинки, GIF и видео. Открываю крупно, копирую картинку или ссылку, скачиваю файл. Копирование GIF берёт один кадр; скачивание сохраняет анимацию. Для видео нужен прямой файл у источника; если он недоступен, открываю оригинал. Поиск и медиа не сохраняются на устройстве.'],
@@ -21566,6 +21752,7 @@ window._TAB_HELP = [
   ['game', '🎮 Игра', 'Моя пауза: NP Runner.']
 ];
 window._TAB_HELP_EXTRA = [
+  ['✨ ИИ-помощник NPCore', 'Открываю через «Все действия» → «ИИ-помощник». Пишу или говорю несколько команд через «затем» или точку с запятой, проверяю каждый шаг отдельно. Массовое изменение незавершённых или просроченных задач показывает все затронутые записи и требует подтверждения. Для переноса указываю дату и время. План действует до обновления страницы; уже подтверждённые действия не отменяются при закрытии плана.'],
   ['✨ Быстро распознать', 'Кнопку ✨ перетаскиваю пальцем туда, где мне удобно; место запомнится. Пишу или говорю как есть, нажимаю «Разобрать»: ИИ предлагает заметку, задачу, покупку, расход или напоминание с датой и временем. Проверяю и исправляю результат перед сохранением; нужный общий список выбираю сам. Добавляю вложения, в том числе картинку из буфера; запись может состоять только из файла. Если ИИ не ответил или нет связи, выбираю раздел вручную. QR беру камерой или из галереи.'],
   ['📝 Мои черновики', 'Незаконченный текст и вложения сохраняются на этом устройстве отдельно для каждого аккаунта. В «Мои черновики» продолжаю запись, копирую текст или удаляю черновик. Новые записи без связи ждут отправки; очередь продолжается при восстановлении сети в открытом приложении или после следующего входа. Изменение существующих записей и распознавание ИИ требуют связи. Сомнительный результат сначала проверяю в очереди.'],
   ['🔗 Связанные записи', 'В карточке заметки, задачи или напоминания нажимаю 🔗, выбираю другую запись и открываю её из списка связей. Связь двусторонняя и сохраняется после правки текста или переноса задачи в другой список. «Убрать связь» оставляет обе записи. Напоминание через колокольчик привязывается к исходной заметке или задаче; выбор времени остаётся за мной.'],
@@ -23309,7 +23496,7 @@ window.loadDev = async function _devLazy () {
 <script src="/miniapp/performance.js?v=20261123-lazy1" defer></script>
 <script src="/miniapp/record-edit.js" defer></script>
 <script src="/miniapp/resilience.js" defer></script>
-<script src="/miniapp/overview.js?v=20261211-planning-action1" defer></script>
+<script src="/miniapp/overview.js?v=20261211-assistant-plan1" defer></script>
 <script src="/miniapp/productivity.js?v=20261211-no-launch1" defer></script> <script src="/miniapp/next.js?v=20261211-ux-suite1" defer></script>
 </body>
 </html>
