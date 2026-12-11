@@ -102,7 +102,7 @@ test('музыкальный блок используется только в �
   // Постнов Никита
   // Проверяем только участок формирования панели тренировки.
   const begin = source.indexOf('async function loadChecks(');
-  const end = source.indexOf('if (!_mine.length)', begin);
+  const end = source.indexOf('const renderCard =', begin);
   assert.ok(begin >= 0 && end > begin);
 
   const render = source.slice(begin, end);
