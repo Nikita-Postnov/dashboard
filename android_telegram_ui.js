@@ -26,7 +26,7 @@
     const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',shapes[name]||'');if(name==='more')path.setAttribute('stroke-width','4');svg.append(path);b.replaceChildren(svg);
   }
   function avatar(label,id){
-    const letters=String(label||'?').trim().split(/\\s+/).slice(0,2).map(x=>Array.from(x)[0]||'').join('').toLocaleUpperCase();
+    const letters=String(label||'?').trim().split(/\s+/).slice(0,2).map(x=>Array.from(x)[0]||'').join('').toLocaleUpperCase();
     const a=el('div',letters||'?','nt-avatar');a.setAttribute('aria-hidden','true');
     a.dataset.color=String(Array.from(String(id||label||'')).reduce((n,c)=>(n+c.codePointAt(0))%6,0));
     if(String(id)===String(window.NPCoreAndroidUid)){
