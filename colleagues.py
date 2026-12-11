@@ -1,6 +1,7 @@
 """Account-scoped colleague contacts stored in the existing backed-up SQLite DB."""
 from contextlib import closing
 import sqlite3
+import record_trash
 import re
 import hashlib
 import json
@@ -205,7 +206,9 @@ def register(app, path, identity):
                     raise HTTPException(404, 'Карточка удалена или недоступна. Обновить список')
                 if row['version'] != version:
                     raise HTTPException(409, 'Карточка изменилась. Обновить список и повторить выбор')
-            db.executemany('DELETE FROM colleague_contacts WHERE id=? AND uid=?', [(rid,uid) for rid,_ in rows])
+            for rid, _ in rows:
+                if not record_trash.delete_sql(db, uid, 'colleague', rid):
+                    raise HTTPException(409, 'Карточка изменилась')
             result = {'ok':True,'deleted':len(rows)}
             db.execute('INSERT INTO colleague_delete_receipts VALUES(?,?,?,?)', (uid,token,digest,json.dumps(result)))
         return result
@@ -214,6 +217,7 @@ def register(app, path, identity):
     async def delete_contact(rid: int, request: Request):
         uid = identity(request)
         with closing(connect(path())) as db, db:
-            if not db.execute('DELETE FROM colleague_contacts WHERE id=? AND uid=?', (rid, uid)).rowcount:
+            db.execute('BEGIN IMMEDIATE')
+            if not record_trash.delete_sql(db, uid, 'colleague', rid):
                 raise HTTPException(404, 'Коллега не найден')
         return {'ok': True}
