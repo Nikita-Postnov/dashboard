@@ -111,3 +111,21 @@ test('read-only step is marked checked without a write',async()=>{
   await s.w.qaddGo();await s.w._qaPlanSelect(0);s.w._qaPlanReadDone();
   assert.equal(s.requests.length,2);assert.match(s.panel.innerHTML,/1 из 2 подтверждено/);
 });
+
+test('plan from a different account is never executed or displayed',async()=>{
+  const s=fixture(route);s.w.Telegram={WebApp:{initDataUnsafe:{user:{id:111}}}};
+  await openPlan(s);await s.w._qaPlanSelect(0);
+  s.w.Telegram={WebApp:{initDataUnsafe:{user:{id:222}}}};
+  await s.w._qaApplyChange();
+  assert.equal(s.requests.length,2);
+  assert.equal(s.w._qaPlan,null);
+  assert.equal(s.input.value,'');
+  assert.equal(s.panel.hidden,true);
+});
+test('offline queued creation is not presented as confirmed by server',async()=>{
+  const s=fixture((url,body)=>url==='/api/reminders'?response({ok:true,queued:true,id:null},202):route(url,body));
+  await openPlan(s);await s.w._qaPlanSelect(0);await s.w._qaApplyChange();
+  await s.w._qaPlanSelect(1);await s.w.qaddGo();
+  assert.match(s.panel.innerHTML,/В очереди, сервер ещё не подтвердил/);
+  assert.match(s.panel.innerHTML,/1 из 2 подтверждено/);
+});
