@@ -125,6 +125,9 @@ test('MiniApp creates Ozon watches with an explicit price type and shows queued 
   const data={ok:true,browser_supported:true,items:[],intervals:[{value:180,label:'3 ч'}],default_interval:180};
   w._cachedJson=async()=>data;
   w.fetch=async(u,o)=>{requests.push([u,JSON.parse(o.body||'{}')]);return {status:200,json:async()=>({ok:true,id:1,item:{mode:'price'},queued:u.endsWith('/check'),note:'Проверку выполнит подключённый браузер',code:'test-code'})};};
+  const start=html.indexOf('function _npPatchList(host, html) {'),end=html.indexOf('\nfunction _shopPatchDOM(',start);
+  assert.ok(start>=0&&end>start);
+  w.eval(html.slice(start,end));
   w.eval(html.slice(html.indexOf('var _wtOpen ='),html.indexOf('// ─────── RECALL v1')));
   try {
     await w.loadWatch();const input=w.document.getElementById('wt-url');input.value=url;input.dispatchEvent(new w.Event('input'));
