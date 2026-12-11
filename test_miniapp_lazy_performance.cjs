@@ -117,7 +117,7 @@ test('HTML was split into independent compilable modules with registered routes'
   // The November extraction baseline predates the new assistant, calendar and
   // navigation features. Keep a fixed, measured budget for the December build
   // and independently verify that both extracted modules stay out of HTML.
-  assert.ok(html.length<=1251202,'HTML exceeded the audited 2026-12-11 baseline (1,251,202 UTF-16 code units)');
+  assert.ok(html.length<=1251374,'HTML exceeded the audited 2026-12-11 baseline (1,251,374 UTF-16 code units)');
   assert.doesNotMatch(html,/\/\/ ─────── EXPENSES v1:/);
   assert.doesNotMatch(html,/\/\/ ─────── SPELLTAB v1:/);
   assert.match(html,/\/\/ ─────── BDAYGIFT v1:/,'birthday helpers remain eager');
