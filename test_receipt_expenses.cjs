@@ -20,6 +20,9 @@ function fixture({uid=111,storage={},legacyCamera=false}={}){
   w.URL.createObjectURL=()=> 'blob:receipt-test';w.URL.revokeObjectURL=url=>revoked.push(url);
   w.fetch=async(url,opt={})=>{requests.push([url,opt]);if(url.includes('/recognize'))return new Response(JSON.stringify({ok:true,receipt:base()}));return new Response(JSON.stringify({ok:true,id:1,receipt:{...base(),id:Number(url.split('/').at(-1)),version:1}}));};
   const storageScript=w.document.createElement('script');storageScript.textContent='const _CACHE_UID='+JSON.stringify(uid)+';'+html.slice(html.indexOf('function _accountStorage('),html.indexOf('function _cacheSet('));w.document.head.appendChild(storageScript);
+  const patchStart=html.indexOf('function _npPatchList(host, html) {'),patchEnd=html.indexOf('\nfunction _shopPatchDOM(',patchStart);
+  assert.ok(patchStart>=0&&patchEnd>patchStart);
+  w.eval(html.slice(patchStart,patchEnd));
   const exp=finance.indexOf('// ─────── EXPENSES v1:');
   w.eval(finance.slice(exp,finance.indexOf('// ─────── METERS v1:',exp)));
   w.eval(html.slice(html.indexOf('function _focusField('),html.indexOf('function _kbReset(')));
