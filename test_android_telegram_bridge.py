@@ -66,7 +66,7 @@ def test_bridge_scope_and_operations(tmp_path):
         async def call(op, **args):
             return await b.dispatch({"owner": 42, "op": op, **args})
         assert await call("identity") == {"owner": 42}
-        assert len((await call("catalog"))["dialogs"]) == 2
+        assert len((await call("catalog"))["dialogs"]) == 3
         with pytest.raises(B.Denied):
             await call("history", peer="12")
         with pytest.raises(B.Denied):
@@ -258,8 +258,8 @@ def test_conversation_metadata_and_forwarding(tmp_path):
         async def call(op, **args):
             return await b.dispatch({"owner":42,"op":op,**args})
         catalog = (await call("catalog"))["dialogs"]
-        assert catalog[0]["last_text"] == "answer"
-        assert "last_text" not in catalog[1]
+        assert next(row for row in catalog if row["peer_id"] == "11")["last_text"] == "answer"
+        assert "last_text" not in next(row for row in catalog if row["peer_id"] == "12")
         h = await call("history", peer="11")
         assert h["read_outbox_max_id"] == 9
         assert h["read_inbox_max_id"] == 3
@@ -277,4 +277,37 @@ def test_conversation_metadata_and_forwarding(tmp_path):
         store.remove("11")
         with pytest.raises(B.Denied):
             await call("forward", peer="11", target_peer="12", message_id=9, confirm=True)
+    asyncio.run(scenario())
+
+
+def test_saved_messages_absent_from_catalog_and_captionless_upload(tmp_path):
+    directory = tmp_path / "private"
+    store = A.Selection(42, 42, directory)
+    c = Client()
+    async def get_messages(entity, **kw):
+        assert entity == "me"
+        return [msg(42, mid=10), msg(12)] if "ids" not in kw else msg(42, mid=kw["ids"])
+    async def send_file(entity, stream, **kw):
+        assert entity == "me"
+        c.calls.append(("file", stream.name, stream.read(), kw))
+        return msg(42, text=kw["caption"])
+    c.get_messages = get_messages
+    c.send_file = send_file
+
+    async def scenario():
+        b = B.Bridge(c, directory)
+        async def call(op, **args):
+            return await b.dispatch({"owner": 42, "op": op, **args})
+        catalog = (await call("catalog"))["dialogs"]
+        assert catalog[0] == {"peer_id":"42", "title":"Избранное", "unread":0, "last_id":0, "is_saved":True}
+        with pytest.raises(B.Denied):
+            await call("history", peer="42")
+        store.add("42", {row["peer_id"] for row in catalog})
+        assert len((await call("history", peer="42"))["messages"]) == 1
+        for args, caption in [({}, ""), ({"text":""}, ""), ({"text":"   "}, ""), ({"text":"Подпись"}, "Подпись")]:
+            await call("upload", peer="42", name="a.txt", base64="YWJj", **args)
+            assert c.calls[-1] == ("file", "a.txt", b"abc", {"caption":caption, "reply_to":None, "voice_note":False, "parse_mode":None})
+        store.remove("42")
+        with pytest.raises(B.Denied):
+            await call("upload", peer="42", name="a.txt", base64="YWJj", text="")
     asyncio.run(scenario())

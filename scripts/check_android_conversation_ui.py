@@ -49,6 +49,13 @@ class Client:
     async def forward_messages(self, target, mid, **kw):
         self.forwarded.append((target, mid, kw))
 
+    async def send_file(self, entity, stream, **kw):
+        assert entity == "me"
+        assert stream.read() == b"abc"
+        assert kw["caption"] in ("", "caption")
+        return NS(id=10, chat_id=42, message=kw["caption"], date=None, out=True,
+                  sender_id=42, reply_to_msg_id=None, media=None, file=None)
+
     async def download_media(self, old, file, thumb=None):
         assert old is self.old
         self.downloads += 1
@@ -84,8 +91,21 @@ async def run(B):
         assert history["read_outbox_max_id"] == 9
         assert history["read_inbox_max_id"] == 8
         catalog = await bridge.dispatch({"owner": 42, "op": "catalog"})
-        assert catalog["dialogs"][0]["last_text"] == "test"
-        assert "last_text" not in catalog["dialogs"][1]
+        assert catalog["dialogs"][0]["title"] == "Избранное"
+        assert catalog["dialogs"][0]["peer_id"] == "42"
+        assert catalog["dialogs"][0]["is_saved"] is True
+        assert catalog["dialogs"][1]["last_text"] == "test"
+        assert "last_text" not in catalog["dialogs"][2]
+        await reject(B.Denied, op="history", peer="42")
+        with sqlite3.connect(db) as c:
+            c.execute("INSERT INTO selected VALUES (?,?)", ("42", "42"))
+        for caption in ("", "   ", "caption"):
+            sent = await bridge.dispatch({"owner":42,"op":"upload","peer":"42",
+                "name":"file.txt","base64":"YWJj","text":caption})
+            assert sent["message"]["text"] == (caption if caption.strip() else "")
+        with sqlite3.connect(db) as c:
+            c.execute("DELETE FROM selected WHERE peer='42'")
+        await reject(B.Denied, op="upload", peer="42", name="file.txt", base64="YWJj", text="")
         client.old.reply_to_msg_id = 8
         history = await bridge.dispatch({**request, "op": "history"})
         assert history["messages"][0]["reply_preview"]["text"] == "Original message"
@@ -145,4 +165,4 @@ if __name__ == "__main__":
     if len(sys.argv) != 2 or not __debug__:
         raise SystemExit("Pass candidate bridge path and enable assertions")
     asyncio.run(run(load(Path(sys.argv[1]))))
-    print("SYNTHETIC_MEDIA_AND_CONVERSATION_PREFLIGHT=PASS")
+    print("SYNTHETIC_SAVED_MESSAGES_AND_ATTACHMENT_PREFLIGHT=PASS")

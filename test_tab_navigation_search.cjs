@@ -79,7 +79,7 @@ test('Android Telegram section is discoverable via aliases and opens real entry'
     f.w.NPCoreAndroidUid=111;
     const entry=f.doc.createElement('button');entry.id='np-android-telegram-entry';
     entry.dataset.tab='android-telegram';entry.dataset.searchAliases='Telegram Телеграм чаты чат переписка сообщения мессенджер telegram chats';
-    entry.innerHTML='<span class="tab-icon">💬</span><span class="tab-label">Telegram — выбранные чаты</span>';
+    entry.innerHTML='<span class="tab-icon">💬</span><span class="tab-label">Чаты</span>';
     f.doc.querySelector('.tabs').after(entry);
     let opens=0;entry.onclick=()=>opens++;
     for(const q of ['чаты','телеграм','Telegram','переписка','сообщения','xfn','telegram chats']){
@@ -104,7 +104,7 @@ test('Telegram UI itself registers the exact search entry only for Android',()=>
     f.w.eval(chat);
     const entry=f.doc.getElementById('np-android-telegram-entry');
     assert.ok(entry);assert.equal(entry.dataset.tab,'android-telegram');
-    assert.match(entry.querySelector('.tab-label').textContent,/Telegram/);
+    assert.equal(entry.querySelector('.tab-label').textContent.trim(),'Чаты');
     f.query('чаты');assert.ok(f.matches().includes('android-telegram'));
   }finally{f.close();}
 });
