@@ -315,3 +315,38 @@ test('assistant uses the existing QuickAdd overlay without adding a Today launch
     assert.equal(f.window.NPMiniappOverview.listActions().some(a=>a.id==='assistant'),false);
   } finally {f.dom.window.close();}
 });
+
+test('assistant is a full-width standalone entry before all collapsible categories, including favorites', () => {
+  const f=fixture(null,navigationMarkup());
+  try {
+    const {window}=f;
+    window.Telegram={WebApp:{initDataUnsafe:{user:{id:111}}}};
+    window.localStorage.setItem('npcore-actions-v1:111',JSON.stringify({favorites:['assistant','tab:expenses'],hits:{assistant:12}}));
+    const menu=openCenter(window);
+    const results=menu.querySelector('.np-action-results');
+    const assertPlacement=()=>{
+      const buttons=results.querySelectorAll('[data-action-id="assistant"]');
+      assert.equal(buttons.length,1);
+      const button=buttons[0];
+      assert.equal(button.tagName,'BUTTON');
+      assert.equal(button.parentElement,results);
+      assert.equal(results.firstElementChild,button);
+      assert.equal(button.closest('details'),null);
+      assert.equal(results.querySelector('details').dataset.group,'favorites');
+      assert.ok(results.querySelector('details[data-group="favorites"] [data-action-id="tab:expenses"]'));
+      assert.equal(results.querySelector('details[data-group="organize"] [data-action-id="assistant"]'),null);
+      assert.equal(window.NPMiniappOverview.listActions().filter(a=>a.id==='assistant').length,1);
+      assert.match(window.document.querySelector('style').textContent,/#np-actions-menu \.np-assistant-entry\{display:block;width:100%/);
+    };
+    assertPlacement();
+    for(const group of results.querySelectorAll('details'))group.open=false;
+    assertPlacement();
+    assert.equal(window.NPMiniappOverview.listActions().some(a=>a.id==='assistant'&&a.category==='assistant'),true);
+    results.firstElementChild.click();
+    assert.equal(f.voice.length,1);
+    assert.equal(f.voice[0].assistant,true);
+    assert.equal(menu.hidden,true);
+    openCenter(window);
+    assertPlacement();
+  } finally {f.dom.window.close();}
+});
