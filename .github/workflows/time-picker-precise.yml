@@ -1,0 +1,32 @@
+name: Precise shared date and time picker
+on:
+  pull_request:
+    paths:
+      - miniapp.html
+      - test_calendar_picker_layout.py
+      - .github/workflows/time-picker-precise.yml
+  push:
+    branches: [master]
+    paths:
+      - miniapp.html
+      - test_calendar_picker_layout.py
+      - .github/workflows/time-picker-precise.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright
+      - run: google-chrome --version
+      - run: python test_calendar_picker_layout.py --browser
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test test_date_year_ui.cjs test_reminder_quick_ui.cjs test_calendar_incremental.cjs test_global_incremental_refresh.cjs
