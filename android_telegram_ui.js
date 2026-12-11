@@ -295,6 +295,9 @@
   window.NPCoreTelegramBack=()=>{if(!dialog.open)return false;if(viewer){closeViewer();return true;}if(mode==='list')dialog.close();else showList();return true;};
   dialog.addEventListener('close',()=>{epoch++;clearInterval(timer);stopRecording();clearMedia();rows.clear();drafts.clear();body.replaceChildren();composer.replaceChildren();status.textContent='';mode='';peer=null;});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stopRecording();});
-  const entry=action('💬 Telegram — выбранные чаты',open);entry.classList.add('nt-entry');
+  const entry=action('',open);entry.classList.add('nt-entry');entry.id='np-android-telegram-entry';
+  entry.dataset.tab='android-telegram';entry.dataset.searchAliases='Telegram Телеграм чаты чат переписка сообщения мессенджер telegram chats';
+  const entryIcon=el('span','💬','tab-icon');entryIcon.setAttribute('aria-hidden','true');
+  entry.append(entryIcon,el('span',' Telegram — выбранные чаты','tab-label'));
   const anchor=document.querySelector('.tabs');if(anchor)anchor.after(entry);else document.body.prepend(entry);
 })();
