@@ -12,6 +12,7 @@ on:
       - test_android_user_pilot.py
       - test_android_app_api.py
       - test_android_sessions.py
+      - test_android_full_code_only.cjs
       - .github/workflows/android-user-isolation.yml
 permissions:
   contents: read
@@ -29,4 +30,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test test_android_biometrics.cjs test_android_capture.cjs
+      - run: node --test test_android_biometrics.cjs test_android_capture.cjs test_android_full_code_only.cjs

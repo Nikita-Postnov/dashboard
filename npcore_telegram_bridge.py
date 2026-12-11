@@ -52,14 +52,46 @@ def number(value, lower, upper):
     return value
 
 
+class BoundedMedia(io.BytesIO):
+    def write(self, data):
+        if self.tell() + len(data) > MAX_FILE:
+            raise ValueError("Attachment too large")
+        return super().write(data)
+
+
+def attachment(m):
+    f = m.file
+    if f is None:
+        return None
+    mime = getattr(f, "mime_type", None)
+    if type(mime) is not str or not mime.strip():
+        mime = "image/jpeg" if getattr(m, "photo", None) else "application/octet-stream"
+    name = getattr(f, "name", None)
+    ext = getattr(f, "ext", None)
+    if not name:
+        suffix = ext if type(ext) is str and ext in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".mp4", ".ogg", ".mp3", ".wav", ".webm", ".m4a", ".pdf") else ""
+        if not suffix and mime == "image/jpeg":
+            suffix = ".jpg"
+        name = "telegram-" + str(m.id) + suffix
+    name = str(name).replace(chr(92), "/").split("/")[-1]
+    name = "".join(c for c in name if ord(c) >= 32 and c != ":")[:160]
+    if name in ("", ".", ".."):
+        name = "telegram-" + str(m.id)
+    size = getattr(f, "size", None)
+    return {"name": name, "size": size if type(size) is int and size > 0 else None,
+            "mime": mime[:128]}
+
+
 def message(m):
+    a = attachment(m)
     return {"id": m.id, "text": (m.message or "")[:16384],
             "date": m.date.isoformat() if m.date else None,
             "out": bool(m.out), "sender_id": str(m.sender_id) if m.sender_id else None,
             "reply_to": m.reply_to_msg_id,
             "media": bool(m.media),
-            "file_name": getattr(m.file, "name", None),
-            "file_size": getattr(m.file, "size", None)}
+            "file_name": a["name"] if a else None,
+            "file_size": a["size"] if a else None,
+            "attachment": a}
 
 
 class Bridge:
@@ -112,17 +144,21 @@ class Bridge:
                     raise Denied()
                 await self.client.delete_messages(entity, [mid], revoke=True)
                 return {"ok": True}
-            size = getattr(old.file, "size", None)
-            if type(size) is not int or not 0 < size <= MAX_FILE:
+            info = attachment(old)
+            if info is None or (info["size"] is not None and info["size"] > MAX_FILE):
                 raise ValueError()
-            buffer = io.BytesIO()
-            async for chunk in self.client.iter_download(old.media):
-                if buffer.tell() + len(chunk) > MAX_FILE:
-                    raise ValueError()
-                buffer.write(chunk)
-            if buffer.tell() != size or not selected(self.directory, owner, peer):
+            # Telethon resolves the correct photo size or document location, including
+            # refreshed file references. Never allocate an unbounded in-memory result.
+            buffer = BoundedMedia()
+            result = await self.client.download_media(old, file=buffer)
+            size = buffer.tell()
+            if result is None or not 0 < size <= MAX_FILE:
+                raise ValueError()
+            if getattr(old, "document", None) and info["size"] is not None and size != info["size"]:
+                raise ValueError()
+            if not selected(self.directory, owner, peer):
                 raise Denied()
-            return {"name": getattr(old.file, "name", None) or ("telegram-" + str(mid)),
+            return {"name": info["name"], "mime": info["mime"],
                     "base64": base64.b64encode(buffer.getbuffer()).decode("ascii")}
         if op == "upload":
             name, encoded = req.get("name"), req.get("base64")

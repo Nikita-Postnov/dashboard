@@ -10690,7 +10690,6 @@ function _androidConnectHtml(owner = true) {
   return '<details id="android-connect" class="sys-sec rem-settings-details">' +
     '<summary class="sys-hd">📱 NPCore для Android</summary>' +
     '<p>Подключение отдельного приложения. Код действует 10 минут, один раз.</p>' +
-    (owner ? '<button type="button" class="sys-btn" data-android-issue>Получить код</button> ' : '') +
     '<p><a href="' + (owner ? '/api/android/npcore.apk' : '/api/android/user.apk') + '" download>Скачать NPCore для Android</a></p>' +
     (!window.NPCoreAndroid ? '<button type="button" class="sys-btn" data-android-full>Код для полного приложения</button> ' : '') +
     '<button type="button" class="sys-btn" data-android-copy hidden>Копировать код</button> ' +
@@ -10701,7 +10700,6 @@ function _androidConnectBind() {
   _androidConnectClear();
   const host = document.getElementById('android-connect');
   if (!host) return;
-  const issue = host.querySelector('[data-android-issue]');
   const copy = host.querySelector('[data-android-copy]');
   const refresh = host.querySelector('[data-android-refresh]');
   const status = host.querySelector('[data-android-status]');
@@ -10784,22 +10782,6 @@ function _androidConnectBind() {
       status.textContent = 'Код полного доступа готов. Скопируй его в NPCore Android 0.2.';
       timer = setTimeout(clear, 600000);
     } catch (_) { if (live(g)) status.textContent = 'Не удалось получить код полного доступа'; }
-    finally { busy = false; }
-  };
-  if (issue) issue.onclick = async function () {
-    if (busy) return;
-    clear();
-    busy = true;
-    const g = generation;
-    try {
-      const result = await req('code', {});
-      if (!live(g)) return;
-      if (typeof result.code !== 'string' || !/^[A-Za-z0-9_-]{32}$/.test(result.code)) throw new Error('Invalid code');
-      code = result.code;
-      copy.hidden = false;
-      status.textContent = 'Код готов. Скопируй его в NPCore Android.';
-      timer = setTimeout(clear, 600000);
-    } catch (_) { if (live(g)) status.textContent = 'Не удалось получить код'; }
     finally { busy = false; }
   };
   copy.onclick = async function () {

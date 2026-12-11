@@ -47,8 +47,9 @@ class Client:
         self.calls.append(("file", entity, stream.name, stream.read(), kw))
         return msg(entity)
 
-    async def iter_download(self, media):
-        yield b"abc"
+    async def download_media(self, media, file):
+        file.write(b"abc")
+        return file
 
     async def send_read_acknowledge(self, entity, **kw):
         self.calls.append(("read", entity, kw))
@@ -99,7 +100,7 @@ def test_bridge_scope_and_operations(tmp_path):
             await call("upload", peer="11", name="bad.ogg", base64=raw, voice=True)
         c.old.file = NS(name="test.txt", size=3)
         c.old.media = object()
-        assert await call("download", peer="11", message_id=9) == {"name": "test.txt", "base64": raw}
+        assert await call("download", peer="11", message_id=9) == {"name": "test.txt", "mime": "application/octet-stream", "base64": raw}
         c.old.file.size = B.MAX_FILE + 1
         with pytest.raises(ValueError):
             await call("download", peer="11", message_id=9)
@@ -163,3 +164,25 @@ def test_api_authorization_and_selection(tmp_path, monkeypatch):
     assert post("send", peer="11", text="blocked").status_code == 404
     assert post("notifications", peer="11", enabled=True).status_code == 404
     assert post("delete", peer="11").status_code == 404
+
+
+def test_photo_metadata_and_bounded_download(tmp_path):
+    directory = tmp_path / "private"
+    A.Selection(42, 42, directory).add("11", {"11"})
+    c = Client()
+    c.old.photo = object()
+    c.old.media = object()
+    c.old.file = NS(name=None, size=None, mime_type="image/jpeg", ext=".jpg")
+    assert B.message(c.old)["attachment"] == {"name": "telegram-9.jpg", "size": None, "mime": "image/jpeg"}
+    result = asyncio.run(B.Bridge(c, directory).dispatch({"owner":42,"op":"download","peer":"11","message_id":9}))
+    assert result["mime"] == "image/jpeg"
+    assert result["name"] == "telegram-9.jpg"
+    buf = B.BoundedMedia()
+    with pytest.raises(ValueError):
+        buf.write(b"x" * (B.MAX_FILE + 1))
+    assert buf.tell() == 0
+    c.old.file = NS(name="../../test.png", size=3, mime_type="image/png", ext=".png")
+    assert B.message(c.old)["attachment"]["name"] == "test.png"
+
+    c.old.file.name = r'..\..\test.png'
+    assert B.message(c.old)["attachment"]["name"] == "test.png"
