@@ -1,0 +1,22 @@
+name: Android Telegram access foundation
+on:
+  pull_request:
+    paths:
+      - android_telegram_access.py
+      - test_android_telegram_access.py
+      - android_app_api.py
+      - android_sessions.py
+      - .github/workflows/android-telegram-access.yml
+permissions:
+  contents: read
+jobs:
+  access:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt pytest
+      - run: python -m pytest -q test_android_telegram_access.py
