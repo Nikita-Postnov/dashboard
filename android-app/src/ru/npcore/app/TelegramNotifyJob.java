@@ -24,37 +24,71 @@ public final class TelegramNotifyJob extends JobService {
     private static final String CHANNEL = "npcore-telegram";
     private final java.util.concurrent.ConcurrentHashMap<JobParameters,Boolean> running = new java.util.concurrent.ConcurrentHashMap<>();
     static boolean allowed(Context c) {
-        return "ru.npcore.app".equals(c.getPackageName()) &&
-            (Build.VERSION.SDK_INT < 33 || c.checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED)
-            && c.getSystemService(NotificationManager.class).areNotificationsEnabled();
+        try {
+            NotificationManager nm = c.getSystemService(NotificationManager.class);
+            return "ru.npcore.app".equals(c.getPackageName()) &&
+                c.checkSelfPermission("android.permission.ACCESS_NETWORK_STATE") == PackageManager.PERMISSION_GRANTED &&
+                (Build.VERSION.SDK_INT < 33 || c.checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED)
+                && nm != null && nm.areNotificationsEnabled();
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
     private static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("telegram-notify", Context.MODE_PRIVATE);
     }
-    static boolean enabled(Context c) { return prefs(c).getBoolean("enabled", false); }
+    private static void warn(RuntimeException e) {
+        android.util.Log.w("NPCoreTelegramNotify", "Scheduler unavailable: " + e.getClass().getSimpleName());
+    }
+    static boolean enabled(Context c) {
+        try { return prefs(c).getBoolean("enabled", false); }
+        catch (RuntimeException e) { warn(e); return false; }
+    }
+    static void restore(Context c) {
+        if (enabled(c)) enable(c);
+    }
     static synchronized boolean enable(Context c) {
         if (!allowed(c)) return false;
-        JobScheduler js = c.getSystemService(JobScheduler.class);
-        if (!enabled(c)) prefs(c).edit().clear().putBoolean("enabled", true).commit();
-        JobInfo job = new JobInfo.Builder(PERIODIC, new ComponentName(c, TelegramNotifyJob.class))
-            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-            .setPeriodic(TimeUnit.MINUTES.toMillis(15)).build();
-        if (js.schedule(job) != JobScheduler.RESULT_SUCCESS) { disable(c); return false; }
-        immediate(c);
-        return true;
+        try {
+            JobScheduler js = c.getSystemService(JobScheduler.class);
+            if (js == null) return false;
+            JobInfo job = new JobInfo.Builder(PERIODIC, new ComponentName(c, TelegramNotifyJob.class))
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setPeriodic(TimeUnit.MINUTES.toMillis(15)).build();
+            if (js.getPendingJob(PERIODIC) == null && js.schedule(job) != JobScheduler.RESULT_SUCCESS) {
+                disable(c); return false;
+            }
+            if (!enabled(c) && !prefs(c).edit().clear().putBoolean("enabled", true).commit()) {
+                disable(c); return false;
+            }
+            immediate(c);
+            return true;
+        } catch (RuntimeException e) {
+            warn(e);
+            disable(c);
+            return false;
+        }
     }
     static void immediate(Context c) {
         if (!allowed(c) || !enabled(c)) return;
-        JobScheduler js = c.getSystemService(JobScheduler.class);
-        if (js.getPendingJob(IMMEDIATE) != null) return;
-        js.schedule(new JobInfo.Builder(IMMEDIATE, new ComponentName(c, TelegramNotifyJob.class))
-            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).build());
+        try {
+            JobScheduler js = c.getSystemService(JobScheduler.class);
+            if (js == null || js.getPendingJob(IMMEDIATE) != null) return;
+            js.schedule(new JobInfo.Builder(IMMEDIATE, new ComponentName(c, TelegramNotifyJob.class))
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).build());
+        } catch (RuntimeException e) { warn(e); }
     }
     static synchronized void disable(Context c) {
-        prefs(c).edit().clear().commit();
-        JobScheduler js = c.getSystemService(JobScheduler.class);
-        js.cancel(PERIODIC); js.cancel(IMMEDIATE);
-        c.getSystemService(NotificationManager.class).cancel(NOTICE);
+        try { prefs(c).edit().clear().commit(); }
+        catch (RuntimeException e) { warn(e); }
+        try {
+            JobScheduler js = c.getSystemService(JobScheduler.class);
+            if (js != null) { js.cancel(PERIODIC); js.cancel(IMMEDIATE); }
+        } catch (RuntimeException e) { warn(e); }
+        try {
+            NotificationManager nm = c.getSystemService(NotificationManager.class);
+            if (nm != null) nm.cancel(NOTICE);
+        } catch (RuntimeException e) { warn(e); }
     }
     @Override public boolean onStartJob(JobParameters params) {
         if (!enabled(this) || !allowed(this)) return false;
@@ -74,7 +108,10 @@ public final class TelegramNotifyJob extends JobService {
             } catch (Api.HttpError e) {
                 if (e.status == 401 || e.status == 403) disable(this); else retry = true;
             } catch (Exception e) { retry = true; }
-            if (running.remove(params) != null) jobFinished(params, retry && enabled(this));
+            if (running.remove(params) != null) {
+                try { jobFinished(params, retry && enabled(this)); }
+                catch (RuntimeException e) { warn(e); }
+            }
         }, "npcore-telegram-notify").start();
         return true;
     }
