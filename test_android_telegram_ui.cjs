@@ -123,6 +123,8 @@ test('Telegram-style composer and context menu keep message actions compact',asy
     assert.equal(w.document.querySelector('.nt-search').hidden,true);
     incoming.click();assert.ok(w.document.querySelector('.nt-overlay'));await press('Копировать текст');
     assert.equal(clipboard[0],'<img src=x onerror=alert(1)>');
+    incoming.click();await press('Переслать');await press('Test chat');
+    assert.ok(calls.some(x=>x.op==='forward'&&x.peer==='11'&&x.target_peer==='11'&&x.confirm===true&&x.message_id===10));
     incoming.click();await press('Ответить');assert.equal(w.document.querySelector('.nt-compose-context').hidden,false);
     assert.ok(w.document.querySelector('.nt-compose-context').textContent.includes('<img src=x'));
     input.value='reply';input.dispatchEvent(new w.Event('input'));await press('Отправить');
