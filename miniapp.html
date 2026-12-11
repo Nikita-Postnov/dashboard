@@ -20573,8 +20573,8 @@ window._qaQrPreview = function (text) {
   _focusField(input);
   if (typeof input.setSelectionRange === 'function') input.setSelectionRange(input.value.length, input.value.length);
 };
-window.qaddClose = function () {
-  if (_qaAssistantMode && document.getElementById('qadd-go').disabled) {
+window.qaddClose = function (completed) {
+  if (completed !== true && _qaAssistantMode && document.getElementById('qadd-go').disabled) {
     toast('Дождись завершения текущего шага'); return;
   }
   if (_qaAnswer && _qaAnswer.change) _qaAnswer = null;
@@ -20763,11 +20763,15 @@ window.qaddGo = async function (options) {
       }
     }
     var r = await fetch('/api/quick_parse', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                              body: JSON.stringify({ text: text, source: options && options.source === 'voice' ? 'voice' : 'text', assistant_queries: !_qaFiles.length, assistant_bulk: _qaAssistantMode && !_qaFiles.length }) });
+                                              body: JSON.stringify({ text: text, source: options && options.source === 'voice' ? 'voice' : 'text', assistant_queries: !_qaFiles.length, ...(_qaAssistantMode && !_qaFiles.length ? {assistant_bulk:true} : {}) }) });
     var d = await r.json();
     if (!d.ok) { toast(d.error || 'Не вышло'); return; }
     if (d.answer && typeof d.answer === 'object') {
       _qaAnswer = d.answer; _qaAnswer.input = text; _qaItems = []; window._qaNoAi = false; return;
+    }
+    if (_qaAssistantMode && !_qaFiles.length && !d.ai && !d.direct &&
+        Array.isArray(d.items) && d.items.some(function (item) { return item.needs_review; })) {
+      toast('Не удалось однозначно разобрать команду. Уточни действие. Записи не изменены.'); return;
     }
     _qaItems = d.items || []; window._qaNoAi = !d.ai && !d.direct;
     if (_qaFiles.length) {
@@ -20808,7 +20812,7 @@ window._qaApplyChange = async function () {
     change.ids.every(function (id) { return Number.isSafeInteger(id) && id > 0; }) &&
     Array.isArray(change.expected) && change.expected.length === change.ids.length &&
     change.ids.every(function (id) {
-      return change.expected.some(function (entry) { return entry && entry.id === id && typeof entry.revision === 'string'; });
+      return change.expected.some(function (entry) { return entry && entry.id === id && /^[a-f0-9]{64}$/.test(entry.revision); });
     });
   var reminderChange = change.type === 'reminder' &&
     ['done','pause_until','pause_forever','resume','skip','reschedule','rename','set_recurrence'].indexOf(change.action) >= 0 &&
@@ -20859,7 +20863,7 @@ window._qaApplyChange = async function () {
     toast(sharedArchive ? (change.action === 'delete' ? 'Пункт удалён' : 'Пункт восстановлен, №' + result.id) : reminderArchive ? (change.action === 'delete' ? 'Напоминание удалено' : 'Напоминание восстановлено') : taskArchive ? (change.action === 'delete' ? 'Задача удалена' : 'Задача восстановлена') : noteArchive ? (change.action === 'delete' ? 'Заметка удалена' : 'Заметка восстановлена') : expenseChange && change.action === 'delete' ? 'Расход удалён' : (expenseChange && change.action === 'restore' ? 'Расход восстановлен, №' + result.id : (colleagueChange && change.action === 'delete' ? 'Карточка удалена' : (colleagueChange && change.action === 'restore' ? 'Карточка восстановлена' : 'Изменение сохранено'))));
     if (typeof showTab === 'function' &&
         (currentTab === 'todos' || currentTab === 'today' || (sharedArchive && currentTab === 'shared') || ((reminderChange || reminderArchive) && currentTab === 'reminders') || ((noteChange || noteArchive) && currentTab === 'notes') || (expenseChange && currentTab === 'expenses') || (colleagueChange && currentTab === 'colleagues'))) showTab(currentTab);
-    if (!_qaPlanFinish('done')) qaddClose();
+    if (!_qaPlanFinish('done')) qaddClose(true);
   } catch (error) {
     _qaAnswer = null;
     toast('Не удалось подтвердить изменение. Проверь запись и разбери команду заново.');
