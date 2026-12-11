@@ -6,6 +6,7 @@
 import re
 import sqlite3
 import time
+import record_trash
 from datetime import datetime
 
 
@@ -134,10 +135,8 @@ def delete(path, user_id, event_id):
     conn = _connect(path)
     try:
         with conn:
-            changed = conn.execute(
-                "DELETE FROM np_personal_calendar_events WHERE id=? AND user_id=?",
-                (int(event_id), int(user_id)),
-            ).rowcount
+            conn.execute("BEGIN IMMEDIATE")
+            changed = record_trash.delete_sql(conn, int(user_id), "calendar", int(event_id))
         return bool(changed)
     finally:
         conn.close()

@@ -63,7 +63,7 @@ def _sync_directory(parent):
         os.close(descriptor)
 
 
-def write(path, data, *, restored=()):
+def write(path, data, *, restored=(), trash=None):
     path = Path(path).absolute()
     temporary = None
     try:
@@ -88,7 +88,19 @@ def write(path, data, *, restored=()):
                 if metadata and hasattr(os, "fchown"):
                     os.fchown(handle.fileno(), metadata.st_uid, metadata.st_gid)
                 os.fsync(handle.fileno())
-            os.replace(temporary, path)
+            tokens = []
+            if trash is not None:
+                import record_trash
+                tokens = record_trash.capture_json(trash[0], path, current, data, trash[1])
+            try:
+                os.replace(temporary, path)
+            except OSError:
+                if tokens:
+                    try:
+                        record_trash.discard_unpublished(trash[0], tokens)
+                    except Exception:
+                        pass
+                raise
             try:
                 _sync_directory(path.parent)
             except OSError as failure:

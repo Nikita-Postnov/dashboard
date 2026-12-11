@@ -74,13 +74,13 @@ def cleanup(attach_dir, notes_path, todos_path, db_path, pending_notes, pending_
         with quick_notes._locked(notes_path):
             alive = _ids(_read(notes_path, list), "") | pending_notes()
             removed += _sweep(root, re.compile(r"[0-9]+"), alive, now)
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, sqlite3.Error):
         pass
     try:
         with quick_notes._locked(todos_path):
             alive = _todos(_read(todos_path, dict)) | pending_todos()
             removed += _sweep(root, re.compile(r"todo_[0-9]+"), alive, now)
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, sqlite3.Error):
         pass
     try:
         # BEGIN IMMEDIATE serializes against create_reminder, including

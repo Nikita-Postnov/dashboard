@@ -8,11 +8,15 @@ const fs = require('node:fs');
     const page=await browser.newPage({viewport:{width:360,height:800}});
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
+    let trash=[{token:'a'.repeat(32),kind:'note',title:'Удалённая заметка',deleted_at:Math.floor(Date.now()/1000),expires_at:Math.floor(Date.now()/1000)+2592000},{token:'b'.repeat(32),kind:'todo',title:'Удалённая задача',deleted_at:Math.floor(Date.now()/1000),expires_at:Math.floor(Date.now()/1000)+2592000}];
+    const trashRequests=[];
     await page.route('https://npcore.test/**',async route=>{
       const url=new URL(route.request().url());
       if(url.pathname==='/api/miniapp/unified-search'){
         await route.fulfill({json:{ok:true,total:1,groups:{colleagues:[{kind:'colleagues',id:7,text:'Иван Иванов',date:'2026-12-11'}]}}});return;
       }
+      if(url.pathname==='/api/trash'){await route.fulfill({json:{ok:true,items:trash}});return;}
+      if(url.pathname==='/api/trash/batch'){const body=route.request().postDataJSON();trashRequests.push(body);trash=trash.filter(x=>!body.tokens.includes(x.token));await route.fulfill({json:{ok:true,results:body.tokens.map(token=>({token,ok:true}))}});return;}
       if(url.pathname==='/api/shared'){await route.fulfill({json:{ok:true,lists:[{id:3,title:'Общий список'}]}});return;}
       await route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:8px;--bg:white;--secondary:#eee;--border:#aaa;--text:#111;--link:#05a;--hint:#666} [hidden]{display:none!important}.np-tab-hidden{display:none!important}.tabs{display:none}.np-next-nav-open .tabs{display:block}</style></head><body data-np-view="today"><div class="tabs">'+['today','todos','notes','reminders','calendar','colleagues','subs','shared','expenses'].map(id=>'<button class="tab" data-tab="'+id+'"><span class="tab-label">'+id+'</span></button>').join('')+'</div><div id="today-quick-entry"></div><div id="today-list"></div></body></html>'});
     });
@@ -44,6 +48,27 @@ const fs = require('node:fs');
     assert.ok(await page.evaluate(()=>actions.includes('notes')));
     await page.evaluate(()=>document.querySelector('[data-tab="notes"]').classList.add('np-tab-hidden'));
     await page.locator('#np-next-pins').getByRole('button',{name:'notes',exact:true}).waitFor({state:'detached'});
+    await page.locator('#np-next-trash-button').click();
+    await page.getByText('Удалённая заметка',{exact:true}).waitFor();
+    await page.getByLabel('Тип записи').selectOption('note');
+    assert.equal(await page.getByText('Удалённая задача',{exact:true}).count(),0);
+    await page.getByLabel('Поиск в корзине').fill('нет совпадения');
+    assert.equal(await page.locator('#np-trash-list .np-trash-card').count(),0);
+    await page.getByLabel('Поиск в корзине').fill('');
+    await page.locator('#np-trash-list input[type=checkbox]').check();
+    await page.getByRole('button',{name:'Восстановить (1)',exact:true}).click();
+    await page.getByText('Успешно: 1',{exact:true}).waitFor();
+    assert.equal(trashRequests[0].action,'restore');
+    await page.getByLabel('Тип записи').selectOption('todo');
+    await page.locator('#np-trash-list input[type=checkbox]').check();
+    page.once('dialog',d=>d.dismiss());
+    await page.getByRole('button',{name:'Удалить навсегда (1)',exact:true}).click();
+    assert.equal(trashRequests.length,1);
+    page.once('dialog',d=>d.accept());
+    await page.getByRole('button',{name:'Удалить навсегда (1)',exact:true}).click();
+    await page.getByText('Корзина пуста',{exact:true}).waitFor();
+    assert.equal(trashRequests[1].action,'purge');
+    await page.locator('#np-trash-sheet').getByRole('button',{name:'Закрыть',exact:true}).click();
     await page.keyboard.press('Control+k');
     await page.locator('#np-next-query').fill('Иван');
     await page.locator('#np-next-results').getByText('Иван Иванов').waitFor();

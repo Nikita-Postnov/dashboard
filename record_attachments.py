@@ -86,7 +86,7 @@ def _read(path, expected_type):
     return raw, data
 
 
-def _write(path, raw, data, *, removed_versions=None, restored=()):
+def _write(path, raw, data, *, removed_versions=None, restored=(), trash=None):
     path = Path(path)
     record_history.prepare(path, raw, data, removed_versions=removed_versions, restored=restored)
     metadata = path.stat() if path.exists() else None
@@ -102,7 +102,19 @@ def _write(path, raw, data, *, removed_versions=None, restored=()):
         current = path.read_bytes() if path.exists() else b""
         if current != raw:
             raise quick_notes.NoteConflict("Записи изменились во время сохранения; повтори запрос")
-        os.replace(temporary, path)
+        tokens = []
+        if trash is not None:
+            import record_trash
+            tokens = record_trash.capture_json(trash[0], path, raw, data, trash[1])
+        try:
+            os.replace(temporary, path)
+        except OSError:
+            if tokens:
+                try:
+                    record_trash.discard_unpublished(trash[0], tokens)
+                except Exception:
+                    pass
+            raise
     finally:
         Path(temporary).unlink(missing_ok=True)
 
@@ -134,7 +146,7 @@ def _retry(item, record, digest):
     return {"ok": True, "id": item["id"], "duplicate": True, "attachments": item.get("attachments") or []}
 
 
-def create_json(path, attach_dir, uid, record, files, created_at, note_owned, next_note_id, todos_container):
+def create_json(path, attach_dir, uid, record, files, created_at, note_owned, next_note_id, todos_container, next_todo_id=None):
     digest = fingerprint(record, files)
     written = []
     directory = None
@@ -163,7 +175,8 @@ def create_json(path, attach_dir, uid, record, files, created_at, note_owned, ne
                     duplicate = _retry(item, record, digest)
                     if duplicate:
                         return dict(duplicate, list=record["list"])
-                record_id = max((item.get("id", 0) for item in items), default=0) + 1
+                ids = [item.get("id", 0) for item in items]
+                record_id = next_todo_id(ids) if next_todo_id else max(ids, default=0) + 1
                 values = container.setdefault(record["list"], [])
                 if not isinstance(values, list):
                     raise quick_notes.NoteStorageError("Неверный формат списка задач")
