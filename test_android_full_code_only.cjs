@@ -25,7 +25,7 @@ test('Android enrollment shows only full-access code for owner and user',()=>{
 });
 
 test('full pairing and copying work; closing clears code',async()=>{
-  const full={},copy={},refresh={},status={},devices={};
+  const full={},copy={hidden:true},refresh={},status={},devices={};
   const calls=[],clipboard=[];
   let toggle;
   const host={isConnected:true,open:true,querySelector(sel){
