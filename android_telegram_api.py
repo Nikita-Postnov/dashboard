@@ -1,0 +1,95 @@
+"""Android-only, owner-only Telegram RPC. No public socket or Telegram token."""
+import asyncio
+import json
+from fastapi import HTTPException, Request
+from fastapi.responses import JSONResponse
+
+import android_telegram_access as access
+
+MAX_BODY = 32768
+MAX_RESPONSE = 2097152
+
+
+async def rpc(owner, op, **args):
+    writer = None
+    try:
+        reader, writer = await asyncio.wait_for(asyncio.open_unix_connection(
+            str(access.DEFAULT_DIR / "bridge.sock"), limit=MAX_RESPONSE), timeout=3)
+        writer.write(json.dumps({**args, "owner": owner, "op": op}, ensure_ascii=False).encode() + b"\n")
+        await asyncio.wait_for(writer.drain(), timeout=3)
+        raw = await asyncio.wait_for(reader.readline(), timeout=35)
+        if not raw.endswith(b"\n") or len(raw) > MAX_RESPONSE:
+            raise ValueError()
+        result = json.loads(raw)
+    except (OSError, ValueError, asyncio.TimeoutError):
+        raise HTTPException(503, "Telegram недоступен") from None
+    finally:
+        if writer:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except OSError:
+                pass
+    if not isinstance(result, dict) or result.get("ok") is not True:
+        error = result.get("error") if isinstance(result, dict) else None
+        raise HTTPException({"denied": 403, "invalid": 422}.get(error, 503),
+                            "Операция Telegram не выполнена")
+    return result["data"]
+
+
+def register(app, ns):
+    @app.post("/api/android/telegram/command")
+    async def command(request: Request):
+        owner = await access.require_owner(request, ns)
+        # No signed-launch fallback. All commands are POST with Android origin
+        # validation even for reads; no sensitive data in URLs.
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > MAX_BODY:
+                raise HTTPException(413, "Слишком большой запрос")
+            raw.extend(chunk)
+        try:
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                raise ValueError()
+            op = data.pop("op", None)
+            permitted = {
+                "catalog": set(), "list": set(), "add": {"peer"},
+                "remove": {"peer"}, "notifications": {"peer", "enabled"},
+                "history": {"peer", "limit", "offset"},
+                "search": {"peer", "limit", "offset", "query"},
+                "send": {"peer", "text", "reply_to"},
+                "edit": {"peer", "text", "message_id"},
+                "read": {"peer", "message_id"},
+            }
+            if type(op) is not str or op not in permitted or set(data) - permitted[op]:
+                raise ValueError()
+            if "peer" in permitted[op]:
+                access.peer_id(data.get("peer"))
+            verified = await rpc(owner, "identity")
+            store = access.Selection(owner, verified["owner"], access.DEFAULT_DIR)
+            if op == "list":
+                result = {"selected": await asyncio.to_thread(store.list)}
+            elif op == "catalog":
+                result = await rpc(owner, op)
+            elif op == "add":
+                catalog = await rpc(owner, "catalog")
+                access.verify_telegram_account(owner, catalog["owner"])
+                await asyncio.to_thread(store.add, data["peer"],
+                                        {x["peer_id"] for x in catalog["dialogs"]})
+                result = {"ok": True}
+            elif op == "remove":
+                await asyncio.to_thread(store.remove, data["peer"])
+                result = {"ok": True}
+            elif op == "notifications":
+                await asyncio.to_thread(store.notifications, data["peer"], data.get("enabled"))
+                result = {"ok": True}
+            else:
+                await asyncio.to_thread(store.require_selected, data["peer"])
+                result = await rpc(owner, op, **data)
+        except (ValueError, TypeError, KeyError):
+            raise HTTPException(422, "Некорректный запрос") from None
+        except (OSError, access.sqlite3.Error):
+            raise HTTPException(503, "Хранилище недоступно") from None
+        return JSONResponse(result, headers={"Cache-Control": "no-store",
+                                            "Referrer-Policy": "no-referrer"})
