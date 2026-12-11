@@ -63,7 +63,7 @@ def _sync_directory(parent):
         os.close(descriptor)
 
 
-def write(path, data, *, restored=()):
+def write(path, data, *, restored=(), trash=None):
     path = Path(path).absolute()
     temporary = None
     try:
@@ -77,6 +77,9 @@ def write(path, data, *, restored=()):
             snapshots = _snapshots.get() or {}
             if path in snapshots and snapshots[path] != current:
                 raise StorageConflict("Записи изменились во время сохранения. Обнови список и повтори действие")
+            if trash is not None:
+                import record_trash
+                record_trash.capture_json(trash[0], path, current, data, trash[1])
             record_history.prepare(path, current, data, restored=restored)
             payload = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
             metadata = path.stat() if current is not None else None
