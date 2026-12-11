@@ -22857,7 +22857,10 @@ window.loadDev = async function _devLazy () {
 #np-task-wheel .np-wheel-panel > h3{margin:0 0 8px;font-size:16px;line-height:1.3}
 #np-task-wheel .np-wheel-columns{display:grid;grid-template-columns:1fr 1fr;gap:3px;position:relative}
 #np-task-wheel .np-wheel-column{text-align:center;min-width:0}
-#np-task-wheel .np-wheel-list{height:108px;overflow-y:auto;scroll-snap-type:y mandatory;overscroll-behavior:contain;scrollbar-width:none;box-sizing:border-box;padding:36px 0;touch-action:pan-y}
+#npcore-miniapp body #np-task-wheel .np-wheel-direct{box-sizing:border-box;width:100%;min-width:0;height:40px;padding:4px 8px !important;margin:4px 0 2px !important;text-align:center;font-size:20px !important;font-weight:650;font-variant-numeric:tabular-nums;background:var(--secondary);color:var(--text);border:1px solid var(--border);border-radius:8px}
+#np-task-wheel .np-wheel-direct[aria-invalid=true]{border-color:#e5484d!important}
+#np-task-wheel .np-wheel-list:focus-visible,#np-task-wheel .np-wheel-direct:focus-visible{outline:2px solid var(--btn);outline-offset:-2px}
+#np-task-wheel .np-wheel-list{height:108px;overflow-y:auto;scroll-behavior:auto;scroll-snap-type:y mandatory;overscroll-behavior:contain;scrollbar-width:none;box-sizing:border-box;padding:36px 0;touch-action:pan-y}
 #np-task-wheel .np-wheel-list::-webkit-scrollbar{display:none}
 #np-task-wheel .np-wheel-item{height:36px;line-height:36px;scroll-snap-align:center;box-sizing:border-box;white-space:nowrap;cursor:pointer;font-size:15px}
 #np-task-wheel .np-wheel-item[aria-selected=true]{font-weight:750;background:var(--secondary);border-radius:8px}
@@ -22880,7 +22883,7 @@ window.loadDev = async function _devLazy () {
   var names=['Часы','Минуты'];
   var taskSource=document.getElementById('qc-deadline'), taskTrigger=document.getElementById('qc-deadline-wheel');
   var source=taskSource, trigger=taskTrigger, mode='datetime-local', heading, columns, clearButton, error;
-  var panel, calendar, lists=[], state=[], values=[], syncing=false;
+  var panel, calendar, lists=[], inputs=[], drafts=[], wheelAt=[], state=[], values=[], syncing=false;
   function pad(v){return String(v).padStart(2,'0');}
   function range(a,b){return Array.from({length:b-a+1},function(_,i){return a+i;});}
   function days(y,m){return new Date(Date.UTC(y,m,0)).getUTCDate();}
@@ -22911,15 +22914,36 @@ window.loadDev = async function _devLazy () {
     Array.from(list.children).forEach(function(item,j){item.setAttribute('aria-selected',String(j===index));});
     if(move && index>=0)list.scrollTop=index*36;
   }
-  function select(i,v,move){
+  function typedValue(i){
+    var raw=inputs[i].value.trim();
+    if(!/^\d{1,2}$/.test(raw))return null;
+    var v=Number(raw);
+    return values[i].includes(v)?v:null;
+  }
+  function select(i,v,move,keepDraft){
     if(!values[i].includes(v))return;
     state[i+3]=v;
+    if(!keepDraft){drafts[i]=false;inputs[i].value=pad(v);}
+    inputs[i].removeAttribute('aria-invalid');
     paint(i,move);
+  }
+  function stepTime(i,delta){
+    var v=Math.max(values[i][0],Math.min(values[i][values[i].length-1],state[i+3]+delta));
+    select(i,v,true);
   }
   function close(){panel.hidden=true;if(trigger && trigger.isConnected)trigger.focus();}
   function save(clear){
-    // Read current scroll positions even if the last scroll event has not fired.
-    if(!clear && mode!=='date')lists.forEach(function(list,i){var v=values[i][Math.round(list.scrollTop/36)];if(v!==undefined)select(i,v,false);});
+    if(!clear && mode!=='date'){
+      for(var i=0;i<inputs.length;i++){
+        var v=drafts[i]?typedValue(i):values[i][Math.round(lists[i].scrollTop/36)];
+        if(v==null){
+          inputs[i].setAttribute('aria-invalid','true');
+          error.textContent=i===0?'Укажите часы от 00 до 23':'Укажите минуты от 00 до 59';
+          inputs[i].focus();return;
+        }
+        select(i,v,true);
+      }
+    }
     state[0]=Math.min(state[0],days(state[2],state[1]));
     if(!source || !source.isConnected || source.disabled || source.readOnly){close();return;}
     var date=String(state[2]).padStart(4,'0')+'-'+pad(state[1])+'-'+pad(state[0]), time=pad(state[3])+':'+pad(state[4]);
@@ -22962,9 +22986,29 @@ window.loadDev = async function _devLazy () {
     columns=document.createElement('div');columns.className='np-wheel-columns';
     names.forEach(function(name,i){
       var col=document.createElement('div');col.className='np-wheel-column';var title=document.createElement('div');title.textContent=name;col.appendChild(title);
+      var input=document.createElement('input');input.type='text';input.inputMode='numeric';input.autocomplete='off';input.spellcheck=false;input.className='np-wheel-direct';
+      input.setAttribute('aria-label',i===0?'Ввести часы':'Ввести минуты');inputs.push(input);col.appendChild(input);
+      input.addEventListener('focus',function(){input.select();});
+      input.addEventListener('input',function(){
+        drafts[i]=true;var v=typedValue(i);
+        if(v===null){input.setAttribute('aria-invalid','true');return;}
+        error.textContent='';select(i,v,true,true);
+      });
+      input.addEventListener('keydown',function(e){
+        if(e.key==='Enter'){e.preventDefault();e.stopPropagation();save(false);}
+        else if(e.key==='ArrowUp'||e.key==='ArrowDown'){e.preventDefault();e.stopPropagation();stepTime(i,e.key==='ArrowUp'?1:-1);}
+      });
       var list=document.createElement('div');list.className='np-wheel-list';list.tabIndex=0;list.setAttribute('role','listbox');list.setAttribute('aria-label',name);lists.push(list);
-      list.addEventListener('scroll',function(){if(panel.hidden||syncing)return;var v=values[i][Math.round(list.scrollTop/36)];if(v!==undefined)select(i,v,false);},{passive:true});
-      list.addEventListener('keydown',function(e){var delta=e.key==='ArrowDown'?1:e.key==='ArrowUp'?-1:0;if(delta){e.preventDefault();var v=values[i][values[i].indexOf(state[i+3])+delta];if(v!==undefined)select(i,v,true);}});
+      list.addEventListener('scroll',function(){if(panel.hidden||syncing||drafts[i])return;var v=values[i][Math.round(list.scrollTop/36)];if(v!==undefined)select(i,v,false);},{passive:true});
+      list.addEventListener('pointerdown',function(){if(drafts[i])select(i,state[i+3],true);});
+      list.addEventListener('wheel',function(e){
+        if(panel.hidden||e.ctrlKey||!e.deltaY||Math.abs(e.deltaX)>Math.abs(e.deltaY))return;
+        e.preventDefault();e.stopPropagation();
+        var now=performance.now();
+        if(wheelAt[i]!=null && now-wheelAt[i]<90)return;
+        wheelAt[i]=now;stepTime(i,e.deltaY>0?1:-1);
+      },{passive:false});
+      list.addEventListener('keydown',function(e){var delta=e.key==='ArrowDown'?1:e.key==='ArrowUp'?-1:0;if(delta){e.preventDefault();e.stopPropagation();stepTime(i,delta);}});
       col.appendChild(list);columns.appendChild(col);
     });box.appendChild(columns);
     error=document.createElement('div');error.setAttribute('role','alert');box.appendChild(error);
@@ -22978,14 +23022,14 @@ window.loadDev = async function _devLazy () {
     if(!field || field.disabled || field.readOnly)return;
     source=field;trigger=button||field;
     mode=field.type==='hidden' && /^(rem-datetime|rem-datetime2)$/.test(field.id) ? 'datetime-local' : field.type;
-    if(!panel)build();state=initial();values=[range(0,23),range(0,59)];
+    if(!panel)build();state=initial();values=[range(0,23),range(0,59)];drafts=[false,false];wheelAt=[null,null];
     heading.textContent=field===taskSource?'Срок (МСК)':mode==='date'?'Выбрать дату':mode==='time'?'Выбрать время':'Выбрать дату и время';
     heading.parentElement.setAttribute('aria-label',heading.textContent);
     error.textContent='';var locked=field.required || field.id==='rem-datetime';
     clearButton.hidden=locked;clearButton.style.display=locked?'none':'';clearButton.textContent=field===taskSource?'Без срока':'Очистить';
     calendar.hidden=mode==='time';columns.hidden=mode==='date';columns.style.display=mode==='date'?'none':'';
     panel.hidden=false;if(mode!=='time')renderCalendar();
-    if(mode!=='date'){syncing=true;values.forEach(function(_,i){renderColumn(i);});syncing=false;lists[0].focus({preventScroll:true});}
+    if(mode!=='date'){syncing=true;values.forEach(function(_,i){inputs[i].value=pad(state[i+3]);inputs[i].removeAttribute('aria-invalid');renderColumn(i);});syncing=false;lists[0].focus({preventScroll:true});}
     else calendar.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
     heading.parentElement.scrollTop=0;
   }
