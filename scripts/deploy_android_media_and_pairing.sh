@@ -31,6 +31,8 @@ chmod 700 "$backup"
 cp -a "$module" "$backup/npcore_telegram_bridge.py"
 git show "$target:npcore_telegram_bridge.py" > "$backup/new.py"
 /root/tg_userbot/venv/bin/python -m py_compile "$backup/new.py"
+git show "$target:scripts/check_android_media_patch.py" > "$backup/check_android_media_patch.py"
+/root/tg_userbot/venv/bin/python "$backup/check_android_media_patch.py" "$backup/new.py"
 git branch "backup/before-android-media-$stamp" "$previous"
 changed=0
 registered=0
