@@ -11,6 +11,8 @@ on:
       - scripts/deploy_android_telegram_0214.sh
       - scripts/deploy_android_media_and_pairing.sh
       - scripts/check_android_media_patch.py
+      - scripts/check_android_conversation_ui.py
+      - scripts/deploy_android_conversation_ui.sh
       - android_app_api.py
       - android_sessions.py
       - dashboard.py
@@ -31,7 +33,8 @@ jobs:
       - run: python -m pip install -r requirements.txt pytest
       - run: env -u NPCORE_ANDROID_USER_PILOT NPCORE_BOT_DIR="$RUNNER_TEMP/npcore-isolated-bot" python -m pytest -q test_android_telegram_startup.py test_android_telegram_access.py test_android_telegram_bridge.py test_telegram_userbot_bridge_patch.py test_android_app_api.py test_android_sessions.py test_android_user_pilot.py
       - run: python scripts/check_android_media_patch.py npcore_telegram_bridge.py
-      - run: bash -n scripts/deploy_android_0215.sh && bash -n scripts/deploy_android_media_and_pairing.sh
+      - run: python scripts/check_android_conversation_ui.py npcore_telegram_bridge.py
+      - run: bash -n scripts/deploy_android_0215.sh && bash -n scripts/deploy_android_media_and_pairing.sh && bash -n scripts/deploy_android_conversation_ui.sh
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

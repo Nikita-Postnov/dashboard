@@ -12,6 +12,8 @@ function setup(owner=true,attachments=[]){
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
   w.confirm=()=>true;
+  w.matchMedia=()=>({matches:false});
+  const clipboard=[];Object.defineProperty(w.navigator,'clipboard',{value:{writeText:async text=>clipboard.push(text)}});
   const urls=[],revoked=[];w.URL.createObjectURL=blob=>{urls.push(blob);return 'blob:https://test.invalid/'+urls.length;};w.URL.revokeObjectURL=url=>revoked.push(url);
   if(owner)w.NPCoreAndroidUid=42;
   w.fetch=async (url,options)=>{
@@ -24,17 +26,18 @@ function setup(owner=true,attachments=[]){
     if(req.op==='add')selected.push({peer_id:req.peer,notifications:true});
     if(req.op==='remove')selected=selected.filter(x=>x.peer_id!==req.peer);
     if(req.op==='notifications')selected.find(x=>x.peer_id===req.peer).notifications=req.enabled;
-    if(req.op==='history'||req.op==='search')data={messages};
+    if(req.op==='history'||req.op==='search')data={messages,read_outbox_max_id:11};
     if(req.op==='download'||req.op==='preview'){const m=messages.find(x=>x.id===req.message_id);data={name:m.attachment.name,mime:req.op==='preview'?'image/jpeg':m.attachment.mime,base64:req.op==='preview'?'/9j/2Q==':m.base64};}
-    if(req.op==='send'){messages=[...messages,{id:11,text:req.text,out:true,date:null,media:false}];}
+    if(req.op==='send'){const mid=Math.max(...messages.map(x=>x.id))+1;const original=messages.find(x=>x.id===req.reply_to);messages=[...messages,{id:mid,text:req.text,out:true,date:null,media:false,reply_to:req.reply_to,reply_preview:original?{id:original.id,text:original.text,out:original.out}:undefined}];}
+    if(req.op==='upload'){messages=[...messages,{id:Math.max(...messages.map(x=>x.id))+1,text:req.text,out:true,date:null,media:true,attachment:{name:req.name,size:3,mime:'application/octet-stream'},base64:req.base64}];}
     if(req.op==='edit'){messages=messages.map(x=>x.id===req.message_id?{...x,text:req.text}:x);}
     if(req.op==='delete'){messages=messages.filter(x=>x.id!==req.message_id);}
     return {ok:true,json:async()=>JSON.parse(JSON.stringify(data))};
   };
   w.eval(code);
-  const find=(text,scope=w.document)=>[...scope.querySelectorAll('button')].find(x=>x.textContent===text);
+  const find=(text,scope=w.document)=>[...scope.querySelectorAll('button')].find(x=>x.textContent===text||x.getAttribute('aria-label')===text);
   const press=async(text,scope)=>{const b=find(text,scope);assert.ok(b,'missing '+text);b.click();for(let i=0;i<5;i++)await tick();};
-  return {dom,w,calls,find,press,urls,revoked};
+  return {dom,w,calls,find,press,urls,revoked,clipboard};
 }
 
 test('no UI if Android identity absent',()=>{const {dom,w}=setup(false);try{assert.equal(w.document.querySelector('.nt-entry'),null);}finally{dom.window.close();}});
@@ -46,20 +49,20 @@ test('selected chat lifecycle, plain-text rendering, send/edit/delete/read',asyn
     const row=[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes('Test chat'));
     await press('Добавить',row);
     assert.ok(calls.some(x=>x.op==='add'&&x.peer==='11'));
-    await press('‹');await press('Test chat · 1 непрочитанных');
+    await press('Назад');await press('Test chat · 1 непрочитанных');
     assert.equal(w.document.querySelector('.nt-message img'),null);
     assert.ok(w.document.querySelector('.nt-message').textContent.includes('<img src=x'));
-    const input=w.document.querySelector('textarea');input.value='new text';
+    const input=w.document.querySelector('textarea');input.value='new text';input.dispatchEvent(new w.Event('input'));
     await press('Отправить');
     assert.ok(calls.some(x=>x.op==='send'&&x.text==='new text'));
     assert.equal(input.value,'');
-    await press('Прочитано');assert.ok(calls.some(x=>x.op==='read'&&x.message_id===11));
-    const own=w.document.querySelector('.nt-message.out');await press('Изменить',own);
-    assert.equal(input.value,'new text');input.value='corrected';await press('Отправить');
+    await press('Меню чата');await press('Прочитано');assert.ok(calls.some(x=>x.op==='read'&&x.message_id===11));
+    const own=w.document.querySelector('.nt-message.out');assert.equal(own.querySelector('.nt-check').textContent,'✓✓');own.click();await press('Изменить');
+    assert.equal(input.value,'new text');input.value='corrected';input.dispatchEvent(new w.Event('input'));await press('Отправить');
     assert.ok(calls.some(x=>x.op==='edit'&&x.message_id===11&&x.text==='corrected'));
-    await press('Удалить',w.document.querySelector('.nt-message.out'));
+    w.document.querySelector('.nt-message.out').click();await press('Удалить');
     assert.ok(calls.some(x=>x.op==='delete'&&x.confirm===true));
-    await press('Настройки');
+    await press('Меню чата');await press('Настройки Telegram');
     const selected=[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes('Test chat'));
     const cb=selected.querySelector('input');cb.click();await tick();
     assert.ok(calls.some(x=>x.op==='notifications'&&x.enabled===false));
@@ -81,7 +84,7 @@ test('safe photo preview and media cleanup; oversized and active content never p
   const {dom,w,calls,press,urls,revoked}=setup(true,photos);try{
     await press('💬 Telegram — выбранные чаты');await press('Настройки');
     await press('Добавить',[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes('Test chat')));
-    await press('‹');await press('Test chat · 1 непрочитанных');
+    await press('Назад');await press('Test chat · 1 непрочитанных');
     const card=name=>[...w.document.querySelectorAll('.nt-attachment')].find(x=>x.textContent.includes(name));
     await press('Показать фото',card('pic.jpg'));
     assert.equal(card('pic.jpg').querySelector('img').alt,'pic.jpg');
@@ -104,7 +107,45 @@ test('safe photo preview and media cleanup; oversized and active content never p
     assert.equal(card('fake.jpg').querySelector('img'),null);
     assert.equal(urls.length,3);
     assert.ok(!calls.some(x=>x.op==='download'&&[22,23].includes(x.message_id)));
-    await press('Закрыть');
+    await press('Меню чата');await press('Закрыть Telegram');
     assert.equal(revoked.length,3);
+  }finally{dom.window.close();}
+});
+
+test('Telegram-style composer and context menu keep message actions compact',async()=>{
+  const {dom,w,calls,press,clipboard}=setup();try{
+    await press('💬 Telegram — выбранные чаты');await press('Настройки');
+    await press('Добавить',[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes('Test chat')));
+    await press('Назад');await press('Test chat · 1 непрочитанных');
+    const incoming=w.document.querySelector('.nt-message'),input=w.document.querySelector('textarea');
+    assert.equal(incoming.querySelectorAll('button').length,0);
+    assert.ok(!incoming.textContent.includes('Отправитель:'));
+    assert.equal(w.document.querySelector('.nt-search').hidden,true);
+    incoming.click();assert.ok(w.document.querySelector('.nt-overlay'));await press('Копировать текст');
+    assert.equal(clipboard[0],'<img src=x onerror=alert(1)>');
+    incoming.click();await press('Переслать');await press('Test chat');
+    assert.ok(calls.some(x=>x.op==='forward'&&x.peer==='11'&&x.target_peer==='11'&&x.confirm===true&&x.message_id===10));
+    incoming.click();await press('Ответить');assert.equal(w.document.querySelector('.nt-compose-context').hidden,false);
+    assert.ok(w.document.querySelector('.nt-compose-context').textContent.includes('<img src=x'));
+    input.value='reply';input.dispatchEvent(new w.Event('input'));await press('Отправить');
+    assert.ok(calls.some(x=>x.op==='send'&&x.reply_to===10&&x.text==='reply'));
+    const out=w.document.querySelector('.nt-message.out');
+    assert.ok(out.querySelector('.nt-quote').textContent.includes('<img src=x'));
+    assert.equal(w.document.querySelector('.nt-compose-context').hidden,true);
+    input.value='saved draft';input.dispatchEvent(new w.Event('input'));
+    out.click();await press('Изменить');assert.equal(input.value,'reply');
+    await press('Отменить ответ или правку');assert.equal(input.value,'saved draft');
+    await press('Поиск');assert.equal(w.document.querySelector('.nt-search').hidden,false);
+    const search=w.document.querySelector('.nt-search input');search.value='reply';
+    await press('Найти');assert.ok(calls.some(x=>x.op==='search'&&x.query==='reply'));
+    await press('Закрыть поиск');
+    assert.equal(w.document.querySelector('.nt-search').hidden,true);
+    const file=w.document.querySelector('input[type=file]');
+    Object.defineProperty(file,'files',{value:[{name:'a.txt',size:3,arrayBuffer:async()=>new Uint8Array([97,98,99]).buffer}],configurable:true});
+    file.dispatchEvent(new w.Event('change'));assert.ok(w.document.querySelector('.nt-file-chip').textContent.includes('a.txt'));
+    await press('Отправить');assert.ok(calls.some(x=>x.op==='upload'&&x.name==='a.txt'&&x.base64==='YWJj'&&x.text==='saved draft'));
+    assert.equal(w.document.querySelector('.nt-file-chip').hidden,true);
+    await press('Назад');await press('Test chat · 1 непрочитанных');assert.equal(w.document.querySelector('textarea').value,'');
+    assert.ok(w.document.querySelector('.nt-date'));
   }finally{dom.window.close();}
 });

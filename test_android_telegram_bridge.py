@@ -215,3 +215,66 @@ def test_preview_and_album_metadata(tmp_path):
         with pytest.raises(B.Denied):
             await b.dispatch(req)
     asyncio.run(scenario())
+
+
+def test_conversation_metadata_and_forwarding(tmp_path):
+    directory = tmp_path / "private"
+    store = A.Selection(42, 42, directory)
+    store.add("11", {"11", "12"})
+    c = Client()
+    original = msg(11, out=False, mid=3, text="original")
+    original.sender = NS(first_name="Test", last_name="Sender")
+    answer = msg(11, out=True, mid=9, text="answer")
+    answer.reply_to_msg_id = 3
+    answer.edit_date = datetime.now(timezone.utc)
+    external = msg(11, mid=10, text="external")
+    external.reply_to_msg_id = 3
+    external.reply_to = NS(reply_to_peer_id=object())
+    foreign = msg(12, mid=3, text="foreign")
+
+    async def dialogs(**kw):
+        yield NS(id=11, name="Selected", unread_count=1, input_entity=11,
+                 message=answer, dialog=NS(read_outbox_max_id=9, read_inbox_max_id=3))
+        yield NS(id=12, name="Unselected", unread_count=0, input_entity=12,
+                 message=foreign, dialog=None)
+
+    async def messages(entity, **kw):
+        assert entity == 11
+        if kw.get("ids") == [3]:
+            return [original, foreign]
+        if kw.get("ids") == 9:
+            return answer
+        return [answer, external]
+
+    async def forward(target, mid, **kw):
+        c.calls.append(("forward", target, mid, kw))
+
+    c.iter_dialogs = dialogs
+    c.get_messages = messages
+    c.forward_messages = forward
+
+    async def scenario():
+        b = B.Bridge(c, directory)
+        async def call(op, **args):
+            return await b.dispatch({"owner":42,"op":op,**args})
+        catalog = (await call("catalog"))["dialogs"]
+        assert catalog[0]["last_text"] == "answer"
+        assert "last_text" not in catalog[1]
+        h = await call("history", peer="11")
+        assert h["read_outbox_max_id"] == 9
+        assert h["read_inbox_max_id"] == 3
+        assert h["messages"][0]["reply_preview"]["text"] == "original"
+        assert h["messages"][0]["reply_preview"]["sender_name"] == "Test Sender"
+        assert h["messages"][0]["edited"] is True
+        assert "reply_preview" not in h["messages"][1]
+        with pytest.raises(B.Denied):
+            await call("forward", peer="11", target_peer="12", message_id=9, confirm=True)
+        store.add("12", {"11", "12"})
+        with pytest.raises(ValueError):
+            await call("forward", peer="11", target_peer="12", message_id=9, confirm=False)
+        assert await call("forward", peer="11", target_peer="12", message_id=9, confirm=True) == {"ok": True}
+        assert c.calls[-1] == ("forward", 12, 9, {"from_peer": 11})
+        store.remove("11")
+        with pytest.raises(B.Denied):
+            await call("forward", peer="11", target_peer="12", message_id=9, confirm=True)
+    asyncio.run(scenario())
