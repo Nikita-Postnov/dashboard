@@ -107,6 +107,7 @@ def register(app, ns):
                 "delete": {"peer", "message_id", "confirm"},
                 "upload": {"peer", "name", "base64", "text", "voice", "reply_to"},
                 "download": {"peer", "message_id"},
+                "preview": {"peer", "message_id"},
             }
             if type(op) is not str or op not in permitted or set(data) - permitted[op]:
                 raise ValueError()

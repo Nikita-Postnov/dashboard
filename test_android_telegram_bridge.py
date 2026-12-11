@@ -47,8 +47,9 @@ class Client:
         self.calls.append(("file", entity, stream.name, stream.read(), kw))
         return msg(entity)
 
-    async def download_media(self, media, file):
-        file.write(b"abc")
+    async def download_media(self, media, file, thumb=None):
+        self.calls.append(("download_media", thumb))
+        file.write(b"\xff\xd8\xff\xd9" if thumb is not None else b"abc")
         return file
 
     async def send_read_acknowledge(self, entity, **kw):
@@ -186,3 +187,31 @@ def test_photo_metadata_and_bounded_download(tmp_path):
 
     c.old.file.name = r'..\..\test.png'
     assert B.message(c.old)["attachment"]["name"] == "test.png"
+
+
+def test_preview_and_album_metadata(tmp_path):
+    directory = tmp_path / "private"
+    A.Selection(42, 42, directory).add("11", {"11"})
+    c = Client()
+    c.old.photo = object()
+    c.old.media = object()
+    c.old.grouped_id = 9007199254740993
+    c.old.file = NS(name=None, size=B.MAX_FILE + 1, mime_type="image/jpeg", ext=".jpg")
+    assert B.message(c.old)["group_id"] == "9007199254740993"
+    async def scenario():
+        b = B.Bridge(c, directory)
+        req = {"owner":42,"op":"preview","peer":"11","message_id":9}
+        result = await b.dispatch(req)
+        assert result["mime"] == "image/jpeg"
+        assert result["base64"] == "/9j/2Q=="
+        assert c.calls[-1] == ("download_media", 0)
+        with pytest.raises(ValueError):
+            await b.dispatch({**req,"op":"download"})
+        with pytest.raises(B.Denied):
+            await b.dispatch({**req,"peer":"12"})
+        c.old.file = None
+        assert B.message(c.old)["attachment"]["mime"] == "image/jpeg"
+        A.Selection(42, 42, directory).remove("11")
+        with pytest.raises(B.Denied):
+            await b.dispatch(req)
+    asyncio.run(scenario())
