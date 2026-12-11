@@ -10,7 +10,7 @@ const end = html.indexOf('\nwindow.qaddOpen = function', start);
 assert.ok(start >= 0 && end > start);
 const code = html.slice(start, end);
 
-function fixture(initial = '', busy = false) {
+function fixture(initial = '', busy = false, plan = null) {
   let parses = 0;
   let renders = 0;
   let warnings = 0;
@@ -30,6 +30,8 @@ function fixture(initial = '', busy = false) {
       getElementById(id) { return elements[id]; }
     },
     _qaItems: [],
+    _qaAnswer: null,
+    _qaPlan: plan,
     _qaNoAi: true,
     _qaRender() { renders++; },
     _focusField() {},
@@ -39,7 +41,9 @@ function fixture(initial = '', busy = false) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  vm.runInContext(code, ctx);
+  const planStart=html.indexOf('function _qaPlanIdle()'),planEnd=html.indexOf('function _qaRenderPlan()',planStart);
+  assert.ok(planStart>=0&&planEnd>planStart);
+  vm.runInContext(html.slice(planStart,planEnd)+code, ctx);
 
   return {
     run(text) {
@@ -104,4 +108,12 @@ test('Разобранные записи защищены от подстано
   assert.match(code, /_qaItems\.length/);
   assert.match(code, /return;/);
   assert.equal(f.parses, 0);
+});
+
+test('Пример не изменяет ожидающий или частично выполненный план', () => {
+  for(const plan of [{active:null,steps:[]},{active:0,steps:[{partial:true}]}]) {
+    const f=fixture('Текущий шаг',false,plan);
+    f.run('Купить хлеб');
+    assert.equal(f.input.value,'Текущий шаг');assert.equal(f.parses,0);assert.equal(f.renders,0);
+  }
 });
