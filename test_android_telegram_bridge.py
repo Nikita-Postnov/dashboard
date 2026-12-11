@@ -158,10 +158,15 @@ def test_api_authorization_and_selection(tmp_path, monkeypatch):
     assert not calls
     assert post("add", peer="12").status_code == 404
     assert post("history", peer="11").status_code == 404
+    assert post("avatar", peer="11").status_code == 404
     assert post("add", peer="11").status_code == 200
     assert post("history", peer="11").status_code == 200
+    assert post("avatar", peer="11").status_code == 200
+    assert post("avatar", peer="11", message_id=1).status_code == 422
+    assert post("avatar", peer="12").status_code == 404
     assert post("history", peer="11", owner=43).status_code == 422
     assert post("remove", peer="11").status_code == 200
+    assert post("avatar", peer="11").status_code == 404
     assert post("send", peer="11", text="blocked").status_code == 404
     assert post("notifications", peer="11", enabled=True).status_code == 404
     assert post("delete", peer="11").status_code == 404
