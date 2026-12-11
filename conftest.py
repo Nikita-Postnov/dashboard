@@ -11,7 +11,15 @@ def shared_module_paths(monkeypatch, tmp_path):
     monkeypatch.setattr(D, "_NOTE_SEQ_PATH", str(tmp_path / "notes_seq.txt"))
     candidates = [Path(os.environ["NPCORE_BOT_DIR"])] if os.environ.get("NPCORE_BOT_DIR") else [
         Path(__file__).resolve().parent.parent / "telegram-bot", Path("/root/telegram_bot")]
-    bot = next((path.resolve() for path in candidates if (path / "shared_core.py").is_file()), None)
+    bot = None
+    for path in candidates:
+        try:
+            if (path / "shared_core.py").is_file():
+                bot = path.resolve()
+                break
+        except PermissionError:
+            if os.environ.get("NPCORE_BOT_DIR"):
+                raise
     if bot:
         for setting, module in (("_SHARED_CORE_PATH", "shared_core"), ("_SUBS_CORE_PATH", "subs_core"),
                                 ("_WATCH_CORE_PATH", "watch_core"), ("_RU_DICT_PATH", "ru_dict")):
