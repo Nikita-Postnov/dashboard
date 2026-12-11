@@ -69,13 +69,19 @@ def capture_json(db, path, raw, data, uid):
     victims = [(rid, name, item) for owner, rid, name, item in old
                if owner == str(uid) and (owner, rid) not in new]
     if not victims:
-        return
+        return []
     if len({r for r, _, _ in victims}) != len(victims):
         raise HTTPException(409, "Неоднозначные номера записей")
     with closing(connect(db)) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
-        for rid, name, item in victims:
-            snapshot(conn, uid, kind, rid, {"record": item, "list": name})
+        return [snapshot(conn, uid, kind, rid, {"record": item, "list": name})
+                for rid, name, item in victims]
+
+
+def discard_unpublished(db, tokens):
+    if tokens:
+        with closing(connect(db)) as conn, conn:
+            conn.executemany("DELETE FROM np_personal_trash WHERE token=?", [(token,) for token in tokens])
 
 
 def fetch_row(conn, table, owner_col, uid, rid):
