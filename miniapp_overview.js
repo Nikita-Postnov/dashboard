@@ -120,7 +120,7 @@
       });
     });
     if (allowed.has('today') && typeof window.qaddOpen === 'function') {
-      actions.push({id:'assistant', title:'✨ ИИ-помощник NPCore', group:'organize',
+      actions.push({id:'assistant', title:'✨ ИИ-помощник NPCore', group:'assistant',
         search:'ИИ GPT помощник команды план действий массовые операции'});
     }
     if (allowed.has('today') && typeof window.NPProductivity?.open === 'function') {
@@ -227,8 +227,18 @@
         'Нет доступных действий. Проверь скрытые вкладки в «Системе».'));
       return;
     }
+    // The assistant is always visible above every collapsible group.
+    // Even a previously starred assistant remains a single entry.
+    var assistant = matches.find(function (item) { return item.id === 'assistant'; });
+    if (assistant) {
+      var launcher = create('button', 'np-overview-action np-assistant-entry', assistant.title);
+      launcher.type = 'button';
+      launcher.dataset.actionId = assistant.id;
+      launcher.addEventListener('click', function () { api.action(assistant.id); });
+      actionResults.appendChild(launcher);
+    }
     var pinned = matches.filter(function (item) {
-      return actionUsage.favorites.includes(item.id);
+      return item.id !== 'assistant' && actionUsage.favorites.includes(item.id);
     });
     if (pinned.length) addActionSection('favorites','★ Избранное',sortActions(pinned));
     actionGroups.forEach(function (group) {
@@ -491,6 +501,10 @@
     'background:var(--secondary);color:var(--text);font:inherit;font-size:13px;' +
     'text-align:left;cursor:pointer}' +
     '.np-action-searchbar .np-overview-muted{white-space:nowrap}' +
+    '#np-actions-menu .np-assistant-entry{display:block;width:100%;box-sizing:border-box;' +
+    'min-height:44px;margin:0 0 10px;padding:10px 12px;text-align:left;font-weight:700;' +
+    'white-space:normal;overflow-wrap:anywhere;border:1px solid var(--border);' +
+    'border-radius:9px;background:var(--secondary);color:var(--text)}' +
     '.np-action-section{margin:0 0 8px;border-bottom:1px solid var(--border);padding:0 0 5px}' +
     '.np-action-heading{font-size:13px;font-weight:700;min-height:34px;padding:7px 3px;' +
     'cursor:pointer;color:var(--text);list-style-position:inside}' +
