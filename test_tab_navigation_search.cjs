@@ -73,3 +73,38 @@ test('tab order and visibility preferences are honored at query time',()=>{
     assert.deepEqual(f.visible(),['today','memes']);
   }finally{f.close();}
 });
+
+test('Android Telegram section is discoverable via aliases and opens real entry',()=>{
+  const f=setup();try{
+    f.w.NPCoreAndroidUid=111;
+    const entry=f.doc.createElement('button');entry.id='np-android-telegram-entry';
+    entry.dataset.tab='android-telegram';entry.dataset.searchAliases='Telegram Телеграм чаты чат переписка сообщения мессенджер telegram chats';
+    entry.innerHTML='<span class="tab-icon">💬</span><span class="tab-label">Telegram — выбранные чаты</span>';
+    f.doc.querySelector('.tabs').after(entry);
+    let opens=0;entry.onclick=()=>opens++;
+    for(const q of ['чаты','телеграм','Telegram','переписка','сообщения','xfn','telegram chats']){
+      f.query(q);assert.ok(f.matches().includes('android-telegram'),q);
+    }
+    f.query('телеграм');f.result.querySelector('[data-np-nav-tab="android-telegram"]').click();
+    assert.equal(opens,1);assert.equal(f.panel.hidden,true);
+    assert.deepEqual(f.visible(),['today','map','memes']);
+    f.open();f.query('телеграм');entry.hidden=true;
+    f.result.querySelector('[data-np-nav-tab="android-telegram"]').click();
+    assert.equal(opens,1);assert.ok(!f.matches().includes('android-telegram'));
+    entry.hidden=false;delete f.w.NPCoreAndroidUid;f.query('телеграм');
+    assert.ok(!f.matches().includes('android-telegram'));
+  }finally{f.close();}
+});
+test('Telegram UI itself registers the exact search entry only for Android',()=>{
+  const f=setup();try{
+    const chat=fs.readFileSync(__dirname+'/android_telegram_ui.js','utf8');
+    f.w.eval(chat);
+    assert.equal(f.doc.getElementById('np-android-telegram-entry'),null);
+    f.w.NPCoreAndroidUid=111;
+    f.w.eval(chat);
+    const entry=f.doc.getElementById('np-android-telegram-entry');
+    assert.ok(entry);assert.equal(entry.dataset.tab,'android-telegram');
+    assert.match(entry.querySelector('.tab-label').textContent,/Telegram/);
+    f.query('чаты');assert.ok(f.matches().includes('android-telegram'));
+  }finally{f.close();}
+});
