@@ -236,9 +236,9 @@ class Bridge:
                 raise Denied()
             if result is None or not raw:
                 return {"mime": None, "base64": ""}
-            if raw.startswith(b"\\xff\\xd8\\xff"):
+            if raw.startswith(b"\xff\xd8\xff"):
                 mime = "image/jpeg"
-            elif raw.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
+            elif raw.startswith(b"\x89PNG\r\n\x1a\n"):
                 mime = "image/png"
             elif raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
                 mime = "image/webp"
