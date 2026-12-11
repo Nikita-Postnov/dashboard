@@ -5917,6 +5917,17 @@ async def api_ocr_drafts(body: dict, request: Request):
         return {"ok": False, "error": "Не удалось надёжно разобрать текст. Используй локальный разбор."}
 
 
+@app.post("/api/assistant/plan")
+async def api_assistant_plan(body: dict, request: Request):
+    _strict_uid(request)
+    import quick_assistant_plan
+    try:
+        steps = quick_assistant_plan.split_commands(body.get("text"))
+        return {"ok": True, "steps": steps}
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 @app.post("/api/quick_parse")
 async def api_quick_parse(body: dict, request: Request = None):
     import quick_notes
@@ -5931,6 +5942,16 @@ async def api_quick_parse(body: dict, request: Request = None):
         uid = _strict_uid(request)
         now = datetime.now(_quick_user_tz(uid))
         reminder_now = datetime.now(quick_reminder_changes.MSK)
+        if body.get("assistant_bulk") is True:
+            import quick_assistant_plan
+            try:
+                bulk_command = quick_assistant_plan.parse_bulk(original, now)
+                if bulk_command is not None:
+                    _, _, _, _, rows = request.app.state.record_management.read(uid, "todo")
+                    answer = quick_assistant_plan.preview_bulk(bulk_command, rows, now)
+                    return {"ok": True, "direct": True, "ai": False, "items": [], "answer": answer}
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
         try:
             route = quick_intent_router.select(original, now, reminder_now)
         except ValueError as exc:
