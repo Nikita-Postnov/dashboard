@@ -608,9 +608,9 @@
   document.addEventListener('visibilitychange',()=>{
     if(!document.hidden)attemptStartupFocus();
   });
-  const pinKey='ux_pinned_tabs_v1';
+  function pinKey(){return 'ux_pinned_tabs_v1';}
   function pinIds(){
-    try{const x=JSON.parse(store()?.getItem(pinKey)||'null');if(Array.isArray(x))return x.filter(id=>typeof id==='string').slice(0,5);}catch(_){}
+    try{const x=JSON.parse(store()?.getItem(pinKey())||'null');if(Array.isArray(x))return x.filter(id=>typeof id==='string').slice(0,5);}catch(_){}
     return ['today','reminders','todos','calendar'];
   }
   N.refreshPins=function(){
@@ -646,7 +646,7 @@
         }list.append(row);
       }
     }draw();
-    const save=make('button','Сохранить');save.type='button';save.onclick=()=>{const personal=store();if(!personal){notify('Настройки недоступны');return;}personal.setItem(pinKey,JSON.stringify(ids));N.refreshPins();sheet.close();};sheet.append(save);
+    const save=make('button','Сохранить');save.type='button';save.onclick=()=>{const personal=store();if(!personal){notify('Настройки недоступны');return;}personal.setItem(pinKey(),JSON.stringify(ids));N.refreshPins();sheet.close();};sheet.append(save);
   };
   N.openAdd=function(){
     const sheet=actionDialog('Быстрое добавление');
