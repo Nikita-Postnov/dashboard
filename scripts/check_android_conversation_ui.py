@@ -118,7 +118,7 @@ async def run(B):
         await reject(B.Denied, op="avatar", owner=43)
         await reject(B.Denied, op="avatar", peer="12")
         assert client.avatar_calls == 1
-        for mime, data in [("image/png", b"\\x89PNG\\r\\n\\x1a\\n"), ("image/webp", b"RIFF0000WEBP")]:
+        for mime, data in [("image/png", b"\x89PNG\r\n\x1a\n"), ("image/webp", b"RIFF0000WEBP")]:
             client.avatar_data = data
             assert await avatar() == {"mime":mime,"base64":base64.b64encode(data).decode()}
         client.avatar_data = None
@@ -127,7 +127,7 @@ async def run(B):
         await reject(ValueError, op="avatar")
         client.avatar_data = b"x" * (B.MAX_AVATAR + 1)
         await reject(ValueError, op="avatar")
-        client.avatar_data = b"\\xff\\xd8\\xff\\xd9"
+        client.avatar_data = b"\xff\xd8\xff\xd9"
         def revoke_during_download():
             with sqlite3.connect(db) as c:
                 c.execute("DELETE FROM selected WHERE peer='11'")
