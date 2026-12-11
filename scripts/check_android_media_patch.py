@@ -36,10 +36,10 @@ class Client:
     async def get_messages(self, entity, **kw):
         return self.old if "ids" in kw else [self.old]
 
-    async def download_media(self, old, file):
+    async def download_media(self, old, file, thumb=None):
         assert old is self.old
         self.downloads += 1
-        file.write(self.data)
+        file.write(b"\xff\xd8\xff\xd9" if thumb is not None else self.data)
         return file
 
 
@@ -83,6 +83,11 @@ async def run(B):
         client.old.file.size = B.MAX_FILE + 1
         await reject(ValueError)
         assert client.downloads == count
+        preview = await bridge.dispatch({**request, "op": "preview"})
+        assert preview["mime"] == "image/jpeg" and preview["base64"] == "/9j/2Q=="
+        await reject(B.Denied, op="preview", owner=43)
+        client.old.grouped_id = 9007199254740993
+        assert B.message(client.old)["group_id"] == "9007199254740993"
         client.old.file.size = None
         client.data = b"x" * (B.MAX_FILE + 1)
         await reject(ValueError)
