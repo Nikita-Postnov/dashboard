@@ -108,7 +108,7 @@
     tabsMenu.parentNode.insertBefore(pins,tabsMenu);
     N.refreshPins();
     new MutationObserver(()=>N.refreshPins()).observe(tabsMenu,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','disabled']});
-    tabsMenu.parentNode.insertBefore(toolbar,tabsMenu);
+    tabsMenu.parentNode.insertBefore(toolbar,pins);
     contextBar=make('div');contextBar.id='np-next-actions';contextBar.hidden=true;
     const caption=make('span','GPT с данными');caption.className='np-next-context';
     const ai=make('button','✨ GPT-действия');ai.type='button';
@@ -372,6 +372,7 @@
   N.openSearch=function(kind='',initialQuery){
     modal();filter=kinds.includes(kind)?kind:'';
     queryInput.value=typeof initialQuery==='string'?initialQuery.slice(0,150):'';
+    afterInput.value='';beforeInput.value='';dateFilters.open=false;
     for(const b of panel.querySelectorAll('#np-next-filters button'))
       b.setAttribute('aria-pressed',String(b.dataset.kind===filter));
     panel.hidden=false;
@@ -463,6 +464,7 @@
     showMatchingTabs(q);
     categories.hidden=q.length<2;
     dateFilters.hidden=categories.hidden;
+    dateFilters.querySelector('summary').textContent=(afterInput.value||beforeInput.value)?'Даты: '+(afterInput.value||'…')+' — '+(beforeInput.value||'…'):'Фильтр по датам';
     if(categories.hidden){
       if(!q){
         let history=[];try{history=JSON.parse(store()?.getItem('ux_search_history_v1')||'[]');}catch(_){}
