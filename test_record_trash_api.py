@@ -38,10 +38,17 @@ def test_bulk_tasks_and_legacy_undo_share_trash(attachment_client):
     response = client.post("/api/records/bulk", json={"type":"todo","action":"delete","ids":[rid],"expected":[{"id":rid,"revision":item["_revision"]}]})
     assert response.status_code == 200 and response.json()["ok"], response.text
     assert any(x["kind"]=="todo" and x["id"]==rid for x in client.get("/api/trash").json()["items"])
+    new_task = create(client, "todo", text="New", request_id="trash-task-00000003").json()
+    assert new_task["ok"] and new_task["id"] != rid
     result=client.post("/api/undo").json()
-    assert result["ok"] and result["restored"]=="todo"
+    assert result["ok"] and result["restored"]=="todo", result
     assert not any(x["kind"]=="todo" and x["id"]==rid for x in client.get("/api/trash").json()["items"])
     assert any(x["id"]==rid for x in client.get("/api/todos").json())
+    assert any(x["id"]==new_task["id"] for x in client.get("/api/todos").json())
+    for attachment in todo["attachments"]:
+        url=f"/api/todos/{rid}/attach/{attachment['id']}"
+        assert client.get(url).status_code==200
+        assert client.get(url,headers={"X-Telegram-Init-Data":"uid:333"}).status_code==404
 
 
 def test_calendar_and_colleague_deleted_via_real_routes(attachment_client):
