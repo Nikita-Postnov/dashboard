@@ -175,14 +175,17 @@ class Bridge:
                 raise Denied()
         dialogs = []
         chosen = selected_peers(self.directory, owner) if op == "catalog" else set()
+        self_peer = str(owner)
         entity = None
         dialog_state = None
         async for d in self.client.iter_dialogs(limit=500, ignore_migrated=True):
             ident = str(d.id)
             if op == "catalog":
                 last = getattr(d, "message", None)
-                row = {"peer_id": ident, "title": (d.name or "")[:256],
-                       "unread": d.unread_count, "last_id": getattr(last, "id", 0)}
+                row = {"peer_id": ident, "title": "Избранное" if ident == self_peer else (d.name or "")[:256],
+                       "unread": 0 if ident == self_peer else d.unread_count, "last_id": getattr(last, "id", 0)}
+                if ident == self_peer:
+                    row["is_saved"] = True
                 # The catalog also feeds the settings screen. Never include a
                 # conversation preview for an unselected chat.
                 if last and str(getattr(last, "chat_id", "")) == ident and ident in chosen:
@@ -195,6 +198,15 @@ class Bridge:
                 dialog_state = getattr(d, "dialog", None)
                 break
         if op == "catalog":
+            # Saved Messages is the verified account itself, even if it is
+            # absent from the returned dialog page or has never been used.
+            saved = next((row for row in dialogs if row["peer_id"] == self_peer), None)
+            if saved is None:
+                saved = {"peer_id": self_peer, "title": "Избранное", "unread": 0,
+                         "last_id": 0, "is_saved": True}
+            else:
+                dialogs.remove(saved)
+            dialogs.insert(0, saved)
             # Recheck selection after awaiting Telegram; revoked chats lose previews.
             still_chosen = selected_peers(self.directory, owner)
             for row in dialogs:
@@ -202,6 +214,8 @@ class Bridge:
                     for key in ("last_text", "last_date", "last_out"):
                         row.pop(key, None)
             return {"owner": owner, "dialogs": dialogs}
+        if peer == self_peer:
+            entity = "me"
         if entity is None or not selected(self.directory, owner, peer):
             raise Denied()
         if op == "forward":
@@ -217,6 +231,8 @@ class Bridge:
             target = None
             if dest == peer:
                 target = entity
+            elif dest == self_peer:
+                target = "me"
             else:
                 async for d in self.client.iter_dialogs(limit=500, ignore_migrated=True):
                     if str(d.id) == dest:
@@ -298,7 +314,8 @@ class Bridge:
                 raise Denied()
             stream = io.BytesIO(raw)
             stream.name = name
-            result = await self.client.send_file(entity, stream, caption=caption,
+            # An attachment is a complete message, even with no caption.
+            result = await self.client.send_file(entity, stream, caption=caption if caption.strip() else "",
                 reply_to=reply, voice_note=voice, parse_mode=None)
             return {"message": message(result)}
         if op in ("history", "search"):
