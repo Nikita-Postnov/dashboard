@@ -5,6 +5,8 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
 import android_telegram_access as access
+import android_app_api as android
+import android_sessions as sessions
 
 MAX_BODY = 12 * 1024 * 1024
 MAX_RESPONSE = 12 * 1024 * 1024
@@ -37,7 +39,48 @@ async def rpc(owner, op, **args):
     return result["data"]
 
 
+async def notification_status(owner):
+    verified = await rpc(owner, "identity")
+    store = access.Selection(owner, verified["owner"], access.DEFAULT_DIR)
+    entries = await asyncio.to_thread(store.list)
+    enabled = {x["peer_id"] for x in entries if x["notifications"]}
+    if not enabled:
+        return {"chats": []}
+    catalog = await rpc(owner, "catalog")
+    access.verify_telegram_account(owner, catalog["owner"])
+    return {"chats": [{"peer_id": x["peer_id"], "last_id": x["last_id"],
+                       "unread": x["unread"]} for x in catalog["dialogs"]
+                      if x["peer_id"] in enabled]}
+
+
 def register(app, ns):
+    @app.post("/api/android/telegram/notification-status")
+    async def notification_endpoint(request: Request):
+        value = request.headers.get("Authorization", "")
+        if not value.startswith("Bearer "):
+            raise HTTPException(401, "Android session required")
+        try:
+            owner = await asyncio.to_thread(android.credential_store(ns).authenticate_full, value[7:])
+        except sessions.AccessDenied:
+            raise HTTPException(401, "Android session required") from None
+        if type(owner) is not int or not android.owner_allowed(ns, owner):
+            raise HTTPException(403, "Только для владельца")
+        try:
+            result = await notification_status(owner)
+        except (ValueError, KeyError, OSError, access.sqlite3.Error):
+            raise HTTPException(503, "Telegram недоступен") from None
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/android/telegram/ui.js")
+    async def ui(request: Request):
+        from fastapi.responses import FileResponse
+        from pathlib import Path
+        await access.require_owner(request, ns)
+        return FileResponse(Path(__file__).with_name("android_telegram_ui.js"),
+                            media_type="application/javascript",
+                            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
     @app.post("/api/android/telegram/command")
     async def command(request: Request):
         owner = await access.require_owner(request, ns)
