@@ -454,6 +454,16 @@
     showMatchingTabs(q);
     categories.hidden=q.length<2;
     if(categories.hidden){
+      if(!q){
+        let history=[];try{history=JSON.parse(store()?.getItem('ux_search_history_v1')||'[]');}catch(_){}
+        if(Array.isArray(history)&&history.length){
+          results.replaceChildren(make('div','Недавние запросы','np-next-group'));
+          for(const value of history.filter(x=>typeof x==='string').slice(0,6)){
+            const b=make('button',value,'np-next-hit');b.type='button';b.onclick=()=>{queryInput.value=value;updateSearch();};results.append(b);
+          }
+          const clear=make('button','Очистить историю');clear.type='button';clear.onclick=()=>{store()?.removeItem('ux_search_history_v1');updateSearch();};results.append(clear);return;
+        }
+      }
       const hint=!q&&tabResults.hidden?'Здесь появятся разделы, которые ты открывал. ':'';
       results.replaceChildren(make('span',hint+'Для поиска записей введи минимум два символа.'));
       return;
@@ -471,6 +481,9 @@
       const data=await r.json();
       if(ctl.signal.aborted||ctl!==controller||panel.hidden)return;
       render(data,q);
+      if(data.total>0){
+        try{const p=store(),old=JSON.parse(p?.getItem('ux_search_history_v1')||'[]');p?.setItem('ux_search_history_v1',JSON.stringify([q,...(Array.isArray(old)?old:[]).filter(x=>x!==q)].slice(0,6)));}catch(_){}
+      }
     }catch(e){
       if(ctl.signal.aborted)return;
       results.replaceChildren(make('div','Поиск недоступен. Проверь соединение.'));
