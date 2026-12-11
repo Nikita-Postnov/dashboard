@@ -30,13 +30,9 @@
     a.dataset.color=String(Array.from(String(id||label||'')).reduce((n,c)=>(n+c.codePointAt(0))%6,0));return a;
   }
   function updateTheme(){
-    const rgb=getComputedStyle(document.body).backgroundColor.match(/[\\d.]+/g)||[];
-    const isDark=document.documentElement.classList.contains('dark')||document.body.classList.contains('dark')||
-      (rgb.length>=3&&!(rgb.length===4&&Number(rgb[3])===0)&&Number(rgb[0])*.299+Number(rgb[1])*.587+Number(rgb[2])*.114<130)||
-      (rgb.length===4&&Number(rgb[3])===0&&window.matchMedia?.('(prefers-color-scheme: dark)').matches);
-    dialog.classList.toggle('nt-dark',Boolean(isDark));
+    dialog.classList.add('nt-dark');
   }
-  const dialog=el('dialog',undefined,'nt-dialog');
+  const dialog=el('dialog',undefined,'nt-dialog nt-dark');
   const top=el('header',undefined,'nt-top'), title=el('div','Telegram','nt-title'), subtitle=el('div','','nt-subtitle'), heading=el('div',undefined,'nt-heading');
   heading.append(title,subtitle);
   const headerAvatar=avatar('Telegram','telegram');headerAvatar.hidden=true;
