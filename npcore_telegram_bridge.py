@@ -1,0 +1,175 @@
+"""Local Telegram RPC, using the existing authorized Telethon client."""
+import asyncio
+import json
+import os
+import sqlite3
+import stat
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+DIRECTORY = Path("/var/lib/npcore/telegram-chats")
+MAX_REQUEST = 65536
+MAX_RESPONSE = 2097152
+
+
+class Denied(Exception):
+    pass
+
+
+def private_dir(directory):
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    st = directory.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
+        raise Denied()
+
+
+def selected(directory, owner, peer):
+    path = directory / "selected.sqlite3"
+    try:
+        st = path.lstat()
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
+            return False
+        conn = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=2)
+        try:
+            return conn.execute("SELECT 1 FROM selected WHERE owner=? AND peer=?",
+                                (str(owner), peer)).fetchone() is not None
+        finally:
+            conn.close()
+    except (OSError, sqlite3.Error):
+        return False
+
+
+def number(value, lower, upper):
+    if type(value) is not int or not lower <= value <= upper:
+        raise ValueError()
+    return value
+
+
+def message(m):
+    return {"id": m.id, "text": (m.message or "")[:16384],
+            "date": m.date.isoformat() if m.date else None,
+            "out": bool(m.out), "sender_id": str(m.sender_id) if m.sender_id else None,
+            "reply_to": m.reply_to_msg_id,
+            "media": bool(m.media),
+            "file_name": getattr(m.file, "name", None),
+            "file_size": getattr(m.file, "size", None)}
+
+
+class Bridge:
+    def __init__(self, client, directory=DIRECTORY):
+        self.client = client
+        self.directory = Path(directory)
+        self.lock = asyncio.Lock()
+
+    async def dispatch(self, req):
+        async with self.lock:
+            return await self._dispatch(req)
+
+    async def _dispatch(self, req):
+        if not isinstance(req, dict):
+            raise ValueError()
+        owner = req.get("owner")
+        me = await self.client.get_me()
+        if type(owner) is not int or owner <= 0 or not me or me.id != owner or me.bot:
+            raise Denied()
+        op = req.get("op")
+        if op == "identity":
+            return {"owner": owner}
+        if op not in ("catalog", "history", "search", "send", "edit", "read"):
+            raise ValueError()
+        peer = req.get("peer")
+        if op != "catalog":
+            if type(peer) is not str or len(peer) > 20 or not selected(self.directory, owner, peer):
+                raise Denied()
+        dialogs = []
+        entity = None
+        async for d in self.client.iter_dialogs(limit=500, ignore_migrated=True):
+            ident = str(d.id)
+            if op == "catalog":
+                dialogs.append({"peer_id": ident, "title": (d.name or "")[:256],
+                                "unread": d.unread_count})
+            elif ident == peer:
+                entity = d.input_entity
+                break
+        if op == "catalog":
+            return {"owner": owner, "dialogs": dialogs}
+        if entity is None or not selected(self.directory, owner, peer):
+            raise Denied()
+        if op in ("history", "search"):
+            limit = number(req.get("limit", 30), 1, 30)
+            offset = number(req.get("offset", 0), 0, 2147483647)
+            kwargs = {"limit": limit, "offset_id": offset}
+            if op == "search":
+                query = req.get("query")
+                if type(query) is not str or not 1 <= len(query.strip()) <= 256:
+                    raise ValueError()
+                kwargs["search"] = query
+            rows = await self.client.get_messages(entity, **kwargs)
+            return {"messages": [message(m) for m in rows if m and str(m.chat_id) == peer]}
+        if op in ("send", "edit"):
+            body = req.get("text")
+            if type(body) is not str or not body.strip() or len(body) > 4096:
+                raise ValueError()
+            mid = req.get("message_id" if op == "edit" else "reply_to")
+            if mid is not None or op == "edit":
+                number(mid, 1, 2147483647)
+                old = await self.client.get_messages(entity, ids=mid)
+                if not old or str(old.chat_id) != peer or (op == "edit" and not old.out):
+                    raise Denied()
+            if not selected(self.directory, owner, peer):
+                raise Denied()
+            if op == "edit":
+                result = await self.client.edit_message(entity, mid, body, parse_mode=None)
+            else:
+                result = await self.client.send_message(entity, body, reply_to=mid, parse_mode=None)
+            return {"message": message(result)}
+        mid = number(req.get("message_id"), 1, 2147483647)
+        old = await self.client.get_messages(entity, ids=mid)
+        if not old or str(old.chat_id) != peer or not selected(self.directory, owner, peer):
+            raise Denied()
+        await self.client.send_read_acknowledge(entity, max_id=mid)
+        return {"ok": True}
+
+    async def handle(self, reader, writer):
+        try:
+            raw = await asyncio.wait_for(reader.readline(), timeout=5)
+            if len(raw) > MAX_REQUEST or not raw.endswith(b"\n"):
+                raise ValueError()
+            result = await asyncio.wait_for(self.dispatch(json.loads(raw)), timeout=30)
+            payload = {"ok": True, "data": result}
+        except Denied:
+            payload = {"ok": False, "error": "denied"}
+        except (ValueError, TypeError):
+            payload = {"ok": False, "error": "invalid"}
+        except Exception:
+            payload = {"ok": False, "error": "unavailable"}
+        try:
+            raw = json.dumps(payload, ensure_ascii=False).encode() + b"\n"
+            if len(raw) > MAX_RESPONSE:
+                raw = b'{"ok":false,"error":"unavailable"}\n'
+            writer.write(raw)
+            await asyncio.wait_for(writer.drain(), timeout=5)
+        finally:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except Exception:
+                pass
+
+
+@asynccontextmanager
+async def serve(client, directory=DIRECTORY):
+    directory = Path(directory)
+    private_dir(directory)
+    sock = directory / "bridge.sock"
+    # Never unlink a possibly active socket. Deployment must remove a stale
+    # socket explicitly while the old service is stopped.
+    server = await asyncio.start_unix_server(Bridge(client, directory).handle,
+                                             path=str(sock), limit=MAX_REQUEST)
+    os.chmod(sock, 0o600)
+    try:
+        yield
+    finally:
+        server.close()
+        await server.wait_closed()
+        sock.unlink(missing_ok=True)
