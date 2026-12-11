@@ -136,6 +136,7 @@
     if (!toolbar) return;
     collapseNavigation();
     N.refreshPins();
+    N.refreshContinue();
     if(contextBar){
       contextBar.hidden=!['notes','todos','reminders','expenses','calendar'].includes(tab);
       contextBar.dataset.kind=tab;
@@ -650,6 +651,14 @@
     }
     const settings=make('button','⚙');settings.type='button';settings.setAttribute('aria-label','Настроить быстрые вкладки');settings.onclick=()=>N.configurePins();host.append(settings);
   };
+  N.refreshContinue=function(){
+    const host=document.getElementById('today-quick-entry');if(!host)return;
+    let button=document.getElementById('np-next-continue');
+    if(!button){button=make('button');button.id='np-next-continue';button.type='button';button.style.gridColumn='1 / -1';host.append(button);}
+    const previous=matchingTabs('').find(tab=>!['today','game'].includes(tab.dataset.tab));
+    button.hidden=activeTab!=='today'||!previous;
+    if(previous){button.textContent='Продолжить: '+previous.querySelector('.tab-label').textContent;button.onclick=()=>{if(availableTab(previous))previous.click();};}
+  };
   function actionDialog(title){
     document.getElementById('np-ux-sheet')?.remove();
     const sheet=make('dialog');sheet.id='np-ux-sheet';sheet.setAttribute('aria-label',title);
@@ -679,6 +688,24 @@
     const preferred={todos:'todo',notes:'note',reminders:'reminder',expenses:'expense'}[activeTab];
     rows.sort((a,b)=>Number(b.id===preferred)-Number(a.id===preferred));
     for(const a of rows){const b=make('button',a.title);b.type='button';b.onclick=()=>{sheet.close();window.NPMiniappOverview?.action(a.id);};sheet.append(b);}
+    const shared=availableTabs().find(b=>b.dataset.tab==='shared');
+    if(shared){
+      const b=make('button','Напоминание по общему списку');b.type='button';
+      b.onclick=async()=>{
+        sheet.close();const picker=actionDialog('Выбрать общий список'),status=make('p','Загрузка…');picker.append(status);
+        try{
+          const response=await fetch('/api/shared',{cache:'no-store'});const data=await response.json();
+          if(!response.ok||!data.ok||!Array.isArray(data.lists))throw Error('load');
+          if(!picker.isConnected||!picker.open)return;
+          status.textContent=data.lists.length?'Выбери список':'Общих списков нет';
+          for(const item of data.lists){
+            if(!Number.isSafeInteger(Number(item.id)))continue;
+            const choice=make('button',String(item.title||item.name||'Список'));choice.type='button';
+            choice.onclick=()=>{picker.close();if(availableTab(shared)){shared.click();window.shPersonalReminders?.(Number(item.id));}};picker.append(choice);
+          }
+        }catch(_){status.textContent='Не удалось загрузить списки';}
+      };sheet.append(b);
+    }
     for(const [tab,label,fn] of [['colleagues','Добавить коллегу',()=>window.colleagueEdit?.()],['subs','Добавить подписку',()=>window.subsOpenForm?.()],['calendar','Добавить событие',async()=>{await window.loadCalendar?.();if(document.body.dataset.npView==='calendar')window.calOpenEventForm?.();}]]){
       const target=availableTabs().find(b=>b.dataset.tab===tab);if(!target)continue;
       const b=make('button',label);b.type='button';b.onclick=async()=>{sheet.close();target.click();try{await fn();}catch(_){notify('Не удалось открыть форму');}};sheet.append(b);
@@ -686,8 +713,8 @@
   };
   function start(){
     css();
-    const style=make('style');style.textContent='#np-next-dates{padding:0 12px 8px;font-size:13px;flex:none}#np-next-dates label{display:inline-flex;align-items:center;gap:4px;margin:6px 8px 0 0}#np-next-dates input{max-width:145px;color:var(--text);background:var(--secondary)}#np-next-pins{display:flex;gap:6px;overflow-x:auto;padding:6px 0}#np-next-pins button{flex:none;padding:9px;border:1px solid var(--border);border-radius:10px;background:var(--secondary);color:var(--text);min-height:40px}#np-next-pins button[aria-pressed=true]{border-color:var(--link);color:var(--link)}#np-ux-sheet{width:min(92vw,480px);max-height:85dvh;overflow:auto;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:16px}#np-ux-sheet::backdrop{background:#0009}#np-ux-sheet>button{display:block;width:100%;margin:7px 0;min-height:42px}#np-ux-sheet .np-ux-row{display:flex;align-items:center;gap:6px;margin:6px 0}#np-ux-sheet label{flex:1}#np-next-toolbar button{min-width:0;padding:8px;font-size:14px;white-space:normal}';
-    document.head.append(style);buildToolbar();syncLabel();
+    const style=make('style');style.textContent='#np-next-dates{padding:0 12px 8px;font-size:13px;flex:none}#np-next-dates label{display:inline-flex;align-items:center;gap:4px;margin:6px 8px 0 0}#np-next-dates input{max-width:145px;color:var(--text);background:var(--secondary)}#np-next-pins{display:flex;gap:6px;overflow-x:auto;padding:6px 0}#np-next-pins button{flex:none;padding:9px;border:1px solid var(--border);border-radius:10px;background:var(--secondary);color:var(--text);min-height:40px}#np-next-pins button[aria-pressed=true]{border-color:var(--link);color:var(--link)}#np-ux-sheet{width:min(92vw,480px);max-height:85dvh;overflow:auto;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:16px}#np-ux-sheet::backdrop{background:#0009}#np-ux-sheet>button{display:block;width:100%;margin:7px 0;min-height:42px}#np-ux-sheet .np-ux-row{display:flex;align-items:center;gap:6px;margin:6px 0}#np-ux-sheet label{flex:1}#np-next-toolbar button{min-width:0;padding:8px;font-size:14px;white-space:normal}#np-next-continue[hidden]{display:none!important}@media(min-width:900px){#np-next-pins{flex-wrap:wrap;overflow-x:visible}#np-next-toolbar button{min-height:44px;font-size:15px}}@media(max-width:420px){#np-next-toolbar{gap:5px}#np-next-toolbar button{padding:8px 4px;font-size:13px}}';
+    document.head.append(style);buildToolbar();syncLabel();N.refreshContinue();
     if(window._npStartSearch===true&&document.body.dataset.npView==='today'){
       window._npStartSearch=false;
       startupFocusPending=true;
