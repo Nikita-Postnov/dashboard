@@ -263,15 +263,35 @@
     }
     return 0;
   }
+  function androidOwner(){
+    const uid=window.NPCoreAndroidUid;
+    return Number.isSafeInteger(uid)&&uid>0?uid:null;
+  }
   function sessionVisits(){
-    const owner=window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
-    if(owner!==visitOwner){visitOwner=owner;visitTimes.clear();}
+    const uid=androidOwner();
+    const owner=uid===null?'web:'+String(window.Telegram?.WebApp?.initDataUnsafe?.user?.id??''):'android:'+uid;
+    if(owner!==visitOwner){visitOwner=owner;visitTimes.clear();lastVisitTime=0;}
     return visitTimes;
   }
+  function personalVisit(id){
+    try{const value=Number(store()?.getItem(recentTabPrefix+id));return Number.isFinite(value)&&value>0?value:0;}catch(_){return 0;}
+  }
+  function androidVisit(button){
+    const uid=androidOwner();
+    if(uid===null||button.dataset.tab!=='android-telegram')return 0;
+    let stored=0;
+    try{stored=Number(window.localStorage.getItem('personal_v2:'+uid+':'+recentTabPrefix+'android-telegram'));}catch(_){}
+    const live=button.dataset.npVisitOwner===String(uid)?Number(button.dataset.npLastVisit):0;
+    return Math.max(Number.isFinite(stored)?stored:0,Number.isFinite(live)?live:0);
+  }
   N.recordTabVisit=function(id){
-    lastVisitTime=Math.max(Date.now(),lastVisitTime+1);
-    sessionVisits().set(id,lastVisitTime);
-    store()?.setItem(recentTabPrefix+id,String(lastVisitTime));
+    const visits=sessionVisits();
+    const chat=id==='android-telegram'?searchableTabs().find(b=>b.dataset.tab===id):null;
+    if(id==='android-telegram'&&!chat)return 0;
+    lastVisitTime=Math.max(Date.now(),lastVisitTime+1,personalVisit(id)+1,chat?androidVisit(chat)+1:0);
+    visits.set(id,lastVisitTime);
+    try{store()?.setItem(recentTabPrefix+id,String(lastVisitTime));}catch(_){}
+    return lastVisitTime;
   };
   function availableTab(button){
     return !button.disabled&&!button.hidden&&!button.classList.contains('np-tab-hidden')&&
@@ -286,8 +306,10 @@
     // Android Telegram UI is an owner-only deferred script, not a regular tab.
     // Include only its existing live entry; never fetch dialogs for global search.
     const chat=document.getElementById('np-android-telegram-entry');
-    if(Number.isSafeInteger(window.NPCoreAndroidUid)&&window.NPCoreAndroidUid>0&&
-       chat?.dataset.tab==='android-telegram'&&chat.querySelector('.tab-label')&&availableTab(chat))
+    const uid=androidOwner();
+    if(uid!==null&&chat?.dataset.tab==='android-telegram'&&
+       (!chat.dataset.npAndroidOwner||chat.dataset.npAndroidOwner===String(uid))&&
+       chat.querySelector('.tab-label')&&availableTab(chat))
       buttons.push(chat);
     return buttons;
   }
@@ -295,11 +317,12 @@
     const forms=searchForms(query);
     const buttons=searchableTabs();
     if(!forms[0]){
-      const visits=sessionVisits(), personal=store();
+      const visits=sessionVisits();
       return buttons.map(button=>{
         const id=button.dataset.tab;
-        const saved=Number(personal?.getItem(recentTabPrefix+id));
-        return {button,at:Math.max(visits.get(id)||0,Number.isFinite(saved)?saved:0)};
+        const saved=personalVisit(id);
+        const native=androidVisit(button);
+        return {button,at:Math.max(visits.get(id)||0,saved,native)};
       }).filter(item=>item.at>0).sort((a,b)=>b.at-a.at)
         .slice(0,recentTabLimit).map(item=>item.button);
     }
@@ -342,6 +365,11 @@
       tabResults.append(make('div','Показаны первые 12 вкладок. Уточни название.'));
   }
   N.matchingTabs=matchingTabs;
+  N.refreshExternalTabs=function(){
+    if(panel&&!panel.hidden&&queryInput)showMatchingTabs(queryInput.value.trim());
+    N.refreshContinue?.();
+  };
+  document.addEventListener('np-android-telegram-navigation',()=>N.refreshExternalTabs());
   // The same search engine is now used by the top toolbar and All Actions.
   // Commands are real available actions, not a second hard-coded catalogue.
   function matchingCommands(query) {
