@@ -758,9 +758,7 @@
     const host = document.getElementById('today-quick-entry') ||
       document.getElementById('workspace-today');
     if (!host) return;
-    const launch = $('button','📅 Планирование и цели','np-productivity-launch');
-    launch.type = 'button';
-    launch.id = 'np-productivity-launch';
+    document.getElementById('np-productivity-launch')?.remove();
     const dialog = $('details',null,'np-productivity-dialog');
     dialog.id = 'np-productivity';
     dialog.setAttribute('aria-label','Планирование и цели');
@@ -799,7 +797,11 @@
       dialog.open = true;
       showHub();
     };
-    launch.addEventListener('click',show);
+    api.open = () => {
+      if (document.body.dataset.npView !== 'today') return false;
+      show();
+      return true;
+    };
     dialog.addEventListener('toggle',()=>{
       // Native toggle is queued asynchronously. Opening the dialog is already
       // handled by the launch button; a late toggle must not erase an active tool.
@@ -809,11 +811,10 @@
       if (e.key === 'Escape') {
         e.preventDefault();
         dialog.open = false;
-        launch.focus();
+        document.getElementById('np-actions-trigger')?.focus();
       }
     });
     document.body.appendChild(dialog);
-    host.appendChild(launch);
     root = dialog;
   }
 
