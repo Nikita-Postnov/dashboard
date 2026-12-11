@@ -31,7 +31,7 @@ final class Api {
     static Object request(String server, String action, String token, JSONObject body) throws Exception {
         boolean pairing = "pair".equals(action) || "full/pair".equals(action) || "full/user-pair".equals(action);
         boolean webSession = "full/web-session".equals(action) || "full/user-web-session".equals(action);
-        boolean post = pairing || "disconnect".equals(action) || webSession;
+        boolean post = pairing || "disconnect".equals(action) || webSession || "telegram/notification-status".equals(action);
         if (!post && !("session".equals(action) || "notes".equals(action) ||
                        "todos".equals(action) || "reminders".equals(action)))
             throw new IllegalArgumentException("Unsupported action");
@@ -42,7 +42,7 @@ final class Api {
         try {
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(10000);
-            c.setReadTimeout(15000);
+            c.setReadTimeout("telegram/notification-status".equals(action) ? 100000 : 15000);
             c.setUseCaches(false);
             c.setRequestMethod(post ? "POST" : "GET");
             c.setRequestProperty("Accept", "application/json");
