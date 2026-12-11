@@ -20164,7 +20164,19 @@ window._storagePreview=function(rel,name,kind){
 var _qaItems = [];
 var _qaAnswer = null;
 var _qaFiles = [];
-var _qaAssistantMode = false, _qaPlan = null;
+var _qaAssistantMode = false, _qaPlan = null, _qaAssistantOwner = null;
+function _qaOwnerNow() {
+  var uid = Number(window.Telegram?.WebApp?.initDataUnsafe?.user?.id);
+  return Number.isSafeInteger(uid) && uid > 0 ? uid : null;
+}
+function _qaGuardOwner() {
+  if (!_qaAssistantMode || _qaAssistantOwner === _qaOwnerNow()) return true;
+  _qaPlan = null; _qaAnswer = null; _qaItems = []; _qaFiles = [];
+  _qaAssistantMode = false; _qaAssistantOwner = null;
+  document.getElementById('qadd-in').value = '';
+  toast('Аккаунт изменился. Открой помощник заново.');
+  return false;
+}
 function _qaPlanIdle() { return Boolean(_qaPlan && _qaPlan.active === null); }
 function _qaPlanStep() { return _qaPlan && _qaPlan.active !== null ? _qaPlan.steps[_qaPlan.active] : null; }
 function _qaRenderPlan() {
@@ -20196,7 +20208,7 @@ function _qaRenderPlan() {
   }
   var completed = _qaPlan.steps.filter(function (entry) { return entry.status === 'done'; }).length;
   var pending = _qaPlan.steps.some(function (entry) { return entry.status === 'pending'; });
-  var labels = {pending:'Ожидает проверки',done:'Подтверждён',skipped:'Пропущен',partial:'Частично выполнен'};
+  var labels = {pending:'Ожидает проверки',done:'Подтверждён',queued:'В очереди, сервер ещё не подтвердил',skipped:'Пропущен',partial:'Частично выполнен'};
   host.innerHTML = '<div class="qadd-it"><strong>План действий · ' + completed + ' из ' + _qaPlan.steps.length + ' подтверждено</strong>' +
     '<div class="qadd-note">Шаги проверяются и сохраняются отдельно. Отмена плана не отменяет уже подтверждённые операции.</div>' +
     _qaPlan.steps.map(function (entry, i) {
@@ -20214,6 +20226,7 @@ function _qaRenderPlan() {
       (pending ? 'Отменить оставшиеся шаги' : 'Завершить план') + '</button>') + '</div>';
 }
 window._qaPlanSelect = function (index) {
+  if (!_qaGuardOwner()) { _qaRender(); return; }
   if (!_qaPlanIdle() || document.getElementById('qadd-go').disabled ||
       _qaItems.length || _qaFiles.length || !Number.isInteger(index) ||
       !_qaPlan.steps[index] || _qaPlan.steps[index].status !== 'pending') return;
@@ -20226,7 +20239,7 @@ window._qaPlanSelect = function (index) {
 function _qaPlanFinish(status) {
   var step = _qaPlanStep();
   if (!step) return false;
-  step.status = status;
+  step.status = status === 'done' && step.queued ? 'queued' : status;
   _qaPlan.active = null;
   _qaAnswer = null; _qaItems = [];
   document.getElementById('qadd-in').value = '';
@@ -20236,6 +20249,7 @@ function _qaPlanFinish(status) {
   return true;
 }
 window._qaPlanReadDone = function () {
+  if (!_qaGuardOwner()) { _qaRender(); return; }
   var answer = _qaAnswer;
   if (!_qaPlanStep() || !answer || answer.change || _qaItems.length ||
       document.getElementById('qadd-go').disabled ||
@@ -20243,6 +20257,7 @@ window._qaPlanReadDone = function () {
   _qaPlanFinish('done');
 };
 window._qaPlanSkip = function () {
+  if (!_qaGuardOwner()) { _qaRender(); return; }
   var step = _qaPlanStep();
   if (!step || document.getElementById('qadd-go').disabled || _qaFiles.length ||
       _qaItems.some(function (item) { return item.files && item.files.length; })) return;
@@ -20250,6 +20265,7 @@ window._qaPlanSkip = function () {
   _qaPlanFinish(step.partial ? 'partial' : 'skipped');
 };
 window._qaPlanEnd = function () {
+  if (!_qaGuardOwner()) { _qaRender(); return; }
   if (!_qaPlanIdle() || document.getElementById('qadd-go').disabled) return;
   if (_qaPlan.steps.some(function (step) { return step.status === 'pending'; }) &&
       !window.confirm('Отменить оставшиеся шаги? Подтверждённые изменения сохранятся.')) return;
@@ -20257,6 +20273,8 @@ window._qaPlanEnd = function () {
   _qaRender();
 };
 window._qaResetParsed = function () {
+  if (!_qaGuardOwner()) { _qaRender(); return; }
+  if (_qaPlanStep() && _qaPlanStep().partial) return;
   _qaItems.forEach(function (item) { _qaFiles = _qaFiles.concat(item.files || []); });
   _qaItems = []; _qaAnswer = null; _qaRender();
 };
@@ -20527,6 +20545,7 @@ window.qaddExample = function (button) {
   }
 };
 window.qaddOpen = function (options) {
+  _qaGuardOwner();
   var ov = document.getElementById('qadd-ov');
   var autoVoice = !(options && options.autoVoice === false);
   var alreadyOpen = ov.classList.contains('show');
@@ -20538,7 +20557,7 @@ window.qaddOpen = function (options) {
   if (_qaPlan) { _qaAssistantMode = true; autoVoice = false; }
   else if (options && options.assistant === true) {
     if (_qaQuickMode === 'auto' && !_qaItems.length && !_qaFiles.length) {
-      _qaAssistantMode = true; autoVoice = false;
+      _qaAssistantMode = true; _qaAssistantOwner = _qaOwnerNow(); autoVoice = false;
     } else {
       toast('Сначала заверши текущий черновик');
       autoVoice = false;
@@ -20593,6 +20612,7 @@ document.addEventListener('keydown', function (e) {
   }
 });
 function _qaRender() {
+  _qaGuardOwner();
   window.NPWorkspace?.scheduleFiles();
   var box = document.getElementById('qadd-items');
   var go = document.getElementById('qadd-go');
@@ -20707,6 +20727,7 @@ window._qaSet = function (i, k, v, quiet) {
 };
 window._qaDel = function (i) { if (!document.getElementById('qadd-go').disabled) { _draftReleaseFiles(_qaItems[i].files); _qaItems.splice(i, 1); _qaBusy(false); _qaRender(); } };
 window.qaddGo = async function (options) {
+  if (!_qaGuardOwner()) { _qaRender(); return; }
   var go = document.getElementById('qadd-go');
   if (go.disabled) return;
   if (_qaPlanIdle()) { toast('Выбери шаг плана'); return; }
@@ -20751,6 +20772,7 @@ window.qaddGo = async function (options) {
     if (_qaAssistantMode && !_qaPlan && !_qaFiles.length && _qaQuickMode === 'auto') {
       var planResponse = await fetch('/api/assistant/plan', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({text:text})});
       var planData = await planResponse.json();
+      if (!_qaGuardOwner()) return;
       if (!planResponse.ok || !planData.ok || !Array.isArray(planData.steps) ||
           !planData.steps.length || planData.steps.length > 8 ||
           planData.steps.some(function (entry) { return typeof entry !== 'string' || !entry.trim(); })) {
@@ -20765,6 +20787,7 @@ window.qaddGo = async function (options) {
     var r = await fetch('/api/quick_parse', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                                               body: JSON.stringify({ text: text, source: options && options.source === 'voice' ? 'voice' : 'text', assistant_queries: !_qaFiles.length, ...(_qaAssistantMode && !_qaFiles.length ? {assistant_bulk:true} : {}) }) });
     var d = await r.json();
+    if (!_qaGuardOwner()) return;
     if (!d.ok) { toast(d.error || 'Не вышло'); return; }
     if (d.answer && typeof d.answer === 'object') {
       _qaAnswer = d.answer; _qaAnswer.input = text; _qaItems = []; window._qaNoAi = false; return;
@@ -20792,9 +20815,11 @@ async function _qaPost(url, body) {
   var r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   var d = await r.json().catch(function () { return {}; });
   if (!r.ok || d.ok === false) throw new Error(d.error || d.detail || ('ошибка ' + r.status));
+  if (_qaPlanStep() && d.queued === true) _qaPlanStep().queued = true;
   return d;
 }
 window._qaApplyChange = async function () {
+  if (!_qaGuardOwner()) { _qaRender(); return; }
   var go = document.getElementById('qadd-go');
   var input = document.getElementById('qadd-in');
   var answer = _qaAnswer;
@@ -20857,6 +20882,7 @@ window._qaApplyChange = async function () {
   _qaBusy(true); _qaRender();
   try {
     var result = await _qaPost(sharedArchive ? '/api/quick_shared/archive/apply' : reminderArchive ? '/api/quick_reminders/archive/apply' : taskArchive ? '/api/quick_tasks/archive/apply' : noteArchive ? '/api/quick_notes/archive/apply' : colleagueChange ? '/api/quick_colleagues/apply' : (expenseChange ? '/api/quick_expenses/apply' : (reminderChange ? '/api/quick_reminders/apply' : '/api/records/bulk')), change);
+    if (!_qaGuardOwner()) return;
     if (result.ok !== true) throw new Error('Нет подтверждения сервера');
     _qaAnswer = null; input.value = '';
     window.NPWorkspace?.clearContext('qadd-ov');
@@ -20870,6 +20896,7 @@ window._qaApplyChange = async function () {
   } finally { _qaBusy(false); _qaRender(); }
 };
 async function _qaSave() {
+  if (!_qaGuardOwner()) { _qaRender(); return; }
   var go = document.getElementById('qadd-go');
   _qaBusy(true); _qaRender(); go.textContent = '⏳';
   var done = [], left = [];
@@ -20966,8 +20993,12 @@ async function _qaSave() {
       }
       else if (it.type === 'note') await _qaPost('/api/notes', { text: text });
       else throw new Error('Выбрать раздел записи');
+      if (!_qaGuardOwner()) { _qaBusy(false); _qaRender(); return; }
       done.push(it);
-    } catch (e) { it.err = e.message || 'не сохранилось'; left.push(it); }
+    } catch (e) {
+      if (!_qaGuardOwner()) { _qaBusy(false); _qaRender(); return; }
+      it.err = e.message || 'не сохранилось'; left.push(it);
+    }
   }
   _qaItems = left;
   if (_qaPlanStep() && done.length && left.length) _qaPlanStep().partial = true;
