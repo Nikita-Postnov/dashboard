@@ -22,6 +22,9 @@ class Client:
         self.uid = 42
         self.downloads = 0
         self.forwarded = []
+        self.avatar_data = b"\xff\xd8\xff\xd9"
+        self.avatar_calls = 0
+        self.avatar_hook = None
         self.data = b"\xff\xd8\xff\xd9"
         self.old = NS(id=9, chat_id=11, message="test", date=None, out=False,
                       sender_id=11, reply_to_msg_id=None, media=object(),
@@ -33,10 +36,11 @@ class Client:
 
     async def iter_dialogs(self, **kw):
         yield NS(id=11, input_entity=11, name="Synthetic", unread_count=1,
-                 message=self.old, dialog=NS(read_outbox_max_id=9, read_inbox_max_id=8))
+                 message=self.old, entity=NS(id=11, photo=NS(photo_id=9007199254740993)),
+                 dialog=NS(read_outbox_max_id=9, read_inbox_max_id=8))
         yield NS(id=12, input_entity=12, name="Other", unread_count=0,
                  message=NS(id=4, chat_id=12, message="not selected", out=False, date=None,
-                            media=None, file=None), dialog=None)
+                            media=None, file=None), entity=NS(photo=NS(photo_id=1234)), dialog=None)
 
     async def get_messages(self, entity, **kw):
         if kw.get("ids") == [8]:
@@ -55,6 +59,16 @@ class Client:
         assert kw["caption"] in ("", "caption")
         return NS(id=10, chat_id=42, message=kw["caption"], date=None, out=True,
                   sender_id=42, reply_to_msg_id=None, media=None, file=None)
+
+    async def download_profile_photo(self, entity, file, download_big):
+        assert entity.id == 11 and entity.photo.photo_id == 9007199254740993 and download_big is False
+        self.avatar_calls += 1
+        if self.avatar_hook:
+            self.avatar_hook()
+        if self.avatar_data is None:
+            return None
+        file.write(self.avatar_data)
+        return file
 
     async def download_media(self, old, file, thumb=None):
         assert old is self.old
@@ -96,9 +110,39 @@ async def run(B):
         assert catalog["dialogs"][0]["is_saved"] is True
         assert catalog["dialogs"][1]["last_text"] == "test"
         assert "last_text" not in catalog["dialogs"][2]
+        assert catalog["dialogs"][1]["avatar_key"] == "9007199254740993"
+        assert "avatar_key" not in catalog["dialogs"][2]
+        async def avatar(**changes):
+            return await bridge.dispatch({"owner":42,"op":"avatar","peer":"11",**changes})
+        assert await avatar() == {"mime":"image/jpeg","base64":"/9j/2Q=="}
+        await reject(B.Denied, op="avatar", owner=43)
+        await reject(B.Denied, op="avatar", peer="12")
+        assert client.avatar_calls == 1
+        for mime, data in [("image/png", b"\x89PNG\r\n\x1a\n"), ("image/webp", b"RIFF0000WEBP")]:
+            client.avatar_data = data
+            assert await avatar() == {"mime":mime,"base64":base64.b64encode(data).decode()}
+        client.avatar_data = None
+        assert await avatar() == {"mime":None,"base64":""}
+        client.avatar_data = b"not an image"
+        await reject(ValueError, op="avatar")
+        client.avatar_data = b"x" * (B.MAX_AVATAR + 1)
+        await reject(ValueError, op="avatar")
+        client.avatar_data = b"\xff\xd8\xff\xd9"
+        def revoke_during_download():
+            with sqlite3.connect(db) as c:
+                c.execute("DELETE FROM selected WHERE peer='11'")
+        client.avatar_hook = revoke_during_download
+        await reject(B.Denied, op="avatar")
+        client.avatar_hook = None
+        with sqlite3.connect(db) as c:
+            c.execute("INSERT INTO selected VALUES (?,?)", ("42", "11"))
+        print("SYNTHETIC_AVATAR_SCOPE_AND_LIMITS=PASS")
         await reject(B.Denied, op="history", peer="42")
         with sqlite3.connect(db) as c:
             c.execute("INSERT INTO selected VALUES (?,?)", ("42", "42"))
+        count_avatar = client.avatar_calls
+        assert await avatar(peer="42") == {"mime":None,"base64":""}
+        assert client.avatar_calls == count_avatar
         for caption in ("", "   ", "caption"):
             sent = await bridge.dispatch({"owner":42,"op":"upload","peer":"42",
                 "name":"file.txt","base64":"YWJj","text":caption})

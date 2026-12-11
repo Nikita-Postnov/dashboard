@@ -7,6 +7,7 @@
   const action=(text,fn)=>{const b=el('button',text,'nt-action');b.type='button';b.addEventListener('click',fn);return b;};
   const style=el('style');
   style.textContent="\n.nt-dialog{--nt-blue:#3390ec;--nt-surface:#fff;--nt-bg:#dfe8e9;--nt-in:#fff;--nt-out:#e2ffc7;--nt-ink:#17212b;--nt-muted:#70808c;--nt-border:#00000013;position:fixed;inset:0;width:100%;height:100%;height:100dvh;max-width:none;max-height:none;box-sizing:border-box;margin:0;padding:0;border:0;background:var(--nt-surface);color:var(--nt-ink);font:400 15px/1.35 system-ui,-apple-system,Roboto,Arial,sans-serif;overflow:hidden}\n.nt-dialog.nt-dark{--nt-blue:#64b5f6;--nt-surface:#17212b;--nt-bg:#0e1621;--nt-in:#182533;--nt-out:#2b5278;--nt-ink:#edf5fa;--nt-muted:#9aafbf;--nt-border:#ffffff16}\n.nt-dialog[open]{display:flex;flex-direction:column;gap:0}.nt-dialog [hidden]{display:none!important}.nt-dialog::backdrop{background:#000}.nt-dialog button,.nt-dialog textarea,.nt-dialog input{font-family:inherit;box-sizing:border-box}\n.nt-top{display:flex;align-items:center;gap:8px;min-height:58px;flex:none;padding:4px 8px;border-bottom:1px solid var(--nt-border);background:var(--nt-surface);z-index:2}\n.nt-title{font-size:16px;font-weight:650;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.nt-heading{flex:1;min-width:0}.nt-subtitle{font-size:12px;color:var(--nt-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.nt-avatar{display:grid;place-items:center;flex:none;width:42px;height:42px;border-radius:50%;background:#437db7;color:white;font-size:16px;font-weight:600;overflow:hidden;white-space:nowrap}.nt-avatar[data-color=\"1\"]{background:#8c6ec7}.nt-avatar[data-color=\"2\"]{background:#3a9c92}.nt-avatar[data-color=\"3\"]{background:#be765e}.nt-avatar[data-color=\"4\"]{background:#5b91c5}.nt-avatar[data-color=\"5\"]{background:#be6593}\n.nt-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.nt-action{min-height:40px;padding:8px 12px;border:0;border-radius:9px;background:var(--nt-in);color:var(--nt-blue);font:inherit;cursor:pointer}.nt-action:disabled{opacity:.5}.nt-icon{display:inline-grid;place-items:center;flex:none;width:44px;height:44px;min-height:44px;padding:0;background:transparent;color:var(--nt-blue);border:0;border-radius:50%;cursor:pointer}.nt-icon svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}.nt-icon:focus-visible,.nt-message:focus-visible,.nt-action:focus-visible{outline:2px solid var(--nt-blue);outline-offset:1px}\n.nt-list{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}.nt-dialog[data-mode=\"chat\"] .nt-list{background:var(--nt-bg);padding:4px 9px 10px}.nt-chat{display:flex;flex-direction:column;gap:4px}.nt-item{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-bottom:1px solid var(--nt-border);overflow-wrap:anywhere}.nt-item button{align-self:flex-start}\n.nt-chat-row{display:flex;align-items:center;gap:11px;width:100%;min-height:72px;padding:9px 12px;border:0;border-bottom:1px solid var(--nt-border);background:transparent;text-align:left;color:var(--nt-ink);cursor:pointer}.nt-chat-row .nt-avatar{width:50px;height:50px;font-size:19px}.nt-chat-main{flex:1;min-width:0}.nt-chat-name,.nt-chat-preview{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.nt-chat-name{font-weight:650;font-size:15px}.nt-chat-preview{font-size:13px;color:var(--nt-muted);margin-top:4px}.nt-chat-side{display:flex;flex-direction:column;align-items:flex-end;gap:7px;flex:none}.nt-chat-time{font-size:11px;color:var(--nt-muted)}.nt-unread{padding:2px 6px;border-radius:12px;background:var(--nt-blue);color:#fff;font-size:12px;min-width:21px;text-align:center}\n.nt-message{padding:6px 9px 4px;box-sizing:border-box;min-width:62px;max-width:85%;border-radius:13px 13px 13px 4px;align-self:flex-start;background:var(--nt-in);color:var(--nt-ink);overflow-wrap:anywhere;box-shadow:0 1px 1px #0000000c;touch-action:pan-y;position:relative;cursor:default}.nt-message.out{align-self:flex-end;background:var(--nt-out);border-radius:13px 13px 4px 13px;color:var(--nt-ink)}\n.nt-text{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;line-height:1.36;font-size:15px}.nt-sender{font-size:12px;font-weight:650;color:var(--nt-blue);margin-bottom:2px}.nt-meta{font-size:11px;color:var(--nt-muted);overflow-wrap:anywhere}.nt-message .nt-time{display:flex;justify-content:flex-end;align-items:center;gap:4px;font-size:10px;line-height:1.2;color:var(--nt-muted);margin-top:3px;white-space:nowrap}.nt-check{color:var(--nt-blue);font-size:12px;font-weight:650}.nt-date{align-self:center;background:#657887;color:#fff;padding:3px 11px;border-radius:14px;font-size:11px;font-weight:550;margin:7px 0 3px}.nt-quote{display:block;width:100%;min-width:0;max-width:100%;background:#688eb619;border:0;border-left:3px solid var(--nt-blue);border-radius:5px;padding:5px 7px;text-align:left;font:inherit;color:inherit;margin:2px 0 5px;cursor:pointer}.nt-quote b,.nt-quote span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}.nt-quote b{color:var(--nt-blue);font-weight:650}.nt-quote span{opacity:.85}\n.nt-highlight{outline:2px solid var(--nt-blue);outline-offset:2px}.nt-input{box-sizing:border-box;width:100%;min-height:40px;padding:8px 10px;color:inherit;background:var(--nt-in);border:1px solid var(--nt-border);border-radius:9px;font:inherit}.nt-status{font-size:12px;padding:5px 12px;background:var(--nt-surface);color:var(--nt-muted);overflow-wrap:anywhere;flex:none}.nt-status:empty{display:none}.nt-entry{display:block;width:calc(100% - 16px);margin:8px}.nt-search{display:flex;gap:5px;align-items:center;background:var(--nt-surface);padding:5px 8px;border-bottom:1px solid var(--nt-border);flex:none}.nt-search input{flex:1;min-width:0}.nt-composer{display:flex;flex-direction:column;gap:0;background:var(--nt-surface);flex:none;padding:3px 5px max(3px,env(safe-area-inset-bottom))}.nt-composer:empty{display:none}.nt-compose-row{display:flex;align-items:flex-end;gap:4px;min-height:48px}.nt-compose-row textarea{flex:1;min-width:0;height:44px;min-height:44px;max-height:120px;padding:11px 6px;border:0;outline:none;border-radius:0;background:transparent;color:var(--nt-ink);resize:none;overflow:auto;font-size:16px;line-height:22px}.nt-compose-row textarea::placeholder{color:var(--nt-muted)}.nt-send{background:#3390ec;color:#fff;width:42px;height:42px;min-height:42px;margin:2px 1px 2px 0}.nt-compose-context{display:flex;align-items:center;gap:6px;padding:3px 7px;border-bottom:1px solid var(--nt-border)}.nt-compose-context .nt-quote{flex:1;min-width:0;margin:0}.nt-file-chip{display:flex;align-items:center;gap:5px;padding:3px 8px;font-size:12px;border-bottom:1px solid var(--nt-border)}.nt-file-chip span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.nt-file{display:none}.nt-down{position:absolute;right:13px;bottom:64px;z-index:4;background:var(--nt-surface);box-shadow:0 2px 10px #0003;border:1px solid var(--nt-border)}.nt-history-more{display:block;margin:4px auto;background:var(--nt-in);font-size:12px;min-height:32px;padding:5px 12px}\n.nt-overlay{position:absolute;inset:0;background:#0006;z-index:8;display:flex;align-items:flex-end;justify-content:center}.nt-menu{width:min(100%,480px);max-height:80%;overflow:auto;background:var(--nt-surface);border-radius:16px 16px 0 0;padding:8px 8px max(10px,env(safe-area-inset-bottom));box-sizing:border-box}.nt-menu-head{font-size:12px;color:var(--nt-muted);padding:8px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.nt-menu button{display:flex;align-items:center;gap:12px;width:100%;min-height:48px;text-align:left;border:0;border-radius:8px;background:transparent;color:var(--nt-ink);font:inherit;padding:8px 13px;cursor:pointer}.nt-menu button.nt-danger{color:#e15b61}.nt-menu button:active{background:var(--nt-border)}\n.nt-attachment{display:flex;flex-direction:column;gap:5px;margin:3px 0}.nt-attachment img,.nt-attachment video{display:block;max-width:100%;max-height:340px;object-fit:contain;border-radius:8px}.nt-attachment audio{width:100%;max-width:260px}.nt-attachment img{min-height:32px;cursor:zoom-in}.nt-attachment .nt-action{align-self:flex-start;min-height:36px;font-size:12px;padding:5px 8px;background:#688eb619}.nt-attachment .nt-meta{font-size:11px}.nt-viewer{position:absolute;inset:0;z-index:10;background:#090909;color:#fff;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:12px;gap:12px}.nt-viewer img{max-width:100%;max-height:85%;object-fit:contain;min-height:0}.nt-viewer .nt-action{align-self:flex-end;color:#fff;background:#333}.nt-message.nt-album-part{margin-top:-2px;border-radius:4px 4px 12px 12px}.nt-album-label{font-size:11px;opacity:.8;margin-bottom:3px}.nt-thumb{max-width:100%;max-height:180px;object-fit:contain}\n@media(min-width:650px){.nt-dialog .nt-list{padding-left:max(12px,calc((100% - 760px)/2));padding-right:max(12px,calc((100% - 760px)/2))}.nt-message{max-width:75%}}";
+  style.textContent+="\n#npcore-telegram-dialog.nt-dialog{\n  --nt-surface:#17212b;--nt-bg:#0e1621;--nt-in:#202d3a;--nt-out:#2b5278;--nt-ink:#edf5fa;--nt-muted:#8fa4b5;--nt-blue:#64b5f6;\n  position:fixed!important;inset:0!important;width:100%!important;height:100%!important;height:100dvh!important;max-width:none!important;max-height:none!important;\n  margin:0!important;padding:0!important;border:0!important;border-radius:0!important;\n  box-shadow:none!important;box-sizing:border-box!important;background:var(--nt-surface)!important;color:var(--nt-ink)!important;\n  font:400 15px/1.35 Roboto,Arial,\"Helvetica Neue\",sans-serif!important;color-scheme:dark;-webkit-text-size-adjust:100%;text-size-adjust:100%;\n}\n#npcore-telegram-dialog.nt-dialog[open]{display:flex!important;flex-direction:column!important;gap:0!important}\n#npcore-telegram-dialog.nt-dialog [hidden]{display:none!important}\n#npcore-telegram-dialog.nt-dialog *,#npcore-telegram-dialog.nt-dialog *::before,#npcore-telegram-dialog.nt-dialog *::after{\n  font-family:Roboto,Arial,\"Helvetica Neue\",sans-serif!important;box-sizing:border-box;\n}\n#npcore-miniapp body #npcore-telegram-dialog.nt-dialog button{\n  --np-control-background:transparent;--np-control-foreground:var(--nt-ink);--np-control-padding:0;\n  background:transparent!important;color:var(--nt-ink)!important;border:0!important;border-radius:0!important;\n  padding:0!important;margin:0!important;min-width:0!important;max-width:100%;\n  font-family:Roboto,Arial,\"Helvetica Neue\",sans-serif!important;font-size:14px!important;font-weight:400!important;line-height:1.35!important;box-shadow:none!important;\n}\n#npcore-telegram-dialog.nt-dialog .nt-top{\n  flex:0 0 auto;min-height:54px;height:auto;gap:4px;padding:max(3px,env(safe-area-inset-top)) 6px 3px;border-bottom:1px solid #ffffff0b;\n}\n#npcore-telegram-dialog.nt-dialog[data-mode=\"list\"] .nt-subtitle{display:none}\n#npcore-telegram-dialog.nt-dialog .nt-heading{min-width:0;padding:0 3px}\n#npcore-telegram-dialog.nt-dialog .nt-title{font-size:17px;font-weight:600;line-height:1.25}\n#npcore-telegram-dialog.nt-dialog .nt-subtitle{font-size:12px;line-height:1.25;margin-top:1px}\n#npcore-miniapp body #npcore-telegram-dialog.nt-dialog .nt-icon{\n  flex:0 0 42px!important;width:42px!important;height:42px!important;min-height:42px!important;min-width:42px!important;\n  padding:0!important;border-radius:50%!important;display:inline-grid;place-items:center;color:var(--nt-muted)!important;\n}\n#npcore-telegram-dialog.nt-dialog .nt-icon svg{width:21px;height:21px;stroke-width:1.8}\n#npcore-miniapp body #npcore-telegram-dialog.nt-dialog .nt-icon:active{background:#ffffff12!important}\n#npcore-telegram-dialog.nt-dialog .nt-avatar{width:38px;height:38px;font-size:16px;flex:none;position:relative}\n#npcore-telegram-dialog.nt-dialog .nt-avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:50%;display:block}\n#npcore-telegram-dialog.nt-dialog .nt-avatar[data-saved=\"1\"]{background:#358cce;color:white}\n#npcore-telegram-dialog.nt-dialog .nt-avatar svg{width:54%;height:54%;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}\n#npcore-telegram-dialog.nt-dialog[data-mode=\"list\"] .nt-list{padding:0!important}\n#npcore-miniapp body #npcore-telegram-dialog.nt-dialog .nt-chat-row{\n  width:100%!important;min-height:64px!important;display:flex;align-items:center;gap:10px;padding:7px 12px!important;\n  background:transparent!important;text-align:left;border-bottom:1px solid #ffffff0b!important;border-radius:0!important;flex-wrap:nowrap!important;\n}\n#npcore-miniapp body #npcore-telegram-dialog.nt-dialog .nt-chat-row:active{background:#ffffff0b!important}\n#npcore-telegram-dialog.nt-dialog .nt-chat-row .nt-avatar{width:46px;height:46px;font-size:18px}\n#npcore-telegram-dialog.nt-dialog .nt-chat-main{flex:1;min-width:0}\n#npcore-telegram-dialog.nt-dialog .nt-chat-name{font-size:15px;font-weight:600;line-height:1.3}\n#npcore-telegram-dialog.nt-dialog .nt-chat-preview{font-size:13px;font-weight:400;margin-top:2px;line-height:1.3}\n#npcore-telegram-dialog.nt-dialog .nt-chat-side{gap:4px;align-self:stretch;justify-content:center}\n#npcore-telegram-dialog.nt-dialog .nt-chat-time{font-size:11px;font-weight:400}\n#npcore-telegram-dialog.nt-dialog .nt-unread{font-size:11px;line-height:18px;min-width:20px;padding:0 5px;background:#368bc7;color:#fff}\n#npcore-telegram-dialog.nt-dialog[data-mode=\"chat\"] .nt-list{\n  padding:5px 8px 10px!important;\n  background-color:#0e1621;\n  background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='104' height='104' viewBox='0 0 104 104'%3E%3Cg fill='none' stroke='%237c9bb8' stroke-opacity='.09' stroke-width='1.1' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M13 17l23-7-8 22-6-9zM22 23l14-13M72 12l2 5 5 1-4 3 1 5-4-3-5 3 1-5-4-3 6-1zM57 45a10 10 0 1 0 2 17l4 4v-8a10 10 0 0 0-6-13zM10 72l13 0 4 6-4 7H10l-4-7zM84 79l-6-6-6 6 6 6zM36 91h6m-3-3v6M92 44h5m-2.5-2.5v5'/%3E%3Ccircle cx='44' cy='18' r='1.5'/%3E%3Ccircle cx='20' cy='50' r='2'/%3E%3Ccircle cx='91' cy='96' r='1.5'/%3E%3C/g%3E%3C/svg%3E\");\n  background-repeat:repeat;background-size:104px 104px;\n}\n#npcore-telegram-dialog.nt-dialog .nt-message{max-width:min(86%,560px);font-size:15px}\n#npcore-telegram-dialog.nt-dialog .nt-message .nt-time{font-size:11px}\n#npcore-telegram-dialog.nt-dialog .nt-date{background:#263b4c;color:#c7d7e2}\n#npcore-telegram-dialog.nt-dialog .nt-compose-row,\n#npcore-telegram-dialog.nt-dialog .nt-search,\n#npcore-telegram-dialog.nt-dialog .nt-compose-context,\n#npcore-telegram-dialog.nt-dialog .nt-file-chip{flex-wrap:nowrap!important;row-gap:0!important}\n#npcore-telegram-dialog.nt-dialog .nt-compose-row{gap:3px;min-height:48px}\n#npcore-telegram-dialog.nt-dialog .nt-compose-row textarea{margin:0!important;padding:10px 6px!important;font-size:16px!important;line-height:22px!important;background:transparent!important;border:0!important;color:var(--nt-ink)!important;box-shadow:none!important}\n#npcore-telegram-dialog.nt-dialog .nt-input{font-size:15px!important;background:var(--nt-in)!important;color:var(--nt-ink)!important}\n#npcore-miniapp body #npcore-telegram-dialog.nt-dialog .nt-send{background:#368bc7!important;color:white!important}\n#npcore-miniapp body #npcore-telegram-dialog.nt-dialog .nt-action:not(.nt-icon){padding:7px 12px!important;background:var(--nt-in)!important;color:var(--nt-blue)!important;border-radius:8px!important;min-height:36px}\n#npcore-miniapp body #npcore-telegram-dialog.nt-dialog .nt-menu button{padding:9px 13px!important;min-height:46px;background:transparent!important;color:var(--nt-ink)!important;text-align:left}\n#npcore-miniapp body #npcore-telegram-dialog.nt-dialog .nt-menu button.nt-danger{color:#ef7980!important}\n#npcore-miniapp body #npcore-telegram-dialog.nt-dialog .nt-quote{padding:5px 7px!important;background:#688eb619!important;border-left:3px solid var(--nt-blue)!important;color:var(--nt-ink)!important;border-radius:5px!important;text-align:left}\n#npcore-miniapp body #npcore-telegram-dialog.nt-dialog .nt-down{background:var(--nt-surface)!important}\n#npcore-telegram-dialog.nt-dialog .nt-viewer{padding:8px;animation:nt-view-enter 130ms ease-out}\n#npcore-telegram-dialog.nt-dialog .nt-overlay{animation:nt-view-enter 100ms ease-out}\n@keyframes nt-view-enter{from{opacity:0}to{opacity:1}}\n@keyframes nt-chat-enter{from{opacity:.55;transform:translateX(6px)}to{opacity:1;transform:translateX(0)}}\n@keyframes nt-list-enter{from{opacity:.7;transform:translateX(-4px)}to{opacity:1;transform:translateX(0)}}\n#npcore-telegram-dialog.nt-dialog .nt-enter-chat{animation:nt-chat-enter 140ms ease-out}\n#npcore-telegram-dialog.nt-dialog .nt-enter-list{animation:nt-list-enter 120ms ease-out}\n@media(min-width:650px){#npcore-telegram-dialog.nt-dialog .nt-list{padding-left:max(12px,calc((100% - 760px)/2))!important;padding-right:max(12px,calc((100% - 760px)/2))!important}}\n@media(prefers-reduced-motion:reduce){#npcore-telegram-dialog.nt-dialog *{animation:none!important;transition:none!important}}\n";
   document.head.append(style);
   const shapes={
     back:'M15 5l-7 7 7 7',close:'M6 6l12 12M18 6L6 18',search:'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0z',
@@ -25,14 +26,21 @@
     const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',shapes[name]||'');if(name==='more')path.setAttribute('stroke-width','4');svg.append(path);b.replaceChildren(svg);
   }
   function avatar(label,id){
-    const letters=String(label||'?').trim().split(/\\s+/).slice(0,2).map(x=>Array.from(x)[0]||'').join('').toLocaleUpperCase();
+    const letters=String(label||'?').trim().split(/\s+/).slice(0,2).map(x=>Array.from(x)[0]||'').join('').toLocaleUpperCase();
     const a=el('div',letters||'?','nt-avatar');a.setAttribute('aria-hidden','true');
-    a.dataset.color=String(Array.from(String(id||label||'')).reduce((n,c)=>(n+c.codePointAt(0))%6,0));return a;
+    a.dataset.color=String(Array.from(String(id||label||'')).reduce((n,c)=>(n+c.codePointAt(0))%6,0));
+    if(String(id)===String(window.NPCoreAndroidUid)){
+      a.dataset.saved='1';
+      const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+      svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
+      const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d','M6 4h12v17l-6-4.5L6 21z');svg.append(path);a.replaceChildren(svg);
+    }
+    return a;
   }
   function updateTheme(){
     dialog.classList.add('nt-dark');
   }
-  const dialog=el('dialog',undefined,'nt-dialog nt-dark');
+  const dialog=el('dialog',undefined,'nt-dialog nt-dark');dialog.id='npcore-telegram-dialog';
   const top=el('header',undefined,'nt-top'), title=el('div','Telegram','nt-title'), subtitle=el('div','','nt-subtitle'), heading=el('div',undefined,'nt-heading');
   heading.append(title,subtitle);
   const headerAvatar=avatar('Telegram','telegram');headerAvatar.hidden=true;
@@ -49,6 +57,65 @@
   const drafts=new Map();
   let currentChat=null,menu=null,searchBox=null,selectedFile=null,readOutbox=null,listQuery='',chatRows=new Map(),listRequest=null,sendButton=null,recordButton=null,fileChip=null,attachButton=null,recordRequest=false,preparingUpload=false,windowed=false,pendingSearch=false,localPreviewUrl=null;
   let olderTimer=null,highlightTimer=null;
+  const avatarCache=new Map(),avatarJobs=new Map(),avatarObserved=new Map();
+  let avatarSession=0,avatarRunning=false;
+  const AVATAR_MAX=256*1024;
+  function paintAvatar(node,key,src){
+    if(!src||!node.isConnected||node.dataset.avatarKey!==key||!dialog.open||(avatarObserver&&node.dataset.avatarVisible!=='1'))return;
+    const img=el('img');img.alt='';img.decoding='async';img.src=src;img.onerror=()=>img.remove();node.querySelector('img')?.remove();node.append(img);
+  }
+  function avatarSource(data){
+    if(!data||!['image/jpeg','image/png','image/webp'].includes(data.mime)||typeof data.base64!=='string'||data.base64.length>Math.ceil(AVATAR_MAX/3)*4||!data.base64.length||!/^[A-Za-z0-9+/]+={0,2}$/.test(data.base64))return '';
+    try{
+      const head=atob(data.base64.slice(0,16));
+      if(data.mime==='image/jpeg'&&!(head.charCodeAt(0)===255&&head.charCodeAt(1)===216&&head.charCodeAt(2)===255))return '';
+      if(data.mime==='image/png'&&head.slice(0,8)!=='\x89PNG\r\n\x1a\n')return '';
+      if(data.mime==='image/webp'&&!(head.startsWith('RIFF')&&head.slice(8,12)==='WEBP'))return '';
+    }catch(_){return '';}
+    return 'data:'+data.mime+';base64,'+data.base64;
+  }
+  async function drainAvatars(){
+    if(avatarRunning)return;avatarRunning=true;
+    try{
+      while(avatarJobs.size){
+        const [key,job]=avatarJobs.entries().next().value;
+        const live=()=>[...job.nodes].filter(n=>n.isConnected&&n.dataset.avatarKey===key&&dialog.contains(n)&&(!avatarObserver||n.dataset.avatarVisible==='1'));
+        if(!dialog.open||document.hidden||job.session!==avatarSession||!live().length){avatarJobs.delete(key);continue;}
+        let src='';
+        try{src=avatarSource(await rpc('avatar',{peer:job.peer}));}catch(_){}
+        if(job.session===avatarSession&&dialog.open){
+          avatarCache.delete(key);avatarCache.set(key,src);
+          while(avatarCache.size>24)avatarCache.delete(avatarCache.keys().next().value);
+          for(const node of live())paintAvatar(node,key,src);
+        }
+        if(avatarJobs.get(key)===job)avatarJobs.delete(key);
+      }
+    }finally{avatarRunning=false;}
+  }
+  function queueAvatar(node,chat){
+    const key=node.dataset.avatarKey;
+    if(!key||!dialog.open||!node.isConnected||!dialog.contains(node)||document.hidden)return;
+    if(avatarCache.has(key)){paintAvatar(node,key,avatarCache.get(key));return;}
+    let job=avatarJobs.get(key);
+    if(!job){if(avatarJobs.size>=32)return;job={peer:chat.peer_id,session:avatarSession,nodes:new Set()};avatarJobs.set(key,job);}
+    job.nodes.add(node);void drainAvatars();
+  }
+  const avatarObserver=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
+    for(const entry of entries){const node=entry.target,chat=avatarObserved.get(node);if(!chat)continue;node.dataset.avatarVisible=entry.isIntersecting?'1':'0';if(entry.isIntersecting)queueAvatar(node,chat);else node.querySelector('img')?.remove();}
+  },{root:null,rootMargin:'64px'}):null;
+  function loadAvatar(node,chat){
+    if(!chat||chat.unavailable||chat.is_saved||String(chat.peer_id)===String(window.NPCoreAndroidUid)||typeof chat.avatar_key!=='string'||!chat.avatar_key)return;
+    const key=String(chat.peer_id)+':'+chat.avatar_key;node.dataset.avatarKey=key;
+    if(avatarObserver){delete node.dataset.avatarVisible;avatarObserved.set(node,chat);avatarObserver.observe(node);}
+    else Promise.resolve().then(()=>queueAvatar(node,chat));
+  }
+  function clearAvatarTargets(){
+    avatarObserver?.disconnect();avatarObserved.clear();
+    for(const [key,job] of avatarJobs)if(![...job.nodes].some(n=>n.isConnected&&dialog.contains(n)))avatarJobs.delete(key);
+  }
+  function clearAvatars(){
+    avatarSession++;avatarObserver?.disconnect();avatarObserved.clear();avatarJobs.clear();avatarCache.clear();headerAvatar.replaceChildren();delete headerAvatar.dataset.avatarKey;
+  }
   const nearBottom=()=>body.scrollHeight-body.scrollTop-body.clientHeight<110;
   function syncDown(){down.hidden=mode!=='chat'||(!windowed&&nearBottom());down.style.bottom=(composer.offsetHeight+12)+'px';}
   body.addEventListener('scroll',()=>{syncDown();if(mode==='chat'&&body.scrollTop<65&&oldest&&more&&!more.hidden&&!busy){clearTimeout(olderTimer);olderTimer=setTimeout(()=>{if(mode==='chat'&&body.scrollTop<65&&!busy)history({older:true});},180);}});
@@ -62,7 +129,7 @@
   function stopRecording(){if(recording){const r=recording;recording=null;r.cancel=true;try{if(r.rec.state!=='inactive')r.rec.stop();}catch(_){}r.stream.getTracks().forEach(t=>t.stop());}}
   function change(next){
     epoch++;clearMedia();closeMenu();clearTimeout(olderTimer);clearTimeout(highlightTimer);mode=next;dialog.dataset.mode=next;peer=null;currentChat=null;
-    body.replaceChildren();body.className='nt-list';composer.replaceChildren();searchBar.replaceChildren();searchBar.hidden=true;status.textContent='';stopRecording();releaseLocalPreview();selectedFile=null;pendingSearch=false;windowed=false;
+    body.replaceChildren();headerAvatar.replaceChildren();delete headerAvatar.dataset.avatarKey;delete headerAvatar.dataset.avatarVisible;clearAvatarTargets();body.className='nt-list nt-enter-'+(next==='chat'?'chat':'list');composer.replaceChildren();searchBar.replaceChildren();searchBar.hidden=true;status.textContent='';stopRecording();releaseLocalPreview();selectedFile=null;pendingSearch=false;windowed=false;
     back.hidden=next==='list';settings.hidden=next!=='list';findButton.hidden=next==='settings';menuButton.hidden=next!=='chat';close.hidden=next==='chat';
     headerAvatar.hidden=true;subtitle.textContent='';down.hidden=true;return epoch;
   }
@@ -105,7 +172,7 @@
       const chosen=new Set(selected.map(x=>x.peer_id));
       const ordered=[...catalog.filter(c=>chosen.has(c.peer_id)),...selected.filter(x=>!catalog.some(c=>c.peer_id===x.peer_id)).map(x=>({peer_id:x.peer_id,title:'Чат недоступен',unavailable:true}))];
       const ids=new Set(ordered.map(c=>c.peer_id));
-      for(const [id,v] of chatRows)if(!ids.has(id)){v.node.remove();chatRows.delete(id);}
+      for(const [id,v] of chatRows)if(!ids.has(id)){v.node.remove();chatRows.delete(id);for(const key of avatarCache.keys())if(key.startsWith(id+':'))avatarCache.delete(key);}
       let cursor=body.firstChild;
       for(const chat of ordered){
         const sig=JSON.stringify(chat);let row=chatRows.get(chat.peer_id);
@@ -114,14 +181,16 @@
           button.setAttribute('aria-label',chat.title+' · '+(chat.unread||0)+' непрочитанных');
           const main=el('div',undefined,'nt-chat-main');main.append(el('div',chat.title,'nt-chat-name'),el('div',(chat.last_out?'Вы: ':'')+(chat.last_text||'Открыть переписку'),'nt-chat-preview'));
           const side=el('div',undefined,'nt-chat-side');side.append(el('div',timeLabel(chat.last_date,true),'nt-chat-time'));if(chat.unread>0)side.append(el('div',String(Math.min(chat.unread,999))+(chat.unread>999?'+':''),'nt-unread'));
-          button.append(avatar(chat.title,chat.peer_id),main,side);button.onclick=()=>showChat(chat);
+          const face=avatar(chat.title,chat.peer_id);button.append(face,main,side);button.onclick=()=>showChat(chat);
           if(row){if(cursor===row.node)cursor=button;row.node.replaceWith(button);}
           row={node:button,signature:sig,chat};chatRows.set(chat.peer_id,row);
+          loadAvatar(face,chat);
         }
         if(row.node!==cursor)body.insertBefore(row.node,cursor);cursor=row.node.nextSibling;
       }
       body.querySelector('.nt-empty')?.remove();
       if(!ordered.length)body.append(el('p','Добавь нужные диалоги через настройки.','nt-empty nt-item'));
+      for(const node of avatarObserved.keys())if(!node.isConnected){avatarObserver?.unobserve(node);avatarObserved.delete(node);}
       drawChatRows();status.textContent='';
     }catch(e){if(active(gen))report(e);}finally{if(listRequest===gen)listRequest=null;}
   }
@@ -532,7 +601,7 @@
   }
   function showChat(chat){
     const g=change('chat');peer=chat.peer_id;currentChat=chat;title.textContent=chat.title;title.title=chat.title;subtitle.textContent='Telegram';rows=new Map();oldest=0;reply=null;editing=null;search='';readOutbox=null;
-    const a=avatar(chat.title,chat.peer_id);headerAvatar.replaceChildren(...a.childNodes);headerAvatar.dataset.color=a.dataset.color;headerAvatar.hidden=false;
+    const a=avatar(chat.title,chat.peer_id);headerAvatar.replaceChildren(...a.childNodes);headerAvatar.dataset.color=a.dataset.color;delete headerAvatar.dataset.avatarKey;if(a.dataset.saved)headerAvatar.dataset.saved=a.dataset.saved;else delete headerAvatar.dataset.saved;headerAvatar.hidden=false;loadAvatar(headerAvatar,chat);
     searchBox=el('input');searchBox.className='nt-input';searchBox.type='search';searchBox.placeholder='Поиск в переписке';
     const runSearch=()=>setChatSearch(searchBox.value.trim());
     searchBox.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();runSearch();}});
@@ -574,8 +643,8 @@
     showList();timer=setInterval(()=>{if(!dialog.open||document.hidden)return;if(mode==='list'){refreshList();return;}if(mode==='chat'&&!search&&!windowed&&!busy&&!editing&&!recording&&!selectedFile&&!preparingUpload)history({replace:rows.size===0});},8000);}
   window.NPCoreTelegramBack=()=>{if(!dialog.open)return false;if(viewer){closeViewer();return true;}if(menu){closeMenu();return true;}if(!searchBar.hidden){toggleSearch();return true;}if(mode==='list')dialog.close();else showList();return true;};
   dialog.addEventListener('cancel',e=>{if(viewer||menu||!searchBar.hidden||mode!=='list'){e.preventDefault();window.NPCoreTelegramBack();}});
-  dialog.addEventListener('close',()=>{epoch++;clearInterval(timer);clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();releaseLocalPreview();clearMedia();closeMenu();rows.clear();drafts.clear();body.replaceChildren();composer.replaceChildren();status.textContent='';mode='';peer=null;notifyNavigation();});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)stopRecording();});
+  dialog.addEventListener('close',()=>{epoch++;clearInterval(timer);clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();releaseLocalPreview();clearMedia();closeMenu();rows.clear();drafts.clear();body.replaceChildren();composer.replaceChildren();clearAvatars();chatRows.clear();currentChat=null;status.textContent='';mode='';peer=null;notifyNavigation();});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)stopRecording();else if(dialog.open)for(const [node,chat] of avatarObserved)if(node.dataset.avatarVisible==='1')queueAvatar(node,chat);});
   const entry=action('',open);entry.classList.add('nt-entry');entry.id='np-android-telegram-entry';
   entry.dataset.tab='android-telegram';entry.dataset.npAndroidOwner=String(nativeOwner);entry.dataset.searchAliases='Telegram Телеграм чаты чат переписка сообщения мессенджер telegram chats';
   const entryIcon=el('span','💬','tab-icon');entryIcon.setAttribute('aria-hidden','true');

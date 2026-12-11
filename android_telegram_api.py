@@ -108,6 +108,7 @@ def register(app, ns):
                 "upload": {"peer", "name", "base64", "text", "voice", "reply_to"},
                 "download": {"peer", "message_id"},
                 "preview": {"peer", "message_id"},
+                "avatar": {"peer"},
                 "forward": {"peer", "message_id", "target_peer", "confirm"},
             }
             if type(op) is not str or op not in permitted or set(data) - permitted[op]:

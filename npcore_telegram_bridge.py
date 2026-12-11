@@ -16,6 +16,7 @@ from pathlib import Path
 DIRECTORY = Path("/var/lib/npcore/telegram-chats")
 MAX_FILE = 8 * 1024 * 1024
 MAX_PREVIEW = 2 * 1024 * 1024
+MAX_AVATAR = 256 * 1024
 MAX_REQUEST = 12 * 1024 * 1024
 MAX_RESPONSE = 12 * 1024 * 1024
 
@@ -167,7 +168,7 @@ class Bridge:
         op = req.get("op")
         if op == "identity":
             return {"owner": owner}
-        if op not in ("catalog", "history", "search", "send", "edit", "read", "delete", "upload", "download", "preview", "forward"):
+        if op not in ("catalog", "history", "search", "send", "edit", "read", "delete", "upload", "download", "preview", "forward", "avatar"):
             raise ValueError()
         peer = req.get("peer")
         if op != "catalog":
@@ -177,6 +178,7 @@ class Bridge:
         chosen = selected_peers(self.directory, owner) if op == "catalog" else set()
         self_peer = str(owner)
         entity = None
+        profile_entity = None
         dialog_state = None
         async for d in self.client.iter_dialogs(limit=500, ignore_migrated=True):
             ident = str(d.id)
@@ -186,6 +188,11 @@ class Bridge:
                        "unread": 0 if ident == self_peer else d.unread_count, "last_id": getattr(last, "id", 0)}
                 if ident == self_peer:
                     row["is_saved"] = True
+                elif ident in chosen:
+                    photo = getattr(getattr(d, "entity", None), "photo", None)
+                    photo_id = getattr(photo, "photo_id", None)
+                    if type(photo_id) is int and photo_id:
+                        row["avatar_key"] = str(photo_id)
                 # The catalog also feeds the settings screen. Never include a
                 # conversation preview for an unselected chat.
                 if last and str(getattr(last, "chat_id", "")) == ident and ident in chosen:
@@ -195,6 +202,7 @@ class Bridge:
                 dialogs.append(row)
             elif ident == peer:
                 entity = d.input_entity
+                profile_entity = getattr(d, "entity", None)
                 dialog_state = getattr(d, "dialog", None)
                 break
         if op == "catalog":
@@ -211,13 +219,32 @@ class Bridge:
             still_chosen = selected_peers(self.directory, owner)
             for row in dialogs:
                 if row["peer_id"] not in still_chosen:
-                    for key in ("last_text", "last_date", "last_out"):
+                    for key in ("last_text", "last_date", "last_out", "avatar_key"):
                         row.pop(key, None)
             return {"owner": owner, "dialogs": dialogs}
         if peer == self_peer:
             entity = "me"
         if entity is None or not selected(self.directory, owner, peer):
             raise Denied()
+        if op == "avatar":
+            if peer == self_peer or profile_entity is None:
+                return {"mime": None, "base64": ""}
+            buffer = BoundedMedia(MAX_AVATAR)
+            result = await asyncio.wait_for(self.client.download_profile_photo(profile_entity, file=buffer, download_big=False), timeout=12)
+            raw = buffer.getvalue()
+            if not selected(self.directory, owner, peer):
+                raise Denied()
+            if result is None or not raw:
+                return {"mime": None, "base64": ""}
+            if raw.startswith(b"\xff\xd8\xff"):
+                mime = "image/jpeg"
+            elif raw.startswith(b"\x89PNG\r\n\x1a\n"):
+                mime = "image/png"
+            elif raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
+                mime = "image/webp"
+            else:
+                raise ValueError()
+            return {"mime": mime, "base64": base64.b64encode(raw).decode("ascii")}
         if op == "forward":
             mid = number(req.get("message_id"), 1, 2147483647)
             dest = req.get("target_peer")
