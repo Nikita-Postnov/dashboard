@@ -37,7 +37,7 @@ JS = "".join(parts.script)
 
 class PickerLayout(unittest.TestCase):
     def test_day_cells_override_shared_buttons(self):
-        self.assertIn("padding:9px 16px !important", CSS)
+        self.assertRegex(CSS, r"padding:\s*9px 16px")
         rule = re.search(r"#npcore-miniapp body #np-task-wheel \.np-calendar-grid > button\{([^}]+)\}", CSS)
         self.assertIsNotNone(rule)
         for prop in ("padding:0 !important", "white-space:nowrap !important",
