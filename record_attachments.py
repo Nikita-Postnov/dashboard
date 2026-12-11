@@ -146,7 +146,7 @@ def _retry(item, record, digest):
     return {"ok": True, "id": item["id"], "duplicate": True, "attachments": item.get("attachments") or []}
 
 
-def create_json(path, attach_dir, uid, record, files, created_at, note_owned, next_note_id, todos_container):
+def create_json(path, attach_dir, uid, record, files, created_at, note_owned, next_note_id, todos_container, next_todo_id=None):
     digest = fingerprint(record, files)
     written = []
     directory = None
@@ -175,7 +175,8 @@ def create_json(path, attach_dir, uid, record, files, created_at, note_owned, ne
                     duplicate = _retry(item, record, digest)
                     if duplicate:
                         return dict(duplicate, list=record["list"])
-                record_id = max((item.get("id", 0) for item in items), default=0) + 1
+                ids = [item.get("id", 0) for item in items]
+                record_id = next_todo_id(ids) if next_todo_id else max(ids, default=0) + 1
                 values = container.setdefault(record["list"], [])
                 if not isinstance(values, list):
                     raise quick_notes.NoteStorageError("Неверный формат списка задач")
