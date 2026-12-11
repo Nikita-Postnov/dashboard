@@ -15,6 +15,7 @@ from pathlib import Path
 
 DIRECTORY = Path("/var/lib/npcore/telegram-chats")
 MAX_FILE = 8 * 1024 * 1024
+MAX_PREVIEW = 2 * 1024 * 1024
 MAX_REQUEST = 12 * 1024 * 1024
 MAX_RESPONSE = 12 * 1024 * 1024
 
@@ -53,15 +54,19 @@ def number(value, lower, upper):
 
 
 class BoundedMedia(io.BytesIO):
+    def __init__(self, limit=MAX_FILE):
+        super().__init__()
+        self.limit = limit
+
     def write(self, data):
-        if self.tell() + len(data) > MAX_FILE:
+        if self.tell() + len(data) > self.limit:
             raise ValueError("Attachment too large")
         return super().write(data)
 
 
 def attachment(m):
-    f = m.file
-    if f is None:
+    f = getattr(m, "file", None)
+    if f is None and not getattr(m, "photo", None):
         return None
     mime = getattr(f, "mime_type", None)
     if type(mime) is not str or not mime.strip():
@@ -84,6 +89,7 @@ def attachment(m):
 
 def message(m):
     a = attachment(m)
+    group = getattr(m, "grouped_id", None)
     return {"id": m.id, "text": (m.message or "")[:16384],
             "date": m.date.isoformat() if m.date else None,
             "out": bool(m.out), "sender_id": str(m.sender_id) if m.sender_id else None,
@@ -91,7 +97,7 @@ def message(m):
             "media": bool(m.media),
             "file_name": a["name"] if a else None,
             "file_size": a["size"] if a else None,
-            "attachment": a}
+            "attachment": a, "group_id": str(group) if type(group) is int else None}
 
 
 class Bridge:
@@ -114,7 +120,7 @@ class Bridge:
         op = req.get("op")
         if op == "identity":
             return {"owner": owner}
-        if op not in ("catalog", "history", "search", "send", "edit", "read", "delete", "upload", "download"):
+        if op not in ("catalog", "history", "search", "send", "edit", "read", "delete", "upload", "download", "preview"):
             raise ValueError()
         peer = req.get("peer")
         if op != "catalog":
@@ -134,7 +140,7 @@ class Bridge:
             return {"owner": owner, "dialogs": dialogs}
         if entity is None or not selected(self.directory, owner, peer):
             raise Denied()
-        if op in ("delete", "download"):
+        if op in ("delete", "download", "preview"):
             mid = number(req.get("message_id"), 1, 2147483647)
             old = await self.client.get_messages(entity, ids=mid)
             if not old or str(old.chat_id) != peer or not selected(self.directory, owner, peer):
@@ -145,7 +151,30 @@ class Bridge:
                 await self.client.delete_messages(entity, [mid], revoke=True)
                 return {"ok": True}
             info = attachment(old)
-            if info is None or (info["size"] is not None and info["size"] > MAX_FILE):
+            if info is None:
+                raise ValueError()
+            if op == "preview":
+                if not (getattr(old, "photo", None) or getattr(old, "document", None)):
+                    raise ValueError()
+                buffer = BoundedMedia(MAX_PREVIEW)
+                # Select a small Telegram thumbnail; do not download the full video/document.
+                result = await self.client.download_media(old, file=buffer, thumb=0)
+                data = buffer.getvalue()
+                if result is None or not data or len(data) > MAX_PREVIEW:
+                    raise ValueError()
+                if data.startswith(b"\xff\xd8\xff"):
+                    mime = "image/jpeg"
+                elif data.startswith(b"\x89PNG\r\n\x1a\n"):
+                    mime = "image/png"
+                elif data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+                    mime = "image/webp"
+                else:
+                    raise ValueError()
+                if not selected(self.directory, owner, peer):
+                    raise Denied()
+                return {"name": info["name"], "mime": mime,
+                        "base64": base64.b64encode(data).decode("ascii")}
+            if info["size"] is not None and info["size"] > MAX_FILE:
                 raise ValueError()
             # Telethon resolves the correct photo size or document location, including
             # refreshed file references. Never allocate an unbounded in-memory result.
