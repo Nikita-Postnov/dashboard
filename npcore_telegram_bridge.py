@@ -64,7 +64,7 @@ def attachment(m):
     if f is None:
         return None
     mime = getattr(f, "mime_type", None)
-    if type(mime) is not str:
+    if type(mime) is not str or not mime.strip():
         mime = "image/jpeg" if getattr(m, "photo", None) else "application/octet-stream"
     name = getattr(f, "name", None)
     ext = getattr(f, "ext", None)
@@ -73,7 +73,7 @@ def attachment(m):
         if not suffix and mime == "image/jpeg":
             suffix = ".jpg"
         name = "telegram-" + str(m.id) + suffix
-    name = str(name).replace("\\\\", "/").split("/")[-1]
+    name = str(name).replace(chr(92), "/").split("/")[-1]
     name = "".join(c for c in name if ord(c) >= 32 and c != ":")[:160]
     if name in ("", ".", ".."):
         name = "telegram-" + str(m.id)

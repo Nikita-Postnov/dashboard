@@ -183,3 +183,6 @@ def test_photo_metadata_and_bounded_download(tmp_path):
     assert buf.tell() == 0
     c.old.file = NS(name="../../test.png", size=3, mime_type="image/png", ext=".png")
     assert B.message(c.old)["attachment"]["name"] == "test.png"
+
+    c.old.file.name = r'..\..\test.png'
+    assert B.message(c.old)["attachment"]["name"] == "test.png"
