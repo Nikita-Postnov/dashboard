@@ -63,8 +63,8 @@
           ? '⚖️ <span class="w">«' + esc(d.text) + '»</span> — пишется по-разному в зависимости от значения'
           : '✅ <span class="w">«' + esc(d.text) + '»</span> — ошибок не найдено')
         : '❌ <span class="w">«' + esc(d.text) + '»</span> — ' + (d.variants.length || (d.meanings && d.meanings.length) ? 'ошибка' : 'похоже, такого слова нет');
-      if(d.status==='variant')head='≈ <span class="w">«'+esc(d.text)+'»</span> — жаргонный вариант';
-      else if(d.status==='slang')head='📖 <span class="w">«'+esc(d.text)+'»</span> — основное жаргонное написание';
+      if(!d.partial && d.status==='variant')head='≈ <span class="w">«'+esc(d.text)+'»</span> — жаргонный вариант';
+      else if(!d.partial && d.status==='slang')head='📖 <span class="w">«'+esc(d.text)+'»</span> — основное жаргонное написание';
       if (d.obscene) head += ' <span class="sp-badge">🔞 нецензурное</span>';
       var shownVariants=(d.variants || []).slice();
       if(d.status==='variant' && d.preferred)shownVariants.unshift({word:d.preferred,note:'Основное написание в словарной статье'});
@@ -92,7 +92,7 @@
         (means ? '<div class="sp-mean-h">📖 Зависит от значения</div>' + means : '') +
         (d.comment ? '<div class="sp-comment">' + esc(d.comment) + '</div>' : '') +
         '<div class="sp-meta">' + meta + '</div></div>';
-      try { Telegram.WebApp.HapticFeedback.notificationOccurred(d.correct && d.status!=='variant' ? 'success' : 'warning'); } catch (e) {}
+      try { Telegram.WebApp.HapticFeedback.notificationOccurred(!d.partial && d.correct && d.status!=='variant' ? 'success' : 'warning'); } catch (e) {}
       try {                                   // SPELLSCROLL v2: ответ ушёл ниже экрана — показать его
         // Сначала убрать клавиатуру и дождаться, пока она закроется: на телефоне экран в это время
         // меняет высоту и сбивает прокрутку, начатую сразу (v1 так и не доезжала до ответа).
