@@ -13304,6 +13304,7 @@ function showTab(tab, focusId) {
   _clearCardFocus();
   try { window.dispatchEvent(new Event('scroll')); } catch (e) {}
   window.NPBackNavigation?.visit(tab);
+  if (currentTab !== tab) window._npActiveScrollCleanup?.();
   currentTab = tab;
   document.body.dataset.npView = tab;
   window.NPMiniappNext?.onTab(tab);
@@ -14731,12 +14732,13 @@ async function snoozeTomorrow(id) {
 function _keepScroll(containerId) {
   const el = document.getElementById(containerId);
   if (!el) return;
-  // A newer refresh supersedes a pending scroll restore from an earlier
-  // request, including requests started by background synchronization.
   el._npScrollCleanup?.();
-  // Background synchronization has its own navigation-aware scroll guard.
-  if (window._srGotoActive || window.NPWorkspace?.isRefreshing?.()) return;
-  const y = window.scrollY, view = document.body.dataset.npView;
+  const view = document.body.dataset.npView;
+  // Hidden preloads must never restore the active tab's scroll position.
+  if (view && containerId !== view + '-list') return;
+  window._npActiveScrollCleanup?.();
+  if (window._srGotoActive || window.NPWorkspace?.isSyncing?.() || window.NPWorkspace?.isRefreshing?.()) return;
+  const y = window.scrollY;
   let finished = false, navigated = false;
   const events = ['wheel','touchmove','pointerdown','keydown'];
   const markNavigation = () => { navigated = true; };
@@ -14746,6 +14748,7 @@ function _keepScroll(containerId) {
     finished = true; obs.disconnect(); clearTimeout(timer);
     events.forEach(type => window.removeEventListener(type, markNavigation));
     if (el._npScrollCleanup === cleanup) delete el._npScrollCleanup;
+    if (window._npActiveScrollCleanup === cleanup) delete window._npActiveScrollCleanup;
   };
   const restore = () => {
     if (finished) return;
@@ -14757,7 +14760,7 @@ function _keepScroll(containerId) {
     requestAnimationFrame(restore);
   });
   const timer = setTimeout(cleanup,1000);
-  el._npScrollCleanup = cleanup;
+  el._npScrollCleanup = window._npActiveScrollCleanup = cleanup;
   obs.observe(el,{childList:true,subtree:true});
 }
 
