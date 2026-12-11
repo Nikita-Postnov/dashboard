@@ -4,7 +4,11 @@ unset LD_PRELOAD LD_LIBRARY_PATH PYTHONPATH
 umask 077
 export LC_ALL=C
 repo=/root/dashboard
-previous=d37e0625872c7873c6873c57dc88266da539126f
+previous=$(git -C "$repo" rev-parse HEAD)
+case "$previous" in
+  d37e0625872c7873c6873c57dc88266da539126f|9afa670348db6566c3176057206995a59d72ec4c) ;;
+  *) echo "Unsupported current version: $previous" >&2; exit 1 ;;
+esac
 target="${1:?Exact tested master SHA required}"
 [[ "$target" =~ ^[0-9a-f]{40}$ ]]
 module=/root/tg_userbot/npcore_telegram_bridge.py
