@@ -12853,7 +12853,7 @@ function _patchTodayDOM(container, html) {
     ) ? old : desired;
     // Keep the existing section mounted while its cards are patched.
     if (node === desired && old &&
-        (key === 'todos' || key === 'reminders') &&
+        (key === 'todos' || key === 'reminders' || key === 'overdue' || key === 'calendar_events' || key === 'upcoming_subscriptions') &&
         (old.querySelector('.today-card') || desired.querySelector('.today-card'))) {
       node = _patchTodayCardChildren(old, desired);
     }
@@ -12861,7 +12861,7 @@ function _patchTodayDOM(container, html) {
 
     // Постнов Никита
     // Запоминаем серверную разметку новых карточек.
-    if (key === 'todos' || key === 'reminders') {
+    if (key === 'todos' || key === 'reminders' || key === 'overdue' || key === 'calendar_events' || key === 'upcoming_subscriptions') {
       for (const card of node.querySelectorAll(':scope > .today-card')) {
         if (!card._npcoreCardSource) {
           card._npcoreCardSource = card.outerHTML;
@@ -13151,9 +13151,12 @@ function _wxForecastHtml(w) {
   }
 
   // Задачи (невыполненные)
-  if (todos.length) {
-    html += '<div class="today-sec" data-workspace-block="todos"><div class="today-sec-hd">\u2705 \u0417\u0430\u0434\u0430\u0447\u0438 (' + todos.length + ')</div>';
-    html += todos.map(function(t) {
+  var overdue = todos.filter(t => Number(t.deadline_at) > 0 && Number(t.deadline_at)*1000 < _nowMs);
+  var lateIds = new Set(overdue.map(t => t.id));
+  for (const [key,label,items] of [['overdue','⚠ Просроченные задачи',overdue],['todos','✅ Задачи',todos.filter(t=>!lateIds.has(t.id))]]) {
+    if (!items.length) continue;
+    html += '<div class="today-sec" data-workspace-block="' + key + '"><div class="today-sec-hd">' + label + ' (' + items.length + ')</div>';
+    html += items.map(function(t) {
       var pr = t.priority === 'high' ? '\ud83d\udd34 ' : (t.priority === 'low' ? '\ud83d\udfe2 ' : '');
       return '<div class="today-card" onclick="showTab(\'todos\',' + t.id + ')">' +
         _todayCardBody(String(t.text || ''), pr, window.NPRecords?.taskMeta(t) || '', _noteAttachPreview(t, '/api/todos')) +
