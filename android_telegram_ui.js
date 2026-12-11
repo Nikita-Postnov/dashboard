@@ -51,7 +51,7 @@
   dialog.append(top,searchBar,status,body,composer,down);document.body.append(dialog);
   let mode='',peer=null,epoch=0,busy=false,timer=null,rows=new Map(),oldest=0,reply=null,editing=null,search='',recording=null;
   const drafts=new Map();
-  let currentChat=null,menu=null,searchBox=null,selectedFile=null,readOutbox=null,listQuery='',chatRows=new Map(),listBusy=false,sendButton=null,recordButton=null,fileChip=null,attachButton=null,recordRequest=false;
+  let currentChat=null,menu=null,searchBox=null,selectedFile=null,readOutbox=null,listQuery='',chatRows=new Map(),listRequest=null,sendButton=null,recordButton=null,fileChip=null,attachButton=null,recordRequest=false,preparingUpload=false;
   let olderTimer=null,highlightTimer=null;
   const nearBottom=()=>body.scrollHeight-body.scrollTop-body.clientHeight<110;
   function syncDown(){down.hidden=mode!=='chat'||nearBottom();down.style.bottom=(composer.offsetHeight+12)+'px';}
@@ -103,7 +103,7 @@
     for(const {node,chat} of chatRows.values())node.hidden=Boolean(q&&!String(chat?.title||'Недоступный чат').toLocaleLowerCase('ru').includes(q));
   }
   async function refreshList(gen=epoch){
-    if(listBusy||mode!=='list')return;listBusy=true;
+    if(listRequest===gen||mode!=='list')return;listRequest=gen;
     try{
       const [selected,catalog]=await lists();if(!active(gen)||mode!=='list')return;
       const chosen=new Set(selected.map(x=>x.peer_id));
@@ -127,7 +127,7 @@
       body.querySelector('.nt-empty')?.remove();
       if(!ordered.length)body.append(el('p','Добавь нужные диалоги через настройки.','nt-empty nt-item'));
       drawChatRows();status.textContent='';
-    }catch(e){if(active(gen))report(e);}finally{listBusy=false;}
+    }catch(e){if(active(gen))report(e);}finally{if(listRequest===gen)listRequest=null;}
   }
   async function showList(){
     const gen=change('list');title.textContent='Telegram';subtitle.textContent='Выбранные чаты';listQuery='';chatRows=new Map();status.textContent='Загрузка…';
@@ -393,8 +393,10 @@
   }
   function mergeMessages(items,replace=false,prepend=false){
     const before=body.scrollHeight,scroll=body.scrollTop,near=before-scroll-body.clientHeight<100;
+    let changed=replace;
     if(replace){clearMedia();rows.clear();messages.replaceChildren();}
-    for(const n of messages.querySelectorAll('.nt-date'))n.remove();
+    if(!replace&&items.some(m=>Number.isSafeInteger(m.id)&&m.id>0&&rows.get(m.id)?.signature!==JSON.stringify(m))){changed=true;}
+    if(changed)for(const n of messages.querySelectorAll('.nt-date'))n.remove();
     for(const m of items){
       if(!Number.isSafeInteger(m.id)||m.id<=0)continue;
       const prior=rows.get(m.id),signature=JSON.stringify(m);
@@ -404,25 +406,25 @@
       else{const following=[...rows.keys()].filter(id=>id>m.id).sort((a,b)=>a-b)[0];messages.insertBefore(node,following?rows.get(following).node:null);}
       rows.set(m.id,{node,signature,message:m});
     }
-    labelAlbums();labelDates();syncReadChecks();
+    if(changed){labelAlbums();labelDates();}syncReadChecks();
     if(prepend)body.scrollTop=scroll+body.scrollHeight-before;
     else if(replace||near)body.scrollTop=body.scrollHeight;
     syncDown();
   }
   async function history({older=false,replace=false}={}){
-    if(mode!=='chat'||busy||document.hidden)return;
+    if(mode!=='chat'||busy||preparingUpload||document.hidden)return;
     const g=epoch,p=peer;busy=true;
     try{const r=await rpc(search?'search':'history',{peer:p,limit:30,offset:older?oldest:0,...(search?{query:search}:{})});
       if(!active(g))return;
       if(replace)oldest=0;
       if(older||!oldest){const ids=r.messages.map(m=>m.id);if(ids.length)oldest=Math.min(...ids);more.hidden=ids.length<30;}
-      if(!older&&!replace&&!search&&r.messages.length){const min=Math.min(...r.messages.map(m=>m.id));const fresh=new Set(r.messages.map(m=>m.id));for(const [id,v] of rows){if(id>=min&&!fresh.has(id)){dropMedia(v.node);v.node.remove();rows.delete(id);}}}
+      if(!older&&!replace&&!search&&r.messages.length){const min=Math.min(...r.messages.map(m=>m.id));const fresh=new Set(r.messages.map(m=>m.id));for(const [id,v] of rows){if(id>=min&&!fresh.has(id)){dropMedia(v.node);v.node.remove();rows.delete(id);labelAlbums();labelDates();}}}
       if(Number.isSafeInteger(r.read_outbox_max_id))readOutbox=r.read_outbox_max_id;
       mergeMessages(r.messages,replace,older);status.textContent='';
     }catch(e){if(active(g))report(e);}finally{busy=false;if(mode==='chat')resizeComposer();}
   }
   async function mutate(op,args){if(busy||mode!=='chat')return false;const g=epoch,p=peer;busy=true;resizeComposer();let ok=false;
-    try{await rpc(op,{peer:p,...args});ok=true;if(active(g)){status.textContent='';if(op==='delete'){const v=rows.get(args.message_id);if(v){dropMedia(v.node);v.node.remove();}rows.delete(args.message_id);}}}
+    try{await rpc(op,{peer:p,...args});ok=true;if(active(g)){status.textContent='';if(op==='delete'){const v=rows.get(args.message_id);if(v){dropMedia(v.node);v.node.remove();}rows.delete(args.message_id);labelAlbums();labelDates();}}}
     catch(e){if(active(g))report(e);}finally{busy=false;if(mode==='chat')resizeComposer();}if(ok&&active(g))await history();return ok;
   }
   function clearFile(){selectedFile=null;if(file)file.value='';if(fileChip){fileChip.replaceChildren();fileChip.hidden=true;}resizeComposer();}
@@ -438,22 +440,26 @@
     if(!has&&!recordButton.dataset.supported)sendButton.hidden=false;
     if(!has&&recordButton.dataset.supported&&!recording)sendButton.hidden=true;
     recordButton.hidden=(!recordButton.dataset.supported||has)&&!recording;
-    sendButton.disabled=busy||!has||Boolean(recording);
-    if(attachButton)attachButton.disabled=Boolean(editing||recording)||busy;
+    const cancel=composer.querySelector('.nt-record-cancel');if(cancel)cancel.hidden=!recording;
+    input.readOnly=Boolean(recording)||Boolean(editing&&busy);
+    sendButton.disabled=busy||preparingUpload||!has||Boolean(recording);
+    if(attachButton)attachButton.disabled=Boolean(editing||recording)||busy||preparingUpload;
     syncDown();
   }
   async function upload(f,voice=false){
-    if(busy||mode!=='chat'||!f||f.size===0||f.size>MAX_FILE){status.textContent='Файл недоступен или превышает 8 МиБ.';return;}
+    if(busy||preparingUpload||mode!=='chat'||!f||f.size===0||f.size>MAX_FILE){status.textContent='Файл недоступен или превышает 8 МиБ.';return;}
     const g=epoch,p=peer,caption=input.value,target=reply;
     if(caption.length>1024){status.textContent='Подпись к файлу — не более 1024 символов.';return;}
-    let buf;try{buf=new Uint8Array(await f.arrayBuffer());}catch(e){if(active(g))report(e);return;}if(!active(g)||busy)return;
+    preparingUpload=true;resizeComposer();let buf;
+    try{buf=new Uint8Array(await f.arrayBuffer());}catch(e){if(active(g))report(e);return;}finally{preparingUpload=false;if(mode==='chat')resizeComposer();}
+    if(!active(g)||busy)return;
     let binary='';for(let i=0;i<buf.length;i+=16384)binary+=String.fromCharCode(...buf.subarray(i,i+16384));
     if(await mutate('upload',{name:f.name,base64:btoa(binary),text:caption,voice,...(target?{reply_to:target}:{})})&&active(g)){
       if(input.value===caption){input.value='';drafts.delete(p);}if(reply===target)reply=null;if(selectedFile===f)clearFile();refreshContext();resizeComposer();
     }
   }
   async function send(){
-    if(busy||mode!=='chat')return;
+    if(busy||preparingUpload||mode!=='chat')return;
     if(selectedFile&&!editing){await upload(selectedFile);return;}
     const value=input.value;if(!value.trim())return;const was=editing,target=reply,g=epoch,p=peer;
     if(await mutate(was?'edit':'send',{text:value,...(was?{message_id:was}:target?{reply_to:target}:{})})&&active(g)){
@@ -504,7 +510,8 @@
     sendButton=icon('send','Отправить',send);sendButton.classList.add('nt-send');
     recordButton=icon('mic','Записать аудио',()=>recordAudio(g));recordButton.classList.add('nt-send');
     if(window.MediaRecorder&&navigator.mediaDevices?.getUserMedia)recordButton.dataset.supported='1';
-    const composeRow=el('div',undefined,'nt-compose-row');composeRow.append(attachButton,input,recordButton,sendButton);
+    const cancelRecording=icon('close','Отменить запись',()=>{stopRecording();setIcon(recordButton,'mic');resizeComposer();status.textContent='Запись отменена';});cancelRecording.classList.add('nt-record-cancel');cancelRecording.hidden=true;
+    const composeRow=el('div',undefined,'nt-compose-row');composeRow.append(attachButton,input,cancelRecording,recordButton,sendButton);
     composer.append(context,fileChip,file,composeRow);resizeComposer();history({replace:true});
   }
   function open(){
@@ -517,6 +524,7 @@
     }catch(_){}
     showList();timer=setInterval(()=>{if(!dialog.open||document.hidden)return;if(mode==='list'){refreshList();return;}if(mode==='chat'&&!search&&!busy&&!editing&&!recording)history({replace:rows.size===0});},8000);}
   window.NPCoreTelegramBack=()=>{if(!dialog.open)return false;if(viewer){closeViewer();return true;}if(menu){closeMenu();return true;}if(!searchBar.hidden){toggleSearch();return true;}if(mode==='list')dialog.close();else showList();return true;};
+  dialog.addEventListener('cancel',e=>{if(viewer||menu||mode!=='list'){e.preventDefault();window.NPCoreTelegramBack();}});
   dialog.addEventListener('close',()=>{epoch++;clearInterval(timer);clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();clearMedia();closeMenu();rows.clear();drafts.clear();body.replaceChildren();composer.replaceChildren();status.textContent='';mode='';peer=null;});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stopRecording();});
   const entry=action('',open);entry.classList.add('nt-entry');entry.id='np-android-telegram-entry';
