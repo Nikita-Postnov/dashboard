@@ -281,9 +281,19 @@
     const menu=document.querySelector('.tabs');
     return menu?Array.from(menu.querySelectorAll(':scope > .tab')).filter(availableTab):[];
   }
+  function searchableTabs(){
+    const buttons=availableTabs();
+    // Android Telegram UI is an owner-only deferred script, not a regular tab.
+    // Include only its existing live entry; never fetch dialogs for global search.
+    const chat=document.getElementById('np-android-telegram-entry');
+    if(Number.isSafeInteger(window.NPCoreAndroidUid)&&window.NPCoreAndroidUid>0&&
+       chat?.dataset.tab==='android-telegram'&&chat.querySelector('.tab-label')&&availableTab(chat))
+      buttons.push(chat);
+    return buttons;
+  }
   function matchingTabs(query){
     const forms=searchForms(query);
-    const buttons=availableTabs();
+    const buttons=searchableTabs();
     if(!forms[0]){
       const visits=sessionVisits(), personal=store();
       return buttons.map(button=>{
@@ -294,7 +304,7 @@
         .slice(0,recentTabLimit).map(item=>item.button);
     }
     return buttons
-      .map(button=>({button,score:searchScore(button.querySelector('.tab-label')?.textContent||'',forms)}))
+      .map(button=>({button,score:Math.max(searchScore(button.querySelector('.tab-label')?.textContent||'',forms),searchScore(button.dataset.searchAliases||'',forms))}))
       .filter(item=>item.score>0)
       .sort((a,b)=>b.score-a.score)
       .map(item=>item.button);
@@ -320,7 +330,7 @@
       }
       nav.append(make('span',tab.querySelector('.tab-label').textContent));
       nav.onclick=()=>{
-        const target=availableTabs().find(button=>button.dataset.tab===nav.dataset.npNavTab);
+        const target=searchableTabs().find(button=>button.dataset.tab===nav.dataset.npNavTab);
         if(!target){updateSearch();return;}
         N.closeSearch();
         target.click();
