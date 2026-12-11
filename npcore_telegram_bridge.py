@@ -164,6 +164,8 @@ async def serve(client, directory=DIRECTORY):
     sock = directory / "bridge.sock"
     # Never unlink a possibly active socket. Deployment must remove a stale
     # socket explicitly while the old service is stopped.
+    if os.path.lexists(sock):
+        raise OSError("Telegram bridge socket already exists")
     server = await asyncio.start_unix_server(Bridge(client, directory).handle,
                                              path=str(sock), limit=MAX_REQUEST)
     os.chmod(sock, 0o600)
