@@ -20,10 +20,11 @@ _ID_RE = re.compile(r"^[A-Za-z0-9_-]{2,96}$")
 _MAX_CHATS = 20
 _MAX_MESSAGE_CHARS = 8000
 _MAX_SYNC_BYTES = 600_000
-_GROUPS = ("notes", "todos", "checks", "reminders", "expenses", "calendar", "gpt")
+_GROUPS = ("notes", "todos", "checks", "reminders", "expenses", "calendar", "gpt", "subs", "colleagues")
 _LABELS = {"notes": "Заметки", "todos": "Задачи",
            "checks": "Чек-листы", "reminders": "Напоминания",
-           "expenses": "Расходы", "calendar": "Календарь", "gpt": "GPT-чаты"}
+           "expenses": "Расходы", "calendar": "Календарь", "gpt": "GPT-чаты",
+           "subs": "Подписки", "colleagues": "Коллеги"}
 
 
 def _db(path=CHAT_DB):
@@ -303,6 +304,35 @@ def unified_search(uid, query, env, path=CHAT_DB, limit=12):
         except sqlite3.OperationalError as exc:
             if "no such table" not in str(exc):
                 raise
+    finally:
+        conn.close()
+    try:
+        subs = env.get("_subs")
+        if callable(subs):
+            ranked = []
+            for item in subs().db_list(uid):
+                text = " ".join(str(item.get(k) or "") for k in ("name", "amount", "currency", "next_charge"))
+                strength = _match_score(text, forms)
+                if strength:
+                    ranked.append((strength, _hit("subs", item["id"], text, query, date=item.get("next_charge") or "")))
+            groups["subs"] = [item for _, item in sorted(ranked, key=lambda x: x[0], reverse=True)[:limit]]
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc):
+            raise
+    conn = sqlite3.connect(str(main_path), timeout=8)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute("SELECT id,name,position,contact,notes FROM colleague_contacts WHERE uid=? ORDER BY id DESC LIMIT 15000", (uid,))
+        ranked = []
+        for row in rows:
+            text = " ".join(str(row[k] or "") for k in ("name", "position", "contact", "notes"))
+            strength = _match_score(text, forms)
+            if strength:
+                ranked.append((strength, _hit("colleagues", row["id"], text, query)))
+        groups["colleagues"] = [item for _, item in sorted(ranked, key=lambda x: x[0], reverse=True)[:limit]]
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc):
+            raise
     finally:
         conn.close()
     conn = _db(path)
