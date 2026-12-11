@@ -22,11 +22,12 @@ function setup(owner=true,attachments=[]){
     assert.equal(options.cache,'no-store');
     const req=JSON.parse(options.body);calls.push(req);let data={};
     if(req.op==='list')data={selected};
-    if(req.op==='catalog')data={dialogs:[{peer_id:'42',title:'Избранное',unread:0,is_saved:true},{peer_id:'11',title:'Test chat',unread:1},{peer_id:'12',title:'Other chat',unread:0}]};
+    if(req.op==='catalog')data={dialogs:[{peer_id:'42',title:'Избранное',unread:0,is_saved:true},{peer_id:'11',title:'Test chat',unread:1,...(selected.some(x=>x.peer_id==='11')?{avatar_key:'123'}:{})},{peer_id:'12',title:'Other chat',unread:0}]};
     if(req.op==='add')selected.push({peer_id:req.peer,notifications:true});
     if(req.op==='remove')selected=selected.filter(x=>x.peer_id!==req.peer);
     if(req.op==='notifications')selected.find(x=>x.peer_id===req.peer).notifications=req.enabled;
     if(req.op==='history'||req.op==='search')data={messages,read_outbox_max_id:11};
+    if(req.op==='avatar'){assert.ok(selected.some(x=>x.peer_id===req.peer));assert.equal(req.peer,'11');data={mime:'image/jpeg',base64:'/9j/2Q=='};}
     if(req.op==='download'||req.op==='preview'){const m=messages.find(x=>x.id===req.message_id);data={name:m.attachment.name,mime:req.op==='preview'?'image/jpeg':m.attachment.mime,base64:req.op==='preview'?'/9j/2Q==':m.base64};}
     if(req.op==='send'){const mid=Math.max(...messages.map(x=>x.id))+1;const original=messages.find(x=>x.id===req.reply_to);messages=[...messages,{id:mid,text:req.text,out:true,date:null,media:false,reply_to:req.reply_to,reply_preview:original?{id:original.id,text:original.text,out:original.out}:undefined}];}
     if(req.op==='upload'){messages=[...messages,{id:Math.max(...messages.map(x=>x.id))+1,text:req.text,out:true,date:null,media:true,attachment:{name:req.name,size:3,mime:'application/octet-stream'},base64:req.base64}];}
@@ -171,5 +172,38 @@ test('Saved Messages can be selected and attachment-only sends need no caption',
     assert.equal(w.document.querySelector('.nt-file-chip').hidden,true);
     assert.equal(input.placeholder,'Сообщение');
     assert.ok(w.document.querySelector('.nt-message.out').textContent.includes('empty-caption.txt'));
+  }finally{dom.window.close();}
+});
+
+test('visual refresh uses owner-selected lazy avatars, Saved Messages icon and memory-only cache',async()=>{
+  const {dom,w,calls,press,find}=setup();try{
+    await press('💬 Чаты');await press('Настройки');
+    const settings=[...w.document.querySelectorAll('.nt-item')];
+    await press('Добавить',settings.find(x=>x.textContent.includes('Избранное')));
+    await press('Добавить',[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes('Test chat')));
+    assert.equal(calls.filter(x=>x.op==='avatar').length,0);
+    await press('Назад');
+    const dialog=w.document.getElementById('npcore-telegram-dialog');
+    assert.ok(dialog.classList.contains('nt-dark'));
+    const saved=find('Избранное · 0 непрочитанных'),normal=find('Test chat · 1 непрочитанных');
+    assert.ok(saved.querySelector('.nt-avatar[data-saved="1"] svg'));
+    assert.equal(saved.querySelector('.nt-avatar img'),null);
+    assert.ok(normal.querySelector('.nt-avatar img').src.startsWith('data:image/jpeg;base64,'));
+    assert.equal(calls.filter(x=>x.op==='avatar').length,1);
+    await press('Test chat · 1 непрочитанных');
+    assert.ok(dialog.querySelector('.nt-top .nt-avatar img'));
+    assert.equal(calls.filter(x=>x.op==='avatar').length,1);
+    assert.ok(dialog.querySelector('.nt-list').classList.contains('nt-enter-chat'));
+    assert.equal(calls.filter(x=>x.op==='read').length,0);
+    await press('Назад');
+    assert.ok(dialog.querySelector('.nt-list').classList.contains('nt-enter-list'));
+    assert.equal(calls.filter(x=>x.op==='avatar').length,1);
+    await press('Избранное · 0 непрочитанных');
+    assert.ok(dialog.querySelector('.nt-top .nt-avatar[data-saved="1"] svg'));
+    await press('Меню чата');await press('Закрыть Telegram');
+    assert.equal(dialog.querySelector('.nt-avatar img'),null);
+    assert.equal([...Array(w.localStorage.length)].map((_,i)=>w.localStorage.key(i)).filter(k=>/avatar/i.test(k)).length,0);
+    await press('💬 Чаты');
+    assert.equal(calls.filter(x=>x.op==='avatar').length,2);
   }finally{dom.window.close();}
 });
