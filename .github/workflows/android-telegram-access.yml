@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - android_telegram_access.py
+      - android_telegram_api.py
+      - npcore_telegram_bridge.py
+      - test_android_telegram_bridge.py
       - test_android_telegram_access.py
       - android_app_api.py
       - android_sessions.py
@@ -19,4 +22,4 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install -r requirements.txt pytest
-      - run: python -m pytest -q test_android_telegram_access.py
+      - run: python -m pytest -q test_android_telegram_access.py test_android_telegram_bridge.py
