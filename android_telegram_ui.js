@@ -6,7 +6,7 @@
   const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
   const action=(text,fn)=>{const b=el('button',text,'nt-action');b.type='button';b.addEventListener('click',fn);return b;};
   const style=el('style');
-  style.textContent='.nt-dialog{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;box-sizing:border-box;margin:0;padding:12px;border:0;background:var(--bg,#18202a);color:var(--text,#eee);font:inherit}.nt-dialog[open]{display:flex;flex-direction:column;gap:8px}.nt-dialog::backdrop{background:#000}.nt-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.nt-title{font-size:18px;font-weight:700;flex:1;overflow-wrap:anywhere}.nt-action{min-height:44px;padding:8px 12px;border-radius:10px;border:1px solid var(--border,#667);background:var(--card,#303948);color:var(--text,#fff);font:inherit;cursor:pointer}.nt-action:disabled{opacity:.5}.nt-list{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}.nt-chat{display:flex;flex-direction:column;gap:8px}.nt-item{display:flex;flex-direction:column;gap:4px;padding:10px;border-bottom:1px solid var(--border,#667);overflow-wrap:anywhere}.nt-item button{align-self:flex-start}.nt-message{padding:10px;max-width:85%;border-radius:12px;align-self:flex-start;background:var(--card,#303948);white-space:pre-wrap;overflow-wrap:anywhere}.nt-message.out{align-self:flex-end;background:var(--accent,#5261a4);color:#fff}.nt-meta{font-size:11px;opacity:.8}.nt-input{box-sizing:border-box;width:100%;min-height:44px;padding:8px;color:inherit;background:var(--card,#303948);border:1px solid var(--border,#667);border-radius:9px;font:inherit}.nt-status{font-size:12px;min-height:16px;overflow-wrap:anywhere}.nt-entry{display:block;width:calc(100% - 16px);margin:8px}.nt-composer{display:flex;flex-direction:column;gap:6px}.nt-file{max-width:100%}';
+  style.textContent='.nt-dialog{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;box-sizing:border-box;margin:0;padding:12px;border:0;background:var(--bg,#18202a);color:var(--text,#eee);font:inherit}.nt-dialog[open]{display:flex;flex-direction:column;gap:8px}.nt-dialog::backdrop{background:#000}.nt-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.nt-title{font-size:18px;font-weight:700;flex:1;overflow-wrap:anywhere}.nt-action{min-height:44px;padding:8px 12px;border-radius:10px;border:1px solid var(--border,#667);background:var(--card,#303948);color:var(--text,#fff);font:inherit;cursor:pointer}.nt-action:disabled{opacity:.5}.nt-list{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}.nt-chat{display:flex;flex-direction:column;gap:8px}.nt-item{display:flex;flex-direction:column;gap:4px;padding:10px;border-bottom:1px solid var(--border,#667);overflow-wrap:anywhere}.nt-item button{align-self:flex-start}.nt-message{padding:10px;max-width:85%;border-radius:12px;align-self:flex-start;background:var(--card,#303948);white-space:pre-wrap;overflow-wrap:anywhere}.nt-message.out{align-self:flex-end;background:var(--accent,#5261a4);color:#fff}.nt-meta{font-size:11px;opacity:.8}.nt-input{box-sizing:border-box;width:100%;min-height:44px;padding:8px;color:inherit;background:var(--card,#303948);border:1px solid var(--border,#667);border-radius:9px;font:inherit}.nt-status{font-size:12px;min-height:16px;overflow-wrap:anywhere}.nt-entry{display:block;width:calc(100% - 16px);margin:8px}.nt-composer{display:flex;flex-direction:column;gap:6px}.nt-file{max-width:100%}.nt-attachment{display:flex;flex-direction:column;gap:6px;margin:6px 0}.nt-attachment img,.nt-attachment video{display:block;max-width:100%;max-height:320px;object-fit:contain;border-radius:8px}.nt-attachment audio{width:100%;max-width:260px}.nt-attachment img{min-height:32px}.nt-attachment .nt-action{align-self:flex-start}';
   document.head.append(style);
   const dialog=el('dialog',undefined,'nt-dialog');
   const top=el('div',undefined,'nt-row'), title=el('div','Telegram','nt-title');
@@ -26,7 +26,7 @@
   }
   function report(error){status.textContent=error?.message||'Ошибка Telegram';}
   function stopRecording(){if(recording){const r=recording;recording=null;r.cancel=true;try{if(r.rec.state!=='inactive')r.rec.stop();}catch(_){}r.stream.getTracks().forEach(t=>t.stop());}}
-  function change(next){epoch++;mode=next;peer=null;body.replaceChildren();body.className='nt-list';composer.replaceChildren();status.textContent='';stopRecording();back.hidden=next==='list';settings.hidden=next==='settings';return epoch;}
+  function change(next){epoch++;clearMedia();mode=next;peer=null;body.replaceChildren();body.className='nt-list';composer.replaceChildren();status.textContent='';stopRecording();back.hidden=next==='list';settings.hidden=next==='settings';return epoch;}
   function active(gen){return dialog.open&&epoch===gen;}
   async function lists(){const s=await rpc('list');const c=await rpc('catalog');return [s.selected,c.dialogs];}
   async function showList(){
@@ -76,14 +76,101 @@
   }
   let input, context, messages, more, file;
   function refreshContext(){context.textContent=editing?'Редактирование #'+editing:reply?'Ответ на #'+reply:'';}
+  const mediaEntries=new Map();
+  let mediaQueue=Promise.resolve();
+  const safeMime=new Set(['image/jpeg','image/png','image/gif','image/webp','video/mp4','video/webm','audio/ogg','audio/mpeg','audio/mp4','audio/wav','audio/webm']);
+  function mediaType(bytes, declared){
+    const type=String(declared||'').toLowerCase().split(';')[0].trim();
+    if(!safeMime.has(type))return '';
+    const starts=(...xs)=>xs.every((v,i)=>bytes[i]===v);
+    const ascii=(offset,value)=>[...value].every((v,i)=>bytes[offset+i]===v.charCodeAt(0));
+    if(type==='image/jpeg'&&starts(255,216,255))return type;
+    if(type==='image/png'&&starts(137,80,78,71,13,10,26,10))return type;
+    if(type==='image/gif'&&(ascii(0,'GIF87a')||ascii(0,'GIF89a')))return type;
+    if(type==='image/webp'&&ascii(0,'RIFF')&&ascii(8,'WEBP'))return type;
+    if((type==='video/mp4'||type==='audio/mp4')&&ascii(4,'ftyp'))return type;
+    if((type==='video/webm'||type==='audio/webm')&&starts(26,69,223,163))return type;
+    if(type==='audio/ogg'&&ascii(0,'OggS'))return type;
+    if(type==='audio/wav'&&ascii(0,'RIFF')&&ascii(8,'WAVE'))return type;
+    if(type==='audio/mpeg'&&(ascii(0,'ID3')||(bytes[0]===255&&(bytes[1]&224)===224)))return type;
+    return '';
+  }
+  function dropMedia(node){
+    const state=mediaEntries.get(node);
+    if(!state)return;
+    state.dead=true;state.observer?.disconnect();
+    if(state.url)URL.revokeObjectURL(state.url);
+    mediaEntries.delete(node);
+  }
+  function clearMedia(){for(const node of [...mediaEntries.keys()])dropMedia(node);}
+  function attachmentView(m,node){
+    const a=m.attachment||{name:m.file_name,size:m.file_size,mime:''};
+    const name=a.name||'Вложение';
+    const panel=el('div',undefined,'nt-attachment');
+    const mime=String(a.mime||'').toLowerCase().split(';')[0].trim();
+    const isImage=mime.startsWith('image/')&&safeMime.has(mime);
+    const playable=(mime.startsWith('audio/')||mime.startsWith('video/'))&&safeMime.has(mime);
+    const allowed=!(Number.isFinite(a.size)&&a.size>MAX_FILE);
+    const note=el('div',name+(Number.isFinite(a.size)&&a.size>0?' · '+Math.ceil(a.size/1024)+' КиБ':''),'nt-meta');
+    const place=el('div');
+    const state={dead:false,url:null,observer:null,loading:false};
+    mediaEntries.set(node,state);
+    const g=epoch,p=peer;
+    const live=()=>active(g)&&!state.dead&&node.isConnected;
+    async function bytes(){
+      const r=await rpc('download',{peer:p,message_id:m.id});
+      if(!live())return null;
+      if(typeof r.base64!=='string'||r.base64.length>Math.ceil(MAX_FILE/3)*4)throw Error('Размер вложения превышает 8 МиБ.');
+      const raw=atob(r.base64);
+      if(!raw.length||raw.length>MAX_FILE)throw Error('Вложение недоступно.');
+      return {data:Uint8Array.from(raw,c=>c.charCodeAt(0)),name:r.name||name,mime:r.mime||mime};
+    }
+    const show=action(isImage?'Показать фото':'Воспроизвести',()=>{
+      if(state.loading||state.url||!allowed||!live())return;
+      state.loading=true;show.disabled=true;show.textContent='Загрузка…';
+      mediaQueue=mediaQueue.catch(()=>{}).then(async()=>{
+        if(!live())return;
+        try{
+          const r=await bytes();if(!r||!live())return;
+          const type=mediaType(r.data,r.mime);
+          if(!type)throw Error('Предпросмотр недоступен. Можно сохранить файл.');
+          state.url=URL.createObjectURL(new Blob([r.data],{type}));
+          const media=el(type.startsWith('image/')?'img':type.startsWith('video/')?'video':'audio');
+          if(media.tagName==='IMG')media.alt=name;else{media.controls=true;media.preload='metadata';media.playsInline=true;}
+          media.addEventListener('error',()=>{if(live()){if(state.url)URL.revokeObjectURL(state.url);state.url=null;place.replaceChildren();show.hidden=false;show.textContent='Повторить просмотр';show.disabled=false;}});
+          media.src=state.url;place.replaceChildren(media);show.hidden=true;
+        }catch(e){if(live()){show.textContent='Повторить просмотр';report(e);}}
+        finally{state.loading=false;if(live())show.disabled=false;}
+      });
+    });
+    const save=action('Сохранить '+name,async()=>{
+      if(!allowed||!live())return;save.disabled=true;
+      try{
+        const r=await bytes();if(!r||!live())return;
+        const url=URL.createObjectURL(new Blob([r.data],{type:'application/octet-stream'}));
+        const link=el('a');link.href=url;link.download=r.name;dialog.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+      }catch(e){if(live())report(e);}finally{if(live())save.disabled=false;}
+    });
+    panel.append(note,place);
+    if(!allowed){panel.append(el('div','Файл превышает лимит 8 МиБ. Открой его в Telegram.','nt-meta'));return panel;}
+    if(isImage||playable)panel.append(show);
+    panel.append(save);
+    if(isImage&&typeof IntersectionObserver==='function'&&(!a.size||a.size<=2*1024*1024)){
+      state.observer=new IntersectionObserver(entries=>{
+        if(entries.some(entry=>entry.isIntersecting)&&live()){state.observer.disconnect();show.click();}
+      },{root:body,rootMargin:'100px'});
+      state.observer.observe(panel);
+    }
+    return panel;
+  }
   function makeMessage(m){
     const n=el('div',undefined,'nt-message'+(m.out?' out':''));
     if(m.reply_to)n.append(el('div','Ответ на #'+m.reply_to,'nt-meta'));
     if(m.sender_id&&!m.out)n.append(el('div','Отправитель: '+m.sender_id,'nt-meta'));
-    n.append(el('div',m.text|| (m.media?'Вложение':'Сообщение')));
-    if(m.media)n.append(action('Сохранить '+(m.file_name||'вложение'),async()=>{const p=peer,g=epoch;try{const r=await rpc('download',{peer:p,message_id:m.id});if(!active(g))return;
-      const raw=atob(r.base64);const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));const a=el('a');a.href=url;a.download=r.name||'telegram-file';dialog.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
-    }catch(e){if(active(g))report(e);}}));
+    if(m.text)n.append(el('div',m.text));
+    else if(!m.media)n.append(el('div','Сообщение'));
+    if(m.media&&(m.attachment||m.file_name||m.file_size))n.append(attachmentView(m,n));
+    else if(m.media)n.append(el('div','Вложение недоступно для просмотра в NPCore.','nt-meta'));
     n.append(el('div',(m.date?new Date(m.date).toLocaleString('ru-RU'):'')+' · #'+m.id,'nt-meta'));
     const controls=el('div',undefined,'nt-row');
     controls.append(action('Ответить',()=>{reply=m.id;editing=null;refreshContext();input.focus();}));
@@ -95,13 +182,13 @@
   }
   function mergeMessages(items,replace=false,prepend=false){
     const before=body.scrollHeight,scroll=body.scrollTop,near=before-scroll-body.clientHeight<100;
-    if(replace){rows.clear();messages.replaceChildren();}
+    if(replace){clearMedia();rows.clear();messages.replaceChildren();}
     for(const m of items){
       if(!Number.isSafeInteger(m.id)||m.id<=0)continue;
       const prior=rows.get(m.id),signature=JSON.stringify(m);
       if(prior?.signature===signature)continue;
       const node=makeMessage(m);
-      if(prior){prior.node.replaceWith(node);}
+      if(prior){dropMedia(prior.node);prior.node.replaceWith(node);}
       else{const following=[...rows.keys()].filter(id=>id>m.id).sort((a,b)=>a-b)[0];messages.insertBefore(node,following?rows.get(following).node:null);}
       rows.set(m.id,{node,signature});
     }
@@ -115,12 +202,12 @@
       if(!active(g))return;
       if(replace)oldest=0;
       if(older||!oldest){const ids=r.messages.map(m=>m.id);if(ids.length)oldest=Math.min(...ids);more.hidden=ids.length<30;}
-      if(!older&&!replace&&!search&&r.messages.length){const min=Math.min(...r.messages.map(m=>m.id));const fresh=new Set(r.messages.map(m=>m.id));for(const [id,v] of rows){if(id>=min&&!fresh.has(id)){v.node.remove();rows.delete(id);}}}
+      if(!older&&!replace&&!search&&r.messages.length){const min=Math.min(...r.messages.map(m=>m.id));const fresh=new Set(r.messages.map(m=>m.id));for(const [id,v] of rows){if(id>=min&&!fresh.has(id)){dropMedia(v.node);v.node.remove();rows.delete(id);}}}
       mergeMessages(r.messages,replace,older);status.textContent='';
     }catch(e){if(active(g))report(e);}finally{busy=false;}
   }
   async function mutate(op,args){if(busy||mode!=='chat')return false;const g=epoch,p=peer;busy=true;let ok=false;
-    try{await rpc(op,{peer:p,...args});ok=true;if(active(g)){status.textContent='';if(op==='delete'){const v=rows.get(args.message_id);v?.node.remove();rows.delete(args.message_id);}}}
+    try{await rpc(op,{peer:p,...args});ok=true;if(active(g)){status.textContent='';if(op==='delete'){const v=rows.get(args.message_id);if(v){dropMedia(v.node);v.node.remove();}rows.delete(args.message_id);}}}
     catch(e){if(active(g))report(e);}finally{busy=false;}if(ok&&active(g))await history();return ok;
   }
   async function upload(f,voice=false){if(!f||f.size===0||f.size>MAX_FILE){status.textContent='Размер файла должен быть от 1 байта до 8 МиБ.';return;}
@@ -160,7 +247,7 @@
   }
   function open(){if(dialog.open)return;dialog.showModal();showList();timer=setInterval(()=>{if(dialog.open&&!document.hidden&&mode==='chat'&&!search&&!busy&&!editing)history({replace:rows.size===0});},8000);}
   window.NPCoreTelegramBack=()=>{if(!dialog.open)return false;if(mode==='list')dialog.close();else showList();return true;};
-  dialog.addEventListener('close',()=>{epoch++;clearInterval(timer);stopRecording();rows.clear();drafts.clear();body.replaceChildren();composer.replaceChildren();status.textContent='';mode='';peer=null;});
+  dialog.addEventListener('close',()=>{epoch++;clearInterval(timer);stopRecording();clearMedia();rows.clear();drafts.clear();body.replaceChildren();composer.replaceChildren();status.textContent='';mode='';peer=null;});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stopRecording();});
   const entry=action('💬 Telegram — выбранные чаты',open);entry.classList.add('nt-entry');
   const anchor=document.querySelector('.tabs');if(anchor)anchor.after(entry);else document.body.prepend(entry);
