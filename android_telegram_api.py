@@ -6,8 +6,8 @@ from fastapi.responses import JSONResponse
 
 import android_telegram_access as access
 
-MAX_BODY = 32768
-MAX_RESPONSE = 2097152
+MAX_BODY = 12 * 1024 * 1024
+MAX_RESPONSE = 12 * 1024 * 1024
 
 
 async def rpc(owner, op, **args):
@@ -17,7 +17,7 @@ async def rpc(owner, op, **args):
             str(access.DEFAULT_DIR / "bridge.sock"), limit=MAX_RESPONSE), timeout=3)
         writer.write(json.dumps({**args, "owner": owner, "op": op}, ensure_ascii=False).encode() + b"\n")
         await asyncio.wait_for(writer.drain(), timeout=3)
-        raw = await asyncio.wait_for(reader.readline(), timeout=35)
+        raw = await asyncio.wait_for(reader.readline(), timeout=95)
         if not raw.endswith(b"\n") or len(raw) > MAX_RESPONSE:
             raise ValueError()
         result = json.loads(raw)
@@ -61,6 +61,9 @@ def register(app, ns):
                 "send": {"peer", "text", "reply_to"},
                 "edit": {"peer", "text", "message_id"},
                 "read": {"peer", "message_id"},
+                "delete": {"peer", "message_id", "confirm"},
+                "upload": {"peer", "name", "base64", "text", "voice", "reply_to"},
+                "download": {"peer", "message_id"},
             }
             if type(op) is not str or op not in permitted or set(data) - permitted[op]:
                 raise ValueError()
