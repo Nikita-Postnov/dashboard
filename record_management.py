@@ -56,10 +56,10 @@ class Management:
         return path, raw, data, container, rows
 
     @staticmethod
-    def save(path, raw, data, *, removed_versions=None):
+    def save(path, raw, data, *, removed_versions=None, trash=None):
         try:
             record_attachments._write(
-                path, raw, data, removed_versions=removed_versions
+                path, raw, data, removed_versions=removed_versions, trash=trash
             )
         except quick_notes.NoteConflict as error:
             raise json_storage.StorageConflict('Записи изменились во время сохранения. Обновить список') from error
@@ -265,7 +265,7 @@ class Management:
                     item['edited_at'] = now
                     count += 1
             if count:
-                self.save(path, raw, data)
+                self.save(path, raw, data, trash=(self.env['DB_PATH'], uid) if action == 'delete' else None)
         # Постнов Никита
         # Синхронизируем автоматические напоминания после массового изменения задач.
         if kind == 'todo' and count:
