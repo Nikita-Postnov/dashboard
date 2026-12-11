@@ -73,7 +73,7 @@ public final class MainActivity extends Activity {
             server = null; token = null;
             Toast.makeText(this, "Не удалось открыть сохранённое подключение", Toast.LENGTH_LONG).show();
         }
-        if (token == null) pairing(); else { if(TelegramNotifyJob.enabled(this)) TelegramNotifyJob.enable(this); startup(); }
+        if (token == null) pairing(); else { startup(); if (!userEdition()) TelegramNotifyJob.restore(this); }
     }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private void page(String title) {
@@ -242,6 +242,7 @@ public final class MainActivity extends Activity {
                     if(android.os.Build.VERSION.SDK_INT>=30) {
                         try { VaultBiometrics.forget(this,server,token); } catch(Exception ignored) {}
                     }
+                    TelegramNotifyJob.disable(this);
                     credentials.clear();
                     CookieManager.getInstance().removeAllCookies(null);
                     CookieManager.getInstance().flush(); return null;
@@ -531,7 +532,8 @@ public final class MainActivity extends Activity {
                     if("off".equals(value)){TelegramNotifyJob.disable(MainActivity.this);result.confirm("ok");}
                     else if("on".equals(value)){
                         if(android.os.Build.VERSION.SDK_INT>=33&&!hasPermission("android.permission.POST_NOTIFICATIONS")){
-                            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},45);result.confirm("permission");
+                            try { requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},45);result.confirm("permission"); }
+                            catch (RuntimeException e) { result.confirm("denied"); }
                         }else result.confirm(TelegramNotifyJob.enable(MainActivity.this)?"ok":"denied");
                     }else result.cancel();
                     return true;
