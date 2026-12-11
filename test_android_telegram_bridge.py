@@ -40,6 +40,16 @@ class Client:
         self.calls.append(("edit", entity, mid, body))
         return msg(entity, mid=mid, text=body)
 
+    async def delete_messages(self, entity, ids, **kw):
+        self.calls.append(("delete", entity, ids, kw))
+
+    async def send_file(self, entity, stream, **kw):
+        self.calls.append(("file", entity, stream.name, stream.read(), kw))
+        return msg(entity)
+
+    async def iter_download(self, media):
+        yield b"abc"
+
     async def send_read_acknowledge(self, entity, **kw):
         self.calls.append(("read", entity, kw))
 
@@ -78,6 +88,25 @@ def test_bridge_scope_and_operations(tmp_path):
         await call("edit", peer="11", message_id=9, text="new")
         await call("read", peer="11", message_id=9)
         assert c.calls[-1] == ("read", 11, {"max_id": 9})
+        import base64
+        raw = base64.b64encode(b"abc").decode()
+        await call("upload", peer="11", name="file.txt", base64=raw)
+        assert c.calls[-1][:4] == ("file", 11, "file.txt", b"abc")
+        for bad in ("../file", "x/y", "x\\\\y", "x\u0000y"):
+            with pytest.raises(ValueError):
+                await call("upload", peer="11", name=bad, base64=raw)
+        with pytest.raises(ValueError):
+            await call("upload", peer="11", name="bad.ogg", base64=raw, voice=True)
+        c.old.file = NS(name="test.txt", size=3)
+        c.old.media = object()
+        assert await call("download", peer="11", message_id=9) == {"name": "test.txt", "base64": raw}
+        c.old.file.size = B.MAX_FILE + 1
+        with pytest.raises(ValueError):
+            await call("download", peer="11", message_id=9)
+        with pytest.raises(B.Denied):
+            await call("delete", peer="11", message_id=9, confirm=False)
+        await call("delete", peer="11", message_id=9, confirm=True)
+        assert c.calls[-1] == ("delete", 11, [9], {"revoke": True})
         store.remove("11")
         with pytest.raises(B.Denied):
             await call("send", peer="11", text="blocked")
@@ -133,4 +162,4 @@ def test_api_authorization_and_selection(tmp_path, monkeypatch):
     assert post("remove", peer="11").status_code == 200
     assert post("send", peer="11", text="blocked").status_code == 404
     assert post("notifications", peer="11", enabled=True).status_code == 404
-    assert post("delete", peer="11").status_code == 422
+    assert post("delete", peer="11").status_code == 404
