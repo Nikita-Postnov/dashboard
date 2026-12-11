@@ -119,6 +119,10 @@
         search:item.title + ' ' + (item.keywords || '')
       });
     });
+    if (allowed.has('today') && typeof window.qaddOpen === 'function') {
+      actions.push({id:'assistant', title:'✨ ИИ-помощник NPCore', group:'organize',
+        search:'ИИ GPT помощник команды план действий массовые операции'});
+    }
     if (allowed.has('today') && typeof window.NPProductivity?.open === 'function') {
       actions.push({id:'planning-tools', title:'📅 Планирование и цели', group:'organize', search:'Планирование и цели проекты бюджеты'});
     }
@@ -252,6 +256,10 @@
       if (typeof window.showTab !== 'function') return false;
       closeActions();
       window.showTab(tab);
+    } else if (type === 'assistant') {
+      if (typeof window.qaddOpen !== 'function') return false;
+      closeActions();
+      window.qaddOpen({autoVoice:false,assistant:true});
     } else if (type === 'planning-tools') {
       if (typeof window.NPProductivity?.open !== 'function' || typeof window.showTab !== 'function') return false;
       closeActions();
