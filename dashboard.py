@@ -2341,7 +2341,8 @@ async def api_record_with_attachments(request: Request):
             return _todos_container(data, owner)
         path = _NOTES_PATH if record["type"] == "note" else _TODOS_PATH
         return await asyncio.to_thread(record_attachments.create_json, path, _ATTACH_DIR, uid, record, files,
-                                       created_at, _note_owned, _next_note_id, container)
+                                       created_at, _note_owned, _next_note_id, container,
+                                       lambda ids: record_trash.next_todo_id(DB_PATH, uid, ids))
     except quick_notes.NoteConflict as failure:
         return JSONResponse({"ok": False, "conflict": True, "error": str(failure)}, status_code=409)
     except (ValueError, TypeError) as failure:
@@ -8141,7 +8142,7 @@ async def api_todos_create(body: dict, request: Request = None):
         for items in cont.values() if isinstance(items, list)
         for item in items if isinstance(item, dict)
     ]
-    next_id = max(all_ids, default=0) + 1
+    next_id = record_trash.next_todo_id(DB_PATH, _uid, all_ids)
 
     item = {
         "id": next_id,
@@ -10981,7 +10982,7 @@ def _create_target(to_type: str, text: str, when: str | None, list_name: str | N
             for items in cont.values() if isinstance(items, list)
             for it in items if isinstance(it, dict)
         ]
-        tid = max(all_ids, default=0) + 1
+        tid = record_trash.next_todo_id(DB_PATH, _cur_uid(), all_ids)
         container[lname].append({
             "id": tid, "text": text, "done": False,
             "created_at": datetime.now(MSK).strftime("%Y-%m-%d %H:%M"),
