@@ -2926,7 +2926,7 @@ def _undo_pending_note_ids():
     """id заметок, которые ещё можно вернуть (у всех пользователей) — их вложения не трогаем."""
     out = set()
     for slot in _undo_by_uid.values():
-        if (time.time() - slot.get("ts", 0)) > _UNDO_TTL:
+        if slot.get("trash_tokens") or (time.time() - slot.get("ts", 0)) > _UNDO_TTL:
             continue
         data = slot.get("data") or {}
         notes = [data.get("note") or {}] if slot.get("kind") == "note_delete" else (
@@ -2938,7 +2938,7 @@ def _undo_pending_note_ids():
 def _undo_pending_todo_ids():
     out = set()
     for slot in _undo_by_uid.values():
-        if (time.time() - slot.get("ts", 0)) > _UNDO_TTL:
+        if slot.get("trash_tokens") or (time.time() - slot.get("ts", 0)) > _UNDO_TTL:
             continue
         data = slot.get("data") or {}
         kind = slot.get("kind")
@@ -7208,10 +7208,20 @@ async def api_undo():
         return {"ok": False, "error": "Нечего отменять (или прошло больше 5 минут)"}
     action = dict(slot)
     if action.get("trash_tokens"):
-        result = await asyncio.to_thread(app.state.personal_trash.batch, _cur_uid(), action["trash_tokens"], "restore")
-        if any(item.get("ok") for item in result["results"]):
-            result["ok"] = True
-            result["desc"] = action.get("desc", "")
+        results = []
+        tokens = action["trash_tokens"]
+        for offset in range(0, len(tokens), 100):
+            batch = await asyncio.to_thread(app.state.personal_trash.batch, _cur_uid(), tokens[offset:offset+100], "restore")
+            results.extend(batch["results"])
+        successes = [item for item in results if item.get("ok")]
+        result = {"ok": bool(successes), "results": results, "count": len(successes),
+                  "desc": action.get("desc", "")}
+        if successes:
+            result["restored"] = successes[0]["kind"]
+            if len(successes) != len(results):
+                result["desc"] = "Восстановлено: " + str(len(successes)) + " из " + str(len(results))
+        else:
+            result["error"] = results[0].get("error", "Записи уже недоступны")
     else:
         result = await _apply_undo(action)
     # Keep the action and its files on a failed write, so the user can retry.
@@ -8245,7 +8255,7 @@ async def api_todos_clear_done(request: Request = None):
     removed = _cleanup_orphan_attachments()
     return {"ok": True, "count": len(done_items),
             "folders_removed": removed,
-            "freed_mb": round(freed / 1048576, 1)}
+            "freed_mb": 0, "trash_mb": round(freed / 1048576, 1)}
 
 
 @app.delete("/api/todo/{todo_id}")
@@ -8486,7 +8496,7 @@ async def sync_delete_note(note_uuid: str):
     notes = _read_json(_NOTES_PATH)
     if isinstance(notes, list):
         notes = [n for n in notes if not (n.get("uuid") == note_uuid and _note_owned(n, _ADMIN_USER_ID))]
-        _write_json(_NOTES_PATH, notes)
+        _write_json(_NOTES_PATH, notes, trash_uid=_ADMIN_USER_ID)
         return {"ok": True}
     return {"ok": False}
 
