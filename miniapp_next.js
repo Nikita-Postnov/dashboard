@@ -20,7 +20,7 @@
   let visitOwner, lastVisitTime = 0, activeTab = 'today';
   let toolbar, navBtn, contextBar, expanded = false;
   let panel, queryInput, tabResults, commandResults, categories, results, filter = '', timer, controller;
-  let dateFilters, afterInput, beforeInput;
+  let dateFilters, dateSummary, afterInput, beforeInput;
   let startupFocusPending = false, startupFocusTimers = [], startupFocusScheduled = false;
   let syncEnabled = false, syncBusy = false, syncTimer, dirty = 0, retry = false, applying = false;
 
@@ -69,6 +69,7 @@
       '.np-next-controls button{border:1px solid var(--border);border-radius:9px;background:var(--card);color:var(--text);padding:7px 10px;font-size:12px}',
       '#np-next-sync-status{font-size:11px;color:var(--hint)}',
       '@media(max-width:380px){#np-next-toolbar{gap:8px}#np-next-toolbar button{font-size:15px;padding:11px 9px;min-height:52px}}'
+      ,'#np-next-dates{padding:0 12px 8px;font-size:13px;flex:none}#np-next-dates label{display:inline-flex;align-items:center;gap:4px;margin:6px 8px 0 0}#np-next-dates input{max-width:145px;color:var(--text);background:var(--secondary)}#np-next-pins{display:flex;gap:6px;overflow-x:auto;padding:6px 0}#np-next-pins button{flex:none;padding:9px;border:1px solid var(--border);border-radius:10px;background:var(--secondary);color:var(--text);min-height:40px}#np-next-pins button[aria-pressed=true]{border-color:var(--link);color:var(--link)}#np-ux-sheet{width:min(92vw,480px);max-height:85dvh;overflow:auto;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:16px}#np-ux-sheet::backdrop{background:#0009}#np-ux-sheet>button{display:block;width:100%;margin:7px 0;min-height:42px}#np-ux-sheet .np-ux-row{display:flex;align-items:center;gap:6px;margin:6px 0}#np-ux-sheet label{flex:1}#np-next-toolbar button{min-width:0;padding:8px;font-size:14px;white-space:normal}#np-next-continue[hidden]{display:none!important}@media(min-width:900px){#np-next-pins{flex-wrap:wrap;overflow-x:visible}#np-next-toolbar button{min-height:44px;font-size:15px}}@media(max-width:420px){#np-next-toolbar{gap:5px}#np-next-toolbar button{padding:8px 4px;font-size:13px}}'
     ].join('');
     document.head.appendChild(s);
   }
@@ -107,7 +108,7 @@
     const pins=make('div');pins.id='np-next-pins';
     tabsMenu.parentNode.insertBefore(pins,tabsMenu);
     N.refreshPins();
-    new MutationObserver(()=>N.refreshPins()).observe(tabsMenu,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','disabled']});
+    if(typeof window.MutationObserver==='function')new window.MutationObserver(()=>{N.refreshPins();N.refreshContinue();}).observe(tabsMenu,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','disabled','aria-hidden']});
     tabsMenu.parentNode.insertBefore(toolbar,pins);
     contextBar=make('div');contextBar.id='np-next-actions';contextBar.hidden=true;
     const caption=make('span','GPT с данными');caption.className='np-next-context';
@@ -180,7 +181,7 @@
       };
       categories.append(button);
     }
-    dateFilters=make('details');dateFilters.id='np-next-dates';dateFilters.append(make('summary','Фильтр по датам'));
+    dateFilters=make('details');dateFilters.id='np-next-dates';dateSummary=make('summary','Фильтр по датам');dateFilters.append(dateSummary);
     for(const [name,label] of [['after','С даты'],['before','По дату']]){
       const wrap=make('label',label+' '),input=make('input');input.type='date';input.setAttribute('aria-label',label);
       if(name==='after')afterInput=input;else beforeInput=input;
@@ -464,7 +465,7 @@
     showMatchingTabs(q);
     categories.hidden=q.length<2;
     dateFilters.hidden=categories.hidden;
-    dateFilters.querySelector('summary').textContent=(afterInput.value||beforeInput.value)?'Даты: '+(afterInput.value||'…')+' — '+(beforeInput.value||'…'):'Фильтр по датам';
+    dateSummary.textContent=(afterInput.value||beforeInput.value)?'Даты: '+(afterInput.value||'…')+' — '+(beforeInput.value||'…'):'Фильтр по датам';
     if(categories.hidden){
       if(!q){
         let history=[];try{history=JSON.parse(store()?.getItem('ux_search_history_v1')||'[]');}catch(_){}
@@ -668,7 +669,7 @@
     sheet.addEventListener('close',()=>sheet.remove());document.body.append(sheet);sheet.showModal();return sheet;
   }
   N.configurePins=function(){
-    const sheet=actionDialog('Быстрые вкладки'), ids=pinIds(), list=make('div');
+    const sheet=actionDialog('Быстрые вкладки'), ids=pinIds().filter(id=>availableTabs().some(b=>b.dataset.tab===id)), list=make('div');
     sheet.append(make('p','До пяти разделов. Остальные доступны через «Разделы». Настройки этого устройства.'),list);
     function draw(){
       list.replaceChildren();const available=availableTabs();const ordered=[...ids.map(id=>available.find(b=>b.dataset.tab===id)).filter(Boolean),...available.filter(b=>!ids.includes(b.dataset.tab))];
@@ -715,8 +716,7 @@
   };
   function start(){
     css();
-    const style=make('style');style.textContent='#np-next-dates{padding:0 12px 8px;font-size:13px;flex:none}#np-next-dates label{display:inline-flex;align-items:center;gap:4px;margin:6px 8px 0 0}#np-next-dates input{max-width:145px;color:var(--text);background:var(--secondary)}#np-next-pins{display:flex;gap:6px;overflow-x:auto;padding:6px 0}#np-next-pins button{flex:none;padding:9px;border:1px solid var(--border);border-radius:10px;background:var(--secondary);color:var(--text);min-height:40px}#np-next-pins button[aria-pressed=true]{border-color:var(--link);color:var(--link)}#np-ux-sheet{width:min(92vw,480px);max-height:85dvh;overflow:auto;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:16px}#np-ux-sheet::backdrop{background:#0009}#np-ux-sheet>button{display:block;width:100%;margin:7px 0;min-height:42px}#np-ux-sheet .np-ux-row{display:flex;align-items:center;gap:6px;margin:6px 0}#np-ux-sheet label{flex:1}#np-next-toolbar button{min-width:0;padding:8px;font-size:14px;white-space:normal}#np-next-continue[hidden]{display:none!important}@media(min-width:900px){#np-next-pins{flex-wrap:wrap;overflow-x:visible}#np-next-toolbar button{min-height:44px;font-size:15px}}@media(max-width:420px){#np-next-toolbar{gap:5px}#np-next-toolbar button{padding:8px 4px;font-size:13px}}';
-    document.head.append(style);buildToolbar();syncLabel();N.refreshContinue();
+    buildToolbar();syncLabel();N.refreshContinue();
     if(window._npStartSearch===true&&document.body.dataset.npView==='today'){
       window._npStartSearch=false;
       startupFocusPending=true;
