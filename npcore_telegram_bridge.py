@@ -1,5 +1,7 @@
 """Local Telegram RPC, using the existing authorized Telethon client."""
 import asyncio
+import base64
+import io
 import json
 import os
 import sqlite3
@@ -8,8 +10,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 DIRECTORY = Path("/var/lib/npcore/telegram-chats")
-MAX_REQUEST = 65536
-MAX_RESPONSE = 2097152
+MAX_FILE = 8 * 1024 * 1024
+MAX_REQUEST = 12 * 1024 * 1024
+MAX_RESPONSE = 12 * 1024 * 1024
 
 
 class Denied(Exception):
@@ -75,7 +78,7 @@ class Bridge:
         op = req.get("op")
         if op == "identity":
             return {"owner": owner}
-        if op not in ("catalog", "history", "search", "send", "edit", "read"):
+        if op not in ("catalog", "history", "search", "send", "edit", "read", "delete", "upload", "download"):
             raise ValueError()
         peer = req.get("peer")
         if op != "catalog":
@@ -87,7 +90,7 @@ class Bridge:
             ident = str(d.id)
             if op == "catalog":
                 dialogs.append({"peer_id": ident, "title": (d.name or "")[:256],
-                                "unread": d.unread_count})
+                                "unread": d.unread_count, "last_id": getattr(getattr(d, "message", None), "id", 0)})
             elif ident == peer:
                 entity = d.input_entity
                 break
@@ -95,6 +98,54 @@ class Bridge:
             return {"owner": owner, "dialogs": dialogs}
         if entity is None or not selected(self.directory, owner, peer):
             raise Denied()
+        if op in ("delete", "download"):
+            mid = number(req.get("message_id"), 1, 2147483647)
+            old = await self.client.get_messages(entity, ids=mid)
+            if not old or str(old.chat_id) != peer or not selected(self.directory, owner, peer):
+                raise Denied()
+            if op == "delete":
+                if not old.out or req.get("confirm") is not True:
+                    raise Denied()
+                await self.client.delete_messages(entity, [mid], revoke=True)
+                return {"ok": True}
+            size = getattr(old.file, "size", None)
+            if type(size) is not int or not 0 < size <= MAX_FILE:
+                raise ValueError()
+            buffer = io.BytesIO()
+            async for chunk in self.client.iter_download(old.media):
+                if buffer.tell() + len(chunk) > MAX_FILE:
+                    raise ValueError()
+                buffer.write(chunk)
+            if buffer.tell() != size or not selected(self.directory, owner, peer):
+                raise Denied()
+            return {"name": getattr(old.file, "name", None) or ("telegram-" + str(mid)),
+                    "base64": base64.b64encode(buffer.getbuffer()).decode("ascii")}
+        if op == "upload":
+            name, encoded = req.get("name"), req.get("base64")
+            caption, voice = req.get("text", ""), req.get("voice", False)
+            if (type(name) is not str or not 1 <= len(name) <= 160 or
+                any(ord(c) < 32 or c in "/\\\\:" for c in name) or name in (".", "..") or
+                type(encoded) is not str or len(encoded) > (MAX_FILE + 2) // 3 * 4 or
+                type(caption) is not str or len(caption) > 1024 or type(voice) is not bool):
+                raise ValueError()
+            raw = base64.b64decode(encoded, validate=True)
+            if not 0 < len(raw) <= MAX_FILE:
+                raise ValueError()
+            if voice and not (name.lower().endswith(".ogg") and raw.startswith(b"OggS") and b"OpusHead" in raw[:256]):
+                raise ValueError()
+            reply = req.get("reply_to")
+            if reply is not None:
+                number(reply, 1, 2147483647)
+                old = await self.client.get_messages(entity, ids=reply)
+                if not old or str(old.chat_id) != peer:
+                    raise Denied()
+            if not selected(self.directory, owner, peer):
+                raise Denied()
+            stream = io.BytesIO(raw)
+            stream.name = name
+            result = await self.client.send_file(entity, stream, caption=caption,
+                reply_to=reply, voice_note=voice, parse_mode=None)
+            return {"message": message(result)}
         if op in ("history", "search"):
             limit = number(req.get("limit", 30), 1, 30)
             offset = number(req.get("offset", 0), 0, 2147483647)
@@ -135,7 +186,7 @@ class Bridge:
             raw = await asyncio.wait_for(reader.readline(), timeout=5)
             if len(raw) > MAX_REQUEST or not raw.endswith(b"\n"):
                 raise ValueError()
-            result = await asyncio.wait_for(self.dispatch(json.loads(raw)), timeout=30)
+            result = await asyncio.wait_for(self.dispatch(json.loads(raw)), timeout=90)
             payload = {"ok": True, "data": result}
         except Denied:
             payload = {"ok": False, "error": "denied"}
