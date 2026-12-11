@@ -22,7 +22,7 @@ function setup(owner=true,attachments=[]){
     assert.equal(options.cache,'no-store');
     const req=JSON.parse(options.body);calls.push(req);let data={};
     if(req.op==='list')data={selected};
-    if(req.op==='catalog')data={dialogs:[{peer_id:'11',title:'Test chat',unread:1},{peer_id:'12',title:'Other chat',unread:0}]};
+    if(req.op==='catalog')data={dialogs:[{peer_id:'42',title:'Избранное',unread:0,is_saved:true},{peer_id:'11',title:'Test chat',unread:1},{peer_id:'12',title:'Other chat',unread:0}]};
     if(req.op==='add')selected.push({peer_id:req.peer,notifications:true});
     if(req.op==='remove')selected=selected.filter(x=>x.peer_id!==req.peer);
     if(req.op==='notifications')selected.find(x=>x.peer_id===req.peer).notifications=req.enabled;
@@ -44,7 +44,7 @@ test('no UI if Android identity absent',()=>{const {dom,w}=setup(false);try{asse
 
 test('selected chat lifecycle, plain-text rendering, send/edit/delete/read',async()=>{
   const {dom,w,calls,press,find}=setup();try{
-    await press('💬 Telegram — выбранные чаты');assert.ok(w.document.querySelector('dialog').open);
+    await press('💬 Чаты');assert.ok(w.document.querySelector('dialog').open);
     await press('Настройки');
     const row=[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes('Test chat'));
     await press('Добавить',row);
@@ -82,7 +82,7 @@ test('safe photo preview and media cleanup; oversized and active content never p
     {id:24,text:'',out:false,media:true,attachment:{name:'fake.jpg',mime:'image/jpeg',size:5},base64:'PGI+eD4='}
   ];
   const {dom,w,calls,press,urls,revoked}=setup(true,photos);try{
-    await press('💬 Telegram — выбранные чаты');await press('Настройки');
+    await press('💬 Чаты');await press('Настройки');
     await press('Добавить',[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes('Test chat')));
     await press('Назад');await press('Test chat · 1 непрочитанных');
     const card=name=>[...w.document.querySelectorAll('.nt-attachment')].find(x=>x.textContent.includes(name));
@@ -114,7 +114,7 @@ test('safe photo preview and media cleanup; oversized and active content never p
 
 test('Telegram-style composer and context menu keep message actions compact',async()=>{
   const {dom,w,calls,press,clipboard}=setup();try{
-    await press('💬 Telegram — выбранные чаты');await press('Настройки');
+    await press('💬 Чаты');await press('Настройки');
     await press('Добавить',[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes('Test chat')));
     await press('Назад');await press('Test chat · 1 непрочитанных');
     const incoming=w.document.querySelector('.nt-message'),input=w.document.querySelector('textarea');
@@ -143,9 +143,33 @@ test('Telegram-style composer and context menu keep message actions compact',asy
     const file=w.document.querySelector('input[type=file]');
     Object.defineProperty(file,'files',{value:[{name:'a.txt',size:3,arrayBuffer:async()=>new Uint8Array([97,98,99]).buffer}],configurable:true});
     file.dispatchEvent(new w.Event('change'));assert.ok(w.document.querySelector('.nt-file-chip').textContent.includes('a.txt'));
-    await press('Отправить');assert.ok(calls.some(x=>x.op==='upload'&&x.name==='a.txt'&&x.base64==='YWJj'&&x.text==='saved draft'));
+    await press('Отправить файл');assert.ok(calls.some(x=>x.op==='upload'&&x.name==='a.txt'&&x.base64==='YWJj'&&x.text==='saved draft'));
     assert.equal(w.document.querySelector('.nt-file-chip').hidden,true);
     await press('Назад');await press('Test chat · 1 непрочитанных');assert.equal(w.document.querySelector('textarea').value,'');
     assert.ok(w.document.querySelector('.nt-date'));
+  }finally{dom.window.close();}
+});
+
+test('Saved Messages can be selected and attachment-only sends need no caption',async()=>{
+  const {dom,w,calls,press,find}=setup();try{
+    await press('💬 Чаты');await press('Настройки');
+    const saved=[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes('Избранное'));
+    await press('Добавить',saved);
+    assert.ok(calls.some(x=>x.op==='add'&&x.peer==='42'));
+    await press('Назад');await press('Избранное · 0 непрочитанных');
+    const file=w.document.querySelector('input[type=file]'),input=w.document.querySelector('textarea');
+    assert.equal(input.value,'');
+    assert.equal(find('Отправить').disabled,true);
+    const f=new w.File(['abc'],'empty-caption.txt',{type:'text/plain'});
+    Object.defineProperty(file,'files',{value:[f],configurable:true});
+    file.dispatchEvent(new w.Event('change'));
+    const send=find('Отправить файл');assert.equal(send.hidden,false);assert.equal(send.disabled,false);
+    assert.equal(input.placeholder,'Подпись (необязательно)');
+    await press('Отправить файл');
+    const uploads=calls.filter(x=>x.op==='upload');
+    assert.equal(uploads.length,1);assert.equal(uploads[0].peer,'42');assert.equal(uploads[0].text,'');assert.equal(uploads[0].base64,'YWJj');
+    assert.equal(w.document.querySelector('.nt-file-chip').hidden,true);
+    assert.equal(input.placeholder,'Сообщение');
+    assert.ok(w.document.querySelector('.nt-message.out').textContent.includes('empty-caption.txt'));
   }finally{dom.window.close();}
 });
