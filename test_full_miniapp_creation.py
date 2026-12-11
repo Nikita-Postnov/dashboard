@@ -1,6 +1,8 @@
 """Authenticated creation and read-back smoke tests on synthetic storage only."""
 import base64
 import json
+import inspect
+from pathlib import Path
 import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
@@ -33,6 +35,19 @@ def isolated(attachment_client, monkeypatch, tmp_path):
     monkeypatch.setattr(D, "VAULT_DB", str(tmp_path / "vault.db"))
     with sqlite3.connect(D.VAULT_DB) as c:
         c.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, user_id INTEGER, title TEXT, nonce BLOB, blob BLOB, created INTEGER, favorite INTEGER DEFAULT 0)")
+    # Productivity captures its Store at registration, so override its captured
+    # path as well as dashboard.DB_PATH before calling its real routes.
+    stores = {id(store): store for route in D.app.routes
+              if getattr(route, "path", "").startswith("/api/productivity/")
+              for store in [inspect.getclosurevars(route.endpoint).nonlocals.get("store")]
+              if store is not None}
+    assert stores
+    for store in stores.values():
+        monkeypatch.setattr(store, "path", str(db))
+    source = Path(__file__).with_name("qa_bot_snapshot")
+    for kind in ("shared", "subs", "watch"):
+        monkeypatch.setattr(D, "_" + kind.upper() + "_CORE_PATH", str(source / (kind + "_core.py")))
+        monkeypatch.setattr(D, "_" + kind + "_mod", None)
     return client, db, wake
 
 
@@ -152,3 +167,53 @@ def test_owner_file_creation(isolated):
     assert (D.STORAGE_ROOT/"qa"/"qa.txt").read_bytes() == b"synthetic data"
     assert contains(client.get("/api/storage/list?path=qa",headers=OWNER),"qa.txt")
     assert client.get("/api/storage/list?path=qa",headers=FOREIGN).status_code == 403
+
+
+def test_subscription_creation(isolated):
+    client, db, _ = isolated
+    day = (datetime.now(timezone.utc) + timedelta(days=14)).date().isoformat()
+    payload = {"name": MARK, "amount": 199.5, "currency": "RUB", "period": "month", "next_charge": day}
+    assert client.post("/api/subs",json=payload,headers=ANONYMOUS).status_code == 403
+    result = ok(client.post("/api/subs",json=payload))
+    assert contains(client.get("/api/subs"))
+    assert not contains(client.get("/api/subs",headers=FOREIGN))
+    assert result["id"] > 0
+
+
+@pytest.mark.parametrize("kind", ["shop","todo"])
+def test_shared_list_and_item_creation(isolated, monkeypatch, kind):
+    client, db, _ = isolated
+    core = D._shared()
+    monkeypatch.setattr(core, "USERS_PATH", Path(D._USERS_JSON_PATH))
+    lid = ok(client.post("/api/shared",json={"title":MARK,"kind":kind}))["id"]
+    assert contains(client.get("/api/shared"))
+    assert not contains(client.get("/api/shared",headers=FOREIGN))
+    assert client.get(f"/api/shared/{lid}",headers=FOREIGN).status_code == 403
+    result = ok(client.post(f"/api/shared/{lid}/items",json={"text":"QA synthetic item"}))
+    assert result["ids"]
+    assert contains(client.get(f"/api/shared/{lid}"),"QA synthetic item")
+    assert client.post(f"/api/shared/{lid}/items",headers=FOREIGN,json={"text":"foreign write"}).status_code == 403
+    assert not contains(client.get(f"/api/shared/{lid}"),"foreign write")
+
+
+@pytest.mark.parametrize("price", [False, True])
+def test_watch_creation(isolated, monkeypatch, price):
+    client, db, _ = isolated
+    core = D._watch()
+    url = "https://example.invalid/qa"
+    # Mock only HTTP transport; real HTML parser, SQLite and API remain in use.
+    html = "<html><title>"+MARK+"</title><body>QA page</body></html>"
+    if price:
+        html = '<html><title>'+MARK+'</title><script type="application/ld+json">{"@type":"Product","offers":{"@type":"Offer","price":"199.50","priceCurrency":"RUB"}}</script></html>'
+    monkeypatch.setattr(core, "fetch", lambda address: (address,html))
+    payload = {"url":url,"interval":60}
+    if price:
+        payload["cond"]="ниже 200"
+    wid = ok(client.post("/api/watch",json=payload))["id"]
+    assert contains(client.get("/api/watch"))
+    assert not contains(client.get("/api/watch",headers=FOREIGN))
+    row = core.get(111,wid)
+    assert row["mode"] == ("price" if price else "page")
+    if price:
+        assert row["last_num"] == 199.5
+    assert not client.post("/api/watch",json=payload).json()["ok"]
