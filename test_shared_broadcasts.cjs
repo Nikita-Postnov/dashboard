@@ -22,7 +22,8 @@ function fixture(){
  return {dom,w,requests,toasts,btn,setFail:v=>fail=v,setHold:v=>hold=v,setError:v=>error=v};
 }
 test('all reminders have a separate confirmation, no request on opening/cancelling and no backdrop dismissal',async()=>{
- assert.match(html,/onclick="shRemindAll\('/);
+ assert.match(html,/button\('Отправить всем сейчас',function\(\)\{if\(!busy&&alive\(\)\)window\.shRemindAll\(listId\);\}\)/);
+ assert.match(html,/onclick="shListSchedules\('/);
  const f=fixture();try{
   f.w.shRemindAll(12);assert.equal(f.requests.length,0);
   assert.equal(f.w.document.activeElement,f.btn('Отмена'));
