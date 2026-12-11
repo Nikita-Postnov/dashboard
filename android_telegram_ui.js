@@ -30,13 +30,9 @@
     a.dataset.color=String(Array.from(String(id||label||'')).reduce((n,c)=>(n+c.codePointAt(0))%6,0));return a;
   }
   function updateTheme(){
-    const rgb=getComputedStyle(document.body).backgroundColor.match(/[\\d.]+/g)||[];
-    const isDark=document.documentElement.classList.contains('dark')||document.body.classList.contains('dark')||
-      (rgb.length>=3&&!(rgb.length===4&&Number(rgb[3])===0)&&Number(rgb[0])*.299+Number(rgb[1])*.587+Number(rgb[2])*.114<130)||
-      (rgb.length===4&&Number(rgb[3])===0&&window.matchMedia?.('(prefers-color-scheme: dark)').matches);
-    dialog.classList.toggle('nt-dark',Boolean(isDark));
+    dialog.classList.add('nt-dark');
   }
-  const dialog=el('dialog',undefined,'nt-dialog');
+  const dialog=el('dialog',undefined,'nt-dialog nt-dark');
   const top=el('header',undefined,'nt-top'), title=el('div','Telegram','nt-title'), subtitle=el('div','','nt-subtitle'), heading=el('div',undefined,'nt-heading');
   heading.append(title,subtitle);
   const headerAvatar=avatar('Telegram','telegram');headerAvatar.hidden=true;
@@ -551,22 +547,31 @@
     const composeRow=el('div',undefined,'nt-compose-row');composeRow.append(attachButton,input,cancelRecording,recordButton,sendButton);
     composer.append(context,fileChip,file,composeRow);resizeComposer();history({replace:true});
   }
+  const nativeOwner=window.NPCoreAndroidUid;
+  function notifyNavigation(){document.dispatchEvent(new Event('np-android-telegram-navigation'));}
+  function recordVisit(){
+    if(window.NPCoreAndroidUid!==nativeOwner)return;
+    const key='personal_v2:'+nativeOwner+':recent_tab_v1:android-telegram';
+    let at=Date.now();
+    try{const saved=Number(window.localStorage.getItem(key));if(Number.isFinite(saved))at=Math.max(at,saved+1);}catch(_){}
+    try{const recorded=window.NPMiniappNext?.recordTabVisit?.('android-telegram');if(Number.isFinite(recorded))at=Math.max(at,recorded);}catch(_){}
+    entry.dataset.npLastVisit=String(at);entry.dataset.npVisitOwner=String(nativeOwner);
+    try{window.localStorage.setItem(key,String(at));}catch(_){}
+    notifyNavigation();
+  }
   function open(){
-    if(dialog.open)return;
+    if(dialog.open||window.NPCoreAndroidUid!==nativeOwner)return;
     updateTheme();dialog.showModal();
-    // This dialog is outside the normal tab switcher. Record only a real open.
-    try{
-      window.NPMiniappNext?.recordTabVisit?.('android-telegram');
-      window.NPMiniappNext?.refreshContinue?.();
-    }catch(_){}
+    recordVisit();
     showList();timer=setInterval(()=>{if(!dialog.open||document.hidden)return;if(mode==='list'){refreshList();return;}if(mode==='chat'&&!search&&!windowed&&!busy&&!editing&&!recording)history({replace:rows.size===0});},8000);}
   window.NPCoreTelegramBack=()=>{if(!dialog.open)return false;if(viewer){closeViewer();return true;}if(menu){closeMenu();return true;}if(!searchBar.hidden){toggleSearch();return true;}if(mode==='list')dialog.close();else showList();return true;};
   dialog.addEventListener('cancel',e=>{if(viewer||menu||!searchBar.hidden||mode!=='list'){e.preventDefault();window.NPCoreTelegramBack();}});
-  dialog.addEventListener('close',()=>{epoch++;clearInterval(timer);clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();releaseLocalPreview();clearMedia();closeMenu();rows.clear();drafts.clear();body.replaceChildren();composer.replaceChildren();status.textContent='';mode='';peer=null;});
+  dialog.addEventListener('close',()=>{epoch++;clearInterval(timer);clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();releaseLocalPreview();clearMedia();closeMenu();rows.clear();drafts.clear();body.replaceChildren();composer.replaceChildren();status.textContent='';mode='';peer=null;notifyNavigation();});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stopRecording();});
   const entry=action('',open);entry.classList.add('nt-entry');entry.id='np-android-telegram-entry';
-  entry.dataset.tab='android-telegram';entry.dataset.searchAliases='Telegram Телеграм чаты чат переписка сообщения мессенджер telegram chats';
+  entry.dataset.tab='android-telegram';entry.dataset.npAndroidOwner=String(nativeOwner);entry.dataset.searchAliases='Telegram Телеграм чаты чат переписка сообщения мессенджер telegram chats';
   const entryIcon=el('span','💬','tab-icon');entryIcon.setAttribute('aria-hidden','true');
   entry.append(entryIcon,el('span',' Telegram — выбранные чаты','tab-label'));
   const anchor=document.querySelector('.tabs');if(anchor)anchor.after(entry);else document.body.prepend(entry);
+  notifyNavigation();
 })();
