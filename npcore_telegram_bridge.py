@@ -2,11 +2,15 @@
 import asyncio
 import base64
 import io
+import errno
+import fcntl
+import logging
+import socket
 import json
 import os
 import sqlite3
 import stat
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, AsyncExitStack
 from pathlib import Path
 
 DIRECTORY = Path("/var/lib/npcore/telegram-chats")
@@ -213,16 +217,52 @@ async def serve(client, directory=DIRECTORY):
     directory = Path(directory)
     private_dir(directory)
     sock = directory / "bridge.sock"
-    # Never unlink a possibly active socket. Deployment must remove a stale
-    # socket explicitly while the old service is stopped.
-    if os.path.lexists(sock):
-        raise OSError("Telegram bridge socket already exists")
-    server = await asyncio.start_unix_server(Bridge(client, directory).handle,
-                                             path=str(sock), limit=MAX_REQUEST)
-    os.chmod(sock, 0o600)
+    fd = os.open(directory / "bridge.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    server = None
+    inode = None
     try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
+            raise Denied()
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if os.path.lexists(sock):
+            st = sock.lstat()
+            if not stat.S_ISSOCK(st.st_mode) or st.st_uid != os.geteuid():
+                raise Denied()
+            with socket.socket(socket.AF_UNIX) as probe:
+                probe.settimeout(1)
+                try:
+                    probe.connect(str(sock))
+                except OSError as exc:
+                    if exc.errno != errno.ECONNREFUSED:
+                        raise
+                else:
+                    raise OSError("Telegram bridge already active")
+            sock.unlink()
+        server = await asyncio.start_unix_server(Bridge(client, directory).handle,
+                                                 path=str(sock), limit=MAX_REQUEST)
+        inode = sock.lstat().st_ino
+        os.chmod(sock, 0o600)
         yield
     finally:
-        server.close()
-        await server.wait_closed()
-        sock.unlink(missing_ok=True)
+        if server is not None:
+            server.close()
+            await server.wait_closed()
+            try:
+                if sock.lstat().st_ino == inode:
+                    sock.unlink()
+            except FileNotFoundError:
+                pass
+        os.close(fd)
+
+
+@asynccontextmanager
+async def optional_serve(client):
+    # A bridge startup failure must not stop existing DM monitoring.
+    async with AsyncExitStack() as stack:
+        try:
+            await stack.enter_async_context(serve(client))
+        except Exception as exc:
+            logging.getLogger("npcore.telegram.bridge").warning(
+                "Telegram bridge unavailable: %s", type(exc).__name__)
+        yield
