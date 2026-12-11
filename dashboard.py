@@ -1024,8 +1024,10 @@ def _read_json(path):
         dict if path == _TODOS_PATH else None)
     return json_storage.read(path, expected_type=expected)
 
-def _write_json(path, data, *, restored=()):
-    if restored:
+def _write_json(path, data, *, restored=(), trash_uid=None):
+    if trash_uid is not None:
+        json_storage.write(path, data, restored=restored, trash=(DB_PATH, trash_uid))
+    elif restored:
         json_storage.write(path, data, restored=restored)
     else:
         json_storage.write(path, data)
@@ -2930,7 +2932,7 @@ def _undo_pending_note_ids():
         notes = [data.get("note") or {}] if slot.get("kind") == "note_delete" else (
             data.get("notes", []) if slot.get("kind") == "note_delete_bulk" else [])
         out.update(str(note["id"]) for note in notes if isinstance(note, dict) and note.get("id") is not None)
-    return out
+    return out | record_trash.protected_ids(DB_PATH, "note")
 
 
 def _undo_pending_todo_ids():
@@ -2947,11 +2949,20 @@ def _undo_pending_todo_ids():
             todo = record.get("todo") or {}
             if todo.get("id") is not None:
                 out.add("todo_" + str(todo["id"]))
-    return out
+    return out | record_trash.protected_ids(DB_PATH, "todo")
 
 
 def _undo_record(kind: str, data: dict, desc: str = "") -> None:
-    _undo_slot().update({"kind": kind, "data": data, "ts": time.time(), "desc": desc})
+    tokens = []
+    uid = _cur_uid()
+    if kind in ("note_delete", "note_delete_bulk"):
+        tokens = record_trash.tokens_for(DB_PATH, uid, "note", [n["id"] for n in (data.get("notes") or [data["note"]])])
+    elif kind in ("todo_delete", "todo_delete_bulk", "todos_clear"):
+        records = data.get("todos") or data.get("items") or [data]
+        tokens = record_trash.tokens_for(DB_PATH, uid, "todo", [r["todo"]["id"] for r in records])
+    elif kind in ("rem_delete", "rem_delete_bulk"):
+        tokens = record_trash.tokens_for(DB_PATH, uid, "reminder", [r["id"] for r in (data.get("reminders") or [data])])
+    _undo_slot().update({"kind": kind, "data": data, "ts": time.time(), "desc": desc, "trash_tokens": tokens})
 
 
 def _undo_pop():
@@ -3915,7 +3926,11 @@ async def api_subs_action(sub_id: int, body: dict, request: Request = None):
 async def api_subs_delete(sub_id: int, request: Request = None):
     uid = _subs_uid(request)
     S = _subs()
-    ok = await asyncio.to_thread(S.db_delete, uid, sub_id)
+    def remove():
+        with record_trash.closing(record_trash.connect(DB_PATH)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            return record_trash.delete_sql(conn, uid, "subscription", sub_id)
+    ok = await asyncio.to_thread(remove)
     return {"ok": True} if ok else {"ok": False, "error": "not found"}
 
 
@@ -6664,8 +6679,10 @@ async def api_expenses_del(eid: int, request: Request = None):
     uid = _strict_uid(request)
     c = _exp_db()
     try:
+        c.execute("BEGIN IMMEDIATE")
         r = c.execute("SELECT id, amount, category, note, day FROM expenses WHERE id=? AND user_id=?", (eid, uid)).fetchone()
         if r:
+            record_trash.capture_sql(c, uid, "expense", eid)
             c.execute("UPDATE expense_receipts SET details='{}',file_hash='',version=version+1 "
                       "WHERE expense_id=? AND user_id=?", (eid, uid))
             c.execute("DELETE FROM expenses WHERE id=? AND user_id=?", (eid, uid))
@@ -7093,12 +7110,15 @@ async def api_bulk_delete(body: dict, request: Request = None):
         conn = sqlite3.connect(DB_PATH)
         conn.row_factory = sqlite3.Row
         try:
+            conn.execute("BEGIN IMMEDIATE")
             q = ",".join("?" * len(ids))
             rows = conn.execute(
                 "SELECT id, enabled FROM reminders WHERE id IN (" + q + ") AND user_id = ?",
                 (*ids, _uid),
             ).fetchall()
-            prev = [{"id": r["id"], "enabled": r["enabled"]} for r in rows]
+            prev = [{"id": r["id"], "enabled": r["enabled"]} for r in rows if r["enabled"] in (ENABLED_ACTIVE, ENABLED_PAUSED)]
+            for item in prev:
+                record_trash.capture_sql(conn, _uid, "reminder", item["id"])
             cur = conn.execute(
                 "UPDATE reminders SET enabled = ? WHERE id IN (" + q + ") "
                 "AND user_id = ? AND enabled IN (?, ?)",
@@ -7187,7 +7207,13 @@ async def api_undo():
     if not slot.get("kind") or time.time() - slot.get("ts", 0) > _UNDO_TTL:
         return {"ok": False, "error": "Нечего отменять (или прошло больше 5 минут)"}
     action = dict(slot)
-    result = await _apply_undo(action)
+    if action.get("trash_tokens"):
+        result = await asyncio.to_thread(app.state.personal_trash.batch, _cur_uid(), action["trash_tokens"], "restore")
+        if any(item.get("ok") for item in result["results"]):
+            result["ok"] = True
+            result["desc"] = action.get("desc", "")
+    else:
+        result = await _apply_undo(action)
     # Keep the action and its files on a failed write, so the user can retry.
     # Do not clear a newer action recorded while an asynchronous restore ran.
     if result.get("ok") and slot == action:
@@ -7328,7 +7354,7 @@ async def api_notes_delete(note_id: int, request: Request = None):
     notes = [n for n in notes if not (isinstance(n, dict) and n.get("id") == note_id and _note_owned(n, _uid))]
     if len(notes) == before:
         return {"ok": False, "error": "not found"}
-    _write_json(_NOTES_PATH, notes)
+    _write_json(_NOTES_PATH, notes, trash_uid=_uid)
     if victim:
         _undo_record("note_delete", {"note": victim},
                      "заметка «" + str(victim.get("text", ""))[:40] + "»")
@@ -7983,7 +8009,7 @@ async def api_list_delete(name: str, move_to_default: bool = False, request: Req
         moved = len(items)
         deleted_count = 0
     del cont[name]
-    _write_json(_TODOS_PATH, data)
+    _write_json(_TODOS_PATH, data, trash_uid=None if move_to_default else _uid)
     # Постнов Никита
     # При удалении списка отменяем автоматические напоминания его задач.
     # При переносе задач в другой список сохраняем их напоминания.
@@ -8213,7 +8239,7 @@ async def api_todos_clear_done(request: Request = None):
     if not done_items:
         return {"ok": False, "error": "\u043d\u0435\u0442 \u0432\u044b\u043f\u043e\u043b\u043d\u0435\u043d\u043d\u044b\u0445 \u0437\u0430\u0434\u0430\u0447"}
 
-    _write_json(_TODOS_PATH, data)
+    _write_json(_TODOS_PATH, data, trash_uid=_uid)
     _undo_record("todos_clear", {"items": done_items},
                  "\u0432\u044b\u043f\u043e\u043b\u043d\u0435\u043d\u043d\u044b\u0445: " + str(len(done_items)))
     removed = _cleanup_orphan_attachments()
@@ -8242,7 +8268,7 @@ async def api_todo_delete(todo_id: int, request: Request = None):
             cont[list_name] = new_items
             changed = True
     if changed:
-        _write_json(_TODOS_PATH, data)
+        _write_json(_TODOS_PATH, data, trash_uid=_uid)
         if victim:
             _todo_sync_reminder(_uid, victim, removed=True)
             _undo_record("todo_delete", {"todo": victim, "list": victim_list},
@@ -8371,7 +8397,7 @@ async def api_note_delete(note_id: int):
         if victim is None:
             return {"ok": False}
         notes = [n for n in notes if n is not victim]
-        _write_json(_NOTES_PATH, notes)
+        _write_json(_NOTES_PATH, notes, trash_uid=_cur_uid())
         if victim:
             _undo_record("note_delete", {"note": victim},
                          "заметка «" + str(victim.get("text", ""))[:40] + "»")
@@ -10575,11 +10601,14 @@ async def api_reminders_delete(rid: int, request: Request = None):
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
+        conn.execute("BEGIN IMMEDIATE")
         # запомним текст и прежний enabled — для undo (удаление тут soft: enabled=DISABLED)
         row = conn.execute(
             "SELECT text, enabled FROM reminders WHERE id = ? AND user_id = ?",
             (rid, _uid),
         ).fetchone()
+        if row is not None and row["enabled"] in (ENABLED_ACTIVE, ENABLED_PAUSED):
+            record_trash.capture_sql(conn, _uid, "reminder", rid)
         _tagged = _rem_audit.tag(conn, rid, "delete", "dashboard", _uid)
         cur = conn.execute(
             "UPDATE reminders SET enabled = ?, escalate_count = 0 "
@@ -12718,6 +12747,8 @@ async def api_storage_delete(path: str, request: Request = None):
 
 # Personal workspace routes use the existing authentication and storage context.
 import record_history
+import record_trash
+record_trash.register(app, globals())
 import record_management
 record_management.register(app, globals())
 import record_features
