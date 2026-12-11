@@ -31,7 +31,7 @@ function fixture(handler) {
   return {w,requests,notices,input,panel,elements};
 }
 function preview(c=change){return {ok:true,direct:true,ai:false,items:[],
-  answer:{title:'Предпросмотр',lines:['№1 <первая>','№2'],section:'mutation',count:2,bulk:true,change:c}};}
+  answer:{title:'Предпросмотр',lines:['№1 <первая>','№2'],section:'mutation',count:2,bulk:true,change:structuredClone(c)}};}
 function route(url,body) {
   if(url==='/api/assistant/plan')return response({ok:true,steps:[first,second]});
   if(url==='/api/quick_parse')return response(body.text===first?preview():
