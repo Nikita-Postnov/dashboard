@@ -77,9 +77,6 @@ def write(path, data, *, restored=(), trash=None):
             snapshots = _snapshots.get() or {}
             if path in snapshots and snapshots[path] != current:
                 raise StorageConflict("Записи изменились во время сохранения. Обнови список и повтори действие")
-            if trash is not None:
-                import record_trash
-                record_trash.capture_json(trash[0], path, current, data, trash[1])
             record_history.prepare(path, current, data, restored=restored)
             payload = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
             metadata = path.stat() if current is not None else None
@@ -91,7 +88,19 @@ def write(path, data, *, restored=(), trash=None):
                 if metadata and hasattr(os, "fchown"):
                     os.fchown(handle.fileno(), metadata.st_uid, metadata.st_gid)
                 os.fsync(handle.fileno())
-            os.replace(temporary, path)
+            tokens = []
+            if trash is not None:
+                import record_trash
+                tokens = record_trash.capture_json(trash[0], path, current, data, trash[1])
+            try:
+                os.replace(temporary, path)
+            except OSError:
+                if tokens:
+                    try:
+                        record_trash.discard_unpublished(trash[0], tokens)
+                    except Exception:
+                        pass
+                raise
             try:
                 _sync_directory(path.parent)
             except OSError as failure:
