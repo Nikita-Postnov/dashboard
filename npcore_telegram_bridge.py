@@ -149,7 +149,7 @@ class Bridge:
         op = req.get("op")
         if op == "identity":
             return {"owner": owner}
-        if op not in ("catalog", "history", "search", "send", "edit", "read", "delete", "upload", "download", "preview"):
+        if op not in ("catalog", "history", "search", "send", "edit", "read", "delete", "upload", "download", "preview", "forward"):
             raise ValueError()
         peer = req.get("peer")
         if op != "catalog":
@@ -179,6 +179,28 @@ class Bridge:
             return {"owner": owner, "dialogs": dialogs}
         if entity is None or not selected(self.directory, owner, peer):
             raise Denied()
+        if op == "forward":
+            mid = number(req.get("message_id"), 1, 2147483647)
+            dest = req.get("target_peer")
+            if type(dest) is not str or len(dest) > 20 or req.get("confirm") is not True:
+                raise ValueError()
+            if not selected(self.directory, owner, dest):
+                raise Denied()
+            old = await self.client.get_messages(entity, ids=mid)
+            if not old or str(old.chat_id) != peer:
+                raise Denied()
+            target = None
+            if dest == peer:
+                target = entity
+            else:
+                async for d in self.client.iter_dialogs(limit=500, ignore_migrated=True):
+                    if str(d.id) == dest:
+                        target = d.input_entity
+                        break
+            if target is None or not selected(self.directory, owner, peer) or not selected(self.directory, owner, dest):
+                raise Denied()
+            await self.client.forward_messages(target, mid, from_peer=entity)
+            return {"ok": True}
         if op in ("delete", "download", "preview"):
             mid = number(req.get("message_id"), 1, 2147483647)
             old = await self.client.get_messages(entity, ids=mid)
@@ -268,7 +290,8 @@ class Bridge:
             known = {m.id: m for m in current}
             missing = sorted({m.reply_to_msg_id for m in current
                               if type(m.reply_to_msg_id) is int and m.reply_to_msg_id > 0
-                              and m.reply_to_msg_id not in known})
+                              and m.reply_to_msg_id not in known
+                              and getattr(getattr(m, "reply_to", None), "reply_to_peer_id", None) is None})
             # Batch-fetch reply previews only within this selected peer. Replies to
             # external discussion channels are never resolved via another entity.
             if missing:
