@@ -25,7 +25,7 @@ function setup(owner=true,attachments=[]){
     if(req.op==='remove')selected=selected.filter(x=>x.peer_id!==req.peer);
     if(req.op==='notifications')selected.find(x=>x.peer_id===req.peer).notifications=req.enabled;
     if(req.op==='history'||req.op==='search')data={messages};
-    if(req.op==='download'){const m=messages.find(x=>x.id===req.message_id);data={name:m.attachment.name,mime:m.attachment.mime,base64:m.base64};}
+    if(req.op==='download'||req.op==='preview'){const m=messages.find(x=>x.id===req.message_id);data={name:m.attachment.name,mime:req.op==='preview'?'image/jpeg':m.attachment.mime,base64:req.op==='preview'?'/9j/2Q==':m.base64};}
     if(req.op==='send'){messages=[...messages,{id:11,text:req.text,out:true,date:null,media:false}];}
     if(req.op==='edit'){messages=messages.map(x=>x.id===req.message_id?{...x,text:req.text}:x);}
     if(req.op==='delete'){messages=messages.filter(x=>x.id!==req.message_id);}
@@ -72,8 +72,8 @@ test('selected chat lifecycle, plain-text rendering, send/edit/delete/read',asyn
 
 test('safe photo preview and media cleanup; oversized and active content never previewed',async()=>{
   const photos=[
-    {id:20,text:'Photo caption',out:false,media:true,attachment:{name:'pic.jpg',mime:'image/jpeg',size:4},base64:'/9j/2Q=='},
-    {id:21,text:'',out:false,media:true,attachment:{name:'voice.ogg',mime:'audio/ogg',size:4},base64:'T2dnUw=='},
+    {id:20,text:'Photo caption',out:false,media:true,group_id:'9007199254740993',attachment:{name:'pic.jpg',mime:'image/jpeg',size:4},base64:'/9j/2Q=='},
+    {id:21,text:'',out:false,media:true,group_id:'9007199254740993',attachment:{name:'voice.ogg',mime:'audio/ogg',size:4},base64:'T2dnUw=='},
     {id:22,text:'',out:false,media:true,attachment:{name:'large.mp4',mime:'video/mp4',size:9*1024*1024},base64:''},
     {id:23,text:'',out:false,media:true,attachment:{name:'evil.html',mime:'text/html',size:5},base64:'PGI+eD4='},
     {id:24,text:'',out:false,media:true,attachment:{name:'fake.jpg',mime:'image/jpeg',size:5},base64:'PGI+eD4='}
@@ -86,16 +86,25 @@ test('safe photo preview and media cleanup; oversized and active content never p
     await press('Показать фото',card('pic.jpg'));
     assert.equal(card('pic.jpg').querySelector('img').alt,'pic.jpg');
     assert.equal(urls[0].type,'image/jpeg');
+    assert.equal(w.document.querySelectorAll('.nt-album-label').length,1);
+    assert.equal(w.document.querySelectorAll('.nt-album-part').length,1);
+    card('pic.jpg').querySelector('img').click();
+    assert.ok(w.document.querySelector('.nt-viewer img'));
+    assert.equal(w.NPCoreTelegramBack(),true);
+    assert.equal(w.document.querySelector('.nt-viewer'),null);
     await press('Воспроизвести',card('voice.ogg'));
     assert.equal(card('voice.ogg').querySelector('audio').controls,true);
     assert.ok(card('large.mp4').textContent.includes('лимит 8 МиБ'));
-    assert.equal(card('large.mp4').querySelector('button'),null);
+    assert.equal(card('large.mp4').querySelectorAll('button').length,1);
+    await press('Показать миниатюру',card('large.mp4'));
+    assert.ok(card('large.mp4').querySelector('img.nt-thumb'));
+    assert.ok(calls.some(x=>x.op==='preview'&&x.message_id===22));
     assert.equal(card('evil.html').querySelectorAll('button').length,1);
     await press('Показать фото',card('fake.jpg'));
     assert.equal(card('fake.jpg').querySelector('img'),null);
-    assert.equal(urls.length,2);
+    assert.equal(urls.length,3);
     assert.ok(!calls.some(x=>x.op==='download'&&[22,23].includes(x.message_id)));
     await press('Закрыть');
-    assert.equal(revoked.length,2);
+    assert.equal(revoked.length,3);
   }finally{dom.window.close();}
 });
