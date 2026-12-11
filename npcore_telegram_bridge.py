@@ -87,6 +87,33 @@ def attachment(m):
             "mime": mime[:128]}
 
 
+def sender_name(m):
+    sender = getattr(m, "sender", None)
+    if sender is None:
+        return None
+    title = getattr(sender, "title", None)
+    if not title:
+        title = " ".join(str(x) for x in (getattr(sender, "first_name", None),
+                                           getattr(sender, "last_name", None)) if x)
+    return (title or getattr(sender, "username", None) or "")[:160] or None
+
+
+def short_message(m):
+    a = attachment(m)
+    text = (getattr(m, "message", None) or "").strip()
+    if not text and a:
+        mime = a["mime"].lower()
+        text = ("Фото" if mime.startswith("image/") else
+                "Видео" if mime.startswith("video/") else
+                "Аудио" if mime.startswith("audio/") else a["name"])
+    return text[:240] or ("Вложение" if getattr(m, "media", None) else "Сообщение")
+
+
+def quote(m):
+    return {"id": m.id, "text": short_message(m), "out": bool(m.out),
+            "sender_name": sender_name(m)}
+
+
 def message(m):
     a = attachment(m)
     group = getattr(m, "grouped_id", None)
@@ -94,6 +121,8 @@ def message(m):
             "date": m.date.isoformat() if m.date else None,
             "out": bool(m.out), "sender_id": str(m.sender_id) if m.sender_id else None,
             "reply_to": m.reply_to_msg_id,
+            "sender_name": sender_name(m),
+            "edited": bool(getattr(m, "edit_date", None)),
             "media": bool(m.media),
             "file_name": a["name"] if a else None,
             "file_size": a["size"] if a else None,
@@ -128,13 +157,23 @@ class Bridge:
                 raise Denied()
         dialogs = []
         entity = None
+        dialog_state = None
         async for d in self.client.iter_dialogs(limit=500, ignore_migrated=True):
             ident = str(d.id)
             if op == "catalog":
-                dialogs.append({"peer_id": ident, "title": (d.name or "")[:256],
-                                "unread": d.unread_count, "last_id": getattr(getattr(d, "message", None), "id", 0)})
+                last = getattr(d, "message", None)
+                row = {"peer_id": ident, "title": (d.name or "")[:256],
+                       "unread": d.unread_count, "last_id": getattr(last, "id", 0)}
+                # The catalog also feeds the settings screen. Never include a
+                # conversation preview for an unselected chat.
+                if last and str(getattr(last, "chat_id", "")) == ident and selected(self.directory, owner, ident):
+                    row.update({"last_text": short_message(last),
+                                "last_date": last.date.isoformat() if last.date else None,
+                                "last_out": bool(last.out)})
+                dialogs.append(row)
             elif ident == peer:
                 entity = d.input_entity
+                dialog_state = getattr(d, "dialog", None)
                 break
         if op == "catalog":
             return {"owner": owner, "dialogs": dialogs}
@@ -225,7 +264,38 @@ class Bridge:
                     raise ValueError()
                 kwargs["search"] = query
             rows = await self.client.get_messages(entity, **kwargs)
-            return {"messages": [message(m) for m in rows if m and str(m.chat_id) == peer]}
+            current = [m for m in rows if m and str(m.chat_id) == peer]
+            known = {m.id: m for m in current}
+            missing = sorted({m.reply_to_msg_id for m in current
+                              if type(m.reply_to_msg_id) is int and m.reply_to_msg_id > 0
+                              and m.reply_to_msg_id not in known})
+            # Batch-fetch reply previews only within this selected peer. Replies to
+            # external discussion channels are never resolved via another entity.
+            if missing:
+                try:
+                    originals = await self.client.get_messages(entity, ids=missing[:30])
+                    for original in originals:
+                        if original and str(original.chat_id) == peer and original.id in missing:
+                            known[original.id] = original
+                except Exception:
+                    pass
+            if not selected(self.directory, owner, peer):
+                raise Denied()
+            result = []
+            for m in current:
+                item = message(m)
+                original = known.get(m.reply_to_msg_id)
+                # A cross-chat reply may share a numeric ID with a local message.
+                reply_header = getattr(m, "reply_to", None)
+                external = getattr(reply_header, "reply_to_peer_id", None)
+                if original and external is None:
+                    item["reply_preview"] = quote(original)
+                result.append(item)
+            outbox = getattr(dialog_state, "read_outbox_max_id", None)
+            inbox = getattr(dialog_state, "read_inbox_max_id", None)
+            return {"messages": result,
+                    "read_outbox_max_id": outbox if type(outbox) is int else None,
+                    "read_inbox_max_id": inbox if type(inbox) is int else None}
         if op in ("send", "edit"):
             body = req.get("text")
             if type(body) is not str or not body.strip() or len(body) > 4096:
