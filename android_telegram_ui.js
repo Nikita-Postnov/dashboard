@@ -82,7 +82,7 @@
     if(m.sender_id&&!m.out)n.append(el('div','Отправитель: '+m.sender_id,'nt-meta'));
     n.append(el('div',m.text|| (m.media?'Вложение':'Сообщение')));
     if(m.media)n.append(action('Сохранить '+(m.file_name||'вложение'),async()=>{const p=peer,g=epoch;try{const r=await rpc('download',{peer:p,message_id:m.id});if(!active(g))return;
-      const raw=atob(r.base64);const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));const a=el('a');a.href=url;a.download=r.name||'telegram-file';a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+      const raw=atob(r.base64);const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));const a=el('a');a.href=url;a.download=r.name||'telegram-file';dialog.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
     }catch(e){if(active(g))report(e);}}));
     n.append(el('div',(m.date?new Date(m.date).toLocaleString('ru-RU'):'')+' · #'+m.id,'nt-meta'));
     const controls=el('div',undefined,'nt-row');
@@ -159,6 +159,7 @@
     composer.append(context,input,file,actions);history({replace:true});
   }
   function open(){if(dialog.open)return;dialog.showModal();showList();timer=setInterval(()=>{if(dialog.open&&!document.hidden&&mode==='chat'&&!search&&!busy&&!editing)history();},8000);}
+  window.NPCoreTelegramBack=()=>{if(!dialog.open)return false;if(mode==='list')dialog.close();else showList();return true;};
   dialog.addEventListener('close',()=>{epoch++;clearInterval(timer);stopRecording();rows.clear();drafts.clear();body.replaceChildren();composer.replaceChildren();status.textContent='';mode='';peer=null;});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stopRecording();});
   const entry=action('💬 Telegram — выбранные чаты',open);entry.classList.add('nt-entry');
