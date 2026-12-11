@@ -26,5 +26,17 @@ class UXSearchTests(unittest.TestCase):
             self.assertEqual(unified_search(2, "Shared term", env, Path(tmp)/"gpt.sqlite")["groups"]["subs"], [])
             self.assertEqual([x["id"] for x in unified_search(2, "Shared term", env, Path(tmp)/"gpt.sqlite")["groups"]["colleagues"]], [2])
 
+    def test_date_range_precedes_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "main.sqlite"
+            with sqlite3.connect(db) as conn:
+                conn.execute("CREATE TABLE expenses (id INTEGER, user_id INTEGER, category TEXT, note TEXT, amount REAL, day TEXT)")
+                conn.executemany("INSERT INTO expenses VALUES (?,?,?,?,?,?)", [(1,1,"Food","Market",100,"2026-12-01"),(2,1,"Food","Market",100,"2026-12-10"),(3,2,"Food","Market",100,"2026-12-01")])
+            env = {"DB_PATH": db, "_record_features": EmptyRecords()}
+            result = unified_search(1, "Market", env, Path(tmp)/"gpt.sqlite", limit=1, after="2026-12-01", before="2026-12-02")
+            self.assertEqual([x["id"] for x in result["groups"]["expenses"]], [1])
+            with self.assertRaises(ValueError):
+                unified_search(1, "Market", env, Path(tmp)/"gpt.sqlite", after="2026-12-10", before="2026-12-01")
+
 if __name__ == "__main__":
     unittest.main()
