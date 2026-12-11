@@ -2,11 +2,11 @@
 (function () {
   'use strict';
   const N = window.NPMiniappNext = {};
-  const kinds = ['notes','todos','checks','reminders','expenses','calendar','gpt'];
+  const kinds = ['notes','todos','checks','reminders','expenses','calendar','gpt','subs','colleagues'];
   const names = {notes:'Заметки',todos:'Задачи',checks:'Чек-листы',
-    reminders:'Напоминания',expenses:'Расходы',calendar:'Календарь',gpt:'GPT-чаты'};
+    reminders:'Напоминания',expenses:'Расходы',calendar:'Календарь',gpt:'GPT-чаты',subs:'Подписки',colleagues:'Коллеги'};
   const tabs = {notes:'notes',todos:'todos',checks:'checks',reminders:'reminders',
-    expenses:'expenses',calendar:'calendar',gpt:'gpt'};
+    expenses:'expenses',calendar:'calendar',gpt:'gpt',subs:'subs',colleagues:'colleagues'};
   const make = (tag, text, cls) => {
     const n = document.createElement(tag);
     if (text != null) n.textContent = String(text);
@@ -20,6 +20,7 @@
   let visitOwner, lastVisitTime = 0, activeTab = 'today';
   let toolbar, navBtn, contextBar, expanded = false;
   let panel, queryInput, tabResults, commandResults, categories, results, filter = '', timer, controller;
+  let dateFilters, dateSummary, afterInput, beforeInput;
   let startupFocusPending = false, startupFocusTimers = [], startupFocusScheduled = false;
   let syncEnabled = false, syncBusy = false, syncTimer, dirty = 0, retry = false, applying = false;
 
@@ -68,6 +69,7 @@
       '.np-next-controls button{border:1px solid var(--border);border-radius:9px;background:var(--card);color:var(--text);padding:7px 10px;font-size:12px}',
       '#np-next-sync-status{font-size:11px;color:var(--hint)}',
       '@media(max-width:380px){#np-next-toolbar{gap:8px}#np-next-toolbar button{font-size:15px;padding:11px 9px;min-height:52px}}'
+      ,'#np-next-dates{padding:0 12px 8px;font-size:13px;flex:none}#np-next-dates label{display:inline-flex;align-items:center;gap:4px;margin:6px 8px 0 0}#np-next-dates input{max-width:145px;color:var(--text);background:var(--secondary)}#np-next-pins{display:flex;gap:6px;overflow-x:auto;padding:6px 0}#np-next-pins button{flex:none;padding:9px;border:1px solid var(--border);border-radius:10px;background:var(--secondary);color:var(--text);min-height:40px}#np-next-pins button[aria-pressed=true]{border-color:var(--link);color:var(--link)}#np-ux-sheet{width:min(92vw,480px);max-height:85dvh;overflow:auto;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:16px}#np-ux-sheet::backdrop{background:#0009}#np-ux-sheet>button{display:block;width:100%;margin:7px 0;min-height:42px}#np-ux-sheet .np-ux-row{display:flex;align-items:center;gap:6px;margin:6px 0}#np-ux-sheet label{flex:1}#np-next-toolbar button{min-width:0;padding:8px;font-size:14px;white-space:normal}#np-next-continue[hidden]{display:none!important}@media(min-width:900px){#np-next-pins{flex-wrap:wrap;overflow-x:visible}#np-next-toolbar button{min-height:44px;font-size:15px}}@media(max-width:420px){#np-next-toolbar{gap:5px}#np-next-toolbar button{padding:8px 4px;font-size:13px}}'
     ].join('');
     document.head.appendChild(s);
   }
@@ -101,8 +103,13 @@
     const search = make('button','🔎 Поиск');
     search.id='np-next-search-button';
     search.type='button';search.onclick=()=>N.openSearch();
-    toolbar.append(navBtn,search);
-    tabsMenu.parentNode.insertBefore(toolbar,tabsMenu);
+    const add=make('button','＋ Добавить');add.type='button';add.id='np-next-add-button';add.onclick=()=>N.openAdd();
+    toolbar.append(navBtn,search,add);
+    const pins=make('div');pins.id='np-next-pins';
+    tabsMenu.parentNode.insertBefore(pins,tabsMenu);
+    N.refreshPins();
+    if(typeof window.MutationObserver==='function')new window.MutationObserver(()=>{N.refreshPins();N.refreshContinue();}).observe(tabsMenu,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','disabled','aria-hidden']});
+    tabsMenu.parentNode.insertBefore(toolbar,pins);
     contextBar=make('div');contextBar.id='np-next-actions';contextBar.hidden=true;
     const caption=make('span','GPT с данными');caption.className='np-next-context';
     const ai=make('button','✨ GPT-действия');ai.type='button';
@@ -129,6 +136,8 @@
     activeTab = tab;
     if (!toolbar) return;
     collapseNavigation();
+    N.refreshPins();
+    N.refreshContinue();
     if(contextBar){
       contextBar.hidden=!['notes','todos','reminders','expenses','calendar'].includes(tab);
       contextBar.dataset.kind=tab;
@@ -172,6 +181,13 @@
       };
       categories.append(button);
     }
+    dateFilters=make('details');dateFilters.id='np-next-dates';dateSummary=make('summary','Фильтр по датам');dateFilters.append(dateSummary);
+    for(const [name,label] of [['after','С даты'],['before','По дату']]){
+      const wrap=make('label',label+' '),input=make('input');input.type='date';input.setAttribute('aria-label',label);
+      if(name==='after')afterInput=input;else beforeInput=input;
+      input.onchange=()=>updateSearch();wrap.append(input);dateFilters.append(wrap);
+    }
+    const clearDates=make('button','Сбросить даты');clearDates.type='button';clearDates.onclick=()=>{afterInput.value='';beforeInput.value='';updateSearch();};dateFilters.append(clearDates);
     results=make('div');results.id='np-next-results';
     queryInput.oninput=()=>updateSearch(300);
     queryInput.addEventListener('keydown',event=>{
@@ -183,7 +199,7 @@
         first.click();
       }
     });
-    box.append(heading,queryInput,commandResults,tabResults,categories,results);panel.append(box);
+    box.append(heading,queryInput,commandResults,tabResults,categories,dateFilters,results);panel.append(box);
     panel.onclick=e=>{if(e.target===panel)N.closeSearch();};
     document.body.appendChild(panel);
   }
@@ -357,6 +373,7 @@
   N.openSearch=function(kind='',initialQuery){
     modal();filter=kinds.includes(kind)?kind:'';
     queryInput.value=typeof initialQuery==='string'?initialQuery.slice(0,150):'';
+    afterInput.value='';beforeInput.value='';dateFilters.open=false;
     for(const b of panel.querySelectorAll('#np-next-filters button'))
       b.setAttribute('aria-pressed',String(b.dataset.kind===filter));
     panel.hidden=false;
@@ -370,6 +387,9 @@
   };
   document.addEventListener('keydown',e=>{
     if(e.key==='Escape'&&panel&&!panel.hidden)N.closeSearch();
+    if((e.ctrlKey||e.metaKey)&&!e.altKey&&e.key.toLowerCase()==='k'&&!e.isComposing){
+      e.preventDefault();N.openSearch();
+    }
   });
   function mark(node,value,q){
     value=String(value||'');
@@ -403,6 +423,9 @@
       return;
     }
     window.showTab?.(tabs[hit.kind]||'today');
+    if(hit.kind==='colleagues'){window.revealLinkedColleague?.(Number(hit.id));return;}
+    if(hit.kind==='subs'){window.subsEdit?.(Number(hit.id));return;}
+    if(hit.kind==='calendar'){window.revealLinkedCalendarEvent?.(Number(hit.id),String(hit.date||'').replace(' ','T').slice(0,16));return;}
     if(['notes','todos','reminders'].includes(hit.kind)&&window.NPRecords?.goto){
       const type=hit.kind==='notes'?'note':hit.kind==='todos'?'todo':'reminder';
       Promise.resolve(window.NPRecords.goto(type,Number(hit.id)))
@@ -422,12 +445,13 @@
         count++;
         const card=make('div',null,'np-next-hit');
         const p=make('p');mark(p,hit.text,q);
+        if(hit.date)card.append(make('small',String(hit.date)));
         const controls=make('div',null,'np-next-controls');
         const open=make('button','Открыть');open.type='button';
         open.onclick=()=>openHit(hit);
         const ai=make('button','✨ GPT');ai.type='button';
         ai.onclick=()=>N.gptAction(hit,kind);
-        controls.append(open,ai);card.append(p,controls);group.append(card);
+        controls.append(open,ai);card.prepend(p);card.append(controls);group.append(card);
       }
       results.append(group);
     }
@@ -440,11 +464,24 @@
     showMatchingCommands(q);
     showMatchingTabs(q);
     categories.hidden=q.length<2;
+    dateFilters.hidden=categories.hidden;
+    dateSummary.textContent=(afterInput.value||beforeInput.value)?'Даты: '+(afterInput.value||'…')+' — '+(beforeInput.value||'…'):'Фильтр по датам';
     if(categories.hidden){
+      if(!q){
+        let history=[];try{history=JSON.parse(store()?.getItem('ux_search_history_v1')||'[]');}catch(_){}
+        if(Array.isArray(history)&&history.length){
+          results.replaceChildren(make('div','Недавние запросы','np-next-group'));
+          for(const value of history.filter(x=>typeof x==='string').slice(0,6)){
+            const b=make('button',value,'np-next-hit');b.type='button';b.onclick=()=>{queryInput.value=value;updateSearch();};results.append(b);
+          }
+          const clear=make('button','Очистить историю');clear.type='button';clear.onclick=()=>{store()?.removeItem('ux_search_history_v1');updateSearch();};results.append(clear);return;
+        }
+      }
       const hint=!q&&tabResults.hidden?'Здесь появятся разделы, которые ты открывал. ':'';
       results.replaceChildren(make('span',hint+'Для поиска записей введи минимум два символа.'));
       return;
     }
+    if(afterInput.value&&beforeInput.value&&afterInput.value>beforeInput.value){results.replaceChildren(make('div','Начальная дата позже конечной'));return;}
     results.replaceChildren(make('span','Ищу по твоим данным…'));
     if(delay)timer=setTimeout(()=>runSearch(q),delay);
     else runSearch(q);
@@ -452,12 +489,16 @@
   async function runSearch(q){
     const ctl=controller=new AbortController();
     try{
-      const r=await fetch('/api/miniapp/unified-search?q='+encodeURIComponent(q),
+      const params=new URLSearchParams({q,after:afterInput.value,before:beforeInput.value});
+      const r=await fetch('/api/miniapp/unified-search?'+params,
         {signal:ctl.signal,cache:'no-store'});
       if(!r.ok)throw new Error('HTTP '+r.status);
       const data=await r.json();
       if(ctl.signal.aborted||ctl!==controller||panel.hidden)return;
       render(data,q);
+      if(data.total>0){
+        try{const p=store(),old=JSON.parse(p?.getItem('ux_search_history_v1')||'[]');p?.setItem('ux_search_history_v1',JSON.stringify([q,...(Array.isArray(old)?old:[]).filter(x=>x!==q)].slice(0,6)));}catch(_){}
+      }
     }catch(e){
       if(ctl.signal.aborted)return;
       results.replaceChildren(make('div','Поиск недоступен. Проверь соединение.'));
@@ -595,8 +636,87 @@
   document.addEventListener('visibilitychange',()=>{
     if(!document.hidden)attemptStartupFocus();
   });
+  function pinKey(){return 'ux_pinned_tabs_v1';}
+  function pinIds(){
+    try{const x=JSON.parse(store()?.getItem(pinKey())||'null');if(Array.isArray(x))return x.filter(id=>typeof id==='string').slice(0,5);}catch(_){}
+    return ['today','reminders','todos','calendar'];
+  }
+  N.refreshPins=function(){
+    const host=document.getElementById('np-next-pins');if(!host)return;
+    const ids=pinIds(), buttons=availableTabs().filter(b=>ids.includes(b.dataset.tab));
+    buttons.sort((a,b)=>ids.indexOf(a.dataset.tab)-ids.indexOf(b.dataset.tab));
+    const signature=JSON.stringify([activeTab,buttons.map(b=>[b.dataset.tab,b.querySelector('.tab-label')?.textContent])]);
+    if(host.dataset.signature===signature)return;
+    host.dataset.signature=signature;host.replaceChildren();
+    for(const tab of buttons){
+      const b=make('button',(tab.querySelector('.tab-icon')?.textContent||'')+' '+(tab.querySelector('.tab-label')?.textContent||''));
+      b.type='button';b.setAttribute('aria-pressed',String(tab.dataset.tab===activeTab));b.onclick=()=>{if(availableTab(tab))tab.click();};host.append(b);
+    }
+    const settings=make('button','⚙');settings.type='button';settings.setAttribute('aria-label','Настроить быстрые вкладки');settings.onclick=()=>N.configurePins();host.append(settings);
+  };
+  N.refreshContinue=function(){
+    const host=document.getElementById('today-quick-entry');if(!host)return;
+    let button=document.getElementById('np-next-continue');
+    if(!button){button=make('button');button.id='np-next-continue';button.type='button';button.style.gridColumn='1 / -1';host.append(button);}
+    const previous=matchingTabs('').find(tab=>!['today','game'].includes(tab.dataset.tab));
+    button.hidden=activeTab!=='today'||!previous;
+    if(previous){button.textContent='Продолжить: '+previous.querySelector('.tab-label').textContent;button.onclick=()=>{if(availableTab(previous))previous.click();};}
+  };
+  function actionDialog(title){
+    document.getElementById('np-ux-sheet')?.remove();
+    const sheet=make('dialog');sheet.id='np-ux-sheet';sheet.setAttribute('aria-label',title);
+    sheet.append(make('h3',title));const close=make('button','Закрыть');close.type='button';close.onclick=()=>sheet.close();sheet.append(close);
+    sheet.addEventListener('close',()=>sheet.remove());document.body.append(sheet);sheet.showModal();return sheet;
+  }
+  N.configurePins=function(){
+    const sheet=actionDialog('Быстрые вкладки'), ids=pinIds().filter(id=>availableTabs().some(b=>b.dataset.tab===id)), list=make('div');
+    sheet.append(make('p','До пяти разделов. Остальные доступны через «Разделы». Настройки этого устройства.'),list);
+    function draw(){
+      list.replaceChildren();const available=availableTabs();const ordered=[...ids.map(id=>available.find(b=>b.dataset.tab===id)).filter(Boolean),...available.filter(b=>!ids.includes(b.dataset.tab))];
+      for(const tab of ordered){
+        const id=tab.dataset.tab,row=make('div',null,'np-ux-row'),label=make('label'),check=make('input');check.type='checkbox';check.checked=ids.includes(id);
+        check.onchange=()=>{if(check.checked){if(ids.length>=5){check.checked=false;notify('Не больше пяти вкладок');return;}ids.push(id);}else ids.splice(ids.indexOf(id),1);draw();};
+        label.append(check,document.createTextNode(' '+tab.querySelector('.tab-label').textContent));row.append(label);
+        for(const [delta,text] of [[-1,'↑'],[1,'↓']]){
+          const b=make('button',text);b.type='button';const at=ids.indexOf(id);b.disabled=at<0||at+delta<0||at+delta>=ids.length;b.onclick=()=>{[ids[at],ids[at+delta]]=[ids[at+delta],ids[at]];draw();};row.append(b);
+        }list.append(row);
+      }
+    }draw();
+    const save=make('button','Сохранить');save.type='button';save.onclick=()=>{const personal=store();if(!personal){notify('Настройки недоступны');return;}personal.setItem(pinKey(),JSON.stringify(ids));N.refreshPins();sheet.close();};sheet.append(save);
+  };
+  N.openAdd=function(){
+    const sheet=actionDialog('Быстрое добавление');
+    const actions=window.NPMiniappOverview?.listActions?.()||[];
+    const rows=actions.filter(a=>a.category==='create');
+    const preferred={todos:'todo',notes:'note',reminders:'reminder',expenses:'expense'}[activeTab];
+    rows.sort((a,b)=>Number(b.id===preferred)-Number(a.id===preferred));
+    for(const a of rows){const b=make('button',a.title);b.type='button';b.onclick=()=>{sheet.close();window.NPMiniappOverview?.action(a.id);};sheet.append(b);}
+    const shared=availableTabs().find(b=>b.dataset.tab==='shared');
+    if(shared){
+      const b=make('button','Напоминание по общему списку');b.type='button';
+      b.onclick=async()=>{
+        sheet.close();const picker=actionDialog('Выбрать общий список'),status=make('p','Загрузка…');picker.append(status);
+        try{
+          const response=await fetch('/api/shared',{cache:'no-store'});const data=await response.json();
+          if(!response.ok||!data.ok||!Array.isArray(data.lists))throw Error('load');
+          if(!picker.isConnected||!picker.open)return;
+          status.textContent=data.lists.length?'Выбери список':'Общих списков нет';
+          for(const item of data.lists){
+            if(!Number.isSafeInteger(Number(item.id)))continue;
+            const choice=make('button',String(item.title||item.name||'Список'));choice.type='button';
+            choice.onclick=()=>{picker.close();if(availableTab(shared)){shared.click();window.shPersonalReminders?.(Number(item.id));}};picker.append(choice);
+          }
+        }catch(_){status.textContent='Не удалось загрузить списки';}
+      };sheet.append(b);
+    }
+    for(const [tab,label,fn] of [['colleagues','Добавить коллегу',()=>window.colleagueEdit?.()],['subs','Добавить подписку',()=>window.subsOpenForm?.()],['calendar','Добавить событие',async()=>{await window.loadCalendar?.();if(document.body.dataset.npView==='calendar')window.calOpenEventForm?.();}]]){
+      const target=availableTabs().find(b=>b.dataset.tab===tab);if(!target)continue;
+      const b=make('button',label);b.type='button';b.onclick=async()=>{sheet.close();target.click();try{await fn();}catch(_){notify('Не удалось открыть форму');}};sheet.append(b);
+    }
+  };
   function start(){
-    css();buildToolbar();syncLabel();
+    css();
+    buildToolbar();syncLabel();N.refreshContinue();
     if(window._npStartSearch===true&&document.body.dataset.npView==='today'){
       window._npStartSearch=false;
       startupFocusPending=true;

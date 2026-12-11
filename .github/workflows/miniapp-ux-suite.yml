@@ -1,0 +1,36 @@
+name: MiniApp UX suite
+on:
+  push:
+    branches: ['feature/miniapp-ux-suite-20261211', master]
+  pull_request:
+    paths: ['miniapp_next.js', 'miniapp_next.py', 'miniapp_workspace.js', 'workspace_api.py', 'miniapp.html', 'dashboard.py', 'test_miniapp_ux_suite.py']
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install fastapi pytest
+      - run: python -m py_compile dashboard.py workspace_api.py miniapp_next.py
+      - run: python -m pytest --noconftest -q test_miniapp_ux_suite.py test_miniapp_next.py
+      - run: node --check miniapp_next.js && node --check miniapp_workspace.js
+      - name: Check inline scripts
+        run: |
+          python - <<'PY'
+          import re, pathlib, subprocess, tempfile
+          text = pathlib.Path('miniapp.html').read_text()
+          for n, match in enumerate(re.finditer(r'<script\b([^>]*)>(.*?)</script\s*>', text, re.S|re.I)):
+              attrs, code = match.groups()
+              if 'src=' in attrs or ('type=' in attrs and 'javascript' not in attrs): continue
+              with tempfile.NamedTemporaryFile(suffix='.js', mode='w') as f:
+                  f.write(code); f.flush()
+                  subprocess.run(['node','--check',f.name],check=True)
+          PY
+      - run: npm install --no-save playwright
+      - run: npx playwright install --with-deps chromium
+      - run: node test_miniapp_ux_browser.cjs

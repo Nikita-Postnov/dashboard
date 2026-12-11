@@ -12088,6 +12088,33 @@ async def api_today(request: Request = None):
     except Exception:
         pass
 
+    res["calendar_events"] = []
+    res["upcoming_subscriptions"] = []
+    try:
+        import personal_calendar as _pc
+        end = today + timedelta(days=7)
+        months = {(today.year, today.month), (end.year, end.month)}
+        for year, month in sorted(months):
+            for item in _pc.list_month(DB_PATH, _uid, year, month):
+                stamp = str(item["datetime"])
+                if today.isoformat() <= stamp[:10] <= end.isoformat():
+                    res["calendar_events"].append({"id": item["id"], "text": item["text"], "datetime": stamp})
+        res["calendar_events"].sort(key=lambda item: item["datetime"])
+    except Exception:
+        res["calendar_events"] = None
+    try:
+        S = _subs()
+        payload = await asyncio.to_thread(_subs_payload, S, _uid)
+        end = (today + timedelta(days=7)).isoformat()
+        res["upcoming_subscriptions"] = sorted([
+            {"id": item["id"], "name": item["name"], "next_charge": item["next_charge"],
+             "amount_label": item.get("amount_label") or S.fmt_money(item["amount"], item["currency"])}
+            for item in payload["items"]
+            if item.get("status") == "active" and today.isoformat() <= str(item.get("next_charge") or "") <= end
+        ], key=lambda item: item["next_charge"])
+    except Exception:
+        res["upcoming_subscriptions"] = None
+
     return res
 
 

@@ -12853,7 +12853,7 @@ function _patchTodayDOM(container, html) {
     ) ? old : desired;
     // Keep the existing section mounted while its cards are patched.
     if (node === desired && old &&
-        (key === 'todos' || key === 'reminders') &&
+        (key === 'todos' || key === 'reminders' || key === 'overdue' || key === 'calendar_events' || key === 'upcoming_subscriptions') &&
         (old.querySelector('.today-card') || desired.querySelector('.today-card'))) {
       node = _patchTodayCardChildren(old, desired);
     }
@@ -12861,7 +12861,7 @@ function _patchTodayDOM(container, html) {
 
     // Постнов Никита
     // Запоминаем серверную разметку новых карточек.
-    if (key === 'todos' || key === 'reminders') {
+    if (key === 'todos' || key === 'reminders' || key === 'overdue' || key === 'calendar_events' || key === 'upcoming_subscriptions') {
       for (const card of node.querySelectorAll(':scope > .today-card')) {
         if (!card._npcoreCardSource) {
           card._npcoreCardSource = card.outerHTML;
@@ -13112,7 +13112,23 @@ function _wxForecastHtml(w) {
       + '<div data-today-rates>' + ratesHtml + '</div></div>';
   }
 
-  if (!total) {
+  var events = Array.isArray(d.calendar_events) ? d.calendar_events : [];
+  var payments = Array.isArray(d.upcoming_subscriptions) ? d.upcoming_subscriptions : [];
+  if (events.length) {
+    html += '<div class="today-sec" data-workspace-block="calendar_events"><div class="today-sec-hd">📅 События · 7 дней</div>';
+    html += events.filter(e => Number.isSafeInteger(Number(e.id)) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(e.datetime)).map(e =>
+      '<div class="today-card" role="button" tabindex="0" onkeydown="if(event.target===this&&(event.key===\'Enter\'||event.key===\' \')){event.preventDefault();this.click()}" style="width:100%;text-align:left;color:var(--text)" onclick="showTab(\'calendar\');revealLinkedCalendarEvent(' + Number(e.id) + ',\'' + e.datetime + '\')">' +
+      _todayCardBody(String(e.text || ''), '', '', '') + '<span class="today-time">' + escHtml(e.datetime.replace('T',' ')) + '</span></div>').join('');
+    html += '</div>';
+  }
+  if (payments.length) {
+    html += '<div class="today-sec" data-workspace-block="upcoming_subscriptions"><div class="today-sec-hd">💳 Платежи · 7 дней</div>';
+    html += payments.filter(p => Number.isSafeInteger(Number(p.id))).map(p =>
+      '<div class="today-card" role="button" tabindex="0" onkeydown="if(event.target===this&&(event.key===\'Enter\'||event.key===\' \')){event.preventDefault();this.click()}" style="width:100%;text-align:left;color:var(--text)" onclick="showTab(\'subs\');subsEdit(' + Number(p.id) + ')">' +
+      _todayCardBody(String(p.name || ''), '', escHtml(String(p.amount_label || '')), '') + '<span class="today-time">' + escHtml(String(p.next_charge || '')) + '</span></div>').join('');
+    html += '</div>';
+  }
+  if (!total && !events.length && !payments.length) {
     html += '<div class="today-empty">🎉 \u041d\u0430 \u0441\u0435\u0433\u043e\u0434\u043d\u044f \u043d\u0438\u0447\u0435\u0433\u043e \u043d\u0435 \u0437\u0430\u043f\u043b\u0430\u043d\u0438\u0440\u043e\u0432\u0430\u043d\u043e</div>';
     return html;
   }
@@ -13135,9 +13151,12 @@ function _wxForecastHtml(w) {
   }
 
   // Задачи (невыполненные)
-  if (todos.length) {
-    html += '<div class="today-sec" data-workspace-block="todos"><div class="today-sec-hd">\u2705 \u0417\u0430\u0434\u0430\u0447\u0438 (' + todos.length + ')</div>';
-    html += todos.map(function(t) {
+  var overdue = todos.filter(t => Number(t.deadline_at) > 0 && Number(t.deadline_at)*1000 < _nowMs);
+  var lateIds = new Set(overdue.map(t => t.id));
+  for (const [key,label,items] of [['overdue','⚠ Просроченные задачи',overdue],['todos','✅ Задачи',todos.filter(t=>!lateIds.has(t.id))]]) {
+    if (!items.length) continue;
+    html += '<div class="today-sec" data-workspace-block="' + key + '"><div class="today-sec-hd">' + label + ' (' + items.length + ')</div>';
+    html += items.map(function(t) {
       var pr = t.priority === 'high' ? '\ud83d\udd34 ' : (t.priority === 'low' ? '\ud83d\udfe2 ' : '');
       return '<div class="today-card" onclick="showTab(\'todos\',' + t.id + ')">' +
         _todayCardBody(String(t.text || ''), pr, window.NPRecords?.taskMeta(t) || '', _noteAttachPreview(t, '/api/todos')) +
@@ -23291,7 +23310,7 @@ window.loadDev = async function _devLazy () {
 <script src="/miniapp/record-edit.js" defer></script>
 <script src="/miniapp/resilience.js" defer></script>
 <script src="/miniapp/overview.js?v=20261119-focus-dedup1" defer></script>
-<script src="/miniapp/productivity.js?v=20261119-plan-feedback1" defer></script> <script src="/miniapp/next.js?v=20261202-recent-sections1" defer></script>
+<script src="/miniapp/productivity.js?v=20261119-plan-feedback1" defer></script> <script src="/miniapp/next.js?v=20261211-ux-suite1" defer></script>
 </body>
 </html>
 

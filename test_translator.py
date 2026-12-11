@@ -203,6 +203,7 @@ def test_explicit_source_is_not_overwritten_by_ai_guess(client, monkeypatch):
 
 @pytest.mark.parametrize("primary_status", [403, 429, 500, "timeout"])
 def test_existing_openrouter_fallback_keeps_translation_contract(client, monkeypatch, primary_status):
+    monkeypatch.setattr(dashboard_module, "_groq_proxy_url", lambda: "socks5://127.0.0.1:1080")
     calls = []
 
     def handler(provider_request):
@@ -225,6 +226,18 @@ def test_existing_openrouter_fallback_keeps_translation_contract(client, monkeyp
     assert backup["model"] == dashboard_module._OR_MODEL
     assert "reasoning_format" not in backup and "reasoning_effort" not in backup
     assert dashboard_module._GROQ_FB_STATS["ok"] == 1
+
+
+def test_openrouter_fallback_never_bypasses_missing_proxy(client, monkeypatch):
+    calls = []
+    def handler(provider_request):
+        calls.append(provider_request.url.host)
+        return httpx.Response(403)
+    mock_provider(monkeypatch, handler)
+    response = request(client, {"text": "Hello", "source": "en", "target": "ar"})
+    assert response.status_code == 503
+    assert calls == ["api.groq.com"]
+    assert dashboard_module._GROQ_FB_STATS["ok"] == 0
 
 
 def test_blocking_provider_is_called_in_worker(client, monkeypatch):
