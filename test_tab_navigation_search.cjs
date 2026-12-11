@@ -143,3 +143,50 @@ test('real Telegram opens enter recent sections and persist across fresh search 
     delete f.w.NPCoreAndroidUid;f.query('');assert.ok(!f.matches().includes('android-telegram'));
   }finally{f.close();}
 });
+
+test('late Android entry refreshes an already open recent-section search after restart',()=>{
+  const f=setup();try{
+    f.w.NPCoreAndroidUid=111;
+    f.w.localStorage.setItem('personal_v2:111:recent_tab_v1:android-telegram',String(Date.now()));
+    assert.deepEqual(f.matches(),[]);
+    f.w.eval(fs.readFileSync(__dirname+'/android_telegram_ui.js','utf8'));
+    assert.equal(f.matches()[0],'android-telegram');
+    assert.ok(f.doc.querySelector('.nt-dialog').classList.contains('nt-dark'));
+    f.w.NPCoreAndroidUid=222;f.query('');
+    assert.ok(!f.matches().includes('android-telegram'));
+  }finally{f.close();}
+});
+test('Android direct visit survives a missing or throwing general storage adapter',()=>{
+  const f=setup();try{
+    f.w.NPCoreAndroidUid=111;
+    f.w.NPNextPersonalStorage={getItem(){throw Error('unavailable');},setItem(){throw Error('unavailable');}};
+    f.w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+    f.w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new f.w.Event('close'));};
+    f.w.fetch=async()=>({ok:true,json:async()=>({selected:[],dialogs:[]})});
+    f.w.eval(fs.readFileSync(__dirname+'/android_telegram_ui.js','utf8'));
+    const entry=f.doc.getElementById('np-android-telegram-entry');
+    f.api.closeSearch();entry.click();
+    assert.ok(Number(f.w.localStorage.getItem('personal_v2:111:recent_tab_v1:android-telegram'))>0);
+    f.doc.querySelector('.nt-dialog').close();
+    f.open();assert.equal(f.matches()[0],'android-telegram');
+    delete f.w.Telegram;
+    f.query('');assert.equal(f.matches()[0],'android-telegram');
+    entry.hidden=true;f.query('');assert.ok(!f.matches().includes('android-telegram'));
+    entry.hidden=false;f.query('');assert.equal(f.matches()[0],'android-telegram');
+  }finally{f.close();}
+});
+test('Android visit is recorded even if navigation script is not ready',()=>{
+  const f=setup();try{
+    f.w.NPCoreAndroidUid=111;
+    f.w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+    f.w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new f.w.Event('close'));};
+    f.w.fetch=async()=>({ok:true,json:async()=>({selected:[],dialogs:[]})});
+    f.w.eval(fs.readFileSync(__dirname+'/android_telegram_ui.js','utf8'));
+    delete f.w.NPMiniappNext;
+    f.doc.getElementById('np-android-telegram-entry').click();
+    f.doc.querySelector('.nt-dialog').close();
+    f.w.NPMiniappNext=f.api;
+    assert.ok(Number(f.w.localStorage.getItem('personal_v2:111:recent_tab_v1:android-telegram'))>0);
+    f.open();assert.equal(f.matches()[0],'android-telegram');
+  }finally{f.close();}
+});
