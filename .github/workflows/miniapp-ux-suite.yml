@@ -34,3 +34,12 @@ jobs:
       - run: npm install --no-save playwright
       - run: npx playwright install --with-deps chromium
       - run: node test_miniapp_ux_browser.cjs
+  authenticated-trash:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt pytest
+      - run: python -m pytest -q test_record_trash_api.py test_record_management.py test_attachment_cleanup.py
