@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit;
 public final class TelegramNotifyJob extends JobService {
     private static final int PERIODIC = 7221, IMMEDIATE = 7222, NOTICE = 7223;
     private static final String CHANNEL = "npcore-telegram";
-    private volatile long generation;
+    private final java.util.concurrent.ConcurrentHashMap<JobParameters,Boolean> running = new java.util.concurrent.ConcurrentHashMap<>();
     static boolean allowed(Context c) {
         return "ru.npcore.app".equals(c.getPackageName()) &&
             (Build.VERSION.SDK_INT < 33 || c.checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED)
@@ -58,7 +58,7 @@ public final class TelegramNotifyJob extends JobService {
     }
     @Override public boolean onStartJob(JobParameters params) {
         if (!enabled(this) || !allowed(this)) return false;
-        final long g = ++generation;
+        running.put(params, Boolean.TRUE);
         new Thread(() -> {
             boolean retry = false;
             try {
@@ -68,17 +68,17 @@ public final class TelegramNotifyJob extends JobService {
                     JSONObject result = (JSONObject) Api.request(saved.getString("origin"),
                         "telegram/notification-status", saved.getString("token"), null);
                     synchronized (TelegramNotifyJob.class) {
-                        if (g == generation && enabled(this) && allowed(this)) process(result);
+                        if (running.containsKey(params) && enabled(this) && allowed(this) && saved.toString().equals(String.valueOf(new Credentials(this).load()))) process(result);
                     }
                 }
             } catch (Api.HttpError e) {
                 if (e.status == 401 || e.status == 403) disable(this); else retry = true;
             } catch (Exception e) { retry = true; }
-            if (g == generation) jobFinished(params, retry && enabled(this));
+            if (running.remove(params) != null) jobFinished(params, retry && enabled(this));
         }, "npcore-telegram-notify").start();
         return true;
     }
-    @Override public boolean onStopJob(JobParameters params) { generation++; return enabled(this); }
+    @Override public boolean onStopJob(JobParameters params) { running.remove(params); return enabled(this); }
     private void process(JSONObject result) throws Exception {
         JSONArray chats = result.getJSONArray("chats");
         SharedPreferences p = prefs(this);
