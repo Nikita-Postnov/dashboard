@@ -20,6 +20,7 @@
   let visitOwner, lastVisitTime = 0, activeTab = 'today';
   let toolbar, navBtn, contextBar, expanded = false;
   let panel, queryInput, tabResults, commandResults, categories, results, filter = '', timer, controller;
+  let dateFilters, afterInput, beforeInput;
   let startupFocusPending = false, startupFocusTimers = [], startupFocusScheduled = false;
   let syncEnabled = false, syncBusy = false, syncTimer, dirty = 0, retry = false, applying = false;
 
@@ -178,6 +179,13 @@
       };
       categories.append(button);
     }
+    dateFilters=make('details');dateFilters.id='np-next-dates';dateFilters.append(make('summary','Фильтр по датам'));
+    for(const [name,label] of [['after','С даты'],['before','По дату']]){
+      const wrap=make('label',label+' '),input=make('input');input.type='date';input.setAttribute('aria-label',label);
+      if(name==='after')afterInput=input;else beforeInput=input;
+      input.onchange=()=>updateSearch();wrap.append(input);dateFilters.append(wrap);
+    }
+    const clearDates=make('button','Сбросить даты');clearDates.type='button';clearDates.onclick=()=>{afterInput.value='';beforeInput.value='';updateSearch();};dateFilters.append(clearDates);
     results=make('div');results.id='np-next-results';
     queryInput.oninput=()=>updateSearch(300);
     queryInput.addEventListener('keydown',event=>{
@@ -189,7 +197,7 @@
         first.click();
       }
     });
-    box.append(heading,queryInput,commandResults,tabResults,categories,results);panel.append(box);
+    box.append(heading,queryInput,commandResults,tabResults,categories,dateFilters,results);panel.append(box);
     panel.onclick=e=>{if(e.target===panel)N.closeSearch();};
     document.body.appendChild(panel);
   }
@@ -453,6 +461,7 @@
     showMatchingCommands(q);
     showMatchingTabs(q);
     categories.hidden=q.length<2;
+    dateFilters.hidden=categories.hidden;
     if(categories.hidden){
       if(!q){
         let history=[];try{history=JSON.parse(store()?.getItem('ux_search_history_v1')||'[]');}catch(_){}
@@ -468,6 +477,7 @@
       results.replaceChildren(make('span',hint+'Для поиска записей введи минимум два символа.'));
       return;
     }
+    if(afterInput.value&&beforeInput.value&&afterInput.value>beforeInput.value){results.replaceChildren(make('div','Начальная дата позже конечной'));return;}
     results.replaceChildren(make('span','Ищу по твоим данным…'));
     if(delay)timer=setTimeout(()=>runSearch(q),delay);
     else runSearch(q);
@@ -475,7 +485,8 @@
   async function runSearch(q){
     const ctl=controller=new AbortController();
     try{
-      const r=await fetch('/api/miniapp/unified-search?q='+encodeURIComponent(q),
+      const params=new URLSearchParams({q,after:afterInput.value,before:beforeInput.value});
+      const r=await fetch('/api/miniapp/unified-search?'+params,
         {signal:ctl.signal,cache:'no-store'});
       if(!r.ok)throw new Error('HTTP '+r.status);
       const data=await r.json();
@@ -665,15 +676,17 @@
     const sheet=actionDialog('Быстрое добавление');
     const actions=window.NPMiniappOverview?.listActions?.()||[];
     const rows=actions.filter(a=>a.category==='create');
+    const preferred={todos:'todo',notes:'note',reminders:'reminder',expenses:'expense'}[activeTab];
+    rows.sort((a,b)=>Number(b.id===preferred)-Number(a.id===preferred));
     for(const a of rows){const b=make('button',a.title);b.type='button';b.onclick=()=>{sheet.close();window.NPMiniappOverview?.action(a.id);};sheet.append(b);}
-    for(const [tab,label,fn] of [['colleagues','Добавить коллегу',()=>window.colleagueEdit?.()],['subs','Добавить подписку',()=>window.subsOpenForm?.()],['calendar','Добавить событие',async()=>{await window.loadCalendar?.();window.calOpenEventForm?.();}]]){
+    for(const [tab,label,fn] of [['colleagues','Добавить коллегу',()=>window.colleagueEdit?.()],['subs','Добавить подписку',()=>window.subsOpenForm?.()],['calendar','Добавить событие',async()=>{await window.loadCalendar?.();if(document.body.dataset.npView==='calendar')window.calOpenEventForm?.();}]]){
       const target=availableTabs().find(b=>b.dataset.tab===tab);if(!target)continue;
       const b=make('button',label);b.type='button';b.onclick=async()=>{sheet.close();target.click();try{await fn();}catch(_){notify('Не удалось открыть форму');}};sheet.append(b);
     }
   };
   function start(){
     css();
-    const style=make('style');style.textContent='#np-next-pins{display:flex;gap:6px;overflow-x:auto;padding:6px 0}#np-next-pins button{flex:none;padding:9px;border:1px solid var(--border);border-radius:10px;background:var(--secondary);color:var(--text);min-height:40px}#np-next-pins button[aria-pressed=true]{border-color:var(--link);color:var(--link)}#np-ux-sheet{width:min(92vw,480px);max-height:85dvh;overflow:auto;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:16px}#np-ux-sheet::backdrop{background:#0009}#np-ux-sheet>button{display:block;width:100%;margin:7px 0;min-height:42px}#np-ux-sheet .np-ux-row{display:flex;align-items:center;gap:6px;margin:6px 0}#np-ux-sheet label{flex:1}#np-next-toolbar button{min-width:0;padding:8px;font-size:14px;white-space:normal}';
+    const style=make('style');style.textContent='#np-next-dates{padding:0 12px 8px;font-size:13px;flex:none}#np-next-dates label{display:inline-flex;align-items:center;gap:4px;margin:6px 8px 0 0}#np-next-dates input{max-width:145px;color:var(--text);background:var(--secondary)}#np-next-pins{display:flex;gap:6px;overflow-x:auto;padding:6px 0}#np-next-pins button{flex:none;padding:9px;border:1px solid var(--border);border-radius:10px;background:var(--secondary);color:var(--text);min-height:40px}#np-next-pins button[aria-pressed=true]{border-color:var(--link);color:var(--link)}#np-ux-sheet{width:min(92vw,480px);max-height:85dvh;overflow:auto;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:16px}#np-ux-sheet::backdrop{background:#0009}#np-ux-sheet>button{display:block;width:100%;margin:7px 0;min-height:42px}#np-ux-sheet .np-ux-row{display:flex;align-items:center;gap:6px;margin:6px 0}#np-ux-sheet label{flex:1}#np-next-toolbar button{min-width:0;padding:8px;font-size:14px;white-space:normal}';
     document.head.append(style);buildToolbar();syncLabel();
     if(window._npStartSearch===true&&document.body.dataset.npView==='today'){
       window._npStartSearch=false;
