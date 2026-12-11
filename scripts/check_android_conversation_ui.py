@@ -36,7 +36,7 @@ class Client:
 
     async def iter_dialogs(self, **kw):
         yield NS(id=11, input_entity=11, name="Synthetic", unread_count=1,
-                 message=self.old, entity=NS(photo=NS(photo_id=9007199254740993)),
+                 message=self.old, entity=NS(id=11, photo=NS(photo_id=9007199254740993)),
                  dialog=NS(read_outbox_max_id=9, read_inbox_max_id=8))
         yield NS(id=12, input_entity=12, name="Other", unread_count=0,
                  message=NS(id=4, chat_id=12, message="not selected", out=False, date=None,
@@ -61,7 +61,7 @@ class Client:
                   sender_id=42, reply_to_msg_id=None, media=None, file=None)
 
     async def download_profile_photo(self, entity, file, download_big):
-        assert entity == 11 and download_big is False
+        assert entity.id == 11 and entity.photo.photo_id == 9007199254740993 and download_big is False
         self.avatar_calls += 1
         if self.avatar_hook:
             self.avatar_hook()
