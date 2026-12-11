@@ -108,6 +108,7 @@ def register(app, ns):
                 "upload": {"peer", "name", "base64", "text", "voice", "reply_to"},
                 "download": {"peer", "message_id"},
                 "preview": {"peer", "message_id"},
+                "forward": {"peer", "message_id", "target_peer", "confirm"},
             }
             if type(op) is not str or op not in permitted or set(data) - permitted[op]:
                 raise ValueError()
@@ -133,6 +134,11 @@ def register(app, ns):
                 result = {"ok": True}
             else:
                 await asyncio.to_thread(store.require_selected, data["peer"])
+                if op == "forward":
+                    access.peer_id(data.get("target_peer"))
+                    if data.get("confirm") is not True:
+                        raise ValueError()
+                    await asyncio.to_thread(store.require_selected, data["target_peer"])
                 result = await rpc(owner, op, **data)
         except (ValueError, TypeError, KeyError):
             raise HTTPException(422, "Некорректный запрос") from None
