@@ -108,3 +108,38 @@ test('Telegram UI itself registers the exact search entry only for Android',()=>
     f.query('чаты');assert.ok(f.matches().includes('android-telegram'));
   }finally{f.close();}
 });
+
+test('real Telegram opens enter recent sections and persist across fresh search instances',()=>{
+  const storage=new Map();
+  const chat=fs.readFileSync(__dirname+'/android_telegram_ui.js','utf8');
+  function prepare(){
+    const f=setup();
+    f.w.NPCoreAndroidUid=111;
+    f.w.NPNextPersonalStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)};
+    f.w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+    f.w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new f.w.Event('close'));};
+    f.w.fetch=async()=>({ok:true,json:async()=>({selected:[],dialogs:[]})});
+    f.w.eval(chat);
+    return f;
+  }
+  let f=prepare();
+  try{
+    const entry=f.doc.getElementById('np-android-telegram-entry');
+    f.query('');assert.ok(!f.matches().includes('android-telegram'));
+    f.query('телеграм');f.result.querySelector('[data-np-nav-tab="android-telegram"]').click();
+    assert.equal(f.panel.hidden,true);
+    const dialog=f.doc.querySelector('.nt-dialog');assert.ok(dialog.open);
+    const recorded=storage.get('recent_tab_v1:android-telegram');assert.ok(Number(recorded)>0);
+    entry.click();assert.equal(storage.get('recent_tab_v1:android-telegram'),recorded);
+    dialog.close();
+    f.open();assert.equal(f.matches()[0],'android-telegram');
+    f.api.recordTabVisit('map');f.query('');assert.equal(f.matches()[0],'map');
+    f.result.querySelector('[data-np-nav-tab="android-telegram"]').click();
+    dialog.close();f.open();assert.equal(f.matches()[0],'android-telegram');
+  }finally{f.close();}
+  f=prepare();
+  try{
+    f.query('');assert.equal(f.matches()[0],'android-telegram');
+    delete f.w.NPCoreAndroidUid;f.query('');assert.ok(!f.matches().includes('android-telegram'));
+  }finally{f.close();}
+});
