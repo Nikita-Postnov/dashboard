@@ -12842,3 +12842,6 @@ miniapp_next.register(app, globals())
 # Independent Android client uses exact, separately authenticated routes.
 import android_app_api
 android_app_api.register(app, globals())
+
+import android_telegram_api
+android_telegram_api.register(app, globals())
