@@ -202,6 +202,7 @@ test('a background refresh cancels any pending older scroll restoration',async()
     refreshing=true;
   };
   syncStart();frames.shift()();
+  refreshing=false;
   w._keepScroll('notes-list');
   doc.getElementById('notes-list').append(doc.createElement('span'));
   await Promise.resolve();
