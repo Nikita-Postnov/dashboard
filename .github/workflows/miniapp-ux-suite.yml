@@ -17,7 +17,7 @@ jobs:
           node-version: '22'
       - run: pip install fastapi pytest
       - run: python -m py_compile dashboard.py workspace_api.py miniapp_next.py
-      - run: python -m pytest -q test_miniapp_ux_suite.py test_miniapp_next.py
+      - run: python -m pytest --noconftest -q test_miniapp_ux_suite.py test_miniapp_next.py
       - run: node --check miniapp_next.js && node --check miniapp_workspace.js
       - name: Check inline scripts
         run: |
