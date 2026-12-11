@@ -21,8 +21,8 @@ mkdir -p out/classes out/dex out/generated/ru/npcore/app
 variant="${NPCORE_APP_VARIANT:-owner}"
 manifest=AndroidManifest.xml
 package=ru.npcore.app
-version_code=15
-version_name=0.2.13
+version_code=16
+version_name=0.2.14
 case "$variant" in
   owner) ;;
   user)
