@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
 
 import android_sessions as sessions
 
-APK_PATH = Path("/root/npcore-android-releases/0.2.13/NPCore_0.2.13.apk")
+APK_PATH = Path("/root/npcore-android-releases/0.2.14/NPCore_0.2.14.apk")
 USER_APK_PATH = Path("/root/npcore-android-releases/user/0.3.2/NPCore_User_0.3.2.apk")
 
 _NATIVE = frozenset({
@@ -25,6 +25,7 @@ _NATIVE = frozenset({
     ("POST", "/api/android/full/web-session"),
     ("GET", "/api/android/session"),
     ("POST", "/api/android/disconnect"),
+    ("POST", "/api/android/telegram/notification-status"),
     ("GET", "/api/android/notes"),
     ("GET", "/api/android/todos"),
     ("GET", "/api/android/reminders"),
@@ -125,7 +126,7 @@ def register(app, ns):
         if not APK_PATH.is_file():
             raise HTTPException(503, "Установщик пока недоступен")
         return FileResponse(APK_PATH, media_type="application/vnd.android.package-archive",
-                            filename="NPCore_0.2.13.apk",
+                            filename="NPCore_0.2.14.apk",
                             headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
     @app.api_route("/api/android/user.apk", methods=["GET", "HEAD"])
@@ -168,6 +169,8 @@ def register(app, ns):
         # A non-secret account identifier is needed by existing per-account caches.
         source = source.replace(marker, '<script>window.NPCoreAndroidUid=' + str(int(uid)) +
                                 ';</script><script src="/android/platform.js"></script>', 1)
+        if owner_allowed(ns, uid):
+            source = source.replace("</body>", '<script defer src="/api/android/telegram/ui.js"></script></body>', 1)
         return HTMLResponse(source, headers={"Cache-Control": "no-store",
                                              "Referrer-Policy": "no-referrer",
                                              "X-Frame-Options": "DENY"})

@@ -73,7 +73,7 @@ public final class MainActivity extends Activity {
             server = null; token = null;
             Toast.makeText(this, "Не удалось открыть сохранённое подключение", Toast.LENGTH_LONG).show();
         }
-        if (token == null) pairing(); else { startup(); }
+        if (token == null) pairing(); else { if(TelegramNotifyJob.enabled(this)) TelegramNotifyJob.enable(this); startup(); }
     }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private void page(String title) {
@@ -228,6 +228,7 @@ public final class MainActivity extends Activity {
                     if(android.os.Build.VERSION.SDK_INT>=30) {
                         try { VaultBiometrics.forget(this,server,token); } catch(Exception ignored) {}
                     }
+                    TelegramNotifyJob.disable(this);
                     credentials.clear();
                     CookieManager.getInstance().removeAllCookies(null);
                     CookieManager.getInstance().flush();
@@ -333,6 +334,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results) {
         super.onRequestPermissionsResult(code,permissions,results);
+        if(code==45 && results.length>0 && results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED && !userEdition() && token!=null) TelegramNotifyJob.enable(this);
         if(code==WEB_PERMISSION) {
             permissionPromptInFlight=false;
             finishHardwarePermission(results.length>0);
@@ -471,7 +473,7 @@ public final class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setGeolocationEnabled(true);
         settings.setTextZoom(90);
-        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1 NPCoreAndroidFiles/1 NPCoreAndroidCompact/1 NPCoreAndroidBio/1 NPCoreAndroidCapture/2");
+        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1 NPCoreAndroidFiles/1 NPCoreAndroidCompact/1 NPCoreAndroidBio/1 NPCoreAndroidCapture/2"+(userEdition()?"":" NPCoreAndroidTelegram/1"));
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);
@@ -524,6 +526,16 @@ public final class MainActivity extends Activity {
         final WebView permissionOwner = web;
         web.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onJsPrompt(WebView view,String url,String message,String value,JsPromptResult result){
+                if("NPCore:telegram-notify:v1".equals(message)){
+                    if(userEdition()||token==null||!trustedWorkspace(view,url)){result.cancel();return true;}
+                    if("off".equals(value)){TelegramNotifyJob.disable(MainActivity.this);result.confirm("ok");}
+                    else if("on".equals(value)){
+                        if(android.os.Build.VERSION.SDK_INT>=33&&!hasPermission("android.permission.POST_NOTIFICATIONS")){
+                            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},45);result.confirm("permission");
+                        }else result.confirm(TelegramNotifyJob.enable(MainActivity.this)?"ok":"denied");
+                    }else result.cancel();
+                    return true;
+                }
                 if("NPCore:bio:v1".equals(message)){
                     if(vaultBiometrics==null||value==null||!vaultVisible||!trustedWorkspace(view,url)){result.cancel();return true;}
                     vaultBiometrics.handle(server,token,value,result,()->vaultVisible&&trustedWorkspace(view,url));
@@ -754,7 +766,7 @@ public final class MainActivity extends Activity {
         if (busy || opening) return;
         if (web != null) {
             if (!workspaceReady) { leaveWorkspace(); return; }
-            web.evaluateJavascript("typeof NPCoreAndroidBack==='function' && NPCoreAndroidBack()", result -> {
+            web.evaluateJavascript("(typeof NPCoreTelegramBack==='function' && NPCoreTelegramBack()) || (typeof NPCoreAndroidBack==='function' && NPCoreAndroidBack())", result -> {
                 if (!"true".equals(result) && web != null) {
                     if(fullscreen){
                         setFullscreen(false);

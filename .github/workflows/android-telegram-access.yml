@@ -1,0 +1,59 @@
+name: Android Telegram integration
+on:
+  pull_request:
+    paths:
+      - android_telegram_*.py
+      - android_telegram_ui.js
+      - npcore_telegram_bridge.py
+      - test_android_telegram_*
+      - test_telegram_userbot_bridge_patch.py
+      - scripts/prepare_telegram_userbot_bridge.py
+      - scripts/deploy_android_telegram_0214.sh
+      - android_app_api.py
+      - android_sessions.py
+      - dashboard.py
+      - android-app/**
+      - test_android_app_api.py
+      - .github/workflows/android-telegram-access.yml
+permissions:
+  contents: read
+jobs:
+  access:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt pytest
+      - run: env -u NPCORE_ANDROID_USER_PILOT NPCORE_BOT_DIR="$RUNNER_TEMP/npcore-isolated-bot" python -m pytest -q test_android_telegram_access.py test_android_telegram_bridge.py test_telegram_userbot_bridge_patch.py test_android_app_api.py test_android_sessions.py test_android_user_pilot.py
+      - run: bash -n scripts/deploy_android_telegram_0214.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: node --check android_telegram_ui.js && node --test test_android_telegram_ui.cjs test_android_biometrics.cjs test_android_capture.cjs
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build with runner Android SDK
+        shell: bash
+        run: |
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$manager"
+          if [ ! -f "$sdk/platforms/android-35/android.jar" ] || [ ! -x "$sdk/build-tools/35.0.0/aapt2" ]; then
+            "$manager" --sdk_root="$sdk" "platforms;android-35" "build-tools;35.0.0"
+          fi
+          ANDROID_SDK_ROOT="$sdk" bash android-app/build-direct-test.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NPCore-0.2.14-test-only
+          path: android-app/out/npcore-test.apk
