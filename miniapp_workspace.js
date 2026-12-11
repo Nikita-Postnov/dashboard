@@ -545,7 +545,10 @@
   // Previously callers of an in-flight refresh returned immediately and could
   // observe stale cards or an old scroll position.
   let syncPromise = null, syncQueued = false;
+  W.isSyncing = () => syncPromise !== null;
   W.sync = function () {
+    // Cancel old foreground restores before the asynchronous revision request.
+    window._npActiveScrollCleanup?.();
     if (syncPromise) {
       syncQueued = true;
       return syncPromise;
