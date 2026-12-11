@@ -13117,15 +13117,15 @@ function _wxForecastHtml(w) {
   if (events.length) {
     html += '<div class="today-sec" data-workspace-block="calendar_events"><div class="today-sec-hd">📅 События · 7 дней</div>';
     html += events.filter(e => Number.isSafeInteger(Number(e.id)) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(e.datetime)).map(e =>
-      '<button class="today-card" style="width:100%;text-align:left;color:var(--text)" onclick="showTab(\'calendar\');revealLinkedCalendarEvent(' + Number(e.id) + ',\'' + e.datetime + '\')">' +
-      _todayCardBody(e.text, '', '', '') + '<span class="today-time">' + escHtml(e.datetime.replace('T',' ')) + '</span></button>').join('');
+      '<div class="today-card" role="button" tabindex="0" onkeydown="if(event.target===this&&(event.key===\'Enter\'||event.key===\' \')){event.preventDefault();this.click()}" style="width:100%;text-align:left;color:var(--text)" onclick="showTab(\'calendar\');revealLinkedCalendarEvent(' + Number(e.id) + ',\'' + e.datetime + '\')">' +
+      _todayCardBody(String(e.text || ''), '', '', '') + '<span class="today-time">' + escHtml(e.datetime.replace('T',' ')) + '</span></div>').join('');
     html += '</div>';
   }
   if (payments.length) {
     html += '<div class="today-sec" data-workspace-block="upcoming_subscriptions"><div class="today-sec-hd">💳 Платежи · 7 дней</div>';
     html += payments.filter(p => Number.isSafeInteger(Number(p.id))).map(p =>
-      '<button class="today-card" style="width:100%;text-align:left;color:var(--text)" onclick="showTab(\'subs\');subsEdit(' + Number(p.id) + ')">' +
-      _todayCardBody(p.name, '', escHtml(String(p.amount_label || '')), '') + '<span class="today-time">' + escHtml(String(p.next_charge || '')) + '</span></button>').join('');
+      '<div class="today-card" role="button" tabindex="0" onkeydown="if(event.target===this&&(event.key===\'Enter\'||event.key===\' \')){event.preventDefault();this.click()}" style="width:100%;text-align:left;color:var(--text)" onclick="showTab(\'subs\');subsEdit(' + Number(p.id) + ')">' +
+      _todayCardBody(String(p.name || ''), '', escHtml(String(p.amount_label || '')), '') + '<span class="today-time">' + escHtml(String(p.next_charge || '')) + '</span></div>').join('');
     html += '</div>';
   }
   if (!total && !events.length && !payments.length) {
