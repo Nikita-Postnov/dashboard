@@ -197,9 +197,24 @@
     if(mode!=='chat')return;
     const items=[{label:'Ответить',run:()=>selectReply(m)}];
     if(m.text)items.push({label:'Копировать текст',run:async()=>{try{await navigator.clipboard.writeText(m.text);status.textContent='Текст скопирован';}catch(_){status.textContent='Не удалось скопировать текст';}}});
+    items.push({label:'Переслать',run:()=>forwardMessage(m)});
     if(m.out&&m.text&&!m.media)items.push({label:'Изменить',run:()=>selectEdit(m)});
     if(m.out)items.push({label:'Удалить',danger:true,run:async()=>{if(confirm('Удалить это сообщение в Telegram у всех?'))await mutate('delete',{message_id:m.id,confirm:true});}});
     openMenu(snippet(m),items);
+  }
+  async function forwardMessage(m){
+    if(mode!=='chat'||busy)return;
+    const g=epoch,p=peer;
+    try{
+      const [selected,catalog]=await lists();if(!active(g)||mode!=='chat'||peer!==p)return;
+      const chosen=new Set(selected.map(x=>x.peer_id));
+      const targets=catalog.filter(x=>chosen.has(x.peer_id));
+      if(!targets.length){status.textContent='Нет выбранных чатов для пересылки.';return;}
+      openMenu('Переслать в выбранный чат',targets.map(chat=>({label:chat.title,run:async()=>{
+        if(!active(g)||peer!==p||!confirm('Переслать сообщение в «'+chat.title+'»?'))return;
+        if(await mutate('forward',{message_id:m.id,target_peer:chat.peer_id,confirm:true})&&active(g))status.textContent='Сообщение переслано';
+      }})));
+    }catch(e){if(active(g))report(e);}
   }
   function bindMessageActions(n,m){
     let start=null,longTimer=null,suppress=0;
