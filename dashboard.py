@@ -2953,7 +2953,7 @@ def _undo_pending_todo_ids():
 
 
 def _undo_record(kind: str, data: dict, desc: str = "") -> None:
-    tokens = []
+    tokens = None
     uid = _cur_uid()
     if kind in ("note_delete", "note_delete_bulk"):
         tokens = record_trash.tokens_for(DB_PATH, uid, "note", [n["id"] for n in (data.get("notes") or [data["note"]])])
@@ -7192,7 +7192,7 @@ async def api_bulk_rem_pause(body: dict, request: Request = None):
 async def api_undo_peek():
     """Что можно отменить (для показа кнопки)."""
     slot = _undo_slot()
-    if not slot.get("kind"):
+    if not slot.get("kind") or slot.get("trash_tokens") == []:
         return {"available": False}
     if (time.time() - slot.get("ts", 0)) > _UNDO_TTL:
         return {"available": False}
@@ -7207,7 +7207,9 @@ async def api_undo():
     if not slot.get("kind") or time.time() - slot.get("ts", 0) > _UNDO_TTL:
         return {"ok": False, "error": "Нечего отменять (или прошло больше 5 минут)"}
     action = dict(slot)
-    if action.get("trash_tokens"):
+    if action.get("trash_tokens") is not None:
+        if not action["trash_tokens"]:
+            return {"ok": False, "error": "Записи уже восстановлены или удалены из корзины"}
         results = []
         tokens = action["trash_tokens"]
         for offset in range(0, len(tokens), 100):
