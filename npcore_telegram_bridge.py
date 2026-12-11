@@ -178,6 +178,7 @@ class Bridge:
         chosen = selected_peers(self.directory, owner) if op == "catalog" else set()
         self_peer = str(owner)
         entity = None
+        profile_entity = None
         dialog_state = None
         async for d in self.client.iter_dialogs(limit=500, ignore_migrated=True):
             ident = str(d.id)
@@ -201,6 +202,7 @@ class Bridge:
                 dialogs.append(row)
             elif ident == peer:
                 entity = d.input_entity
+                profile_entity = getattr(d, "entity", None)
                 dialog_state = getattr(d, "dialog", None)
                 break
         if op == "catalog":
@@ -225,10 +227,10 @@ class Bridge:
         if entity is None or not selected(self.directory, owner, peer):
             raise Denied()
         if op == "avatar":
-            if peer == self_peer:
+            if peer == self_peer or profile_entity is None:
                 return {"mime": None, "base64": ""}
             buffer = BoundedMedia(MAX_AVATAR)
-            result = await self.client.download_profile_photo(entity, file=buffer, download_big=False)
+            result = await asyncio.wait_for(self.client.download_profile_photo(profile_entity, file=buffer, download_big=False), timeout=12)
             raw = buffer.getvalue()
             if not selected(self.directory, owner, peer):
                 raise Denied()
