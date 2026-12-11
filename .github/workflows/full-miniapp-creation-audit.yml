@@ -1,0 +1,80 @@
+name: Full MiniApp creation audit
+on:
+  pull_request:
+    paths:
+      - test_full_miniapp_creation.py
+      - .github/workflows/full-miniapp-creation-audit.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  creation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements.txt pytest
+      - run: npm ci
+      - name: Real authenticated creation and persistence
+        env:
+          NPCORE_BOT_DIR: ${{ runner.temp }}/npcore-isolated-bot
+        run: |
+          python -m pytest -v --tb=short test_full_miniapp_creation.py test_creation_attachments.py test_record_trash_api.py test_record_management.py test_attachment_cleanup.py
+  interface:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: pip install -r requirements.txt pytest
+      - name: Browser prerequisites
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: All repository JavaScript test files, isolated by process
+        env:
+          NP_WORKSPACE_FAST: '1'
+          NPCORE_BOT_DIR: ${{ runner.temp }}/npcore-isolated-bot
+          SHARD: ${{ matrix.shard }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          mapfile -t tests < <(git ls-files 'test_*.cjs' | sort)
+          printf 'JS_FILES_TOTAL=%s\n' "${#tests[@]}"
+          fail=0
+          ran=0
+          for i in "${!tests[@]}"; do
+            (( i % 4 == SHARD )) || continue
+            f="${tests[i]}"
+            ((ran+=1))
+            echo "::group::$f"
+            if timeout 150s node --test "$f"; then
+              echo "QA_FILE_PASS=$f"
+            else
+              echo "QA_FILE_FAIL=$f"
+              fail=1
+            fi
+            echo "::endgroup::"
+          done
+          echo "QA_FILES_RUN=$ran"
+          exit "$fail"

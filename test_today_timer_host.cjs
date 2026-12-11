@@ -58,7 +58,7 @@ test('при смене вкладки таймер переносится бе�
 
 test('контейнер находится перед списком Сегодня',()=>{
   assert.match(html,
-    /id="today-timer-host"><\/div>\s*<div id="today-list"/);
+    /id="today-timer-host"><\/div>\s*<div id="today-quick-entry"[^>]*><\/div>\s*<div id="today-list"/);
   assert.match(html,
     /timerHost\.style\.display = tab === 'today'/);
 });

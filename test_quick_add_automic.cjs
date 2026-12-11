@@ -35,7 +35,7 @@ test('Остальные голосовые функции сохранены', 
 });
 
 test('Закрытие сбрасывает ожидание микрофона', () => {
-  const close = html.split('window.qaddClose = function () {')[1]
+  const close = html.split('window.qaddClose = function (completed) {')[1]
     .split("document.addEventListener('keydown'", 1)[0];
   assert.match(close, /window\._qaMicStarting = false/);
 });

@@ -1015,6 +1015,16 @@ test('background refresh preserves a newer scroll position chosen while waiting 
  try{
   f.w.showTab('shop');await f.w.loadShop();
   await idleShopBeforeRemoteChange(f);
+  // Force a stale foreground restore to remain queued until the next sync.
+  const frames=[],realFrame=f.w.requestAnimationFrame;
+  f.w._keepScroll('shop-list');
+  const stale=f.w.document.createElement('span');
+  f.w.requestAnimationFrame=callback=>{frames.push(callback);return frames.length;};
+  f.$('shop-list').append(stale);
+  await Promise.resolve();
+  f.w.requestAnimationFrame=realFrame;
+  assert.ok(frames.length,'foreground restore must have a queued frame');
+  assert.equal(typeof f.w._npActiveScrollCleanup,'function');
   let y=180;const jumps=[];
   Object.defineProperty(f.w,'scrollY',{configurable:true,get:()=>y});
   f.w.scrollTo=(x,next)=>{jumps.push(next);y=next;};
@@ -1023,6 +1033,10 @@ test('background refresh preserves a newer scroll position chosen while waiting 
   f.server.waitShop=new Promise(resolve=>{resume=resolve;});
   const since=f.server.requests.length;
   const refreshing=f.W.sync();
+  assert.equal(f.w._npActiveScrollCleanup,undefined,'cancel before revision request completes');
+  frames.forEach(callback=>callback());
+  assert.deepEqual(jumps,[],'stale foreground callback cannot jump during preflight');
+  assert.equal(y,180);
   await waitFor(()=>f.server.requests.slice(since).some(([path])=>path==='/api/shop'),'Shop refresh did not start; active='+f.w.document.activeElement?.id+'; writing='+f.W.isWriting()+'; refreshing='+f.W.isRefreshing()+'; requests='+JSON.stringify(f.server.requests.slice(-8)));
   y=650;
   f.w.dispatchEvent(new f.w.WheelEvent('wheel',{deltaY:470,bubbles:true}));

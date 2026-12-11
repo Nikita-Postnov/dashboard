@@ -37,7 +37,8 @@ function fixture() {
 }
 
 test('list offers a personal reminder and dialog focuses immediately without dismissing on misclick',async()=>{
-  assert.match(html, /onclick="shPersonalReminders\('/);
+  assert.match(html, /button\('Личное напоминание',function\(\)\{if\(!busy&&alive\(\)\)window\.shPersonalReminders\(listId\);\}\)/);
+  assert.match(html,/onclick="shListSchedules\('/);
   const f=fixture();try{
     f.w.shPersonalReminders(42);
     assert.equal(f.w.document.activeElement,f.el('text'));

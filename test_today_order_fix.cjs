@@ -4,12 +4,24 @@ const fs = require('node:fs');
 
 const html = fs.readFileSync('miniapp.html', 'utf8');
 const workspace = fs.readFileSync('miniapp_workspace.js', 'utf8');
+const {JSDOM}=require('jsdom');
 
 test('Задачи участвуют в общей сортировке Сегодня', () => {
-  assert.match(
-    html,
-    /class="today-sec" data-workspace-block="todos"/
-  );
+  const start=html.indexOf('function _renderToday(d) {');
+  const end=html.indexOf('\nfunction _todayHuman(',start);
+  assert.ok(start>=0&&end>start);
+  const dom=new JSDOM('<div id="host"></div>',{runScripts:'outside-only'});
+  const w=dom.window;
+  try {
+    w._todayFxData=null;w._ratesLine=()=>'';w.escHtml=s=>String(s??'');
+    w._todayHuman=()=>'';w._noteAttachPreview=()=>'';w._todayCardBody=t=>t;
+    w.eval(html.slice(start,end));
+    const host=w.document.getElementById('host');
+    host.innerHTML=w._renderToday({todos:[{id:1,text:'Обычная задача',list:'QA'},{id:2,text:'Просроченная задача',deadline_at:1}]});
+    assert.match(host.querySelector('[data-workspace-block="todos"]').textContent,/Обычная задача/);
+    assert.match(host.querySelector('[data-workspace-block="overdue"]').textContent,/Просроченная задача/);
+    assert.doesNotMatch(host.querySelector('[data-workspace-block="todos"]').textContent,/Просроченная задача/);
+  }finally{w.close();}
   assert.match(workspace, /'reminders','todos'/);
 });
 
