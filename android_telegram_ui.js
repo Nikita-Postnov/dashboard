@@ -68,7 +68,7 @@
       find.addEventListener('input',draw);
       const native=el('div',undefined,'nt-row');
       if(/\bNPCoreAndroidTelegram\/1\b/.test(navigator.userAgent)){
-        native.append(action('Включить фоновые уведомления',()=>{if(prompt('NPCore:telegram-notify:v1','on')==='ok')status.textContent='Фоновая проверка включена (обычно от 15 минут).';else status.textContent='Разреши уведомления в настройках Android.';}),
+        native.append(action('Включить фоновые уведомления',()=>{const result=prompt('NPCore:telegram-notify:v1','on');status.textContent=result==='ok'?'Фоновая проверка включена (обычно от 15 минут).':result==='permission'?'Подтверди разрешение Android.':'Разреши уведомления в настройках Android.';}),
         action('Выключить фоновые уведомления',()=>{prompt('NPCore:telegram-notify:v1','off');status.textContent='Фоновые уведомления выключены.';}));
       }else native.append(el('p','Для фоновых уведомлений требуется новая версия APK.'));
       body.append(native,find,list);draw();status.textContent='Убрать чат из NPCore — не значит удалить его в Telegram.';
@@ -158,7 +158,7 @@
     }
     composer.append(context,input,file,actions);history({replace:true});
   }
-  function open(){if(dialog.open)return;dialog.showModal();showList();timer=setInterval(()=>{if(dialog.open&&!document.hidden&&mode==='chat'&&!search&&!busy&&!editing)history();},8000);}
+  function open(){if(dialog.open)return;dialog.showModal();showList();timer=setInterval(()=>{if(dialog.open&&!document.hidden&&mode==='chat'&&!search&&!busy&&!editing)history({replace:rows.size===0});},8000);}
   window.NPCoreTelegramBack=()=>{if(!dialog.open)return false;if(mode==='list')dialog.close();else showList();return true;};
   dialog.addEventListener('close',()=>{epoch++;clearInterval(timer);stopRecording();rows.clear();drafts.clear();body.replaceChildren();composer.replaceChildren();status.textContent='';mode='';peer=null;});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stopRecording();});
