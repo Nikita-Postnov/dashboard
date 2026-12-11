@@ -25,6 +25,7 @@ _NATIVE = frozenset({
     ("POST", "/api/android/full/web-session"),
     ("GET", "/api/android/session"),
     ("POST", "/api/android/disconnect"),
+    ("POST", "/api/android/telegram/notification-status"),
     ("GET", "/api/android/notes"),
     ("GET", "/api/android/todos"),
     ("GET", "/api/android/reminders"),
@@ -168,6 +169,8 @@ def register(app, ns):
         # A non-secret account identifier is needed by existing per-account caches.
         source = source.replace(marker, '<script>window.NPCoreAndroidUid=' + str(int(uid)) +
                                 ';</script><script src="/android/platform.js"></script>', 1)
+        if owner_allowed(ns, uid):
+            source = source.replace("</body>", '<script defer src="/api/android/telegram/ui.js"></script></body>', 1)
         return HTMLResponse(source, headers={"Cache-Control": "no-store",
                                              "Referrer-Policy": "no-referrer",
                                              "X-Frame-Options": "DENY"})
