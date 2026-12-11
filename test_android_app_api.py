@@ -216,3 +216,67 @@ def test_full_android_vault_owner_only(client, monkeypatch, tmp_path):
     assert client.post("/api/vault/item",headers=write,json=body).status_code==401
     with sqlite3.connect(db) as c:
         assert c.execute("SELECT id FROM items").fetchall()==[(100,)]
+
+
+def test_telegram_chats_real_android_gate(client, monkeypatch, tmp_path):
+    import android_app_api as A
+    import android_telegram_api as API
+    import android_telegram_access as access
+
+    monkeypatch.setattr(access, "DEFAULT_DIR", tmp_path / "telegram-private")
+    monkeypatch.setattr(D, "_USERS_ISOLATION_READY", True)
+    monkeypatch.setenv("NPCORE_ANDROID_USERS_ENABLED", "1")
+    calls = []
+    async def rpc(uid, op, **args):
+        calls.append((uid, op))
+        assert uid == D._ADMIN_USER_ID
+        if op == "identity":
+            return {"owner": uid}
+        if op == "catalog":
+            return {"owner": uid, "dialogs": [{"peer_id": "11", "title": "Synthetic", "last_id": 8, "unread": 2}]}
+        return {"messages": []}
+    monkeypatch.setattr(API, "rpc", rpc)
+
+    def enroll_full(uid):
+        code = client.post("/api/android/full/code", headers=signed(uid),
+                           json={"confirm_full_access": True}).json()["code"]
+        device = client.post("/api/android/full/pair", json={"code":code,"name":"Telegram test"}).json()
+        return device, {"Authorization": "Bearer " + device["token"]}, {
+            "Cookie": A.FULL_COOKIE+"="+device["token"]}
+
+    legacy, _ = enroll(client)
+    device, bearer, cookie = enroll_full(D._ADMIN_USER_ID)
+    other, other_bearer, other_cookie = enroll_full(12345)
+    path = "/api/android/telegram/command"
+    notify = "/api/android/telegram/notification-status"
+    valid = {**cookie, "Origin": A.FULL_ORIGIN, "Sec-Fetch-Site":"same-origin"}
+    for hdr in ({}, signed(), signed(12345), legacy, bearer, cookie,
+                {**cookie, "Origin":"https://bad.invalid"},
+                {**valid, "Sec-Fetch-Site":"cross-site"},
+                {**other_cookie,"Origin":A.FULL_ORIGIN}):
+        assert client.post(path, headers=hdr, json={"op":"catalog"}).status_code in (401,403)
+    for hdr in ({}, signed(), cookie, legacy, other_bearer):
+        assert client.post(notify, headers=hdr).status_code in (401,403)
+    assert not calls
+    assert "android/telegram/ui.js" in client.get("/android/app", headers=cookie).text
+    assert "android/telegram/ui.js" not in client.get("/android/app", headers=other_cookie).text
+    assert client.get("/api/android/telegram/ui.js", headers=cookie).status_code == 200
+    assert client.get("/api/android/telegram/ui.js", headers=signed()).status_code == 403
+    assert client.get("/api/android/telegram/ui.js", headers=other_cookie).status_code == 403
+    def post(op, **kw):
+        return client.post(path, headers=valid, json={"op":op, **kw})
+    assert post("catalog").status_code == 200
+    assert post("add",peer="12").status_code == 404
+    assert post("add",peer="11").status_code == 200
+    assert post("history",peer="12").status_code == 404
+    assert post("history",peer="11").status_code == 200
+    result = client.post(notify,headers=bearer)
+    assert result.status_code == 200 and result.json() == {"chats":[{"peer_id":"11","last_id":8,"unread":2}]}
+    assert result.headers["cache-control"] == "no-store"
+    assert post("notifications",peer="11",enabled=False).status_code == 200
+    assert client.post(notify,headers=bearer).json() == {"chats":[]}
+    assert post("remove",peer="11").status_code == 200
+    assert post("send",peer="11",text="blocked").status_code == 404
+    assert client.post("/api/android/revoke",headers=signed(),json={"device_id":device["device_id"]}).status_code == 200
+    assert client.post(path,headers=valid,json={"op":"catalog"}).status_code == 401
+    assert client.post(notify,headers=bearer).status_code == 401
