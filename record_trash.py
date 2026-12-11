@@ -109,7 +109,7 @@ def delete_sql(conn, uid, kind, rid):
 
 def protected_ids(db, kind):
     with closing(connect(db)) as conn:
-        prefix = "todo_" if kind == "todo" else ""
+        prefix = {"todo": "todo_", "reminder": "rem_"}.get(kind, "")
         return {prefix + str(row[0]) for row in conn.execute(
             "SELECT rid FROM np_personal_trash WHERE kind=? AND deleted_at>?", (kind, int(time.time()) - TTL))}
 
@@ -238,13 +238,22 @@ class Trash:
                 raise HTTPException(409, "Владелец или номер записи не совпадает")
             if kind == "reminder":
                 current = fetch_row(conn, table, owner_col, uid, rid)
-                if current is None or current.get("enabled") != self.env["ENABLED_DISABLED"]:
-                    raise HTTPException(409, "Исходное напоминание недоступно или уже восстановлено")
+                if current is not None and (current.get("enabled") != self.env["ENABLED_DISABLED"] or
+                        item.get("record_uid") and current.get("record_uid") != item["record_uid"]):
+                    raise HTTPException(409, "Исходное напоминание изменилось или уже восстановлено")
                 enabled = item["enabled"]
                 if not item.get("next_run_utc_ts") or item["next_run_utc_ts"] <= time.time():
                     enabled = self.env["ENABLED_PAUSED"]
-                conn.execute("UPDATE reminders SET enabled=?,escalate_count=0 WHERE id=? AND user_id=?",
-                             (enabled, rid, uid))
+                if current is None:
+                    if conn.execute("SELECT 1 FROM reminders WHERE id=?", (rid,)).fetchone():
+                        raise HTTPException(409, "Номер напоминания уже занят")
+                    item["enabled"] = self.env["ENABLED_PAUSED"]
+                    item["escalate_count"] = 0
+                    enabled = item["enabled"]
+                    insert_row(conn, table, item)
+                else:
+                    conn.execute("UPDATE reminders SET enabled=?,escalate_count=0 WHERE id=? AND user_id=?",
+                                 (enabled, rid, uid))
             else:
                 if conn.execute(f'SELECT 1 FROM "{table}" WHERE id=?', (rid,)).fetchone():
                     raise HTTPException(409, "Номер записи уже занят")
@@ -300,7 +309,13 @@ def register(app, env):
 
     @app.post("/api/trash/batch")
     async def change_trash(body: dict, request: Request):
-        return await asyncio.to_thread(service.batch, request.state.uid, body.get("tokens"), body.get("action"))
+        result = await asyncio.to_thread(service.batch, request.state.uid, body.get("tokens"), body.get("action"))
+        if body.get("action") == "purge" and any(item.get("ok") for item in result["results"]):
+            try:
+                await asyncio.to_thread(env["_cleanup_orphan_attachments"])
+            except Exception:
+                logging.exception("Trash attachment cleanup deferred")
+        return result
 
     async def sweep():
         while True:
