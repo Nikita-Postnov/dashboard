@@ -86,8 +86,11 @@ def _read(path, expected_type):
     return raw, data
 
 
-def _write(path, raw, data, *, removed_versions=None, restored=()):
+def _write(path, raw, data, *, removed_versions=None, restored=(), trash=None):
     path = Path(path)
+    if trash is not None:
+        import record_trash
+        record_trash.capture_json(trash[0], path, raw, data, trash[1])
     record_history.prepare(path, raw, data, removed_versions=removed_versions, restored=restored)
     metadata = path.stat() if path.exists() else None
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".attachment-create-", suffix=".tmp")
