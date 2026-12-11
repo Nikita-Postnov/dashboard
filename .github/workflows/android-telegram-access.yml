@@ -43,9 +43,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - run: ANDROID_SDK_ROOT="${ANDROID_HOME:?Android SDK unavailable}" bash android-app/build-direct-test.sh
+      - name: Build with runner Android SDK
+        shell: bash
+        run: |
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$manager"
+          if [ ! -f "$sdk/platforms/android-35/android.jar" ] || [ ! -x "$sdk/build-tools/35.0.0/aapt2" ]; then
+            "$manager" --sdk_root="$sdk" "platforms;android-35" "build-tools;35.0.0"
+          fi
+          ANDROID_SDK_ROOT="$sdk" bash android-app/build-direct-test.sh
       - uses: actions/upload-artifact@v4
         with:
           name: NPCore-0.2.14-test-only
