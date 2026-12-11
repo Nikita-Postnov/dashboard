@@ -20207,7 +20207,8 @@ function _qaRenderPlan() {
     return;
   }
   var completed = _qaPlan.steps.filter(function (entry) { return entry.status === 'done'; }).length;
-  var pending = _qaPlan.steps.some(function (entry) { return entry.status === 'pending'; });
+  var nextIndex = _qaPlan.steps.findIndex(function (entry) { return entry.status === 'pending'; });
+  var pending = nextIndex !== -1;
   var labels = {pending:'Ожидает проверки',done:'Подтверждён',queued:'В очереди, сервер ещё не подтвердил',skipped:'Пропущен',partial:'Частично выполнен'};
   host.innerHTML = '<div class="qadd-it"><strong>План действий · ' + completed + ' из ' + _qaPlan.steps.length + ' подтверждено</strong>' +
     '<div class="qadd-note">Шаги проверяются и сохраняются отдельно. Отмена плана не отменяет уже подтверждённые операции.</div>' +
@@ -20216,7 +20217,7 @@ function _qaRenderPlan() {
       return '<div class="qadd-destination" style="border-top:1px solid var(--border,#555);padding-top:8px;margin-top:8px">' +
         '<strong>' + (i + 1) + '. ' + escHtml(entry.text) + '</strong>' +
         '<div class="qadd-note">' + (active ? 'В работе' : labels[entry.status]) + '</div>' +
-        (entry.status === 'pending' && _qaPlan.active === null ? '<button type="button"' + disabled +
+        (i === nextIndex && _qaPlan.active === null ? '<button type="button"' + disabled +
           ' onclick="_qaPlanSelect(' + i + ')">Проверить шаг</button>' : '') + '</div>';
     }).join('') +
     (step ? '<div class="qadd-note">Активный шаг: ' + (_qaPlan.active + 1) + '. ' +
@@ -20229,7 +20230,8 @@ window._qaPlanSelect = function (index) {
   if (!_qaGuardOwner()) { _qaRender(); return; }
   if (!_qaPlanIdle() || document.getElementById('qadd-go').disabled ||
       _qaItems.length || _qaFiles.length || !Number.isInteger(index) ||
-      !_qaPlan.steps[index] || _qaPlan.steps[index].status !== 'pending') return;
+      !_qaPlan.steps[index] || _qaPlan.steps[index].status !== 'pending' ||
+      index !== _qaPlan.steps.findIndex(function (entry) { return entry.status === 'pending'; })) return;
   _qaPlan.active = index;
   _qaAnswer = null;
   document.getElementById('qadd-in').value = _qaPlan.steps[index].text;
@@ -21005,7 +21007,11 @@ async function _qaSave() {
   _qaBusy(false);
   if (done.length) {
     var kinds = {}; done.forEach(function (x) { kinds[x.type] = (kinds[x.type] || 0) + 1; });
-    toast('Сохранено: ' + Object.keys(kinds).map(function (k) { return _QA_T[k].split(' ')[0] + (kinds[k] > 1 ? '×' + kinds[k] : ''); }).join(' '));
+    if (_qaPlanStep() && _qaPlanStep().queued) {
+      toast('Операция в очереди. Проверь отправку в «Мои черновики».');
+    } else {
+      toast('Сохранено: ' + Object.keys(kinds).map(function (k) { return _QA_T[k].split(' ')[0] + (kinds[k] > 1 ? '×' + kinds[k] : ''); }).join(' '));
+    }
     if (typeof loadCounts === 'function') loadCounts();
     var map = { reminder: 'reminders', todo: 'todos', note: 'notes', note_append: 'notes', shop: 'shop', shared: 'shared', expense: 'expenses', colleague: 'colleagues' };
     if (done.some(function (x) { return map[x.type] === currentTab || currentTab === 'today'; })) showTab(currentTab);
