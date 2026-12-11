@@ -47,6 +47,22 @@ def selected(directory, owner, peer):
         return False
 
 
+def selected_peers(directory, owner):
+    path = directory / "selected.sqlite3"
+    try:
+        st = path.lstat()
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
+            return set()
+        conn = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=2)
+        try:
+            return {str(row[0]) for row in conn.execute(
+                "SELECT peer FROM selected WHERE owner=?", (str(owner),))}
+        finally:
+            conn.close()
+    except (OSError, sqlite3.Error):
+        return set()
+
+
 def number(value, lower, upper):
     if type(value) is not int or not lower <= value <= upper:
         raise ValueError()
@@ -122,6 +138,8 @@ def message(m):
             "out": bool(m.out), "sender_id": str(m.sender_id) if m.sender_id else None,
             "reply_to": m.reply_to_msg_id,
             "sender_name": sender_name(m),
+            "reply_external": getattr(getattr(m, "reply_to", None), "reply_to_peer_id", None) is not None,
+            "forwarded": bool(getattr(m, "fwd_from", None)),
             "edited": bool(getattr(m, "edit_date", None)),
             "media": bool(m.media),
             "file_name": a["name"] if a else None,
@@ -156,6 +174,7 @@ class Bridge:
             if type(peer) is not str or len(peer) > 20 or not selected(self.directory, owner, peer):
                 raise Denied()
         dialogs = []
+        chosen = selected_peers(self.directory, owner) if op == "catalog" else set()
         entity = None
         dialog_state = None
         async for d in self.client.iter_dialogs(limit=500, ignore_migrated=True):
@@ -166,7 +185,7 @@ class Bridge:
                        "unread": d.unread_count, "last_id": getattr(last, "id", 0)}
                 # The catalog also feeds the settings screen. Never include a
                 # conversation preview for an unselected chat.
-                if last and str(getattr(last, "chat_id", "")) == ident and selected(self.directory, owner, ident):
+                if last and str(getattr(last, "chat_id", "")) == ident and ident in chosen:
                     row.update({"last_text": short_message(last),
                                 "last_date": last.date.isoformat() if last.date else None,
                                 "last_out": bool(last.out)})
@@ -176,6 +195,12 @@ class Bridge:
                 dialog_state = getattr(d, "dialog", None)
                 break
         if op == "catalog":
+            # Recheck selection after awaiting Telegram; revoked chats lose previews.
+            still_chosen = selected_peers(self.directory, owner)
+            for row in dialogs:
+                if row["peer_id"] not in still_chosen:
+                    for key in ("last_text", "last_date", "last_out"):
+                        row.pop(key, None)
             return {"owner": owner, "dialogs": dialogs}
         if entity is None or not selected(self.directory, owner, peer):
             raise Denied()
