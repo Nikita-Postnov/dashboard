@@ -70,6 +70,7 @@
       '#np-next-sync-status{font-size:11px;color:var(--hint)}',
       '@media(max-width:380px){#np-next-toolbar{gap:8px}#np-next-toolbar button{font-size:15px;padding:11px 9px;min-height:52px}}'
       ,'#np-next-dates{padding:0 12px 8px;font-size:13px;flex:none}#np-next-dates label{display:inline-flex;align-items:center;gap:4px;margin:6px 8px 0 0}#np-next-dates input{max-width:145px;color:var(--text);background:var(--secondary)}#np-next-pins{display:flex;gap:6px;overflow-x:auto;padding:6px 0}#np-next-pins button{flex:none;padding:9px;border:1px solid var(--border);border-radius:10px;background:var(--secondary);color:var(--text);min-height:40px}#np-next-pins button[aria-pressed=true]{border-color:var(--link);color:var(--link)}#np-ux-sheet{width:min(92vw,480px);max-height:85dvh;overflow:auto;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:16px}#np-ux-sheet::backdrop{background:#0009}#np-ux-sheet>button{display:block;width:100%;margin:7px 0;min-height:42px}#np-ux-sheet .np-ux-row{display:flex;align-items:center;gap:6px;margin:6px 0}#np-ux-sheet label{flex:1}#np-next-toolbar button{min-width:0;padding:8px;font-size:14px;white-space:normal}#np-next-continue[hidden]{display:none!important}@media(min-width:900px){#np-next-pins{flex-wrap:wrap;overflow-x:visible}#np-next-toolbar button{min-height:44px;font-size:15px}}@media(max-width:420px){#np-next-toolbar{gap:5px}#np-next-toolbar button{padding:8px 4px;font-size:13px}}'
+      ,'#np-trash-sheet{width:min(94vw,640px);max-height:85dvh;overflow:auto;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:14px}#np-trash-sheet::backdrop{background:#0009}#np-trash-sheet>input,#np-trash-sheet>select{display:block;width:100%;margin:8px 0;min-height:44px;background:var(--secondary);color:var(--text);box-sizing:border-box}#np-trash-sheet .np-trash-controls{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}#np-trash-sheet button{min-height:44px;color:var(--text);background:var(--secondary);border:1px solid var(--border);border-radius:8px;padding:8px}#np-trash-sheet .np-trash-card{display:flex;align-items:flex-start;gap:10px;border:1px solid var(--border);border-radius:10px;padding:10px;margin:8px 0;overflow-wrap:anywhere}#np-trash-sheet .np-trash-card input{flex:none;width:20px;height:20px}#np-trash-sheet .np-trash-card div{min-width:0}#np-trash-sheet small{display:block;color:var(--hint);margin-top:5px}'
     ].join('');
     document.head.appendChild(s);
   }
@@ -653,6 +654,7 @@
       b.type='button';b.setAttribute('aria-pressed',String(tab.dataset.tab===activeTab));b.onclick=()=>{if(availableTab(tab))tab.click();};host.append(b);
     }
     const settings=make('button','⚙');settings.type='button';settings.setAttribute('aria-label','Настроить быстрые вкладки');settings.onclick=()=>N.configurePins();host.append(settings);
+    const trash=make('button','🗑 Корзина');trash.type='button';trash.id='np-next-trash-button';trash.onclick=()=>N.openTrash();host.append(trash);
   };
   N.refreshContinue=function(){
     const host=document.getElementById('today-quick-entry');if(!host)return;
@@ -663,11 +665,89 @@
     if(previous){button.textContent='Продолжить: '+previous.querySelector('.tab-label').textContent;button.onclick=()=>{if(availableTab(previous))previous.click();};}
   };
   function actionDialog(title){
-    document.getElementById('np-ux-sheet')?.remove();
+    document.getElementById('np-ux-sheet')?.remove();document.getElementById('np-trash-sheet')?.remove();
     const sheet=make('dialog');sheet.id='np-ux-sheet';sheet.setAttribute('aria-label',title);
     sheet.append(make('h3',title));const close=make('button','Закрыть');close.type='button';close.onclick=()=>sheet.close();sheet.append(close);
     sheet.addEventListener('close',()=>sheet.remove());document.body.append(sheet);sheet.showModal();return sheet;
   }
+  N.openTrash=async function(){
+    const sheet=actionDialog('Корзина');
+    sheet.id='np-trash-sheet';
+    const owner=()=>String(window.Telegram?.WebApp?.initDataUnsafe?.user?.id||'');
+    const uid=owner();
+    const alive=()=>sheet.isConnected&&sheet.open&&uid&&owner()===uid;
+    const labels={note:'Заметки',todo:'Задачи',reminder:'Напоминания',expense:'Расходы',subscription:'Подписки',colleague:'Коллеги',calendar:'Календарь'};
+    const selected=new Set();
+    let items=[],busy=false;
+    const info=make('p','Записи можно восстановить в течение 30 дней. После окончательного удаления восстановление из корзины невозможно.');
+    const filter=make('select');filter.setAttribute('aria-label','Тип записи');
+    for(const [key,label] of [['','Все записи'],...Object.entries(labels)]){
+      const option=make('option',label);option.value=key;filter.append(option);
+    }
+    const query=make('input');query.type='search';query.placeholder='Поиск в корзине';query.setAttribute('aria-label','Поиск в корзине');
+    const status=make('p','Загрузка…');status.setAttribute('role','status');
+    const controls=make('div',null,'np-trash-controls');
+    const all=make('button','Выбрать видимые');const restore=make('button','Восстановить');const purge=make('button','Удалить навсегда');
+    for(const b of [all,restore,purge])b.type='button';
+    purge.className='np-action-danger';
+    controls.append(all,restore,purge);
+    const list=make('div');list.id='np-trash-list';
+    sheet.append(info,filter,query,controls,status,list);
+    function visible(){
+      const q=query.value.trim().toLocaleLowerCase('ru');
+      return items.filter(item=>(!filter.value||item.kind===filter.value)&&(!q||String(item.title+' '+(item.list||'')).toLocaleLowerCase('ru').includes(q)));
+    }
+    function sync(){
+      all.disabled=busy||!visible().length;
+      restore.disabled=purge.disabled=busy||!selected.size;
+      restore.textContent='Восстановить'+(selected.size?' ('+selected.size+')':'');
+      purge.textContent='Удалить навсегда'+(selected.size?' ('+selected.size+')':'');
+    }
+    function draw(){
+      if(!alive())return;
+      list.replaceChildren();
+      for(const item of visible()){
+        const card=make('label',null,'np-trash-card'),check=make('input');check.type='checkbox';check.checked=selected.has(item.token);check.disabled=busy;
+        check.onchange=()=>{if(check.checked){if(selected.size>=100){check.checked=false;notify('Не больше 100 записей за раз');return;}selected.add(item.token);}else selected.delete(item.token);sync();};
+        const body=make('div');body.append(make('strong',item.title||'Без текста'));
+        const date=new Date(item.deleted_at*1000),days=Math.max(0,Math.ceil((item.expires_at*1000-Date.now())/86400000));
+        body.append(make('small',(labels[item.kind]||item.kind)+' · '+date.toLocaleString('ru-RU')+' · осталось '+days+' дн.'+(item.list?' · '+item.list:'')+(item.attachments?' · вложений: '+item.attachments:'')));
+        card.append(check,body);list.append(card);
+      }
+      if(!list.children.length)list.append(make('p',items.length?'Нет совпадений':'Корзина пуста'));
+      sync();
+    }
+    async function load(){
+      const response=await fetch('/api/trash',{cache:'no-store'});const data=await response.json();
+      if(!response.ok||!data.ok||!Array.isArray(data.items))throw Error('load');
+      if(!alive())return;
+      items=data.items;for(const token of selected)if(!items.some(x=>x.token===token))selected.delete(token);
+      draw();
+    }
+    async function change(action){
+      if(busy||!selected.size||!alive())return;
+      const tokens=[...selected];
+      if(action==='purge'&&!window.confirm('Окончательно удалить '+tokens.length+' записей? Восстановление из корзины будет невозможно.'))return;
+      busy=true;status.textContent='Выполняется…';draw();
+      try{
+        const response=await fetch('/api/trash/batch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,tokens})});
+        const data=await response.json();if(!response.ok||!Array.isArray(data.results))throw Error('write');
+        if(!alive())return;
+        const successes=data.results.filter(x=>x.ok),failed=data.results.filter(x=>!x.ok);
+        for(const x of successes)selected.delete(x.token);
+        if(successes.length&&action==='restore')window.NPWorkspace?.sync?.();
+        await load();
+        status.textContent='Успешно: '+successes.length+(failed.length?' · Ошибок: '+failed.length+' · '+String(failed[0].error||''):'')+(successes.some(x=>x.paused)?' · Просроченное напоминание на паузе':'');
+      }catch(_){if(alive())status.textContent='Не удалось подтвердить действие. Открой корзину заново для проверки.';}
+      finally{busy=false;if(alive())draw();}
+    }
+    all.onclick=()=>{const rows=visible();if(rows.every(x=>selected.has(x.token)))rows.forEach(x=>selected.delete(x.token));else for(const item of rows){if(selected.size>=100)break;selected.add(item.token);}draw();};
+    restore.onclick=()=>change('restore');purge.onclick=()=>change('purge');
+    filter.onchange=query.oninput=()=>{selected.clear();draw();};
+    sync();
+    try{await load();if(alive())status.textContent='Всего записей: '+items.length;}
+    catch(_){if(alive())status.textContent='Не удалось загрузить корзину. Проверь соединение.';}
+  };
   N.configurePins=function(){
     const sheet=actionDialog('Быстрые вкладки'), ids=pinIds().filter(id=>availableTabs().some(b=>b.dataset.tab===id)), list=make('div');
     sheet.append(make('p','До пяти разделов. Остальные доступны через «Разделы». Настройки этого устройства.'),list);
