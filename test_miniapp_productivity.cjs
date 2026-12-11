@@ -57,7 +57,9 @@ function fixture(changes={}) {
   const root=w.document.getElementById('np-productivity');
   assert.ok(root);
   assert.equal(root.open,false,'planning workspace stays closed on Today');
-  assert.ok(w.document.getElementById('np-productivity-launch'));
+  assert.equal(w.document.getElementById('np-productivity-launch'),null);
+  assert.equal(w.document.getElementById('today-quick-entry').children.length,2);
+  assert.equal(typeof w.NPProductivity.open,'function');
   const open=async (tab)=>{
     root.open=true;
     root.dispatchEvent(new w.Event('toggle'));
@@ -128,7 +130,7 @@ test('home displays six compact action cards and avoids loading APIs until selec
     assert.equal(f.root.querySelector('.np-productivity-back').hidden,true);
     f.root.open=false;
     f.root.dispatchEvent(new f.w.Event('toggle'));
-    f.w.document.getElementById('np-productivity-launch').click();
+    assert.equal(f.w.NPProductivity.open(),true);
     await tick();await tick();
     assert.equal(nav.hidden,false,'reopening should always show the card home');
   }finally{f.dom.window.close();}

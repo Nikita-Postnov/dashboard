@@ -1,0 +1,23 @@
+name: Planning entry cleanup
+on:
+  pull_request:
+    paths:
+      - miniapp_productivity.js
+      - miniapp_overview.js
+      - miniapp.html
+      - test_miniapp_productivity.cjs
+      - test_miniapp_overview.cjs
+      - .github/workflows/planning-entry.yml
+  workflow_dispatch:
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: node --check miniapp_productivity.js && node --check miniapp_overview.js
+      - run: node --test test_miniapp_productivity.cjs test_miniapp_overview.cjs test_miniapp_next.cjs

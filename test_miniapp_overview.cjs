@@ -279,3 +279,21 @@ test('mobile action rows keep favorite on the right and categories collapse inde
   assert.match(style,/grid-template-columns:minmax\(0,1fr\);gap:5px/);
   assert.match(style,/@media\(min-width:580px\)/);
 });
+
+test('planning is available only through the existing actions menu, not a new Today button', () => {
+  const f=fixture(null,navigationMarkup());
+  try {
+    let opened=0;
+    f.window.NPProductivity={open:()=>{opened++;return true;}};
+    const menu=openCenter(f.window);
+    assert.equal(f.window.document.getElementById('np-productivity-launch'),null);
+    const action=menu.querySelector('[data-action-id="planning-tools"]');
+    assert.ok(action);
+    action.click();
+    assert.equal(opened,1);
+    assert.equal(f.navigation.at(-1)[0],'today');
+    assert.equal(menu.hidden,true);
+    f.window.document.querySelector('[data-tab="today"]').classList.add('np-tab-hidden');
+    assert.equal(f.window.NPMiniappOverview.listActions().some(a=>a.id==='planning-tools'),false);
+  } finally {f.dom.window.close();}
+});

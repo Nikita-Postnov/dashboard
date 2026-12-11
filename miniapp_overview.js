@@ -119,6 +119,9 @@
         search:item.title + ' ' + (item.keywords || '')
       });
     });
+    if (allowed.has('today') && typeof window.NPProductivity?.open === 'function') {
+      actions.push({id:'planning-tools', title:'📅 Планирование и цели', group:'organize', search:'Планирование и цели проекты бюджеты'});
+    }
     nav.forEach(function (el) {
       var id = el.dataset.tab;
       if (!allowed.has(id)) return;
@@ -249,6 +252,11 @@
       if (typeof window.showTab !== 'function') return false;
       closeActions();
       window.showTab(tab);
+    } else if (type === 'planning-tools') {
+      if (typeof window.NPProductivity?.open !== 'function' || typeof window.showTab !== 'function') return false;
+      closeActions();
+      window.showTab('today');
+      if (!window.NPProductivity.open()) return false;
     } else if (type === 'voice' || type === 'text') {
       if (typeof window.qaddOpen !== 'function') return false;
       closeActions();
