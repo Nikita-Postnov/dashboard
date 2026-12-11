@@ -6,6 +6,7 @@ The caller's user ID is taken only from request.state.uid.
 from __future__ import annotations
 
 import asyncio
+from datetime import date
 import json
 import os
 import re
@@ -240,10 +241,28 @@ def _hit(kind, rid, text, query, **more):
             "full_text": str(text or "")[:4000], **more}
 
 
-def unified_search(uid, query, env, path=CHAT_DB, limit=12):
+def unified_search(uid, query, env, path=CHAT_DB, limit=12, after="", before=""):
     query = " ".join(query.split())
     if not 2 <= len(query) <= 150:
         raise ValueError("Запрос: от 2 до 150 символов")
+    for value in (after, before):
+        if value:
+            try:
+                if date.fromisoformat(value).isoformat() != value:
+                    raise ValueError()
+            except ValueError:
+                raise ValueError("Неверная дата фильтра")
+    if after and before and after > before:
+        raise ValueError("Начальная дата позже конечной")
+
+    def top(ranked):
+        def in_range(hit):
+            if not (after or before):
+                return True
+            day = str(hit.get("date") or "")[:10]
+            return bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", day)) and (not after or day >= after) and (not before or day <= before)
+        return [hit for _, hit in sorted(ranked, key=lambda x: x[0], reverse=True) if in_range(hit)][:limit]
+
     forms = _query_forms(query)
     groups = {name: [] for name in _GROUPS}
     store = env["_record_features"]
@@ -268,7 +287,7 @@ def unified_search(uid, query, env, path=CHAT_DB, limit=12):
                     date=item.get("datetime_local") or item.get("created_at") or "",
                     list=item.get("list") or "")))
         ranked.sort(key=lambda item: item[0], reverse=True)
-        groups[kind] = [item for _, item in ranked[:limit]]
+        groups[kind] = top(ranked)
 
     main_path = env["DB_PATH"]
     conn = sqlite3.connect(str(main_path), timeout=8)
@@ -285,7 +304,7 @@ def unified_search(uid, query, env, path=CHAT_DB, limit=12):
                 if strength:
                     ranked.append((strength, _hit("expenses", row["id"], desc, query, date=row["day"])))
             ranked.sort(key=lambda item: item[0], reverse=True)
-            groups["expenses"] = [item for _, item in ranked[:limit]]
+            groups["expenses"] = top(ranked)
         except sqlite3.OperationalError as exc:
             if "no such table" not in str(exc):
                 raise
@@ -300,7 +319,7 @@ def unified_search(uid, query, env, path=CHAT_DB, limit=12):
                     ranked.append((strength, _hit("calendar", row["id"], row["text"],
                                                   query, date=row["datetime_local"])))
             ranked.sort(key=lambda item: item[0], reverse=True)
-            groups["calendar"] = [item for _, item in ranked[:limit]]
+            groups["calendar"] = top(ranked)
         except sqlite3.OperationalError as exc:
             if "no such table" not in str(exc):
                 raise
@@ -315,7 +334,10 @@ def unified_search(uid, query, env, path=CHAT_DB, limit=12):
                 strength = _match_score(text, forms)
                 if strength:
                     ranked.append((strength, _hit("subs", item["id"], text, query, date=item.get("next_charge") or "")))
-            groups["subs"] = [item for _, item in sorted(ranked, key=lambda x: x[0], reverse=True)[:limit]]
+            groups["subs"] = top(ranked)
+    except HTTPException as exc:
+        if exc.status_code != 503:
+            raise
     except sqlite3.OperationalError as exc:
         if "no such table" not in str(exc):
             raise
@@ -329,7 +351,7 @@ def unified_search(uid, query, env, path=CHAT_DB, limit=12):
             strength = _match_score(text, forms)
             if strength:
                 ranked.append((strength, _hit("colleagues", row["id"], text, query)))
-        groups["colleagues"] = [item for _, item in sorted(ranked, key=lambda x: x[0], reverse=True)[:limit]]
+        groups["colleagues"] = top(ranked)
     except sqlite3.OperationalError as exc:
         if "no such table" not in str(exc):
             raise
@@ -352,7 +374,7 @@ def unified_search(uid, query, env, path=CHAT_DB, limit=12):
                 ranked.append((strength, _hit("gpt", chat["id"], match, query,
                                               title=chat.get("title", "Чат"))))
         ranked.sort(key=lambda item: item[0], reverse=True)
-        groups["gpt"] = [item for _, item in ranked[:limit]]
+        groups["gpt"] = top(ranked)
     finally:
         conn.close()
     return {"ok": True, "q": query, "groups": groups,
@@ -371,8 +393,8 @@ def register(app, env):
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.get("/api/miniapp/unified-search")
-    async def miniapp_unified_search(q: str, request: Request):
+    async def miniapp_unified_search(q: str, request: Request, after: str = "", before: str = ""):
         try:
-            return await asyncio.to_thread(unified_search, request.state.uid, q, env)
+            return await asyncio.to_thread(unified_search, request.state.uid, q, env, after=after, before=before)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
