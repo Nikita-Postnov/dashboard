@@ -19,6 +19,7 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 final class OfflineStore {
+    private static final Object GUARD = new Object();
     private static final String ALIAS = "npcore-offline-v1";
     private static final int LIMIT = 8*1024*1024;
     private static final long TTL = 24*60*60*1000L;
@@ -67,7 +68,7 @@ final class OfflineStore {
             }
         }
     }
-    synchronized void save(String origin,String token,JSONObject snapshot) throws Exception {
+    void save(String origin,String token,JSONObject snapshot) throws Exception { synchronized(GUARD) {
         if(!enabled())throw new IllegalStateException("Offline disabled");
         validate(snapshot);
         long now=System.currentTimeMillis();
@@ -92,8 +93,8 @@ final class OfflineStore {
                 file.finishWrite(out);
             }catch(Exception e){if(out!=null)file.failWrite(out);throw e;}
         }finally{java.util.Arrays.fill(raw,(byte)0);}
-    }
-    synchronized JSONObject load(String origin,String token) throws Exception {
+    }}
+    JSONObject load(String origin,String token) throws Exception { synchronized(GUARD) {
         if(!enabled())return null;
         if(!file.getBaseFile().exists()&&!new File(file.getBaseFile().getPath()+".bak").exists())return null;
         try{
@@ -118,16 +119,16 @@ final class OfflineStore {
                 validate(result);return result;
             }finally{java.util.Arrays.fill(raw,(byte)0);}
         }catch(Exception e){clearData();throw e;}
-    }
-    synchronized boolean enable(){
+    }}
+    boolean enable(){ synchronized(GUARD){
         return lockEnabled()&&prefs.edit().putBoolean("offline_records",true).commit();
-    }
-    synchronized void disable(){
+    }}
+    void disable(){ synchronized(GUARD){
         prefs.edit().remove("offline_records").commit();
         clearData();
-    }
-    synchronized void clearData(){
+    }}
+    void clearData(){ synchronized(GUARD){
         file.delete();
         try{keys().deleteEntry(ALIAS);}catch(Exception ignored){}
-    }
+    }}
 }
