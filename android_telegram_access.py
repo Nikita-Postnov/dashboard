@@ -1,4 +1,4 @@
-"""Owner-scoped Android Telegram chat selection. No Telegram sessions or messages stored."""
+"""Owner-scoped chat selection and explicit unsent drafts. No Telegram sessions or received messages stored."""
 import os
 import re
 import stat
@@ -37,7 +37,7 @@ def verify_telegram_account(owner, actual):
 
 
 class Selection:
-    """Only chat identifiers and notification preferences, scoped to a verified owner."""
+    """Chat identifiers, preferences and unsent drafts, scoped to a verified owner."""
 
     def __init__(self, owner, actual_telegram_id, directory=DEFAULT_DIR):
         verify_telegram_account(owner, actual_telegram_id)
@@ -66,6 +66,10 @@ class Selection:
                     notify INTEGER NOT NULL DEFAULT 1 CHECK(notify IN (0,1)),
                     PRIMARY KEY(owner,peer)
                 )""")
+                conn.execute("""CREATE TABLE IF NOT EXISTS drafts (
+                    owner TEXT NOT NULL, peer TEXT NOT NULL, body TEXT NOT NULL,
+                    PRIMARY KEY(owner,peer)
+                )""")
                 yield conn
         finally:
             conn.close()
@@ -87,8 +91,9 @@ class Selection:
     def remove(self, value):
         # Local selection only. This must never invoke Telegram deletion.
         with self._db() as conn:
-            conn.execute("DELETE FROM selected WHERE owner=? AND peer=?",
-                         (self.owner, peer_id(value)))
+            value = peer_id(value)
+            conn.execute("DELETE FROM selected WHERE owner=? AND peer=?", (self.owner, value))
+            conn.execute("DELETE FROM drafts WHERE owner=? AND peer=?", (self.owner, value))
 
     def require_selected(self, value):
         value = peer_id(value)
@@ -108,3 +113,23 @@ class Selection:
                                   (int(enabled), self.owner, value))
             if cursor.rowcount != 1:
                 raise HTTPException(404, "Чат недоступен")
+
+    def drafts(self):
+        with self._db() as conn:
+            return {p: body for p, body in conn.execute(
+                "SELECT d.peer,d.body FROM drafts d JOIN selected s ON s.owner=d.owner AND s.peer=d.peer WHERE d.owner=?",
+                (self.owner,))}
+
+    def save_draft(self, value, body):
+        value = peer_id(value)
+        if type(body) is not str or len(body) > 4096:
+            raise ValueError("Invalid draft")
+        with self._db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not conn.execute("SELECT 1 FROM selected WHERE owner=? AND peer=?", (self.owner, value)).fetchone():
+                raise HTTPException(404, "Чат недоступен")
+            if body:
+                conn.execute("INSERT INTO drafts(owner,peer,body) VALUES(?,?,?) ON CONFLICT(owner,peer) DO UPDATE SET body=excluded.body",
+                             (self.owner, value, body))
+            else:
+                conn.execute("DELETE FROM drafts WHERE owner=? AND peer=?", (self.owner, value))
