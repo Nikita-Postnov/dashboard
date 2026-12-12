@@ -327,7 +327,14 @@ def test_widget_summary_and_quick_script_scope(client, monkeypatch):
     assert client.get(script,headers=cookie(owner)).status_code==200
     assert client.get(script,headers=cookie(other)).status_code==403
     assert client.get(script,headers=signed()).status_code==403
-    assert script in client.get("/android/app",headers=cookie(owner)).text
+    owner_page = client.get("/android/app",headers=cookie(owner))
+    assert owner_page.status_code == 200 and script in owner_page.text
+    assert "/api/android/assistant/" not in owner_page.text
+    for path in ("ui.js", "context", "ask", "reminder-lookup", "automation"):
+        route = "/api/android/assistant/" + path
+        response = client.get(route, headers=cookie(owner)) if path == "ui.js" else client.post(route, headers=cookie(owner), json={})
+        assert response.status_code in (403, 404, 405)
+    assert not any(getattr(route, "path", "").startswith("/api/android/assistant/") for route in D.app.routes)
     assert script not in client.get("/android/app",headers=cookie(other)).text
     assert client.post("/api/android/revoke",headers=signed(),json={"device_id":owner["device_id"]}).status_code==200
     assert client.get(path,headers=bearer(owner)).status_code==401
@@ -353,3 +360,14 @@ def test_widget_counts_moscow_day_boundary(hour, minute):
     ]
     assert widget_counts([{"done":False},{"done":True}],records,ts) == {
         "tasks":1,"reminders":2,"updated":ts}
+
+def test_removed_android_assistant_does_not_leave_chat_actions_or_scheduler():
+    root = Path(__file__).parent
+    for name in ("android_assistant_ui.js", "npcore_assistant.py", "npcore_automation.py"):
+        assert not (root / name).exists()
+    source = (root / "android_telegram_ui.js").read_text(encoding="utf-8")
+    assert "NPCoreAssistantOpenMessage" not in source
+    assert "NPCoreAutomationMatch" not in source
+    assert "Разобрать сообщение в NPCore AI" not in source
+    assert "function createFromMessage(" in source
+    assert "NPCoreNativeQuick" in source
