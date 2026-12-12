@@ -37,7 +37,7 @@ def test_notification_modes_default_private_and_cancel_stale_results():
     source = (JAVA / "TelegramNotifyJob.java").read_text()
     api = (JAVA / "Api.java").read_text()
     assert 'getString("notification_preview", "hidden")' in source
-    assert 'preview.equals(previewMode(this))' in source
+    assert 'preview.equals(previewMode(c))' in source
     assert '"none".equals(preview)' in source
     assert "nm.cancel(NOTICE)" in source
     assert "Notification.VISIBILITY_SECRET" in source
