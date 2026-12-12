@@ -225,6 +225,51 @@ def register(app, env):
         except ValueError as error:
             return JSONResponse({'ok': False, 'error': str(error)}, status_code=422)
 
+    @app.post('/api/android/offline-create')
+    async def offline_create(request: Request):
+        import android_app_api as android
+        import android_sessions as sessions
+        authorization = request.headers.get("Authorization", "")
+        if not authorization.startswith("Bearer "):
+            raise HTTPException(401, "Android session required")
+        try:
+            uid = await asyncio.to_thread(android.credential_store(env).authenticate_full, authorization[7:])
+        except sessions.AccessDenied:
+            raise HTTPException(401, "Android session required") from None
+        if type(uid) is not int or not android.owner_allowed(env, uid):
+            raise HTTPException(403, "Только для владельца")
+        raw = bytearray()
+        async for part in request.stream():
+            if len(raw) + len(part) > 32768:
+                raise HTTPException(413, "Слишком большая запись")
+            raw.extend(part)
+        try:
+            body = json.loads(raw)
+            if not isinstance(body, dict) or set(body) != {"kind", "text", "request_id"}:
+                raise ValueError()
+            kind, text, token = body["kind"], body["text"], body["request_id"]
+            if kind not in ("note", "todo") or type(text) is not str or not 1 <= len(text.strip()) <= 4000 or len(text) > 4000:
+                raise ValueError()
+            if type(token) is not str or not re.fullmatch(r"[a-f0-9]{32}", token):
+                raise ValueError()
+        except (ValueError, TypeError):
+            raise HTTPException(422, "Некорректная запись") from None
+        try:
+            if await asyncio.to_thread(android.credential_store(env).authenticate_full, authorization[7:]) != uid:
+                raise HTTPException(403, "Только для владельца")
+        except sessions.AccessDenied:
+            raise HTTPException(401, "Android session required") from None
+        request.state.uid = uid
+        context = env["_REQ_UID"]
+        reset = context.set(uid)
+        try:
+            path = "/api/notes" if kind == "note" else "/api/todos"
+            result = await create({"path": path, "body": {"text": text.strip()}, "request_id": token}, request)
+            result.headers["Cache-Control"] = "no-store"
+            return result
+        finally:
+            context.reset(reset)
+
     @app.post('/api/workspace/update')
     async def update(body: dict, request: Request):
         try:
