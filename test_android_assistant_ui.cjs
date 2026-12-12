@@ -22,7 +22,7 @@ function setup(owner=true){
   };
   w.NPCoreNativeQuick={begin:value=>{drafts.push(value);return true;},finish:()=>true};
   w.eval(code);
-  const press=async text=>{const b=[...w.document.querySelectorAll('button')].find(x=>x.textContent===text);assert.ok(b,text);b.click();for(let i=0;i<5;i++)await tick();};
+  const press=async text=>{const b=[...w.document.querySelectorAll('button')].find(x=>(x.textContent===text||x.firstChild?.textContent===text)&&!x.closest('[hidden]'));assert.ok(b,text);b.click();for(let i=0;i<5;i++)await tick();};
   const consent=()=>[...w.document.querySelectorAll('#np-assistant-dialog label')].find(x=>x.textContent.includes('Разрешаю передачу')).querySelector('input');
   return {dom,w,calls,drafts,press,consent};
 }
@@ -37,6 +37,7 @@ test('local rules and summary never call AI without consent',async()=>{
     assert.equal(calls[0].payload.include_text,false);
     assert.deepEqual(calls[0].payload.sections,['tasks','reminders']);
     assert.equal(w.document.querySelector('img'),null);
+    await press('💬 Спросить помощника');
     const [question,context]=w.document.querySelectorAll('#np-assistant-dialog textarea');
     question.value='Что сегодня?';await press('Отправить AI');assert.equal(calls.length,1);
     consent().checked=true;context.value='Changed';context.dispatchEvent(new w.Event('input'));
@@ -60,6 +61,8 @@ test('selected message requires consent and does not fetch private records',asyn
     consent().checked=true;await press('Отправить AI');
     assert.equal(calls[0].payload.context,'private message');
     assert.equal(w.NPCoreAssistantBack(),true);
+    assert.equal(w.document.querySelector('[data-page=home]').hidden,false);
+    assert.equal(w.NPCoreAssistantBack(),true);
     assert.equal(w.document.getElementById('np-assistant-dialog').childElementCount,0);
   }finally{dom.window.close();}
 });
@@ -67,6 +70,7 @@ test('incoming phrase rule is owner-scoped and does not save messages',async()=>
   const {dom,w,calls,press}=setup();
   try{
     await press('NPCore AI · Помощник и правила');
+    await press('📋 Мои правила');
     w.document.querySelector('#np-assistant-dialog input[type=text]').value='сделать до';
     w.document.querySelector('#np-assistant-dialog select').value='reminder';
     await press('Сохранить правило чата');
@@ -85,7 +89,7 @@ test('server schedules are opt-in, time-scoped and saved with version',async()=>
   const {dom,w,calls,press}=setup();
   try{
     await press('NPCore AI · Помощник и правила');
-    await press('Загрузить расписание и журнал');
+    await press('🕒 Расписание');
     const configCall=calls.find(c=>c.url.endsWith('/automation'));
     assert.deepEqual(configCall.payload,{op:'get'});
     const daily=[...w.document.querySelectorAll('label')].find(l=>l.textContent==='Ежедневная сводка').querySelector('input');
@@ -99,4 +103,34 @@ test('server schedules are opt-in, time-scoped and saved with version',async()=>
     assert.equal(save.payload.rules.overdue.enabled,false);
     assert.ok(!calls.some(c=>c.url.endsWith('/ask')));
   }finally{dom.window.close();}
+});
+
+test('assistant menu separates screens, preserves draft and loads schedules only on demand',async()=>{
+ const {dom,w,calls,press}=setup();
+ try{
+   await press('NPCore AI · Помощник и правила');
+   const visible=()=>[...w.document.querySelectorAll('.na-page')].filter(x=>!x.hidden).map(x=>x.dataset.page);
+   assert.deepEqual(visible(),['home']);assert.equal(calls.filter(x=>x.url.endsWith('/automation')).length,0);
+   await press('💬 Спросить помощника');assert.deepEqual(visible(),['ask']);
+   const question=w.document.querySelector('[data-page=ask] textarea');question.value='Мой черновик';
+   await press('← Назад');assert.deepEqual(visible(),['home']);
+   await press('📋 Мои правила');assert.deepEqual(visible(),['rules']);
+   await press('← Назад');await press('💬 Спросить помощника');assert.equal(question.value,'Мой черновик');
+   assert.equal(w.NPCoreAssistantBack(),true);await press('🕒 Расписание');
+   assert.deepEqual(visible(),['schedule']);assert.equal(calls.filter(x=>x.url.endsWith('/automation')).length,1);
+   await press('← Назад');await press('🗂 Журнал');assert.deepEqual(visible(),['journal']);
+   assert.equal(calls.filter(x=>x.url.endsWith('/automation')).length,1);
+   assert.equal(calls.filter(x=>x.url.endsWith('/ask')).length,0);
+ }finally{dom.window.close();}
+});
+test('chat rule can be disabled without losing other local preferences',async()=>{
+ const {dom,w,press}=setup();
+ try{
+   await press('NPCore AI · Помощник и правила');await press('📋 Мои правила');
+   const input=w.document.getElementById('na-keyword');input.value='проверка';
+   await press('Сохранить правило чата');assert.equal(w.NPCoreAutomationMatch({out:false,text:'Проверка'}),'todo');
+   await press('Отключить правило');assert.equal(input.value,'');
+   assert.equal(w.NPCoreAutomationMatch({out:false,text:'Проверка'}),null);
+   assert.equal(JSON.parse(w.localStorage.getItem('personal_v2:42:assistant_rules_v1')).overdue,true);
+ }finally{dom.window.close();}
 });
