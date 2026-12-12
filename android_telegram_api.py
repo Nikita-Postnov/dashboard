@@ -39,7 +39,9 @@ async def rpc(owner, op, **args):
     return result["data"]
 
 
-async def notification_status(owner):
+async def notification_status(owner, preview="hidden"):
+    if preview not in ("hidden", "sender", "full"):
+        raise ValueError("Invalid notification mode")
     verified = await rpc(owner, "identity")
     store = access.Selection(owner, verified["owner"], access.DEFAULT_DIR)
     if (await asyncio.to_thread(store.privacy))["notifications"] == "none":
@@ -50,9 +52,24 @@ async def notification_status(owner):
         return {"chats": []}
     catalog = await rpc(owner, "catalog")
     access.verify_telegram_account(owner, catalog["owner"])
-    return {"chats": [{"peer_id": x["peer_id"], "last_id": x["last_id"],
-                       "unread": x["unread"]} for x in catalog["dialogs"]
-                      if x["peer_id"] in enabled]}
+    enabled &= {x["peer_id"] for x in await asyncio.to_thread(store.list) if x["notifications"]}
+    if (await asyncio.to_thread(store.privacy))["notifications"] == "none":
+        return {"chats": []}
+    chats = []
+    for x in catalog["dialogs"]:
+        if x["peer_id"] not in enabled:
+            continue
+        row = {"peer_id": x["peer_id"], "last_id": x["last_id"], "unread": x["unread"]}
+        if preview != "hidden" and x["unread"] > 0 and x.get("last_out") is False:
+            title = x.get("title")
+            if isinstance(title, str):
+                row["title"] = " ".join(title.split())[:100]
+            if preview == "full":
+                body = x.get("last_text")
+                if isinstance(body, str):
+                    row["text"] = " ".join(body.split())[:240]
+        chats.append(row)
+    return {"chats": chats}
 
 
 def register(app, ns):
@@ -68,7 +85,10 @@ def register(app, ns):
         if type(owner) is not int or not android.owner_allowed(ns, owner):
             raise HTTPException(403, "Только для владельца")
         try:
-            result = await notification_status(owner)
+            preview = request.headers.get("X-NPCore-Notification-Preview", "hidden")
+            if preview not in ("hidden", "sender", "full"):
+                raise HTTPException(422, "Недопустимый режим уведомлений")
+            result = await notification_status(owner, preview)
         except (ValueError, KeyError, OSError, access.sqlite3.Error):
             raise HTTPException(503, "Telegram недоступен") from None
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
