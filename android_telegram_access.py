@@ -70,6 +70,11 @@ class Selection:
                     owner TEXT NOT NULL, peer TEXT NOT NULL, body TEXT NOT NULL,
                     PRIMARY KEY(owner,peer)
                 )""")
+                conn.execute("""CREATE TABLE IF NOT EXISTS privacy (
+                    owner TEXT PRIMARY KEY, read_lock INTEGER NOT NULL CHECK(read_lock IN (0,1)),
+                    hide_previews INTEGER NOT NULL CHECK(hide_previews IN (0,1)),
+                    notifications TEXT NOT NULL CHECK(notifications IN ('hidden','none'))
+                )""")
                 yield conn
         finally:
             conn.close()
@@ -133,3 +138,17 @@ class Selection:
                              (self.owner, value, body))
             else:
                 conn.execute("DELETE FROM drafts WHERE owner=? AND peer=?", (self.owner, value))
+
+
+    def privacy(self):
+        with self._db() as conn:
+            row = conn.execute("SELECT read_lock,hide_previews,notifications FROM privacy WHERE owner=?", (self.owner,)).fetchone()
+        return {"read_lock": bool(row[0]), "hide_previews": bool(row[1]), "notifications": row[2]} if row else {"read_lock": False, "hide_previews": False, "notifications": "hidden"}
+
+    def set_privacy(self, read_lock, hide_previews, notifications):
+        if type(read_lock) is not bool or type(hide_previews) is not bool or notifications not in ("hidden", "none"):
+            raise ValueError("Invalid privacy setting")
+        with self._db() as conn:
+            conn.execute("INSERT INTO privacy VALUES(?,?,?,?) ON CONFLICT(owner) DO UPDATE SET read_lock=excluded.read_lock,hide_previews=excluded.hide_previews,notifications=excluded.notifications",
+                         (self.owner, int(read_lock), int(hide_previews), notifications))
+        return {"read_lock": read_lock, "hide_previews": hide_previews, "notifications": notifications}
