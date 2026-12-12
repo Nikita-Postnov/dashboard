@@ -5803,7 +5803,7 @@ window.toggleVoiceCreate = async function (kind) {
         if (MediaRecorder.isTypeSupported(cands[i])) { mime = cands[i]; break; }
       }
     }
-    var rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+    var rec = window.NPCoreAndroidCreateAudioRecorder ? window.NPCoreAndroidCreateAudioRecorder(stream, mime ? { mimeType: mime } : undefined) : (mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream));
     window._vcRec = rec;
     window._vcChunks = [];
 
@@ -18805,7 +18805,7 @@ window._qcSetBusy = function (busy) {
           if (MediaRecorder.isTypeSupported(cands[i])) { mime = cands[i]; break; }
         }
       }
-      var rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      var rec = window.NPCoreAndroidCreateAudioRecorder ? window.NPCoreAndroidCreateAudioRecorder(stream, mime ? { mimeType: mime } : undefined) : (mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream));
       window._mediaRec = rec;
       window._recChunks = [];
 
@@ -21035,7 +21035,7 @@ window.qaddMic = async function () {
     }
     var mime = '', cands = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
     for (var i = 0; window.MediaRecorder && i < cands.length; i++) if (MediaRecorder.isTypeSupported(cands[i])) { mime = cands[i]; break; }
-    var rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream), chunks = [];
+    var rec = window.NPCoreAndroidCreateAudioRecorder ? window.NPCoreAndroidCreateAudioRecorder(stream, mime ? { mimeType: mime } : undefined) : (mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream)), chunks = [];
     window._qaRec = rec; window._qaCancel = false;
     var silenceCleanup = null;
     rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
@@ -21067,7 +21067,7 @@ window.qaddMic = async function () {
     };
     rec.start();
     btn.classList.add('rec'); btn.textContent = '⏹';
-    if (window.NPVoiceSilence && typeof window.NPVoiceSilence.start === 'function') {
+    if (!(window.NPCoreAndroidIsCapturedAudio && window.NPCoreAndroidIsCapturedAudio(stream)) && window.NPVoiceSilence && typeof window.NPVoiceSilence.start === 'function') {
       silenceCleanup = window.NPVoiceSilence.start(stream, rec, function () {
         window._qaCancel = true;
         toast('Не услышал команду. Попробуй ещё раз');
@@ -21380,7 +21380,7 @@ window._voiceToText = async function (btn, onText) {        // 🎤 → Whisper 
     var stream = await (window.NPCoreAndroidAcquireAudio ? window.NPCoreAndroidAcquireAudio() : navigator.mediaDevices.getUserMedia({ audio: true }));
     var mime = '', cands = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
     for (var i = 0; window.MediaRecorder && i < cands.length; i++) if (MediaRecorder.isTypeSupported(cands[i])) { mime = cands[i]; break; }
-    var rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream), chunks = [];
+    var rec = window.NPCoreAndroidCreateAudioRecorder ? window.NPCoreAndroidCreateAudioRecorder(stream, mime ? { mimeType: mime } : undefined) : (mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream)), chunks = [];
     btn._rec = rec;
     var label = btn.textContent;
     rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };

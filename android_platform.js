@@ -14,12 +14,82 @@
   }
   if(/\bNPCoreAndroidMedia\/1\b/.test(navigator.userAgent||'')){
     window.NPCoreAndroidMediaError=e=>{
+      if(e?.name==='NPCoreCaptureCancelled'||e?.name==='NPCoreNativeFailure')return e.message;
       if(e?.name==='NPCorePermissionPending')return 'Подтверди разрешение Android, затем нажми микрофон ещё раз.';
       if(e?.name==='NPCorePermissionBusy')return 'Дождись завершения запроса разрешения.';
       if(e?.name==='NotAllowedError'||e?.name==='SecurityError')return 'Доступ к микрофону отклонён. Проверь разрешения NPCore и системный переключатель микрофона.';
       if(e?.name==='NotReadableError'||e?.name==='AbortError')return 'Микрофон занят или недоступен. Закрой другие приложения записи.';
       if(e?.name==='NotFoundError'||e?.name==='OverconstrainedError')return 'Микрофон не найден.';
       return 'Не удалось начать запись. Проверь Android System WebView.';
+    };
+    const nativeAudio=/\bNPCoreAndroidNativeRecord\/1\b/.test(navigator.userAgent||'');
+    const captured=new WeakMap();
+    let capturingAudio=false;
+    const nativeCommand=value=>prompt('NPCore:chat-record:v1',value);
+    const mediaFailure=(name,message)=>Object.assign(Error(message),{name});
+    const nativeFailure=result=>{
+      const labels={permission:'Доступ Android к микрофону отклонён.',microphone:'Android не смог открыть микрофон.',prepare:'Не удалось подготовить нативный аудиокодек.',start:'Android не смог начать запись.',stop:'Запись слишком короткая или не завершилась.',recorder:'Ошибка нативного MediaRecorder.',dialog:'Не удалось открыть окно записи Android.'};
+      return mediaFailure('NPCoreNativeFailure',labels[(result||'').split(':')[1]]||'Не удалось выполнить нативную запись.');
+    };
+    async function acquireNativeAudio(){
+      if(capturingAudio)throw mediaFailure('NPCorePermissionBusy','Запись уже открыта');
+      capturingAudio=true;
+      let id=null;
+      try{
+        const answer=nativeCommand('begin:audio');
+        if(answer==='busy')throw mediaFailure('NPCorePermissionBusy','Запись уже открыта');
+        if(!/^ok:[a-f0-9-]{36}$/.test(answer||''))throw nativeFailure(answer);
+        id=answer.slice(3);
+        let result;
+        for(;;){
+          if(document.hidden)throw mediaFailure('NPCoreCaptureCancelled','Запись отменена');
+          result=nativeCommand('state:'+id);
+          if(result!=='pending'&&result!=='recording')break;
+          await new Promise(resolve=>setTimeout(resolve,150));
+        }
+        if(result==='cancelled'||result===null)throw mediaFailure('NPCoreCaptureCancelled','Запись отменена');
+        if(!/^ready:\d+$/.test(result||''))throw nativeFailure(result);
+        const size=Number(result.slice(6)),chunk=48*1024;
+        if(!Number.isSafeInteger(size)||size<1||size>8*1024*1024)throw mediaFailure('NPCoreNativeFailure','Неверный размер записи.');
+        const bytes=new Uint8Array(size);
+        for(let offset=0;offset<size;offset+=chunk){
+          if(document.hidden)throw mediaFailure('NPCoreCaptureCancelled','Запись отменена');
+          const data=atob(nativeCommand('read:'+id+':'+offset)||'');
+          if(data.length!==Math.min(chunk,size-offset))throw mediaFailure('NPCoreNativeFailure','Не удалось полностью прочитать запись.');
+          for(let i=0;i<data.length;i++)bytes[offset+i]=data.charCodeAt(i);
+          if(offset&&offset%(chunk*8)===0)await new Promise(resolve=>setTimeout(resolve,0));
+        }
+        const stream={getTracks:()=>[{stop(){captured.delete(stream);}}]};
+        captured.set(stream,new Blob([bytes],{type:'audio/mp4'}));
+        return stream;
+      }finally{
+        if(id)try{nativeCommand('cancel:'+id);}catch(_){}
+        capturingAudio=false;
+      }
+    }
+    window.NPCoreAndroidIsCapturedAudio=stream=>captured.has(stream);
+    window.NPCoreAndroidCreateAudioRecorder=(stream,options)=>{
+      if(!captured.has(stream))return options?new MediaRecorder(stream,options):new MediaRecorder(stream);
+      let timer=null;
+      const rec={state:'inactive',mimeType:'audio/mp4',ondataavailable:null,onstop:null,
+        start(){
+          if(rec.state!=='inactive'||!captured.has(stream))throw mediaFailure('NPCoreNativeFailure','Запись недоступна.');
+          rec.state='recording';
+          timer=setTimeout(()=>{
+            if(rec.state!=='recording')return;
+            const blob=captured.get(stream);
+            captured.delete(stream);rec.state='inactive';timer=null;
+            if(blob?.size&&!document.hidden)rec.ondataavailable?.({data:blob});
+            rec.onstop?.();
+          },0);
+        },
+        stop(){
+          if(rec.state!=='recording')return;
+          clearTimeout(timer);timer=null;captured.delete(stream);rec.state='inactive';
+          setTimeout(()=>rec.onstop?.(),0);
+        }
+      };
+      return rec;
     };
     window.NPCoreAndroidAcquireAudio=async()=>{
       const answer=prompt('NPCore:media-permissions:v1','audio');
@@ -28,6 +98,7 @@
         e.name=answer==='permission'?'NPCorePermissionPending':answer==='busy'?'NPCorePermissionBusy':'NotAllowedError';
         throw e;
       }
+      if(nativeAudio)return acquireNativeAudio();
       return navigator.mediaDevices.getUserMedia({audio:true});
     };
   }

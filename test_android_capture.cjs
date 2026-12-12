@@ -34,3 +34,55 @@ test('native microphone preflight blocks until permission granted and explains b
  const plain={window:{},navigator:{userAgent:'NPCoreAndroidFiles/1'}};
  vm.runInNewContext(js.slice(begin,end),plain);assert.equal(plain.window.NPCoreAndroidAcquireAudio,undefined);
 });
+
+
+test('owner native audio bridge bypasses WebView capture and provides completed M4A to existing handlers',async()=>{
+ const begin=js.indexOf('  if(/\\bNPCoreAndroidMedia');
+ const end=js.indexOf('  let activePopup',begin);
+ const id='12345678-1234-1234-1234-123456789abc',calls=[];
+ const c={window:{},navigator:{userAgent:'NPCoreAndroidMedia/1 NPCoreAndroidNativeRecord/1',mediaDevices:{getUserMedia(){throw Error('WebView must not be used');}}},document:{hidden:false},Blob,Uint8Array,WeakMap,setTimeout,clearTimeout,atob,prompt(name,value){
+   calls.push([name,value]);
+   if(name==='NPCore:media-permissions:v1')return 'ok';
+   if(value==='begin:audio')return 'ok:'+id;
+   if(value==='state:'+id)return 'ready:9';
+   if(value==='read:'+id+':0')return btoa('synthetic');
+   if(value==='cancel:'+id)return 'ok';
+   throw Error('Unexpected '+value);
+ }};
+ vm.runInNewContext(js.slice(begin,end),c);
+ const stream=await c.window.NPCoreAndroidAcquireAudio();
+ assert.equal(c.window.NPCoreAndroidIsCapturedAudio(stream),true);
+ assert.ok(calls.some(x=>x[1]==='cancel:'+id));
+ const recorder=c.window.NPCoreAndroidCreateAudioRecorder(stream,{mimeType:'audio/webm'});
+ assert.equal(recorder.mimeType,'audio/mp4');
+ const result=await new Promise(resolve=>{
+   let blob;recorder.ondataavailable=e=>blob=e.data;
+   recorder.onstop=()=>resolve(blob);recorder.start();
+ });
+ assert.equal(await result.text(),'synthetic');assert.equal(result.type,'audio/mp4');
+ assert.equal(recorder.state,'inactive');
+ assert.equal(c.window.NPCoreAndroidIsCapturedAudio(stream),false);
+});
+test('native audio cancellation and invalid transfers never produce a recording',async()=>{
+ const begin=js.indexOf('  if(/\\bNPCoreAndroidMedia'),end=js.indexOf('  let activePopup',begin);
+ const id='12345678-1234-1234-1234-123456789abc';
+ for(const state of ['cancelled','ready:8388609','ready:10','error:prepare']){
+   const calls=[];
+   const c={window:{},navigator:{userAgent:'NPCoreAndroidMedia/1 NPCoreAndroidNativeRecord/1',mediaDevices:{getUserMedia(){throw Error('WebView must not be used');}}},document:{hidden:false},Blob,Uint8Array,WeakMap,setTimeout,clearTimeout,atob,prompt(name,value){
+     calls.push(value);
+     if(name==='NPCore:media-permissions:v1')return 'ok';
+     if(value==='begin:audio')return 'ok:'+id;
+     if(value==='state:'+id)return state;
+     if(value==='read:'+id+':0')return btoa('synthetic');
+     if(value==='cancel:'+id)return 'ok';
+   }};
+   vm.runInNewContext(js.slice(begin,end),c);
+   await assert.rejects(c.window.NPCoreAndroidAcquireAudio(),e=>['NPCoreCaptureCancelled','NPCoreNativeFailure'].includes(e.name));
+   assert.ok(calls.includes('cancel:'+id));
+ }
+});
+test('all four shared voice input handlers select the native recorder adapter',()=>{
+ const html=fs.readFileSync('miniapp.html','utf8');
+ assert.equal((html.match(/window\.NPCoreAndroidCreateAudioRecorder \? window\.NPCoreAndroidCreateAudioRecorder\(stream/g)||[]).length,4);
+ assert.ok(html.includes('!(window.NPCoreAndroidIsCapturedAudio && window.NPCoreAndroidIsCapturedAudio(stream))'));
+});
