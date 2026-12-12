@@ -64,3 +64,36 @@ def test_permission_lifecycle_source():
     assert 'if("NPCore:media-permissions:v1".equals(message))' in source
     assert "userEdition()||token==null||vaultVisible||!quickResumed||!trustedWorkspace(view,url)" in source
     assert "NPCoreTelegramSuspendRecording" in source
+
+
+def test_recording_uses_telegram_native_attributes(tmp_path,monkeypatch):
+    import sys
+    from types import ModuleType,SimpleNamespace
+    types=ModuleType("telethon.tl.types")
+    types.DocumentAttributeAudio=lambda **kw:SimpleNamespace(**kw)
+    types.DocumentAttributeVideo=lambda **kw:SimpleNamespace(**kw)
+    for name in ("telethon","telethon.tl"):
+        module=ModuleType(name)
+        module.__path__=[]
+        monkeypatch.setitem(sys.modules,name,module)
+    monkeypatch.setitem(sys.modules,"telethon.tl.types",types)
+    directory=tmp_path/"private"
+    store=A.Selection(42,42,directory)
+    store.add("11",{"11"})
+    client=Client()
+    monkeypatch.setattr(B,"normalize_capture",lambda raw,name,kind:(b"converted-"+kind.encode(),3))
+    async def scenario():
+        bridge=B.Bridge(client,directory)
+        payload={"owner":42,"op":"upload","peer":"11","base64":base64.b64encode(b"raw").decode()}
+        await bridge.dispatch({**payload,"name":"voice.webm","capture":"audio"})
+        call=client.calls[-1]
+        assert call[:4]==("file",11,"voice.ogg",b"converted-audio")
+        assert call[4]["voice_note"] is True and call[4]["attributes"][0].voice is True
+        assert call[4]["mime_type"]=="audio/ogg"
+        await bridge.dispatch({**payload,"name":"video.webm","capture":"video"})
+        call=client.calls[-1]
+        assert call[:4]==("file",11,"video.mp4",b"converted-video")
+        assert call[4]["video_note"] is True and call[4]["attributes"][0].round_message is True
+        assert call[4]["attributes"][0].w==call[4]["attributes"][0].h==384
+        assert not any(c[0]=="read" for c in client.calls)
+    asyncio.run(scenario())
