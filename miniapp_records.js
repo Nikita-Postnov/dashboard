@@ -208,6 +208,8 @@
   R.isMutating=()=>batchBusy || pendingSteps.size>0;
   R.bulk=function(preset) {
     if(batchBusy)return;
+    const identity=()=>String(window.Telegram?.WebApp?.initDataUnsafe?.user?.id||'')+':'+String(window.NPCoreAndroidUid||'');
+    const owner=identity();
     const kind=window._selType,ids=[...window._selIds];if(!['note','todo'].includes(kind) || !ids.length){notify('Сначала выбрать записи');return;}
     const expected=ids.map(id=>({id,revision:window._selRevisions.get(id)}));
     if(expected.some(e=>!e.revision)){notify('Обновить список и повторить выбор');window.exitSelMode();return;}
@@ -215,41 +217,47 @@
     const preview=document.createElement('details'),caption=document.createElement('summary');caption.textContent='Выбранные записи';preview.append(caption);
     ids.forEach(id=>{const text=document.createElement('p');text.textContent=(cache.find(x=>x.id===id)?.text || 'Вложения').slice(0,200);preview.append(text);});box.append(preview);
     const action=document.createElement('select');action.id='record-bulk-action';action.setAttribute('aria-label','Действие');
-    const actions=kind==='todo'?{done:'Отметить выполненными',active:'Вернуть в работу',list:'Перенести в список',deadline_at:'Назначить срок',priority:'Изменить важность',delete:'Удалить'}:{tags_add:'Добавить теги',tags_remove:'Убрать теги',delete:'Удалить'};
+    const actions=kind==='todo'?{done:'Отметить выполненными',active:'Вернуть в работу',list:'Перенести в список',deadline_at:'Назначить срок',clear_deadline:'Снять сроки',shift_deadline:'Перенести сроки на дни',priority:'Изменить важность',delete:'Удалить'}:{tags_add:'Добавить теги',tags_remove:'Убрать теги',delete:'Удалить'};
     Object.entries(actions).forEach(([value,label])=>{const option=document.createElement('option');option.value=value;option.textContent=label;action.append(option);});if(preset)action.value=preset;box.append(action);
     const valueWrap=document.createElement('div');box.append(valueWrap);
     let value;
     function draw() {
       valueWrap.replaceChildren();value=null;
-      if(['done','active','delete'].includes(action.value))return;
+      if(['done','active','delete','clear_deadline'].includes(action.value))return;
       value=document.createElement(action.value==='priority'?'select':'input');value.id='record-bulk-value';
       if(action.value==='priority')Object.entries(PRIORITY).forEach(([key,text])=>{const o=document.createElement('option');o.value=key;o.textContent=text;value.append(o);});
       else if(action.value==='deadline_at')value.type='datetime-local';
+      else if(action.value==='shift_deadline'){value.type='number';value.min=-365;value.max=365;value.step=1;value.placeholder='Например, 2 или -1';}
       else {value.type='text';value.placeholder=action.value==='list'?'Имя списка':'Теги через запятую';value.maxLength=action.value==='list'?200:3000;}
-      value.setAttribute('aria-label',action.value==='deadline_at'?'Срок (МСК); пусто — убрать срок':action.value==='list'?'Список':action.value==='priority'?'Важность':'Теги');
+      value.setAttribute('aria-label',action.value==='deadline_at'?'Срок (МСК); пусто — убрать срок':action.value==='list'?'Список':action.value==='priority'?'Важность':action.value==='shift_deadline'?'Перенос в днях':'Теги');
       valueWrap.append(value);if(action.value==='deadline_at'){const hint=document.createElement('p');hint.textContent='Пусто — убрать срок';valueWrap.append(hint);}
     }
     action.onchange=draw;draw();
     const apply=button('Применить',async()=>{
-      if(batchBusy || !box.isConnected)return;
+      if(batchBusy || !box.isConnected || identity()!==owner)return;
       const selectedAction=action.value;
       let val=selectedAction==='done'?true:selectedAction==='active'?false:value?.value ?? null;
+      if(selectedAction==='clear_deadline')val=null;
+      if(selectedAction==='shift_deadline'){val=Number(val);if(!Number.isInteger(val)||!val||Math.abs(val)>365){notify('Указать целое число от −365 до 365, кроме нуля');return;}}
       if(selectedAction.startsWith('tags_'))val=String(val).split(',').map(x=>x.trim()).filter(Boolean);
       if(selectedAction==='list' && !val?.trim()){notify('Указать список');return;}
       if(!confirm(actions[selectedAction]+' для '+ids.length+' записей?'))return;
       batchBusy=true;box.querySelectorAll('button,input,select').forEach(n=>n.disabled=true);
       try {
-        const result=await request('/api/records/bulk',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:kind,ids,expected,action:selectedAction==='active'?'done':selectedAction,value:val})});
-        window.exitSelMode();$('records-sheet')?.remove();await reload(kind);
+        const result=await request('/api/records/bulk',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:kind,ids,expected,action:selectedAction==='active'?'done':selectedAction==='clear_deadline'?'deadline_at':selectedAction,value:val})});
+        if(identity()!==owner)return;
+        window.exitSelMode();if(box.isConnected)box.parentElement.remove();await reload(kind);
         if(selectedAction==='delete')window.showUndoBar?.('Удалено: '+result.count);else notify(result.count?'Изменено: '+result.count:'Уже в нужном состоянии');
-      } catch(error){notify(error.message);box.querySelectorAll('button,input,select').forEach(n=>n.disabled=false);if(error.status===409 || error.status===404){window.exitSelMode();$('records-sheet')?.remove();await reload(kind);}}
+      } catch(error){if(identity()!==owner)return;notify(error.message);box.querySelectorAll('button,input,select').forEach(n=>n.disabled=false);if(error.status===409 || error.status===404){window.exitSelMode();$('records-sheet')?.remove();await reload(kind);}}
       finally{batchBusy=false;}
     });apply.dataset.recordBulkApply='1';box.append(apply);
   };
 
   R.goto=async function(type,id) {
     $('records-sheet')?.remove();
-    const data=await request('/api/records/'+type+'/'+id).catch(e=>{notify(e.message);return null;});if(!data)return;
+    const identity=()=>String(window.Telegram?.WebApp?.initDataUnsafe?.user?.id||'')+':'+String(window.NPCoreAndroidUid||'');
+    const owner=identity();
+    const data=await request('/api/records/'+type+'/'+id).catch(e=>{if(identity()===owner)notify(e.message);return null;});if(!data||identity()!==owner)return;
     window.NPRecordQuick?.reveal(type);
     window.NPRecordQuick?.remember(type,Number(id));
     window._srGotoActive=true;
