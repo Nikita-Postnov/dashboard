@@ -8,7 +8,7 @@ const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
 function setup(owner=true,attachments=[]){
   const dom=new JSDOM('<!doctype html><html><head></head><body><div class="tabs"></div></body></html>',{url:'https://test.invalid/android/app',runScripts:'outside-only',pretendToBeVisual:true});
   const w=dom.window,calls=[];
-  let selected=[], messages=[{id:10,text:'<img src=x onerror=alert(1)>',out:false,date:'2026-12-11T12:00:00Z',sender_id:'11',media:false},...attachments];
+  const savedDrafts={};let selected=[], messages=[{id:10,text:'<img src=x onerror=alert(1)>',out:false,date:'2026-12-11T12:00:00Z',sender_id:'11',media:false},...attachments];
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
   w.confirm=()=>true;
@@ -22,11 +22,17 @@ function setup(owner=true,attachments=[]){
     assert.equal(options.cache,'no-store');
     const req=JSON.parse(options.body);calls.push(req);let data={};
     if(req.op==='list')data={selected};
+    if(req.op==='drafts')data={drafts:savedDrafts};
+    if(req.op==='save_draft'){if(req.text)savedDrafts[req.peer]=req.text;else delete savedDrafts[req.peer];}
     if(req.op==='catalog')data={dialogs:[{peer_id:'42',title:'Избранное',unread:0,is_saved:true},{peer_id:'11',title:'Test chat',unread:1,...(selected.some(x=>x.peer_id==='11')?{avatar_key:'123'}:{})},{peer_id:'12',title:'Other chat',unread:0}]};
     if(req.op==='add')selected.push({peer_id:req.peer,notifications:true});
     if(req.op==='remove')selected=selected.filter(x=>x.peer_id!==req.peer);
     if(req.op==='notifications')selected.find(x=>x.peer_id===req.peer).notifications=req.enabled;
-    if(req.op==='history'||req.op==='search')data={messages,read_outbox_max_id:11};
+    if(req.op==='history'||req.op==='search')data={messages,read_outbox_max_id:11,read_inbox_max_id:9};
+    if(req.op==='first_unread')data={message_id:10};
+    if(req.op==='react'){messages=messages.map(m=>m.id===req.message_id?{...m,reactions:req.emoji?[{emoji:req.emoji,count:1,chosen:true}]:[]}:m);}
+    if(req.op==='pin'){messages=messages.map(m=>m.id===req.message_id?{...m,pinned:req.enabled}:m);}
+    if(req.op==='album'){let mid=Math.max(...messages.map(x=>x.id));const fresh=req.files.map((f,i)=>({id:++mid,text:i===0?req.text:'',out:true,date:null,media:true,group_id:'123',attachment:{name:f.name,size:4,mime:'image/jpeg'},base64:f.base64}));messages=[...messages,...fresh];data={messages:fresh};}
     if(req.op==='avatar'){assert.ok(selected.some(x=>x.peer_id===req.peer));assert.equal(req.peer,'11');data={mime:'image/jpeg',base64:'/9j/2Q=='};}
     if(req.op==='download'||req.op==='preview'){const m=messages.find(x=>x.id===req.message_id);data={name:m.attachment.name,mime:req.op==='preview'?'image/jpeg':m.attachment.mime,base64:req.op==='preview'?'/9j/2Q==':m.base64};}
     if(req.op==='send'){const mid=Math.max(...messages.map(x=>x.id))+1;const original=messages.find(x=>x.id===req.reply_to);messages=[...messages,{id:mid,text:req.text,out:true,date:null,media:false,reply_to:req.reply_to,reply_preview:original?{id:original.id,text:original.text,out:original.out}:undefined}];}
@@ -38,7 +44,7 @@ function setup(owner=true,attachments=[]){
   w.eval(code);
   const find=(text,scope=w.document)=>[...scope.querySelectorAll('button')].find(x=>x.textContent===text||x.getAttribute('aria-label')===text);
   const press=async(text,scope)=>{const b=find(text,scope);assert.ok(b,'missing '+text);b.click();for(let i=0;i<5;i++)await tick();};
-  return {dom,w,calls,find,press,urls,revoked,clipboard};
+  return {dom,w,calls,find,press,urls,revoked,clipboard,savedDrafts};
 }
 
 test('no UI if Android identity absent',()=>{const {dom,w}=setup(false);try{assert.equal(w.document.querySelector('.nt-entry'),null);}finally{dom.window.close();}});
@@ -205,5 +211,51 @@ test('visual refresh uses owner-selected lazy avatars, Saved Messages icon and m
     assert.equal([...Array(w.localStorage.length)].map((_,i)=>w.localStorage.key(i)).filter(k=>/avatar/i.test(k)).length,0);
     await press('💬 Чаты');
     assert.equal(calls.filter(x=>x.op==='avatar').length,2);
+  }finally{dom.window.close();}
+});
+
+test('Chats 2.0: pin and filter, unread boundary and no implicit read, reactions and bulk forwarding',async()=>{
+  const {dom,w,calls,press,find}=setup();try{
+    await press('💬 Чаты');await press('Настройки');
+    for(const title of ['Test chat','Other chat']){
+      const row=[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes(title));await press('Добавить',row);
+    }
+    await press('Назад');
+    const other=find('Other chat · 0 непрочитанных');other.dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+    await press('Закрепить чат');assert.ok(w.document.querySelector('.nt-chat-row').textContent.includes('Other chat'));
+    await press('Непрочитанные');assert.equal(find('Other chat · 0 непрочитанных').hidden,true);
+    await press('Все');await press('Test chat · 1 непрочитанных');
+    assert.ok(w.document.querySelector('.nt-unread-line'));
+    await press('Меню чата');await press('К первому непрочитанному');
+    assert.ok(calls.some(x=>x.op==='first_unread'&&x.peer==='11'));
+    w.document.querySelector('.nt-message').click();await press('Реакция');await press('👍');
+    assert.ok(calls.some(x=>x.op==='react'&&x.emoji==='👍'));
+    assert.match(w.document.querySelector('.nt-reactions').textContent,/👍/);
+    w.document.querySelector('.nt-message').click();await press('Закрепить сообщение');
+    assert.ok(calls.some(x=>x.op==='pin'&&x.enabled===true&&x.confirm===true));
+    w.document.querySelector('.nt-message').click();await press('Выделить');
+    assert.ok(w.document.querySelector('.nt-selected'));
+    await press('Меню чата');await press('Переслать выбранные (1)');await press('Other chat');
+    assert.ok(calls.some(x=>x.op==='forward_many'&&x.target_peer==='12'&&x.message_ids[0]===10));
+    assert.equal(calls.filter(x=>x.op==='read').length,0);
+  }finally{dom.window.close();}
+});
+
+test('Chats 2.0: captionless album, drafts and plain-text safety',async()=>{
+  const {dom,w,calls,press,savedDrafts}=setup();try{
+    await press('💬 Чаты');await press('Настройки');await press('Добавить',[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes('Test chat')));
+    await press('Назад');await press('Test chat · 1 непрочитанных');
+    const file=w.document.querySelector('input[type=file]'),input=w.document.querySelector('textarea');
+    const files=['one.jpg','two.jpg'].map(name=>new w.File([new Uint8Array([255,216,255,217])],name,{type:'image/jpeg'}));
+    Object.defineProperty(file,'files',{value:files,configurable:true});
+    file.dispatchEvent(new w.Event('change'));assert.match(w.document.querySelector('.nt-file-chip').textContent,/2 фото/);
+    await press('Отправить файл');assert.ok(calls.some(x=>x.op==='album'&&x.files.length===2&&x.text===''));
+    assert.equal(w.document.querySelector('.nt-file-chip').hidden,true);
+    input.value='черновик';input.dispatchEvent(new w.Event('input'));
+    await press('Назад');assert.equal(savedDrafts['11'],'черновик');
+    await press('Закрыть');await press('💬 Чаты');await press('Test chat · 1 непрочитанных');
+    assert.equal(w.document.querySelector('textarea').value,'черновик');
+    assert.equal(w.document.querySelector('.nt-text img'),null);
+    assert.equal(calls.filter(x=>x.op==='read').length,0);
   }finally{dom.window.close();}
 });
