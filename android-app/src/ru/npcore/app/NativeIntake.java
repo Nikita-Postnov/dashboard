@@ -32,6 +32,10 @@ final class NativeIntake {
     private long generation;
     private WebView target;
     private ArrayList<Part> parts;
+    private java.util.concurrent.Future<?> readTask;
+    private android.os.CancellationSignal readSignal;
+    private final android.os.Handler timeout=new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable deadline=()->{if(running){cancel();notice("Импорт прерван по таймауту. Повтори отправку.");}};
     private static final class Request {
         final String mode, text;
         final ArrayList<Uri> uris;
@@ -69,6 +73,11 @@ final class NativeIntake {
                 Object value=intent.getParcelableExtra(Intent.EXTRA_STREAM);
                 if(value!=null){if(!(value instanceof Uri))throw new IllegalArgumentException();uris.add((Uri)value);}
             }
+            if(uris.isEmpty()&&intent.getClipData()!=null){
+                android.content.ClipData clip=intent.getClipData();
+                if(clip.getItemCount()>3)throw new IllegalArgumentException();
+                for(int i=0;i<clip.getItemCount();i++){Uri uri=clip.getItemAt(i).getUri();if(uri!=null)uris.add(uri);}
+            }
             if(uris.size()>3)throw new IllegalArgumentException();
             for(Uri uri:uris)if(!"content".equals(uri.getScheme())||uri.getAuthority()==null)throw new IllegalArgumentException();
             if(text.trim().isEmpty()&&uris.isEmpty())throw new IllegalArgumentException();
@@ -100,19 +109,20 @@ final class NativeIntake {
         }
         String name=out.toString().trim();return name.isEmpty()||".".equals(name)||"..".equals(name)?"attachment":name;
     }
-    private Part read(Uri uri,int remaining) throws Exception{
+    private Part read(Uri uri,int remaining,android.os.CancellationSignal signal) throws Exception{
         String name="attachment";
-        try(Cursor row=activity.getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){
+        try(Cursor row=activity.getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null,signal)){
             if(row!=null&&row.moveToFirst())name=safeName(row.getString(0));
         }catch(RuntimeException ignored){}
         String mime=activity.getContentResolver().getType(uri);
         if(mime==null||!mime.matches("[A-Za-z0-9.+_-]{1,48}/[A-Za-z0-9.+_-]{1,48}")||
             (mime.startsWith("image/")&&!Arrays.asList("image/jpeg","image/png","image/webp","image/gif").contains(mime)))mime="application/octet-stream";
-        try(InputStream in=activity.getContentResolver().openInputStream(uri);ByteArrayOutputStream out=new ByteArrayOutputStream()){
+        try(android.content.res.AssetFileDescriptor asset=activity.getContentResolver().openAssetFileDescriptor(uri,"r",signal);
+            InputStream in=asset==null?null:asset.createInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
             if(in==null)throw new IllegalArgumentException();
             byte[] buf=new byte[32768];int n,limit=Math.min(MAX_FILE,remaining);
             try{
-                while((n=in.read(buf))!=-1){if(Thread.currentThread().isInterrupted()||out.size()+n>limit)throw new IllegalArgumentException();out.write(buf,0,n);}
+                while((n=in.read(buf))!=-1){if(signal.isCanceled()||Thread.currentThread().isInterrupted()||out.size()+n>limit)throw new IllegalArgumentException();out.write(buf,0,n);}
                 if(out.size()==0)throw new IllegalArgumentException();
                 return new Part(name,mime,out.toByteArray());
             }finally{Arrays.fill(buf,(byte)0);}
@@ -121,13 +131,15 @@ final class NativeIntake {
     private static void wipe(ArrayList<Part> data){if(data!=null)for(Part p:data)Arrays.fill(p.bytes,(byte)0);}
     private void start(WebView view,Request request,String mode){
         running=true;target=view;final long ticket=++generation;
+        timeout.postDelayed(deadline,30000);
         if(request.uris.isEmpty()){parts=new ArrayList<>();begin(ticket,view,mode,request.text);return;}
-        worker.execute(()->{
+        final android.os.CancellationSignal signal=new android.os.CancellationSignal();readSignal=signal;
+        readTask=worker.submit(()->{
             ArrayList<Part> result=new ArrayList<>();
             boolean ok=false;
             try{
                 int remaining=MAX_TOTAL;
-                for(Uri uri:request.uris){Part p=read(uri,remaining);remaining-=p.bytes.length;result.add(p);}
+                for(Uri uri:request.uris){Part p=read(uri,remaining,signal);remaining-=p.bytes.length;result.add(p);}
                 ok=true;
             }catch(Exception ignored){}
             final boolean complete=ok;
@@ -169,7 +181,10 @@ final class NativeIntake {
         if(running)cancel();
     }
     void cancel(){
-        generation++;running=false;wipe(parts);parts=null;
+        generation++;running=false;timeout.removeCallbacks(deadline);
+        if(readSignal!=null){readSignal.cancel();readSignal=null;}
+        if(readTask!=null){readTask.cancel(true);readTask=null;}
+        wipe(parts);parts=null;
         WebView view=target;target=null;
         if(view!=null&&gate.ready(view))view.evaluateJavascript("if(window.NPCoreNativeQuick)window.NPCoreNativeQuick.reset()",null);
     }
