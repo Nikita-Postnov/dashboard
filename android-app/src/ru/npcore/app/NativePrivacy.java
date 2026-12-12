@@ -222,6 +222,8 @@ final class NativePrivacy {
                     locked = false;
                     updateRecents();
                     apply();
+                    TodayWidget.clear(activity);
+                    TodayWidget.refresh(activity);
                     captureChanged.run();
                 }
                 if (resumed) showSettings();
@@ -247,6 +249,16 @@ final class NativePrivacy {
         TextView caption = new TextView(activity);
         caption.setText(Build.VERSION.SDK_INT < 33 ? "На этой версии Android защита также запрещает снимки экрана." : "Защита недавних приложений не мешает обычным снимкам экрана вне хранилища паролей.");
         panel.addView(caption);
+        android.widget.CheckBox widget = new android.widget.CheckBox(activity);
+        widget.setText("Показывать счётчики в виджете «Сегодня»");
+        widget.setChecked(TodayWidget.enabled(activity));
+        widget.setOnCheckedChangeListener((b,value)->{
+            if(!TodayWidget.setEnabled(activity,value)) b.setChecked(TodayWidget.enabled(activity));
+        });
+        panel.addView(widget);
+        TextView widgetNote=new TextView(activity);
+        widgetNote.setText("Только количество задач и напоминаний, без текста. При включённой блокировке NPCore счётчики скрываются.");
+        panel.addView(widgetNote);
         TextView notificationLabel = new TextView(activity);
         notificationLabel.setText("Содержимое уведомлений Telegram на этом устройстве");
         notificationLabel.setPadding(0,dp(12),0,0);
