@@ -233,7 +233,7 @@ def test_telegram_chats_real_android_gate(client, monkeypatch, tmp_path):
         if op == "identity":
             return {"owner": uid}
         if op == "catalog":
-            return {"owner": uid, "dialogs": [{"peer_id": "11", "title": "Synthetic", "last_id": 8, "unread": 2}]}
+            return {"owner": uid, "dialogs": [{"peer_id": "11", "title": "Synthetic", "last_id": 8, "unread": 2, "last_out": False, "last_text": "Private text"}]}
         return {"messages": []}
     monkeypatch.setattr(API, "rpc", rpc)
 
@@ -273,6 +273,14 @@ def test_telegram_chats_real_android_gate(client, monkeypatch, tmp_path):
     result = client.post(notify,headers=bearer)
     assert result.status_code == 200 and result.json() == {"chats":[{"peer_id":"11","last_id":8,"unread":2}]}
     assert result.headers["cache-control"] == "no-store"
+    header = "X-NPCore-Notification-Preview"
+    assert client.post(notify,headers={**bearer,header:"sender"}).json() == {"chats":[{"peer_id":"11","last_id":8,"unread":2,"title":"Synthetic"}]}
+    assert client.post(notify,headers={**bearer,header:"full"}).json() == {"chats":[{"peer_id":"11","last_id":8,"unread":2,"title":"Synthetic","text":"Private text"}]}
+    assert client.post(notify,headers={**bearer,header:"invalid"}).status_code == 422
+    assert client.post(notify,headers={**other_bearer,header:"full"}).status_code == 403
+    assert post("set_privacy",read_lock=False,hide_previews=False,notifications="none").status_code == 200
+    assert client.post(notify,headers={**bearer,header:"full"}).json() == {"chats":[]}
+    assert post("set_privacy",read_lock=False,hide_previews=False,notifications="hidden").status_code == 200
     assert post("notifications",peer="11",enabled=False).status_code == 200
     assert client.post(notify,headers=bearer).json() == {"chats":[]}
     assert post("remove",peer="11").status_code == 200
