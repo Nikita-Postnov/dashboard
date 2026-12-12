@@ -17639,10 +17639,12 @@ async function loadTodos() {
       _patchTodosDOM(el, toolbar + '<div class="empty">Задач нет</div>');
       return;
     }
-    _activeRemTexts().then(function (set) {
-      if (set && set.size !== _remTextsSync.size) { _remTextsSync = set; loadTodos(); }
-      else { _remTextsSync = set || _remTextsSync; }
-    });
+    if (!window.NPRecords) {
+      _activeRemTexts().then(function (set) {
+        if (set && (set.size !== _remTextsSync.size || [...set].some(t=>!_remTextsSync.has(t)))) { _remTextsSync = set; loadTodos(); }
+        else { _remTextsSync = set || _remTextsSync; }
+      });
+    }
     todos.sort(function (a, b) {
       return window._todosSortDir === 'asc' ? (a.id - b.id) : (b.id - a.id);
     });
