@@ -1,6 +1,7 @@
 """Owner-only context assistant. Context preparation is local; external calls need explicit consent."""
 import json
 import time
+import task_fields
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -42,7 +43,7 @@ def local_context(sections, rules, include_text, sources, now):
     dt = datetime.fromtimestamp(now, MSK)
     end = int((dt.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).timestamp())
     if "tasks" in sections:
-        tasks = [x for x in sources["tasks"] if isinstance(x, dict) and not x.get("done")]
+        tasks = [dict(x, deadline_at=task_fields.timestamp(x.get("deadline_at"))) for x in sources["tasks"] if isinstance(x, dict) and not x.get("done")]
         overdue = [x for x in tasks if type(x.get("deadline_at")) is int and x["deadline_at"] < now]
         priority = [x for x in tasks if x.get("priority") == "high"]
         counts["tasks"] = {"open": len(tasks), "overdue": len(overdue), "high_priority": len(priority)}
