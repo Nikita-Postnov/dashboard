@@ -239,7 +239,13 @@ class Bridge:
         if type(update).__name__ == "UpdateTranscribedAudio":
             try:
                 from telethon.utils import get_peer_id
-                key = (str(get_peer_id(update.peer)), update.msg_id)
+                me = await self.client.get_me()
+                if not me or me.bot:
+                    return
+                key = (me.id, str(get_peer_id(update.peer)), update.msg_id)
+                if not selected(self.directory, me.id, key[1]):
+                    self.transcripts.pop(key, None)
+                    return
                 current = self.transcripts.get(key)
                 if current and current[0] > time.monotonic() and current[1] == update.transcription_id:
                     self.transcripts[key] = (current[0], current[1], str(update.text or "")[:16384], bool(update.pending))
@@ -358,7 +364,7 @@ class Bridge:
         for key in list(self.transcripts):
             if self.transcripts[key][0] <= now:
                 self.transcripts.pop(key, None)
-        key = (peer, mid)
+        key = (owner, peer, mid)
         entry = self.transcripts.get(key)
         if entry:
             return {"text": entry[2], "pending": entry[3]}
@@ -370,7 +376,13 @@ class Bridge:
             raise Denied()
         text = str(result.text or "")[:16384]
         pending = bool(result.pending)
-        self.transcripts[key] = (now + 180, result.transcription_id, text, pending)
+        expires = time.monotonic() + 180
+        self.transcripts[key] = (expires, result.transcription_id, text, pending)
+        def expire():
+            value = self.transcripts.get(key)
+            if value and value[0] == expires:
+                self.transcripts.pop(key, None)
+        asyncio.get_running_loop().call_later(180, expire)
         return {"text": text, "pending": pending}
 
     async def _dispatch(self, req):
