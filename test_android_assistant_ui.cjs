@@ -14,6 +14,10 @@ function setup(owner=true){
     const payload=JSON.parse(options.body);calls.push({url,payload});
     if(url.endsWith('/context'))return {ok:true,json:async()=>({counts:{tasks:{open:1,overdue:1,high_priority:0}},suggestions:[{label:'Просроченная задача',text:'<img src=x onerror=alert(1)>'}],context:'{"counts":{"tasks":1}}'})};
     if(url.endsWith('/ask'))return {ok:true,json:async()=>({text:'<img src=x onerror=alert(1)>',model:'synthetic'})};
+    if(url.endsWith('/automation')){
+      const rules={daily:{enabled:false,time:'08:00'},weekly:{enabled:false,time:'09:00',weekday:0},overdue:{enabled:false,time:'18:00'}};
+      return {ok:true,json:async()=>({version:payload.op==='save'?1:0,rules:payload.rules||rules,events:[]})};
+    }
     throw Error('Unexpected request');
   };
   w.NPCoreNativeQuick={begin:value=>{drafts.push(value);return true;},finish:()=>true};
@@ -73,5 +77,26 @@ test('incoming phrase rule is owner-scoped and does not save messages',async()=>
     assert.equal(calls.length,1);
     w.NPCoreAndroidUid=43;
     assert.equal(w.NPCoreAutomationMatch({out:false,text:'сделать до'}),null);
+  }finally{dom.window.close();}
+});
+
+
+test('server schedules are opt-in, time-scoped and saved with version',async()=>{
+  const {dom,w,calls,press}=setup();
+  try{
+    await press('NPCore AI · Помощник и правила');
+    await press('Загрузить расписание и журнал');
+    const configCall=calls.find(c=>c.url.endsWith('/automation'));
+    assert.deepEqual(configCall.payload,{op:'get'});
+    const daily=[...w.document.querySelectorAll('label')].find(l=>l.textContent==='Ежедневная сводка').querySelector('input');
+    assert.equal(daily.checked,false);daily.checked=true;
+    const time=w.document.querySelector('#np-assistant-dialog input[type=time]');
+    time.value='07:30';await press('Сохранить расписание');
+    const save=calls.find(c=>c.payload.op==='save');
+    assert.equal(save.payload.version,0);
+    assert.deepEqual(save.payload.rules.daily,{enabled:true,time:'07:30'});
+    assert.equal(save.payload.rules.weekly.enabled,false);
+    assert.equal(save.payload.rules.overdue.enabled,false);
+    assert.ok(!calls.some(c=>c.url.endsWith('/ask')));
   }finally{dom.window.close();}
 });
