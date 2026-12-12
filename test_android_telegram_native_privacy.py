@@ -6,7 +6,7 @@ JAVA = ROOT / "android-app/src/ru/npcore/app"
 
 def test_owner_only_native_privacy_and_cold_start_gate():
     activity = (JAVA / "MainActivity.java").read_text()
-    assert "if (!userEdition()) nativePrivacy = new NativePrivacy" in activity
+    assert "nativePrivacy = new NativePrivacy(this, this::refreshPrivacyCapture)" in activity
     assert "nativePrivacy.startWhenUnlocked(launch)" in activity
     assert "privateContent(new FrameLayout(this))" in activity
     assert 'if(privacyBlocked()){result.cancel();return true;}' in activity
@@ -50,8 +50,8 @@ def test_release_versions_and_user_variant_unchanged():
     release = (ROOT / "android-app/build-direct-release.sh").read_text()
     test = (ROOT / "android-app/build-direct-test.sh").read_text()
     server = (ROOT / "android_app_api.py").read_text()
-    assert "version_code=18" in release and "version_name=0.2.16" in release
+    assert "version_code=19" in release and "version_name=0.2.17" in release
     assert "version_code=3" in release and "version_name=0.3.2" in release
-    assert "--version-code 18" in test and "--version-name 0.2.16" in test
-    assert "/0.2.16/NPCore_0.2.16.apk" in server
+    assert "--version-code 19" in test and "--version-name 0.2.17" in test
+    assert "/0.2.17/NPCore_0.2.17.apk" in server
     assert "/user/0.3.2/NPCore_User_0.3.2.apk" in server
