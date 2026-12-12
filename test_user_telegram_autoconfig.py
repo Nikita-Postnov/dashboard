@@ -26,3 +26,13 @@ def test_refuse_ambiguous_values_and_unsupported_proxy():
     assert C.proxychains_port("strict_chain\n[ProxyList]\nsocks5 127.0.0.1 1086\n")==1086
     with pytest.raises(C.ConfigError,match="AMBIGUOUS_PROXYCHAINS"):
         C.proxychains_port("[ProxyList]\nsocks5 127.0.0.1 1086\nsocks5 127.0.0.1 1087\n")
+
+def test_literal_string_repeat_is_bounded_and_never_executes_calls():
+    import ast
+    def parse(value):
+        return C.literal(ast.parse(value,mode="eval").body,{}, {})
+    assert parse('"a"*32')=="a"*32
+    assert parse('32*"b"')=="b"*32
+    assert parse('"ab"*2048')=="ab"*2048
+    for value in ('"ab"*2049','"a"*1000000000','"a"*(-1)','"a"*True','"a"*2.5','2*32','__import__("os").system("false")'):
+        assert parse(value) is None

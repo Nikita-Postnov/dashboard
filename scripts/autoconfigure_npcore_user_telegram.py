@@ -82,6 +82,14 @@ def env_values(raw):
     return result
 
 def literal(node, env, local):
+    if isinstance(node,ast.BinOp) and isinstance(node.op,ast.Mult):
+        left = literal(node.left,env,local)
+        right = literal(node.right,env,local)
+        if type(left) is int and type(right) is str:
+            left,right = right,left
+        if type(left) is str and type(right) is int and 0<=right<=4096 and len(left)*right<=4096:
+            return left*right
+        return None
     if isinstance(node,ast.Name):
         return local.get(node.id)
     if isinstance(node,ast.Attribute) and isinstance(node.value,ast.Name) and node.value.id in ("socks","python_socks") and node.attr=="SOCKS5":
