@@ -67,7 +67,7 @@
   const down=icon('down','К последним сообщениям',()=>{if(mode!=='chat'||busy)return;if(windowed){windowed=false;search='';if(searchBox)searchBox.value='';searchBar.hidden=true;history({replace:true});}else{body.scrollTop=body.scrollHeight;syncDown();}});down.classList.add('nt-down');down.hidden=true;
   dialog.append(top,searchBar,status,body,composer,down);document.body.append(dialog);
   let mode='',peer=null,epoch=0,busy=false,timer=null,rows=new Map(),oldest=0,reply=null,editing=null,search='',recording=null;
-  const drafts=new Map(),draftPending=new Map();
+  const drafts=new Map(),draftPending=new Map(),draftVersions=new Map();
   let draftTimer=null,draftChain=Promise.resolve(),draftsLoaded=false;
   function flushDrafts(){
     clearTimeout(draftTimer);draftTimer=null;
@@ -76,7 +76,8 @@
     draftChain=draftChain.catch(()=>{}).then(async()=>{for(const [id,value] of batch){if(window.NPCoreAndroidUid!==nativeOwner)return;try{await rpc('save_draft',{peer:id,text:value});}catch(e){if(!draftPending.has(id)&&(drafts.get(id)||'')===value)draftPending.set(id,value);if(dialog.open)status.textContent='Не удалось сохранить черновик.';}}});
     return draftChain;
   }
-  function rememberDraft(id,value,immediate=false){if(!id)return;if(value)drafts.set(id,value);else drafts.delete(id);draftPending.set(id,value);clearTimeout(draftTimer);if(immediate)flushDrafts();else draftTimer=setTimeout(flushDrafts,600);}
+  function rememberDraft(id,value,immediate=false){if(!id)return;draftVersions.set(id,(draftVersions.get(id)||0)+1);if(value)drafts.set(id,value);else drafts.delete(id);draftPending.set(id,value);clearTimeout(draftTimer);if(immediate)flushDrafts();else draftTimer=setTimeout(flushDrafts,600);}
+  function clearSentDraft(id,version,value){if((draftVersions.get(id)||0)!==version)return;if(mode==='chat'&&peer===id&&input&&input.value===value&&!editing)input.value='';rememberDraft(id,'',true);}
   async function restoreDrafts(g){if(draftsLoaded)return;await flushDrafts();try{const r=await rpc('drafts');if(!active(g))return;if(r.drafts&&typeof r.drafts==='object')for(const [id,v] of Object.entries(r.drafts))if(typeof v==='string'&&!drafts.has(id)&&!draftPending.has(id))drafts.set(id,v);draftsLoaded=true;}catch(e){if(active(g))status.textContent='Черновики временно недоступны.';}}
 
   const preferenceKey='personal_v2:'+window.NPCoreAndroidUid+':android-chat-layout-v2';
@@ -331,8 +332,8 @@
   function formatMenu(){if(mode!=='chat'||recording||busy||selectedFile)return;openMenu('Форматирование Markdown',[['Жирный','**'],['Курсив','__'],['Моноширинный','`']].map(([label,mark])=>({label,run:()=>{const a=input.selectionStart,b=input.selectionEnd;if(a===b){status.textContent='Сначала выдели текст в поле сообщения.';return;}input.setRangeText(mark+input.value.slice(a,b)+mark,a,b,'end');markdown=true;input.dispatchEvent(new Event('input'));input.focus();status.textContent='Markdown включён для следующей отправки.';}})).concat([{label:'Выключить Markdown',run:()=>{markdown=false;status.textContent='Обычный текст';}}]));}
   function scheduleText(){
     if(mode!=='chat'||busy||editing||selectedFile||markdown||reply||!input.value.trim()){status.textContent='Введи обычный текст без вложения, ответа и форматирования.';return;}
-    const g=epoch,value=input.value;const field=el('input');field.type='datetime-local';field.className='nt-input';field.setAttribute('aria-label','Дата и время отправки');
-    openMenu('Отложенная отправка',[{label:'Запланировать',run:async()=>{const at=Math.floor(new Date(field.value).getTime()/1000);if(!active(g)||!Number.isSafeInteger(at)||at<Date.now()/1000+60){status.textContent='Выбери время минимум через минуту.';return;}if(!confirm('Отправить текст в Telegram в '+new Date(at*1000).toLocaleString('ru-RU')+'?'))return;if(await mutate('schedule',{text:value,at,confirm:true})&&active(g)){if(input.value===value){input.value='';rememberDraft(peer,'',true);}resizeComposer();status.textContent='Сообщение запланировано в Telegram';}}}]);menu.querySelector('.nt-menu').insertBefore(field,menu.querySelector('.nt-menu button'));
+    const g=epoch,p=peer,value=input.value,version=draftVersions.get(p)||0;const field=el('input');field.type='datetime-local';field.className='nt-input';field.setAttribute('aria-label','Дата и время отправки');
+    openMenu('Отложенная отправка',[{label:'Запланировать',run:async()=>{const at=Math.floor(new Date(field.value).getTime()/1000);if(!active(g)||!Number.isSafeInteger(at)||at<Date.now()/1000+60){status.textContent='Выбери время минимум через минуту.';return;}if(!confirm('Отправить текст в Telegram в '+new Date(at*1000).toLocaleString('ru-RU')+'?'))return;if(await mutate('schedule',{text:value,at,confirm:true})){clearSentDraft(p,version,value);if(active(g)){resizeComposer();status.textContent='Сообщение запланировано в Telegram';}}}}]);menu.querySelector('.nt-menu').insertBefore(field,menu.querySelector('.nt-menu button'));
   }
   function emojiMenu(m){openMenu('Реакция', ['👍','❤️','🔥','😂','😢','👏','🎉','👎',''].map(emoji=>({label:emoji||'Убрать реакцию',run:()=>mutate('react',{message_id:m.id,emoji})})));}
   function messageMenu(m){
@@ -541,11 +542,11 @@
     }
   }
   function labelUnread(){
-    messages.querySelector('.nt-unread-line')?.remove();
-    if(search||!Number.isSafeInteger(readInbox)||!currentChat||currentChat.is_saved)return;
+    const previous=messages.querySelector('.nt-unread-line');
+    if(search||!Number.isSafeInteger(readInbox)||!currentChat||currentChat.is_saved){previous?.remove();return;}
     const ordered=[...rows.values()].map(v=>v.message).sort((a,b)=>a.id-b.id);
     const first=ordered.find(m=>!m.out&&m.id>readInbox);
-    if(first){const line=el('div','Непрочитанные сообщения','nt-unread-line');messages.insertBefore(line,rows.get(first.id).node);}
+    if(!first){previous?.remove();return;}const target=rows.get(first.id).node;const label='Непрочитанные сообщения';if(previous?.nextSibling===target&&previous.textContent===label)return;previous?.remove();messages.insertBefore(el('div',label,'nt-unread-line'),target);
   }
   function labelAlbums(){
     let previous='';
@@ -608,7 +609,7 @@
     fileChip.append(el('span',f.name+' · '+Math.ceil(f.size/1024)+' КиБ'),icon('close','Убрать вложение',clearFile));if(String(f.type).startsWith('image/')){const original=action('Как фото',()=>{forceDocument=!forceDocument;original.textContent=forceDocument?'Как файл':'Как фото';});fileChip.append(original);}fileChip.hidden=false;input.placeholder='Подпись (необязательно)';status.textContent='';resizeComposer();
   }
   function chooseFiles(files){const all=Array.from(files||[]);if(all.length<=1){chooseFile(all[0]);return;}if(all.length>10||all.some(f=>!f.size||!['image/jpeg','image/png'].includes(f.type))||all.reduce((n,f)=>n+f.size,0)>MAX_FILE){status.textContent='Альбом: 2–10 JPEG/PNG, суммарно до 8 МиБ.';clearFile();return;}clearFile();albumFiles=all;selectedFile=all[0];fileChip.append(el('span','Альбом: '+all.length+' фото'),icon('close','Убрать вложение',clearFile));fileChip.hidden=false;input.placeholder='Подпись (необязательно)';status.textContent='';resizeComposer();}
-  async function uploadAlbum(){if(busy||preparingUpload||mode!=='chat'||albumFiles.length<2)return;const g=epoch,p=peer,files=[...albumFiles],caption=input.value,target=reply;if(caption.length>1024){status.textContent='Подпись — не более 1024 символов.';return;}preparingUpload=true;resizeComposer();const payload=[];try{for(const f of files){if(!active(g)||albumFiles.length===0)return;const bytes=new Uint8Array(await readFileBytes(f));if(bytes.length!==f.size)throw Error('Файл прочитан не полностью.');let raw='';for(let i=0;i<bytes.length;i+=16384)raw+=String.fromCharCode(...bytes.subarray(i,i+16384));payload.push({name:f.name,base64:btoa(raw)});status.textContent='Подготовка альбома: '+Math.round(payload.length/files.length*100)+'%';}}catch(e){if(active(g))report(e);return;}finally{preparingUpload=false;if(mode==='chat')resizeComposer();}if(!active(g)||albumFiles.length!==files.length)return;if(await mutate('album',{files:payload,text:caption,...(target?{reply_to:target}:{})})&&active(g)){if(input.value===caption){input.value='';rememberDraft(p,'',true);}if(reply===target)reply=null;clearFile();refreshContext();resizeComposer();}}
+  async function uploadAlbum(){if(busy||preparingUpload||mode!=='chat'||albumFiles.length<2)return;const g=epoch,p=peer,files=[...albumFiles],caption=input.value,target=reply,version=draftVersions.get(p)||0;if(caption.length>1024){status.textContent='Подпись — не более 1024 символов.';return;}preparingUpload=true;resizeComposer();const payload=[];try{for(const f of files){if(!active(g)||albumFiles.length===0)return;const bytes=new Uint8Array(await readFileBytes(f));if(bytes.length!==f.size)throw Error('Файл прочитан не полностью.');let raw='';for(let i=0;i<bytes.length;i+=16384)raw+=String.fromCharCode(...bytes.subarray(i,i+16384));payload.push({name:f.name,base64:btoa(raw)});status.textContent='Подготовка альбома: '+Math.round(payload.length/files.length*100)+'%';}}catch(e){if(active(g))report(e);return;}finally{preparingUpload=false;if(mode==='chat')resizeComposer();}if(!active(g)||albumFiles.length!==files.length)return;if(await mutate('album',{files:payload,text:caption,...(target?{reply_to:target}:{})})){clearSentDraft(p,version,caption);if(active(g)){if(reply===target)reply=null;clearFile();refreshContext();resizeComposer();}}}
   function resizeComposer(){
     if(mode!=='chat'||!input||!sendButton||!recordButton)return;
     input.style.height='auto';input.style.height=Math.min(120,Math.max(44,input.scrollHeight))+'px';
@@ -633,7 +634,7 @@
   async function upload(f,voice=false){
     if(busy||preparingUpload){status.textContent='Выполняется другой запрос, попробуй отправить ещё раз.';return;}
     if(mode!=='chat'||!f||f.size===0||f.size>MAX_FILE){status.textContent='Файл недоступен или превышает 8 МиБ.';return;}
-    const g=epoch,p=peer,originalText=input.value,caption=originalText.trim()?originalText:'',target=reply,chosenAtStart=selectedFile===f;
+    const g=epoch,p=peer,originalText=input.value,caption=originalText.trim()?originalText:'',target=reply,chosenAtStart=selectedFile===f,version=draftVersions.get(p)||0;
     if(caption.length>1024){status.textContent='Подпись к файлу — не более 1024 символов.';return;}
     preparingUpload=true;resizeComposer();status.textContent='Подготовка вложения…';let buf;
     try{buf=new Uint8Array(await readFileBytes(f));if(buf.length!==f.size||!buf.length||buf.length>MAX_FILE)throw Error('Не удалось прочитать вложение полностью.');}catch(e){if(active(g))report(e);return;}finally{preparingUpload=false;if(mode==='chat')resizeComposer();}
@@ -641,18 +642,17 @@
     if(busy){status.textContent='Выполняется другой запрос, попробуй отправить ещё раз.';return;}
     let binary='';for(let i=0;i<buf.length;i+=16384)binary+=String.fromCharCode(...buf.subarray(i,i+16384));
     status.textContent='Отправка вложения…';
-    if(await mutate('upload',{name:f.name,base64:btoa(binary),text:caption,voice,...(!voice&&forceDocument?{force_document:true}:{}),...(target?{reply_to:target}:{})})&&active(g)){
-      if(input.value===originalText){input.value='';rememberDraft(p,'',true);}if(reply===target)reply=null;if(selectedFile===f)clearFile();refreshContext();resizeComposer();body.scrollTop=body.scrollHeight;syncDown();
+    if(await mutate('upload',{name:f.name,base64:btoa(binary),text:caption,voice,...(!voice&&forceDocument?{force_document:true}:{}),...(target?{reply_to:target}:{})})){
+      clearSentDraft(p,version,originalText);if(active(g)){if(reply===target)reply=null;if(selectedFile===f)clearFile();refreshContext();resizeComposer();body.scrollTop=body.scrollHeight;syncDown();}
     }
   }
   async function send(){
     if(busy||preparingUpload||mode!=='chat')return;
     if(albumFiles.length>1&&!editing){await uploadAlbum();return;}
     if(selectedFile&&!editing){await upload(selectedFile);return;}
-    const value=input.value;if(!value.trim())return;const was=editing,target=reply,g=epoch,p=peer,format=markdown;
-    if(await mutate(was?'edit':'send',{text:value,...(format?{format:'markdown'}:{}),...(was?{message_id:was}:target?{reply_to:target}:{})})&&active(g)){
-      if(was){input.value=drafts.get(p)||'';}else if(input.value===value){input.value='';rememberDraft(p,'',true);}
-      markdown=false;editing=null;if(reply===target)reply=null;refreshContext();resizeComposer();body.scrollTop=body.scrollHeight;syncDown();
+    const value=input.value;if(!value.trim())return;const was=editing,target=reply,g=epoch,p=peer,format=markdown,version=draftVersions.get(p)||0;
+    if(await mutate(was?'edit':'send',{text:value,...(format?{format:'markdown'}:{}),...(was?{message_id:was}:target?{reply_to:target}:{})})){
+      if(!was)clearSentDraft(p,version,value);if(active(g)){if(was)input.value=drafts.get(p)||'';markdown=false;editing=null;if(reply===target)reply=null;refreshContext();resizeComposer();body.scrollTop=body.scrollHeight;syncDown();}
     }
   }
   async function recordAudio(g){
@@ -722,7 +722,7 @@
     showList();timer=setInterval(()=>{if(!dialog.open||document.hidden)return;if(mode==='list'){refreshList();return;}if(mode==='chat'&&!search&&!windowed&&!busy&&!editing&&!recording&&!selectedFile&&!preparingUpload)history({replace:rows.size===0});},8000);}
   window.NPCoreTelegramBack=()=>{if(!dialog.open)return false;if(viewer){closeViewer();return true;}if(menu){closeMenu();return true;}if(!searchBar.hidden){toggleSearch();return true;}if(mode==='list')dialog.close();else showList();return true;};
   dialog.addEventListener('cancel',e=>{if(viewer||menu||!searchBar.hidden||mode!=='list'){e.preventDefault();window.NPCoreTelegramBack();}});
-  dialog.addEventListener('close',()=>{flushDrafts();draftsLoaded=false;filterBar?.remove();filterBar=null;epoch++;clearInterval(timer);clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();releaseLocalPreview();clearMedia();closeMenu();rows.clear();drafts.clear();body.replaceChildren();composer.replaceChildren();clearAvatars();chatRows.clear();currentChat=null;status.textContent='';mode='';peer=null;notifyNavigation();});
+  dialog.addEventListener('close',()=>{flushDrafts();draftsLoaded=false;filterBar?.remove();filterBar=null;epoch++;clearInterval(timer);clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();releaseLocalPreview();clearMedia();closeMenu();rows.clear();drafts.clear();selection.clear();albumFiles=[];selectedFile=null;forceDocument=false;body.replaceChildren();composer.replaceChildren();clearAvatars();chatRows.clear();currentChat=null;status.textContent='';mode='';peer=null;notifyNavigation();});
   document.addEventListener('visibilitychange',()=>{if(document.hidden){stopRecording();flushDrafts();}else if(dialog.open)for(const [node,chat] of avatarObserved)if(node.dataset.avatarVisible==='1')queueAvatar(node,chat);});
   const entry=action('',open);entry.classList.add('nt-entry');entry.id='np-android-telegram-entry';
   entry.dataset.tab='android-telegram';entry.dataset.npAndroidOwner=String(nativeOwner);entry.dataset.searchAliases='Telegram Телеграм чаты чат переписка сообщения мессенджер telegram chats';
