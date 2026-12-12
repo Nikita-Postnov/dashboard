@@ -54,7 +54,7 @@
   async function rpc(path,body,signal){
     const r=await fetch('/api/android/assistant/'+path,{method:'POST',credentials:'same-origin',cache:'no-store',
       headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal});
-    if(!r.ok)throw Error(r.status===401||r.status===403?'Подключи NPCore заново.':r.status===422?'Проверь или сократи передаваемый текст.':'Сервис временно недоступен.');
+    if(!r.ok)throw Error(r.status===401||r.status===403?'Подключи NPCore заново.':r.status===409?'Настройки изменились на другом устройстве. Загрузи их заново.':r.status===422?'Проверь или сократи передаваемый текст.':'Сервис временно недоступен.');
     return r.json();
   }
   function open(message){
@@ -134,7 +134,60 @@
       dialog.close();
     }
     ai.append(send,model,answer,action('Ответ в черновик заметки',()=>draft('note')),action('Ответ в черновик задачи',()=>draft('todo')),action('Ответ в черновик напоминания',()=>draft('reminder')));
-    dialog.append(local,ai);dialog.showModal();
+    const schedule=el('section');schedule.append(el('strong','Автоматизация по расписанию'),
+      el('p','Правила работают на VPS, даже если телефон выключен. Журнал содержит только счётчики. Часовой пояс — МСК. Если сервер выключен весь день, пропущенная сводка не восстанавливается.'));
+    const scheduleContent=el('div'),journal=el('div');
+    let scheduleVersion=null,fields=null,scheduleBusy=false,scheduleController=null;
+    dialog.addEventListener('close',()=>scheduleController?.abort(),{once:true});
+    function renderSchedule(data){
+      scheduleVersion=data.version;
+      scheduleContent.replaceChildren();journal.replaceChildren();fields={};
+      const titles={daily:'Ежедневная сводка',weekly:'Еженедельная сводка на ближайшие 7 дней',overdue:'Проверка просроченных задач'};
+      for(const kind of Object.keys(titles)){
+        const row=data.rules?.[kind];if(!row)continue;
+        const panel=el('section');const enabled=check(panel,titles[kind],row.enabled===true);
+        const label=el('label','Время (МСК)');const time=el('input');time.type='time';time.value=row.time;label.append(time);panel.append(label);
+        let weekday=null;
+        if(kind==='weekly'){
+          weekday=el('select');
+          for(const [i,name] of ['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье'].entries()){
+            const option=el('option',name);option.value=String(i);weekday.append(option);
+          }
+          weekday.value=String(row.weekday);panel.append(weekday);
+        }
+        fields[kind]={enabled,time,weekday};scheduleContent.append(panel);
+      }
+      for(const event of (data.events||[]).slice(0,60)){
+        const box=el('div'),count=event.counts||{};
+        box.append(el('strong',(titles[event.kind]||'Проверка')+' · '+String(event.slot||'')),
+          el('p','Просрочено: '+String(count.overdue??'—')+(event.kind==='overdue'?'':' · Открыто: '+String(count.open??'—')+' · Важных: '+String(count.high_priority??'—')+' · Сроки: '+String(count.task_deadlines??'—')+' · Напоминания: '+String(count.reminders_due??'—'))));
+        journal.append(box);
+      }
+      if(!journal.childElementCount)journal.append(el('p','В журнале ещё нет выполненных правил.'));
+    }
+    async function scheduleRequest(saveSettings){
+      if(scheduleBusy||!active(g))return;
+      let payload={op:'get'};
+      if(saveSettings){
+        if(!fields||!Number.isSafeInteger(scheduleVersion))return;
+        const config={};
+        for(const [kind,f] of Object.entries(fields)){
+          if(!/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(f.time.value)){status.textContent='Укажи корректное время.';return;}
+          config[kind]={enabled:f.enabled.checked,time:f.time.value,...(f.weekday?{weekday:Number(f.weekday.value)}:{})};
+        }
+        payload={op:'save',version:scheduleVersion,rules:config};
+      }
+      scheduleBusy=true;const request=new AbortController();scheduleController=request;status.textContent='Загрузка расписания…';
+      try{
+        const result=await rpc('automation',payload,request.signal);
+        if(!active(g))return;
+        renderSchedule(result);status.textContent=saveSettings?'Расписание сохранено.':'Расписание загружено.';
+      }catch(e){if(active(g))status.textContent=e.message||'Расписание недоступно.';}
+      finally{scheduleBusy=false;if(scheduleController===request)scheduleController=null;}
+    }
+    schedule.append(action('Загрузить расписание и журнал',()=>scheduleRequest(false)),scheduleContent,
+      action('Сохранить расписание',()=>scheduleRequest(true)),el('strong','Журнал'),journal);
+    dialog.append(local,schedule,ai);dialog.showModal();
     if(typeof message==='string'&&message){
       question.value='Разбери сообщение и предложи дальнейшие действия.';
       context.value=message.slice(0,5200);status.textContent='Выбранное сообщение. Проверь текст перед отправкой.';
