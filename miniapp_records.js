@@ -947,7 +947,7 @@
 (function(){
   'use strict';
   const kinds={note:{tab:'notes',prefix:'note-',cache:'_notesCache',label:'Заметки'},todo:{tab:'todos',prefix:'todo-',cache:'_todosCache',label:'Задачи'},reminder:{tab:'reminders',prefix:'rem-',cache:'_remsCache',label:'Напоминания'}};
-  const modes={note:[['all','Все'],['pinned','Закреплённые'],['template','Шаблоны'],['untagged','Без тегов']],todo:[['all','Все'],['open','Активные'],['done','Выполненные'],['overdue','Просроченные'],['high','Высокий приоритет'],['pinned','Закреплённые'],['template','Шаблоны']],reminder:[['all','Все'],['active','Активные'],['paused','На паузе'],['completed','Выполненные'],['template','Шаблоны'],['pinned','Закреплённые']]};
+  const modes={note:[['all','Все'],['pinned','Закреплённые'],['template','Шаблоны'],['untagged','Без тегов']],todo:[['all','Все'],['open','Активные'],['done','Выполненные'],['overdue','Просроченные'],['today','На сегодня'],['tomorrow','На завтра'],['week','Ближайшие 7 дней'],['no_deadline','Без срока'],['high','Высокий приоритет'],['pinned','Закреплённые'],['template','Шаблоны']],reminder:[['all','Все'],['active','Активные'],['paused','На паузе'],['completed','Выполненные'],['template','Шаблоны'],['pinned','Закреплённые']]};
   const key='record_quick_v1', $=id=>document.getElementById(id);
   const el=(tag,text)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;};
   const button=(text,fn)=>{const n=el('button',text);n.type='button';n.onclick=fn;return n;};
@@ -977,6 +977,11 @@
   function pinned(k,r){return k==='note'?!!r.pinned:state.pins[k].includes(Number(r.id));}
   function template(k,r){return k==='note'?(Array.isArray(r.tags)&&r.tags.some(t=>String(t).toLowerCase()==='шаблон')):k==='reminder'?!!r.tpl:state.templates.includes(Number(r.id));}
   function deadline(v){if(typeof v==='number')return v*1000;if(typeof v!=='string'||!v)return NaN;return Date.parse(/Z$|[+-]\d\d:\d\d$/.test(v)?v:v+'+03:00');}
+  function dayBounds(now=Date.now()){
+    const day=86400000,offset=10800000;
+    const start=Math.floor((now+offset)/day)*day-offset;
+    return {start,tomorrow:start+day,afterTomorrow:start+2*day,week:start+7*day};
+  }
   function matches(k,r,f){
     if(!r)return false;
     const attachments=Array.isArray(r.attachments)?r.attachments:[];
@@ -993,6 +998,11 @@
       case 'done':return !!r.done;
       case 'high':return r.priority==='high'&&!r.done;
       case 'overdue':return !r.done&&deadline(r.deadline_at)<Date.now();
+      case 'today':case 'tomorrow':case 'week':{
+        const d=deadline(r.deadline_at),b=dayBounds();
+        return !r.done&&Number.isFinite(d)&&d>=(f.mode==='tomorrow'?b.tomorrow:b.start)&&d<(f.mode==='today'?b.tomorrow:f.mode==='tomorrow'?b.afterTomorrow:b.week);
+      }
+      case 'no_deadline':return !r.done&&!Number.isFinite(deadline(r.deadline_at));
       case 'active':case 'paused':case 'completed':return !r.tpl&&r.status===f.mode;
       default:return true;
     }
@@ -1049,8 +1059,8 @@
     if(document.querySelector('.modal-overlay.show,.workspace-sheet,dialog[open]')){window.toast?.('Сначала закройте открытую форму');return;}
     window.NPRecords?.goto(k,id).catch(e=>window.toast?.(e.message||'Запись недоступна'));
   }
-  function makeTask(id){
-    if(!guard()||kind!=='todo'||!state.templates.includes(id))return;
+  function makeTask(id,duplicate=false){
+    if(!guard()||kind!=='todo'||(!duplicate&&!state.templates.includes(id)))return;
     const r=item('todo',id);if(!r||!String(r.text||'').trim())return;
     if(document.querySelector('.modal-overlay.show,.workspace-sheet,dialog[open]')){window.toast?.('Сначала завершите открытую форму');return;}
     const source={text:String(r.text),priority:['high','low','normal'].includes(r.priority)?r.priority:'normal',steps:(Array.isArray(r.subtasks)?r.subtasks:[]).map(s=>String(s.text||'')).filter(Boolean).join('\n')};
@@ -1064,7 +1074,7 @@
     text.value=source.text;priority.value=source.priority;steps.value=source.steps;
     for(const field of [text,priority,steps])field.dispatchEvent(new Event('input',{bubbles:true}));
     window._qcCaptureDraft?.();window.NPWorkspace?.snapshot(root,true);
-    window.toast?.('Шаблон перенесён в черновик. Проверьте и сохраните.');
+    window.toast?.(duplicate?'Копия текста и шагов подготовлена. Вложения и срок не скопированы. Проверьте и сохраните.':'Шаблон перенесён в черновик. Проверьте и сохраните.');
   }
   function drawShelf(){
     if(!controls.shelf.open)return;
@@ -1072,7 +1082,7 @@
     const view=controls.shelfMode.value,q=controls.shelfQuery.value.trim().toLocaleLowerCase('ru');
     let rows=view==='recent'?state.recent[kind].map(id=>byId.get(id)).filter(Boolean):view==='pins'?all.filter(r=>pinned(kind,r)):view==='templates'?all.filter(r=>template(kind,r)):all;
     if(q)rows=rows.filter(r=>[r.text,...(Array.isArray(r.tags)?r.tags:[])].some(v=>String(v||'').toLocaleLowerCase('ru').includes(q)));
-    const limited=rows.slice(0,40);
+    const limited=rows.slice(0,controls.shelfLimit||40);
     const signature=JSON.stringify([kind,view,rows.length,limited.map(r=>[r.id,r.text,pinned(kind,r),template(kind,r),!!r.done])]);
     if(signature===rendered)return;rendered=signature;controls.rows.replaceChildren();
     for(const r of limited){
@@ -1087,11 +1097,12 @@
       if(kind==='todo'){
         actions.append(button(template(kind,r)?'Убрать из шаблонов':'В шаблоны',()=>{if(kind===k&&guard()&&item(k,id)){toggleRef(state.templates,id);persist();apply();}}));
         if(template(kind,r))actions.append(button('Создать по шаблону',()=>{if(kind===k)makeTask(id);}));
+        actions.append(button('Копировать в черновик',()=>{if(kind===k)makeTask(id,true);}));
       }
       line.append(actions);controls.rows.append(line);
     }
     if(!limited.length)controls.rows.append(el('p','Записей нет'));
-    else if(rows.length>40)controls.rows.append(el('p','Первые 40 из '+rows.length+'. Уточните поиск.'));
+    else if(rows.length>limited.length)controls.rows.append(button('Показать ещё',()=>{if(guard()){controls.shelfLimit=(controls.shelfLimit||40)+40;rendered='';drawShelf();}}));
   }
   function syncTab(){
     if(!own())return;
@@ -1101,7 +1112,7 @@
     const host=$(kinds[kind].tab+'-list');if(!host){panel.hidden=true;return;}
     host.before(panel);
     controls.mode.replaceChildren(...modes[kind].map(([value,label])=>{const n=el('option',label);n.value=value;return n;}));
-    controls.name.value='';controls.shelfQuery.value='';controls.shelfMode.value='recent';controls.rows.replaceChildren();
+    controls.shelfLimit=40;controls.name.value='';controls.shelfQuery.value='';controls.shelfMode.value='recent';controls.rows.replaceChildren();
     savedOptions();syncControls();
   }
   function boot(){
@@ -1129,7 +1140,7 @@
     panel.append(query,mode,fileLabel,status,name,saved,filterButtons,shelf);document.body.append(panel);
     const onFilter=()=>{if(kind&&guard()){state.filters[kind]=sanitize(kind,{query:query.value,mode:mode.value,files:files.checked});persist();apply();}else syncControls();};
     query.oninput=mode.onchange=files.onchange=onFilter;
-    shelf.ontoggle=shelfMode.onchange=shelfQuery.oninput=()=>{if(own()&&kind){rendered='';drawShelf();}};
+    shelf.ontoggle=shelfMode.onchange=shelfQuery.oninput=()=>{if(own()&&kind){controls.shelfLimit=40;rendered='';drawShelf();}};
     panel.ontoggle=()=>{if(own()&&kind)apply();};
     observer=new MutationObserver(schedule);
     observer.observe(document.body,{attributes:true,attributeFilter:['data-np-view']});
