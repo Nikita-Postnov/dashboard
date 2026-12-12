@@ -34,7 +34,7 @@ async def rpc(owner, op, **args):
                 pass
     if not isinstance(result, dict) or result.get("ok") is not True:
         error = result.get("error") if isinstance(result, dict) else None
-        raise HTTPException({"denied": 403, "invalid": 422}.get(error, 503),
+        raise HTTPException({"denied": 403, "invalid": 422, "uncertain": 409}.get(error, 503),
                             "Операция Telegram не выполнена")
     return result["data"]
 
@@ -42,6 +42,8 @@ async def rpc(owner, op, **args):
 async def notification_status(owner):
     verified = await rpc(owner, "identity")
     store = access.Selection(owner, verified["owner"], access.DEFAULT_DIR)
+    if (await asyncio.to_thread(store.privacy))["notifications"] == "none":
+        return {"chats": []}
     entries = await asyncio.to_thread(store.list)
     enabled = {x["peer_id"] for x in entries if x["notifications"]}
     if not enabled:
@@ -97,25 +99,25 @@ def register(app, ns):
                 raise ValueError()
             op = data.pop("op", None)
             permitted = {
-                "catalog": set(), "list": set(), "watch": {"since"}, "drafts": set(), "save_draft": {"peer", "text"}, "add": {"peer"},
+                "catalog": set(), "list": set(), "watch": {"since"}, "set_privacy": {"read_lock", "hide_previews", "notifications"}, "drafts": set(), "save_draft": {"peer", "text"}, "add": {"peer"},
                 "remove": {"peer"}, "notifications": {"peer", "enabled"},
                 "history": {"peer", "limit", "offset"},
                 "search": {"peer", "limit", "offset", "query"},
-                "send": {"peer", "text", "reply_to", "format"},
+                "send": {"peer", "text", "reply_to", "format", "request_id"},
                 "edit": {"peer", "text", "message_id", "format"},
                 "read": {"peer", "message_id"},
                 "delete": {"peer", "message_id", "confirm"},
-                "upload": {"peer", "name", "base64", "text", "voice", "reply_to", "force_document"},
-                "album": {"peer", "files", "text", "reply_to"},
+                "upload": {"peer", "name", "base64", "text", "voice", "reply_to", "force_document", "request_id"},
+                "album": {"peer", "files", "text", "reply_to", "request_id"},
                 "first_unread": {"peer"},
                 "react": {"peer", "message_id", "emoji"},
                 "pin": {"peer", "message_id", "enabled", "confirm"},
-                "schedule": {"peer", "text", "at", "confirm"},
-                "forward_many": {"peer", "message_ids", "target_peer", "confirm"},
+                "schedule": {"peer", "text", "at", "confirm", "request_id"},
+                "forward_many": {"peer", "message_ids", "target_peer", "confirm", "request_id"},
                 "download": {"peer", "message_id"},
                 "preview": {"peer", "message_id"},
                 "avatar": {"peer"},
-                "forward": {"peer", "message_id", "target_peer", "confirm"},
+                "forward": {"peer", "message_id", "target_peer", "confirm", "request_id"},
             }
             if type(op) is not str or op not in permitted or set(data) - permitted[op]:
                 raise ValueError()
@@ -131,7 +133,10 @@ def register(app, ns):
             verified = await rpc(owner, "identity")
             store = access.Selection(owner, verified["owner"], access.DEFAULT_DIR)
             if op == "list":
-                result = {"selected": await asyncio.to_thread(store.list), "watch": True}
+                result = {"selected": await asyncio.to_thread(store.list), "watch": True,
+                          "privacy": await asyncio.to_thread(store.privacy)}
+            elif op == "set_privacy":
+                result = await asyncio.to_thread(store.set_privacy, data["read_lock"], data["hide_previews"], data["notifications"])
             elif op == "drafts":
                 result = {"drafts": await asyncio.to_thread(store.drafts)}
             elif op == "save_draft":
@@ -139,6 +144,9 @@ def register(app, ns):
                 result = {"ok": True}
             elif op == "catalog":
                 result = await rpc(owner, op)
+                if (await asyncio.to_thread(store.privacy))["hide_previews"]:
+                    for row in result["dialogs"]:
+                        row.pop("last_text", None)
             elif op == "add":
                 catalog = await rpc(owner, "catalog")
                 access.verify_telegram_account(owner, catalog["owner"])
@@ -153,6 +161,8 @@ def register(app, ns):
                 result = {"ok": True}
             else:
                 await asyncio.to_thread(store.require_selected, data["peer"])
+                if op == "read" and (await asyncio.to_thread(store.privacy))["read_lock"]:
+                    raise HTTPException(403, "Отметка прочтения отключена")
                 if op in ("forward", "forward_many"):
                     access.peer_id(data.get("target_peer"))
                     if data.get("confirm") is not True:
