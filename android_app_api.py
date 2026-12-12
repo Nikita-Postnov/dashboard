@@ -29,6 +29,7 @@ _NATIVE = frozenset({
     ("GET", "/api/android/notes"),
     ("GET", "/api/android/todos"),
     ("GET", "/api/android/reminders"),
+    ("GET", "/api/android/widget-summary"),
 })
 
 
@@ -170,10 +171,18 @@ def register(app, ns):
         source = source.replace(marker, '<script>window.NPCoreAndroidUid=' + str(int(uid)) +
                                 ';</script><script src="/android/platform.js"></script>', 1)
         if owner_allowed(ns, uid):
-            source = source.replace("</body>", '<script defer src="/api/android/telegram/ui.js"></script></body>', 1)
+            source = source.replace("</body>", '<script defer src="/api/android/telegram/ui.js"></script><script defer src="/api/android/quick.js"></script></body>', 1)
         return HTMLResponse(source, headers={"Cache-Control": "no-store",
                                              "Referrer-Policy": "no-referrer",
                                              "X-Frame-Options": "DENY"})
+
+    @app.get("/api/android/quick.js")
+    async def android_quick(request: Request):
+        uid = await full_web_uid(request, ns)
+        if not owner_allowed(ns, uid):
+            raise HTTPException(403, "Только для владельца")
+        return FileResponse(Path(__file__).with_name("android_native_quick.js"), media_type="application/javascript",
+                            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
     @app.get("/android/platform.js")
     async def android_platform():
@@ -254,3 +263,26 @@ def register(app, ns):
     @app.get("/api/android/reminders")
     async def reminders(request: Request):
         return await read(request, "api_reminders_list")
+
+
+    @app.get("/api/android/widget-summary")
+    async def widget_summary(request: Request):
+        uid = await asyncio.to_thread(call, "authenticate_full", token(request))
+        if not owner_allowed(ns, uid):
+            raise HTTPException(403, "Только для владельца")
+        request.state.uid = uid
+        context = ns["_REQ_UID"]
+        reset = context.set(uid)
+        try:
+            tasks = await ns["api_todos"](request=request)
+            reminders = await ns["api_reminders_list"](request=request)
+            from datetime import datetime, timezone, timedelta
+            now = datetime.now(timezone(timedelta(hours=3)))
+            end = int((now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).timestamp())
+            return reply({"tasks": sum(1 for t in tasks if isinstance(t, dict) and not t.get("done")),
+                          "reminders": sum(1 for t in reminders["items"] if t.get("status") == "active"
+                                           and type(t.get("next_run_utc_ts")) is int
+                                           and t["next_run_utc_ts"] < end),
+                          "updated": int(now.timestamp())})
+        finally:
+            context.reset(reset)
