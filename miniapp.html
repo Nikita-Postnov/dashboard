@@ -5795,7 +5795,7 @@ window.toggleVoiceCreate = async function (kind) {
   if (window._vcBusy) { toast('Дождаться окончания распознавания'); return; }
 
   try {
-    var stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    var stream = await (window.NPCoreAndroidAcquireAudio ? window.NPCoreAndroidAcquireAudio() : navigator.mediaDevices.getUserMedia({ audio: true }));
     var mime = '';
     if (window.MediaRecorder) {
       var cands = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
@@ -5865,7 +5865,8 @@ window.toggleVoiceCreate = async function (kind) {
       if (sec >= 120) { try { rec.stop(); } catch (e) {} }  // лимит 2 мин
     }, 1000);
   } catch (e) {
-    toast('Нет доступа к микрофону');
+    if (stream) stream.getTracks().forEach(function (track) { track.stop(); });
+    toast(window.NPCoreAndroidMediaError ? window.NPCoreAndroidMediaError(e) : 'Нет доступа к микрофону');
   }
 };
 
@@ -18795,7 +18796,7 @@ window._qcSetBusy = function (busy) {
 
     // Стартуем запись
     try {
-      var stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      var stream = await (window.NPCoreAndroidAcquireAudio ? window.NPCoreAndroidAcquireAudio() : navigator.mediaDevices.getUserMedia({ audio: true }));
       if (window._qcNewDraft() !== draft || window._qcEditNoteId !== id) { stream.getTracks().forEach(function (track) { track.stop(); }); return; }
       var mime = '';
       if (window.MediaRecorder) {
@@ -18898,7 +18899,8 @@ window._qcSetBusy = function (busy) {
         if (sec >= 300) { try { rec.stop(); } catch (e) {} }  // лимит 5 мин
       }, 1000);
     } catch (e) {
-      toast('Нет доступа к микрофону');
+      if (stream) stream.getTracks().forEach(function (track) { track.stop(); });
+      toast(window.NPCoreAndroidMediaError ? window.NPCoreAndroidMediaError(e) : 'Нет доступа к микрофону');
     }
   };
 
@@ -21025,7 +21027,7 @@ window.qaddMic = async function () {
   var request = window._qaMicRequest = (window._qaMicRequest || 0) + 1;
   window._qaMicStarting = true;
   try {
-    var stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    var stream = await (window.NPCoreAndroidAcquireAudio ? window.NPCoreAndroidAcquireAudio() : navigator.mediaDevices.getUserMedia({ audio: true }));
     if (request !== window._qaMicRequest ||
         !document.getElementById('qadd-ov').classList.contains('show')) {
       stream.getTracks().forEach(function (track) { track.stop(); });
@@ -21073,7 +21075,8 @@ window.qaddMic = async function () {
     }
     setTimeout(function () { if (rec.state === 'recording') rec.stop(); }, 120000);
   } catch (e) {
-    if (request === window._qaMicRequest) toast('Нет доступа к микрофону');
+    if (stream) stream.getTracks().forEach(function (track) { track.stop(); });
+    if (request === window._qaMicRequest) toast(window.NPCoreAndroidMediaError ? window.NPCoreAndroidMediaError(e) : 'Нет доступа к микрофону');
   } finally {
     if (request === window._qaMicRequest) {
       window._qaMicStarting = false;
@@ -21374,7 +21377,7 @@ window._bioLockScreen = function (el, errMsg) {
 window._voiceToText = async function (btn, onText) {        // 🎤 → Whisper → текст
   if (btn._rec && btn._rec.state === 'recording') { btn._rec.stop(); return; }
   try {
-    var stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    var stream = await (window.NPCoreAndroidAcquireAudio ? window.NPCoreAndroidAcquireAudio() : navigator.mediaDevices.getUserMedia({ audio: true }));
     var mime = '', cands = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
     for (var i = 0; window.MediaRecorder && i < cands.length; i++) if (MediaRecorder.isTypeSupported(cands[i])) { mime = cands[i]; break; }
     var rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream), chunks = [];
@@ -21398,7 +21401,7 @@ window._voiceToText = async function (btn, onText) {        // 🎤 → Whisper 
     rec.start();
     btn.classList.add('rec'); btn.textContent = '⏹';
     setTimeout(function () { if (rec.state === 'recording') rec.stop(); }, 120000);
-  } catch (e) { toast('Нет доступа к микрофону'); }
+  } catch (e) { if (stream) stream.getTracks().forEach(function (track) { track.stop(); }); toast(window.NPCoreAndroidMediaError ? window.NPCoreAndroidMediaError(e) : 'Нет доступа к микрофону'); }
 };
 
 var _wdEdMode = null;   // null — новое, иначе слово, которое правим
