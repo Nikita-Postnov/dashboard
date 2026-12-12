@@ -44,7 +44,7 @@ public final class MainActivity extends Activity {
     private NativePrivacy nativePrivacy;
     private NativeIntake nativeIntake;
     private boolean quickResumed;
-    private boolean quickReady(WebView view) { return quickResumed && !privacyBlocked() && workspaceReady && trustedWorkspace(view,view.getUrl()); }
+    private boolean quickReady(WebView view) { return quickResumed && view!=null && view==web && !privacyBlocked() && workspaceReady && trustedWorkspace(view,view.getUrl()); }
     private void pumpQuick() { if(nativeIntake!=null && web!=null)nativeIntake.pump(web); }
     private void acceptQuick(Intent intent) { if(nativeIntake!=null)nativeIntake.receive(intent); setIntent(new Intent(this,MainActivity.class)); }
     private boolean privacyBlocked() { return nativePrivacy != null && nativePrivacy.blocked(); }
@@ -466,6 +466,7 @@ public final class MainActivity extends Activity {
     private void resetCaptureWorkspace(WebView view,String tab) {
         if(view!=web||!vaultCaptureLocked||vaultVisible||!trustedWorkspace(view,view.getUrl())||
             hardwarePending()||chooser!=null||blobPicker||blobId!=null||pendingDownload!=null)return;
+        if(nativeIntake!=null)nativeIntake.cancel();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         captureEpoch++;
         captureReady=false;
@@ -697,6 +698,7 @@ public final class MainActivity extends Activity {
         web.loadUrl(server + "/android/app");
     }
     private void leaveWorkspace() {
+        if(nativeIntake!=null)nativeIntake.cancel();
         captureEpoch++;
         captureReady=false;
         captureRestoreTab=null;
