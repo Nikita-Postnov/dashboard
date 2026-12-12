@@ -75,6 +75,21 @@ function setup(owner=true,attachments=[],options={}){
       stop(){this.state='inactive';this.ondataavailable?.({data:new w.Blob(['synthetic'],{type:this.mimeType})});this.onstop?.();}
     };
   }
+  if(options.nativeRecording){
+    Object.defineProperty(w.navigator,'userAgent',{value:'NPCoreAndroidMedia/1 NPCoreAndroidNativeRecord/1'});
+    const id='12345678-1234-1234-1234-123456789abc';
+    w.prompt=(name,value)=>{
+      nativePrompts.push([name,value]);
+      if(name==='NPCore:media-permissions:v1')return options.permission||'ok';
+      assert.equal(name,'NPCore:chat-record:v1');
+      if(value.startsWith('begin:'))return 'ok:'+id;
+      if(value==='state:'+id)return options.nativeRecording.state||'ready:9';
+      if(value==='read:'+id+':0')return w.btoa('synthetic');
+      if(value==='cancel:'+id)return 'ok';
+      throw Error('Unexpected native call');
+    };
+    Object.defineProperty(w.navigator,'mediaDevices',{value:{getUserMedia(){throw Error('WebView capture must not be used');}}});
+  }
   w.eval(code);
   const find=(text,scope=w.document)=>[...scope.querySelectorAll('button')].find(x=>x.textContent===text||x.getAttribute('aria-label')===text);
   const press=async(text,scope)=>{const b=find(text,scope);assert.ok(b,'missing '+text);b.click();for(let i=0;i<5;i++)await tick();};
@@ -467,6 +482,30 @@ test('pending microphone request cancelled on leave stops late stream and never 
     await openRecordingChat(ctx);await press('Записать голосовое');await press('Отменить запись');
     resolve();for(let i=0;i<5;i++)await tick();
     assert.equal(recording.stopped,1);
+    assert.ok(!calls.some(x=>x.op==='upload'));
+    assert.equal(w.document.querySelector('.nt-file-chip').hidden,true);
+  }finally{w.NPCoreTelegramSuspendRecording();dom.window.close();}
+});
+
+test('native recording uses Android bridge without WebView media and requires explicit send',async()=>{
+  for(const [label,kind,tag] of [['Записать голосовое','audio','audio'],['Записать видео','video','video']]){
+    const ctx=setup(true,[],{nativeRecording:{}});const {dom,w,press,calls,nativePrompts}=ctx;
+    try{
+      await openRecordingChat(ctx);await press(label);
+      assert.ok(nativePrompts.some(x=>x[1]==='begin:'+kind));
+      assert.ok(w.document.querySelector('.nt-file-chip '+tag));
+      assert.ok(!calls.some(x=>x.op==='upload'));
+      assert.ok(nativePrompts.some(x=>x[1].startsWith('cancel:')));
+      await press(kind==='audio'?'Отправить голосовое':'Отправить видеосообщение');
+      assert.equal(calls.find(x=>x.op==='upload').capture,kind);
+    }finally{w.NPCoreTelegramSuspendRecording();dom.window.close();}
+  }
+});
+test('native recording cancellation discards pending capture without upload',async()=>{
+  const ctx=setup(true,[],{nativeRecording:{state:'pending'}});const {dom,w,press,calls,nativePrompts}=ctx;
+  try{
+    await openRecordingChat(ctx);await press('Записать голосовое');await press('Отменить запись');
+    assert.ok(nativePrompts.some(x=>x[1].startsWith('cancel:')));
     assert.ok(!calls.some(x=>x.op==='upload'));
     assert.equal(w.document.querySelector('.nt-file-chip').hidden,true);
   }finally{w.NPCoreTelegramSuspendRecording();dom.window.close();}

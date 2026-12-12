@@ -161,8 +161,11 @@
     return await res.json();
   }
   function report(error){status.textContent=error?.message||'Ошибка Telegram';}
+  const nativeRecording=/\bNPCoreAndroidNativeRecord\/1\b/.test(navigator.userAgent||'');
+  function nativeRecordCommand(value){return prompt('NPCore:chat-record:v1',value);}
   function stopRecording(){
-    recordRequest=null;
+    const pending=recordRequest;recordRequest=null;
+    if(pending?.nativeId)try{nativeRecordCommand('cancel:'+pending.nativeId);}catch(_){} 
     if(recording){const r=recording;recording=null;r.cancel=true;clearInterval(r.timer);try{if(r.rec.state!=='inactive')r.rec.stop();}catch(_){}r.stream.getTracks().forEach(t=>t.stop());}
     if(recordPanel){recordPanel.replaceChildren();recordPanel.hidden=true;}
     if(recordButton){setIcon(recordButton,'mic');recordButton.setAttribute('aria-label','Записать голосовое');recordButton.title='Записать голосовое';}
@@ -887,6 +890,44 @@
     status.textContent='Запись готова. Проверь её и нажми «Отправить».'+(kind==='video'?' Видео будет обрезано до квадратного кадра и отправлено кружком.':'');
     resizeComposer();
   }
+  async function recordNative(g,kind){
+    const req={kind,nativeId:null};recordRequest=req;resizeComposer();
+    const valid=()=>recordRequest===req&&active(g)&&!document.hidden;
+    try{
+      const answer=nativeRecordCommand('begin:'+kind);
+      if(!/^ok:[a-f0-9-]{36}$/.test(answer||''))throw Error('Не удалось открыть нативную запись.');
+      req.nativeId=answer.slice(3);
+      status.textContent='Запись в окне Android. Отправка только после предпросмотра.';
+      let result;
+      while(valid()){
+        result=nativeRecordCommand('state:'+req.nativeId);
+        if(result!=='pending'&&result!=='recording')break;
+        await new Promise(resolve=>setTimeout(resolve,150));
+      }
+      if(!valid())return;
+      if(result==='cancelled'||result===null){status.textContent='Запись отменена';return;}
+      if(!/^ready:\d+$/.test(result||'')){
+        const reasons={permission:'Доступ Android отклонён',camera:'Не удалось открыть фронтальную камеру',microphone:'Не удалось открыть микрофон',prepare:'Не удалось подготовить нативный кодек',start:'Android не начал запись',stop:'Запись слишком короткая или не завершилась',surface:'Камера потеряла поверхность предпросмотра',recorder:'Ошибка нативного MediaRecorder'};
+        throw Error((reasons[(result||'').split(':')[1]]||'Не удалось выполнить нативную запись')+'.');
+      }
+      const size=Number(result.slice(6)),chunk=48*1024;
+      if(!Number.isSafeInteger(size)||size<1||size>MAX_FILE)throw Error('Неверный размер записи.');
+      const bytes=new Uint8Array(size);
+      for(let offset=0;offset<size;offset+=chunk){
+        if(!valid())return;
+        const data=atob(nativeRecordCommand('read:'+req.nativeId+':'+offset)||'');
+        if(data.length!==Math.min(chunk,size-offset))throw Error('Не удалось полностью прочитать запись.');
+        for(let i=0;i<data.length;i++)bytes[offset+i]=data.charCodeAt(i);
+        if(offset&&offset%(chunk*8)===0)await new Promise(resolve=>setTimeout(resolve,0));
+      }
+      if(valid())stageRecording(new Blob([bytes],{type:kind==='audio'?'audio/mp4':'video/mp4'}),kind);
+    }catch(e){if(valid())status.textContent=e.message||'Ошибка нативной записи.';}
+    finally{
+      if(req.nativeId)try{nativeRecordCommand('cancel:'+req.nativeId);}catch(_){}
+      if(recordRequest===req)recordRequest=null;
+      if(active(g))resizeComposer();
+    }
+  }
   async function recordMedia(g,kind){
     if(recording){if(recording.kind===kind)try{recording.rec.stop();}catch(_){}return;}
     if(recordRequest||!active(g)||document.hidden||busy||preparingUpload||editing||selectedFile)return;
@@ -894,6 +935,7 @@
       let permission;try{permission=prompt('NPCore:media-permissions:v1',kind);}catch(_){}
       if(permission!=='ok'){status.textContent=permission==='permission'?'Подтверди разрешения Android, затем нажми запись ещё раз.':permission==='busy'?'Дождись завершения запроса разрешения.':'Не удалось проверить разрешения. Открой настройки NPCore в Android.';return;}
     }
+    if(nativeRecording){await recordNative(g,kind);return;}
     const request={kind};recordRequest=request;resizeComposer();status.textContent='Подключение '+(kind==='audio'?'микрофона':'камеры и микрофона')+'…';
     let stream=null;
     try{
@@ -947,9 +989,9 @@
     attachButton=icon('attach','Прикрепить файл',()=>file.click());
     sendButton=icon('send','Отправить',send);sendButton.classList.add('nt-send');
     recordButton=icon('mic','Записать голосовое',()=>recordMedia(g,'audio'));recordButton.classList.add('nt-send');
-    if(window.MediaRecorder&&navigator.mediaDevices?.getUserMedia)recordButton.dataset.supported='1';
+    if(nativeRecording||window.MediaRecorder&&navigator.mediaDevices?.getUserMedia)recordButton.dataset.supported='1';
     videoButton=icon('camera','Записать видео',()=>recordMedia(g,'video'));videoButton.classList.add('nt-send');
-    if(/\bNPCoreAndroidMedia\/1\b/.test(navigator.userAgent)&&recordButton.dataset.supported)videoButton.dataset.supported='1';
+    if(nativeRecording||/\bNPCoreAndroidMedia\/1\b/.test(navigator.userAgent)&&recordButton.dataset.supported)videoButton.dataset.supported='1';
     recordPanel=el('div',undefined,'nt-row');recordPanel.hidden=true;
     const cancelRecording=icon('close','Отменить запись',()=>{stopRecording();status.textContent='Запись отменена';});cancelRecording.classList.add('nt-record-cancel');cancelRecording.hidden=true;
     const composeRow=el('div',undefined,'nt-compose-row');const emojis=action('☺',()=>openMenu('Эмодзи',['😀','😂','❤️','👍','🔥','🎉','😊','😢','🙏','✅'].map(v=>({label:v,run:()=>{const a=input.selectionStart,b=input.selectionEnd;input.setRangeText(v,a,b,'end');input.dispatchEvent(new Event('input'));input.focus();}}))));emojis.setAttribute('aria-label','Эмодзи');emojis.classList.add('nt-icon');composeRow.append(attachButton,emojis,input,cancelRecording,recordButton,videoButton,sendButton);

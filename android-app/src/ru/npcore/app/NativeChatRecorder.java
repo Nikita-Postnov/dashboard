@@ -1,0 +1,203 @@
+package ru.npcore.app;
+
+import android.app.Activity;
+import android.app.Dialog;
+import android.hardware.Camera;
+import android.media.CamcorderProfile;
+import android.media.MediaRecorder;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.util.Base64;
+import java.io.File;
+import java.io.RandomAccessFile;
+import java.util.UUID;
+
+@SuppressWarnings("deprecation")
+final class NativeChatRecorder {
+    private static final long LIMIT=8L*1024*1024;
+    private static final int CHUNK=48*1024;
+    private final Activity activity;
+    private final Handler handler=new Handler(Looper.getMainLooper());
+    private String id, state, kind;
+    private File file;
+    private Dialog dialog;
+    private MediaRecorder recorder;
+    private Camera camera;
+    private SurfaceView preview;
+    private Button start, stop;
+    private TextView label;
+    private long began;
+    private boolean surfaceReady;
+    private final Runnable clock=new Runnable(){
+        public void run(){
+            if(!"recording".equals(state))return;
+            long seconds=(android.os.SystemClock.elapsedRealtime()-began)/1000;
+            label.setText(String.format(java.util.Locale.ROOT,"Запись %d:%02d",seconds/60,seconds%60));
+            if(seconds>=(isVideo()?45:120)){finish();return;}
+            handler.postDelayed(this,250);
+        }
+    };
+    NativeChatRecorder(Activity activity){
+        this.activity=activity;
+        File[] stale=activity.getCacheDir().listFiles((dir,name)->name.startsWith("npcore-chat-recording-"));
+        if(stale!=null)for(File f:stale)f.delete();
+    }
+    private boolean isVideo(){return "video".equals(kind);}
+    String command(String value){
+        if(value==null||value.length()>128)return "invalid";
+        String[] parts=value.split(":",-1);
+        if(parts.length==2&&"begin".equals(parts[0])&&("audio".equals(parts[1])||"video".equals(parts[1]))){
+            if("pending".equals(state)||"recording".equals(state))return "busy";
+            clear();
+            kind=parts[1];id=UUID.randomUUID().toString();state="pending";
+            final String session=id;
+            handler.post(()->{if(session.equals(id)&&"pending".equals(state))show();});
+            return "ok:"+id;
+        }
+        if(parts.length<2||id==null||!id.equals(parts[1]))return "cancelled";
+        if(parts.length==2&&"cancel".equals(parts[0])){clear();return "ok";}
+        if(parts.length==2&&"state".equals(parts[0])){
+            if("ready".equals(state))return "ready:"+file.length();
+            return state;
+        }
+        if(parts.length==3&&"read".equals(parts[0])&&"ready".equals(state)){
+            try{
+                long offset=Long.parseLong(parts[2]),size=file.length();
+                if(offset<0||offset>=size||offset%CHUNK!=0||size>LIMIT)return "invalid";
+                byte[] bytes=new byte[(int)Math.min(CHUNK,size-offset)];
+                try(RandomAccessFile in=new RandomAccessFile(file,"r")){in.seek(offset);in.readFully(bytes);}
+                return Base64.encodeToString(bytes,Base64.NO_WRAP);
+            }catch(Exception e){return "invalid";}
+        }
+        return "invalid";
+    }
+    private void show(){
+        try{
+            dialog=new Dialog(activity);
+            dialog.setTitle(isVideo()?"Видеосообщение":"Голосовое сообщение");
+            LinearLayout panel=new LinearLayout(activity);
+            panel.setOrientation(LinearLayout.VERTICAL);
+            int pad=(int)(16*activity.getResources().getDisplayMetrics().density);
+            panel.setPadding(pad,pad,pad,pad);
+            label=new TextView(activity);
+            label.setText("Нажми «Начать запись»");
+            panel.addView(label);
+            surfaceReady=false;
+            start=new Button(activity);start.setText("Начать запись");
+            stop=new Button(activity);stop.setText("Остановить запись");stop.setEnabled(false);
+            if(isVideo()){
+                preview=new SurfaceView(activity);
+                panel.addView(preview,new LinearLayout.LayoutParams(-1,(int)(240*activity.getResources().getDisplayMetrics().density)));
+                start.setEnabled(false);
+                preview.getHolder().addCallback(new SurfaceHolder.Callback(){
+                    public void surfaceCreated(SurfaceHolder holder){surfaceReady=true;if("pending".equals(state))start.setEnabled(true);}
+                    public void surfaceChanged(SurfaceHolder holder,int format,int width,int height){}
+                    public void surfaceDestroyed(SurfaceHolder holder){surfaceReady=false;if("recording".equals(state))fail("error:surface");}
+                });
+            }
+            Button cancel=new Button(activity);cancel.setText("Отмена");
+            start.setOnClickListener(v->startCapture());
+            stop.setOnClickListener(v->finish());
+            cancel.setOnClickListener(v->cancel());
+            panel.addView(start);panel.addView(stop);panel.addView(cancel);
+            dialog.setContentView(panel);
+            dialog.setCanceledOnTouchOutside(false);
+            dialog.setOnCancelListener(d->cancel());
+            dialog.setOnDismissListener(d->{if("pending".equals(state)||"recording".equals(state))cancel();});
+            if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            dialog.show();
+            if(dialog.getWindow()!=null)dialog.getWindow().setLayout(-1,-2);
+        }catch(Exception e){fail("error:dialog");}
+    }
+    private void startCapture(){
+        if(!"pending".equals(state)||isVideo()&&!surfaceReady)return;
+        String phase="output";
+        try{
+            file=File.createTempFile("npcore-chat-recording-",isVideo()?".mp4":".m4a",activity.getCacheDir());
+            recorder=new MediaRecorder();
+            if(isVideo()){
+                phase="camera";
+                int selected=-1;
+                Camera.CameraInfo info=new Camera.CameraInfo();
+                for(int i=0;i<Camera.getNumberOfCameras();i++){
+                    Camera.getCameraInfo(i,info);
+                    if(info.facing==Camera.CameraInfo.CAMERA_FACING_FRONT){selected=i;break;}
+                }
+                if(selected<0)throw new IllegalStateException("front camera unavailable");
+                Camera.getCameraInfo(selected,info);
+                camera=Camera.open(selected);
+                int rotation=activity.getWindowManager().getDefaultDisplay().getRotation();
+                int degrees=rotation==Surface.ROTATION_90?90:rotation==Surface.ROTATION_180?180:rotation==Surface.ROTATION_270?270:0;
+                camera.setDisplayOrientation((360-(info.orientation+degrees)%360)%360);
+                CamcorderProfile profile=CamcorderProfile.get(selected,CamcorderProfile.hasProfile(selected,CamcorderProfile.QUALITY_480P)?CamcorderProfile.QUALITY_480P:CamcorderProfile.QUALITY_LOW);
+                camera.setPreviewDisplay(preview.getHolder());
+                camera.startPreview();
+                camera.unlock();
+                recorder.setCamera(camera);
+                phase="microphone";
+                recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+                phase="video-config";
+                recorder.setVideoSource(MediaRecorder.VideoSource.CAMERA);
+                recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+                recorder.setVideoSize(profile.videoFrameWidth,profile.videoFrameHeight);
+                recorder.setVideoFrameRate(profile.videoFrameRate);
+                recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264);
+                recorder.setVideoEncodingBitRate(650000);
+                recorder.setOrientationHint((info.orientation+degrees)%360);
+                recorder.setPreviewDisplay(preview.getHolder().getSurface());
+            }else{
+                phase="microphone";
+                recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+                recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            }
+            phase="audio-config";
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            recorder.setAudioChannels(1);
+            recorder.setAudioEncodingBitRate(64000);
+            recorder.setAudioSamplingRate(44100);
+            recorder.setOutputFile(file.getAbsolutePath());
+            recorder.setMaxDuration(isVideo()?45000:120000);
+            recorder.setMaxFileSize(LIMIT-256*1024);
+            recorder.setOnInfoListener((r,what,extra)->{if(r==recorder&&(what==MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED||what==MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED))handler.post(()->{if(r==recorder)finish();});});
+            recorder.setOnErrorListener((r,what,extra)->handler.post(()->{if(r==recorder)fail("error:recorder");}));
+            phase="prepare";recorder.prepare();
+            phase="start";recorder.start();
+            state="recording";began=android.os.SystemClock.elapsedRealtime();
+            start.setEnabled(false);stop.setEnabled(true);handler.post(clock);
+        }catch(SecurityException e){fail("error:permission");}
+        catch(Exception e){fail("error:"+phase);}
+    }
+    private void finish(){
+        if(!"recording".equals(state))return;
+        state="finishing";
+        boolean ok=false;
+        try{recorder.stop();ok=true;}catch(RuntimeException ignored){}
+        release();
+        if(ok&&file!=null&&file.length()>0&&file.length()<=LIMIT){
+            state="ready";closeDialog();
+        }else fail("error:stop");
+    }
+    private void release(){
+        handler.removeCallbacks(clock);
+        MediaRecorder r=recorder;recorder=null;
+        if(r!=null){try{r.reset();}catch(RuntimeException ignored){}try{r.release();}catch(RuntimeException ignored){}}
+        Camera c=camera;camera=null;
+        if(c!=null){try{c.lock();}catch(RuntimeException ignored){}try{c.stopPreview();}catch(RuntimeException ignored){}try{c.release();}catch(RuntimeException ignored){}}
+    }
+    private void closeDialog(){
+        Dialog d=dialog;dialog=null;
+        if(d!=null){d.setOnDismissListener(null);try{d.dismiss();}catch(RuntimeException ignored){}}
+        preview=null;start=null;stop=null;label=null;
+    }
+    private void deleteFile(){if(file!=null){file.delete();file=null;}}
+    private void fail(String error){state=error;release();deleteFile();closeDialog();}
+    private void cancel(){state="cancelled";release();deleteFile();closeDialog();}
+    void clear(){id=null;cancel();state=null;kind=null;}
+}

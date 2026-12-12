@@ -28,6 +28,8 @@ public final class MainActivity extends Activity {
     private int screen;
     private boolean alive = true;
     private WebView web;
+    private NativeChatRecorder chatRecorder;
+    private void clearChatRecorder(){if(chatRecorder!=null)chatRecorder.clear();}
     private ValueCallback<Uri[]> chooser;
     private boolean workspaceReady;
     private String pendingDownload;
@@ -96,6 +98,7 @@ public final class MainActivity extends Activity {
     private boolean privacyBlocked() { return nativePrivacy != null && nativePrivacy.blocked(); }
     private boolean privacyCaptureAllowed() { return nativePrivacy == null || nativePrivacy.permitsCapture(); }
     private void refreshPrivacyCapture() {
+        if(privacyBlocked())clearChatRecorder();
         if (!privacyCaptureAllowed()) { captureEpoch++; getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE); }
         else if (web != null) { allowRegularCapture(web); if(trustedWorkspace(web,web.getUrl())) web.evaluateJavascript("if(typeof NPCoreAndroidCaptureReady==='function')NPCoreAndroidCaptureReady();",null); }
         pumpQuick();
@@ -643,6 +646,7 @@ public final class MainActivity extends Activity {
         });
     }
     private void resetCaptureWorkspace(WebView view,String tab) {
+        clearChatRecorder();
         if(view!=web||!vaultCaptureLocked||vaultVisible||!trustedWorkspace(view,view.getUrl())||
             hardwarePending()||chooser!=null||blobPicker||blobId!=null||pendingDownload!=null)return;
         if(nativeIntake!=null)nativeIntake.cancel();
@@ -680,7 +684,7 @@ public final class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setGeolocationEnabled(true);
         settings.setTextZoom(90);
-        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1 NPCoreAndroidFiles/1 NPCoreAndroidCompact/1 NPCoreAndroidBio/1 NPCoreAndroidCapture/2"+(userEdition()?"":" NPCoreAndroidTelegram/1 NPCoreAndroidPrivacy/1 NPCoreAndroidQuick/1 NPCoreAndroidMedia/1"));
+        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1 NPCoreAndroidFiles/1 NPCoreAndroidCompact/1 NPCoreAndroidBio/1 NPCoreAndroidCapture/2"+(userEdition()?"":" NPCoreAndroidTelegram/1 NPCoreAndroidPrivacy/1 NPCoreAndroidQuick/1 NPCoreAndroidMedia/1 NPCoreAndroidNativeRecord/1"));
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);
@@ -699,6 +703,7 @@ public final class MainActivity extends Activity {
                 return true;
             }
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                if(view==web)clearChatRecorder();
                 if(view!=web)return;
                 if(nativeIntake!=null)nativeIntake.cancel();
                 captureEpoch++;
@@ -746,6 +751,15 @@ public final class MainActivity extends Activity {
                     if(nativePrivacy==null||token==null||!trustedWorkspace(view,url)||!"settings".equals(value)){result.cancel();return true;}
                     result.confirm("ok");view.post(()->{if(!privacyBlocked()&&trustedWorkspace(view,url))nativePrivacy.showSettings();});return true;
                 }
+                if("NPCore:chat-record:v1".equals(message)){
+                    if(userEdition()||token==null||vaultVisible||!quickReady(view)||!trustedWorkspace(view,url)||
+                        !hasPermission(android.Manifest.permission.RECORD_AUDIO)||
+                        ("begin:video".equals(value)&&!hasPermission(android.Manifest.permission.CAMERA))||hardwarePending()){
+                        clearChatRecorder();result.cancel();return true;
+                    }
+                    if(chatRecorder==null)chatRecorder=new NativeChatRecorder(MainActivity.this);
+                    result.confirm(chatRecorder.command(value));return true;
+                }
                 if("NPCore:media-permissions:v1".equals(message)){
                     if(userEdition()||token==null||vaultVisible||!quickResumed||!trustedWorkspace(view,url)||
                         (!"audio".equals(value)&&!"video".equals(value))){result.cancel();return true;}
@@ -780,6 +794,7 @@ public final class MainActivity extends Activity {
                 try{
                     if("NPCore:capture:v1".equals(message)){
                         if("vault".equals(value)){
+                            clearChatRecorder();
                             captureEpoch++;
                             vaultCaptureLocked=true;
                             vaultVisible=true;
@@ -900,6 +915,7 @@ public final class MainActivity extends Activity {
         web.loadUrl(server + "/android/app");
     }
     private void leaveWorkspace() {
+        clearChatRecorder();
         if(nativeIntake!=null)nativeIntake.cancel();
         captureEpoch++;
         captureReady=false;
@@ -1200,6 +1216,7 @@ public final class MainActivity extends Activity {
         if(!userEdition())TodayWidget.refresh(this);
     }
     @Override protected void onPause() {
+        clearChatRecorder();
         quickResumed=false;
         if(!userEdition()&&web!=null&&trustedWorkspace(web,web.getUrl()))web.evaluateJavascript("if(window.NPCoreTelegramSuspendRecording)window.NPCoreTelegramSuspendRecording()",null);
         loginHandler.removeCallbacks(loginTick);
@@ -1217,6 +1234,7 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy() {
+        clearChatRecorder();
         if(offlineEditForm!=null)offlineEditForm.dismiss();
         stopOfflineNetwork();queueRefresh=null;
         if(nativeIntake!=null)nativeIntake.destroy();
