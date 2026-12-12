@@ -3,6 +3,8 @@ from pathlib import Path
 import stat
 import os
 import asyncio
+import json
+from urllib.parse import parse_qsl
 import re
 import time
 from datetime import datetime, timezone, timedelta
@@ -21,6 +23,7 @@ _NATIVE = frozenset({
     ("GET", "/api/android/user.apk"),
     ("HEAD", "/api/android/user.apk"),
     ("POST", "/api/android/full/user-pair"),
+    ("POST", "/api/android/full/user-link/redeem"),
     ("POST", "/api/android/full/user-web-session"),
     ("POST", "/api/android/pair"),
     ("POST", "/api/android/full/pair"),
@@ -201,6 +204,52 @@ def register(app, ns):
         if body != {"confirm_full_access": True} or type(body.get("confirm_full_access")) is not bool:
             raise HTTPException(422, "Подтверди полный доступ")
         return reply({"ok": True, **call("issue_full", uid)})
+
+    @app.post("/api/android/full/user-link/approve")
+    async def approve_user_link(request: Request):
+        raw = request.headers.get("X-Telegram-Init-Data", "")
+        if not raw or len(raw)>16384 or getattr(request.state,"android_full",False):
+            raise HTTPException(403,"Открой запрос из Telegram")
+        try:
+            pairs = dict(parse_qsl(raw, strict_parsing=True, keep_blank_values=True))
+            launch = pairs.get("start_param","")
+            auth_date = int(pairs["auth_date"])
+            if not re.fullmatch(r"npuser_[a-f0-9]{64}",launch) or "hash" not in pairs or abs(int(time.time())-auth_date)>300:
+                raise ValueError()
+        except (ValueError, KeyError):
+            raise HTTPException(403,"Запрос устарел или недействителен") from None
+        uid = ns["_verify_init_data"](raw)
+        if uid is None or uid != getattr(request.state,"uid",None) or owner_allowed(ns,uid) or not user_android_allowed(ns,uid):
+            raise HTTPException(403,"Вход недоступен для этого аккаунта")
+        raw_body = bytearray()
+        async for part in request.stream():
+            if len(raw_body)+len(part)>256:
+                raise HTTPException(413,"Некорректный запрос")
+            raw_body.extend(part)
+        try:
+            body = json.loads(raw_body)
+        except (ValueError, UnicodeError):
+            raise HTTPException(422,"Некорректный запрос") from None
+        if body != {"confirm": True} or type(body.get("confirm")) is not bool:
+            raise HTTPException(422,"Подтверди вход")
+        await asyncio.to_thread(call,"approve_user_link",uid,launch[7:],user_only=True)
+        return reply({"ok":True})
+
+    @app.post("/api/android/full/user-link/redeem")
+    async def redeem_user_link(request: Request):
+        raw = bytearray()
+        async for part in request.stream():
+            if len(raw)+len(part)>1024:
+                raise HTTPException(413,"Некорректный запрос")
+            raw.extend(part)
+        try:
+            body = json.loads(raw)
+            if type(body) is not dict or set(body)!={"proof","name"}:
+                raise ValueError()
+        except (ValueError, UnicodeError):
+            raise HTTPException(422,"Некорректный запрос") from None
+        result = await asyncio.to_thread(call,"redeem_user_link",body["proof"],body["name"],user_only=True)
+        return reply(result)
 
     @app.get("/android/app")
     async def android_page(request: Request):
