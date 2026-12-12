@@ -43,6 +43,7 @@
     +'#np-assistant-dialog .na-actions{display:flex;gap:8px;flex-wrap:wrap}#np-assistant-dialog .na-actions button{flex:1 1 130px}#np-assistant-dialog .na-answer{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;margin:0;font:inherit;max-height:none}'
     +'#np-assistant-dialog details:not([open])>*:not(summary){display:none!important}#np-assistant-dialog details{display:grid;gap:8px}#np-assistant-dialog details summary{cursor:pointer;min-height:44px;padding:10px 0;box-sizing:border-box;font-weight:600}#np-assistant-dialog details[open]>*:not(summary){margin-top:8px}'
     +'#np-assistant-dialog .na-overview,#np-assistant-dialog .na-suggestions,#np-assistant-dialog .na-journal,#np-assistant-dialog .na-schedules{display:grid;gap:10px}#np-assistant-dialog .na-suggestions>div,#np-assistant-dialog .na-journal>div{border-top:1px solid color-mix(in srgb,currentColor 14%,transparent);padding-top:10px}'
+    +'#np-assistant-dialog .na-answer p,#np-assistant-dialog .na-answer h4{margin:0 0 9px}#np-assistant-dialog .na-answer ul,#np-assistant-dialog .na-answer ol{padding-inline-start:24px;margin:6px 0 12px}#np-assistant-dialog .na-answer li{margin:4px 0}#np-assistant-dialog .na-answer>:last-child{margin-bottom:0}'
     +'#np-android-assistant-entry{width:calc(100% - 16px);margin:4px 8px;min-height:46px}';
   document.head.append(style);
   const dialog=el('dialog');dialog.id='np-assistant-dialog';
@@ -102,7 +103,7 @@
       const l=el('label'),b=el('input');b.type='checkbox';b.checked=value;b.addEventListener('change',onChange||(()=>{}));l.append(b,document.createTextNode(label));host.append(l);return b;
     }
     const selected={tasks:check(local,'Задачи',true,()=>sourcesChanged(selected)),reminders:check(local,'Напоминания',true,()=>sourcesChanged(selected)),notes:check(local,'Последние заметки',false,()=>sourcesChanged(selected))};
-    const include=check(local,'Показать содержание записей (ограниченная выборка)',false,()=>sourcesChanged(selected));
+    const include=check(local,'Показать содержание записей (ограниченная выборка)',true,()=>sourcesChanged(selected));
     const rules={overdue:check(rulePanel,'Показывать просроченные задачи',p.overdue,()=>saveRules(false)),priority:check(rulePanel,'Показывать важные задачи',p.priority,()=>saveRules(false)),reminders_due:check(rulePanel,'Показывать напоминания до конца дня',p.reminders_due,()=>saveRules(false))};
     const keyword=el('input');keyword.type='text';keyword.maxLength=80;keyword.placeholder='Например: сделать до';keyword.value=p.keyword;
     const target=el('select');for(const [v,t] of [['todo','Предложить задачу'],['note','Предложить заметку'],['reminder','Предложить напоминание']]){const opt=el('option',t);opt.value=v;target.append(opt);}target.value=p.keyword_kind;
@@ -133,14 +134,15 @@
     const sources=el('div',undefined,'na-card');
     sources.append(el('strong','Учитывать при ответе'));
     const aiSelected={tasks:check(sources,'Мои задачи',true,()=>sourcesChanged(aiSelected)),reminders:check(sources,'Мои напоминания',true,()=>sourcesChanged(aiSelected)),notes:check(sources,'Мои заметки',false,()=>sourcesChanged(aiSelected))};
-    const aiInclude=check(sources,'Учитывать текст записей',false,()=>sourcesChanged(aiSelected));
+    const aiInclude=check(sources,'Учитывать текст записей',true,()=>sourcesChanged(aiSelected));
     const dataHint=el('p',undefined,'na-muted');sources.append(dataHint);
     function hint(){
       const any=Object.values(aiSelected).some(x=>x.checked);
-      dataHint.textContent=!any?'Личные записи не добавляются автоматически.':aiInclude.checked?'Учитываются ограниченная выборка текста и сроки выбранных записей.':'Учитывается только количество записей и их состояние. Чтобы помощник знал содержание, включи текст записей.';
+      dataHint.textContent=!any?'Личные записи не добавляются автоматически.':aiInclude.checked?'Помощник получит текст и сроки выбранных записей (ограниченная выборка).':'Только количество и состояние. Без текста помощник не сможет назвать конкретные дела.';
       aiInclude.disabled=!any;
     }
-    function clearAnswer(){revision++;consent.checked=false;answer.textContent='';model.textContent='';answerPanel.hidden=true;}
+    let answerRaw='';
+    function clearAnswer(){revision++;consent.checked=false;answerRaw='';answer.textContent='';model.textContent='';answerPanel.hidden=true;}
     function updateSend(){consent.disabled=busy||!contextReady;send.disabled=busy||!contextReady||!question.value.trim()||!consent.checked;}
     function invalidate(){
       refreshRevision++;contextController?.abort();contextController=null;refreshBusy=false;
@@ -166,7 +168,7 @@
       if(count.reminders&&typeof count.reminders==='object')add('Напоминания: активных '+count.reminders.active+', до конца дня '+count.reminders.due_before_end_of_day+'.');
       if(count.notes&&typeof count.notes==='object')add('Последние заметки: '+count.notes.returned_recent+'.');
       const groups=data.selected_examples||{};
-      for(const [key,title] of [['tasks','Задачи'],['reminders','Напоминания до конца дня'],['notes','Заметки']]){
+      for(const [key,title] of [['tasks','Задачи'],['reminders','Ближайшие напоминания'],['notes','Заметки']]){
         if(!Array.isArray(groups[key])||!groups[key].length)continue;
         add(title+':');
         for(const row of groups[key]){
@@ -227,6 +229,29 @@
     ai.append(confirmLabel);
     for(const input of [question,context])input.addEventListener('input',()=>{clearAnswer();updateSend();});
     consent.addEventListener('change',updateSend);
+    function renderAnswer(raw){
+      answerRaw=String(raw||'');answer.replaceChildren();
+      function inline(host,line){
+        const pieces=line.split(/(\*\*[^*\n]+\*\*|__[^_\n]+__)/g);
+        for(const piece of pieces){
+          if(!piece)continue;
+          if((piece.startsWith('**')&&piece.endsWith('**'))||(piece.startsWith('__')&&piece.endsWith('__')))host.append(el('strong',piece.slice(2,-2)));
+          else host.append(document.createTextNode(piece));
+        }
+      }
+      let list=null;
+      for(const line of answerRaw.split(/\r?\n/)){
+        const bullet=line.match(/^\s*[-*•]\s+(.+)$/), numbered=line.match(/^\s*(\d+)[.)]\s+(.+)$/), heading=line.match(/^#{1,6}\s+(.+)$/);
+        if(bullet||numbered){
+          const tag=numbered?'ol':'ul';
+          if(!list||list.tagName.toLowerCase()!==tag){list=el(tag);if(numbered)list.start=Number(numbered[1]);answer.append(list);}
+          const item=el('li');inline(item,numbered?numbered[2]:bullet[1]);list.append(item);continue;
+        }
+        list=null;
+        if(!line.trim())continue;
+        const paragraph=el(heading?'h4':'p');inline(paragraph,heading?heading[1]:line);answer.append(paragraph);
+      }
+    }
     const send=action('Отправить вопрос',async()=>{
       if(busy||!active(g)||!contextReady||!question.value.trim()||!consent.checked)return;
       if(context.value.length>5200||question.value.length>1200){status.textContent='Сократи передаваемый текст.';return;}
@@ -235,7 +260,7 @@
       try{
         const result=await rpc('ask',payload,request.signal);
         if(!active(g)||current!==revision)return;
-        answer.textContent=String(result.text||'');model.textContent=String(result.model||'');answerPanel.hidden=false;status.textContent='Ответ получен. Записи не изменены.';
+        renderAnswer(result.text);model.textContent=String(result.model||'');answerPanel.hidden=false;status.textContent='Ответ получен. Записи не изменены.';
         if(currentPage==='ask')answerPanel.scrollIntoView?.({block:'nearest',behavior:'smooth'});
       }catch(e){if(active(g))status.textContent=e.message||'ИИ недоступен.';}
       finally{busy=false;if(controller===request)controller=null;if(active(g))updateSend();}
@@ -243,7 +268,7 @@
     hint();updateSend();
     function draft(kind){
       if(busy||!active(g)||!answer.textContent||!window.NPCoreNativeQuick)return;
-      const text=answer.textContent.slice(0,12000);
+      const text=answerRaw.slice(0,12000);
       dialog.addEventListener('close',()=>{const q=window.NPCoreNativeQuick;
         if(!q.begin({mode:kind,text,files:[]})||!q.finish()){if(typeof toast==='function')toast('Не удалось открыть форму NPCore.');}
       },{once:true});

@@ -108,6 +108,9 @@ def test_owner_scope_and_external_consent(monkeypatch):
     assert len(calls) == 1 and read == ["tasks"]
     payload = calls[0]["messages"][0]["content"]
     assert "reviewed sample" in payload and "server-only-secret" not in payload
+    assert "назови конкретные дела" in payload
+    assert "Не выдавай простой пересказ счётчиков за план" in payload
+    assert "не придумывай" in payload
 
 
 def test_recheck_revocation_before_reply(monkeypatch):
@@ -125,3 +128,14 @@ def test_recheck_revocation_before_reply(monkeypatch):
     result = TestClient(app).post("/api/android/assistant/ask", json={
         "question": "q", "context": "", "confirm_external": True})
     assert result.status_code == 401 and "private" not in result.text
+
+def test_selected_text_includes_actual_tasks_and_upcoming_active_reminders():
+    now = int(datetime(2026, 12, 12, 12, tzinfo=S.MSK).timestamp())
+    result = S.local_context(["tasks", "reminders"], rules(), True, sources(now), now)
+    data = json.loads(result["context"])
+    assert [row["text"] for row in data["selected_examples"]["tasks"]] == ["PRIVATE overdue", "PRIVATE future"]
+    assert [row["text"] for row in data["selected_examples"]["reminders"]] == ["PRIVATE due", "PRIVATE tomorrow"]
+    assert data["counts"]["reminders"]["due_before_end_of_day"] == 1
+    assert "PRIVATE paused" not in result["context"]
+    assert "PRIVATE note" not in result["context"]
+    assert "never send" not in result["context"]
