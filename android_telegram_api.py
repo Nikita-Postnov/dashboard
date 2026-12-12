@@ -97,7 +97,7 @@ def register(app, ns):
                 raise ValueError()
             op = data.pop("op", None)
             permitted = {
-                "catalog": set(), "list": set(), "drafts": set(), "save_draft": {"peer", "text"}, "add": {"peer"},
+                "catalog": set(), "list": set(), "watch": {"since"}, "drafts": set(), "save_draft": {"peer", "text"}, "add": {"peer"},
                 "remove": {"peer"}, "notifications": {"peer", "enabled"},
                 "history": {"peer", "limit", "offset"},
                 "search": {"peer", "limit", "offset", "query"},
@@ -121,10 +121,17 @@ def register(app, ns):
                 raise ValueError()
             if "peer" in permitted[op]:
                 access.peer_id(data.get("peer"))
+            if op == "watch":
+                if set(data) != {"since"}:
+                    raise ValueError()
+                result = await rpc(owner, "watch", **data)
+                if await access.require_owner(request, ns) != owner:
+                    raise HTTPException(403, "Только для владельца")
+                return JSONResponse(result, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
             verified = await rpc(owner, "identity")
             store = access.Selection(owner, verified["owner"], access.DEFAULT_DIR)
             if op == "list":
-                result = {"selected": await asyncio.to_thread(store.list)}
+                result = {"selected": await asyncio.to_thread(store.list), "watch": True}
             elif op == "drafts":
                 result = {"drafts": await asyncio.to_thread(store.drafts)}
             elif op == "save_draft":
