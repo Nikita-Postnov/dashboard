@@ -711,7 +711,7 @@ class Bridge:
             caption, voice = req.get("text", ""), req.get("voice", False)
             force_document = req.get("force_document", False)
             capture = req.get("capture")
-            if capture not in (None, "audio", "video") or (capture is not None and (voice or force_document)):
+            if capture not in (None, "audio", "video") or (capture is not None and (voice or force_document)) or (capture=="video" and isinstance(caption,str) and caption.strip()):
                 raise ValueError()
             if type(force_document) is not bool or (voice and force_document):
                 raise ValueError()
