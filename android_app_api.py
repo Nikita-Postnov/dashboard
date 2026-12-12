@@ -4,6 +4,8 @@ import stat
 import os
 import asyncio
 import re
+import time
+from datetime import datetime, timezone, timedelta
 
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
@@ -31,6 +33,15 @@ _NATIVE = frozenset({
     ("GET", "/api/android/reminders"),
     ("GET", "/api/android/widget-summary"),
 })
+
+
+def widget_counts(tasks, reminders, now_ts):
+    now = datetime.fromtimestamp(now_ts, timezone(timedelta(hours=3)))
+    end = int((now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).timestamp())
+    return {"tasks": sum(1 for t in tasks if isinstance(t, dict) and not t.get("done")),
+            "reminders": sum(1 for t in reminders if isinstance(t, dict) and t.get("status") == "active"
+                             and type(t.get("next_run_utc_ts")) is int and t["next_run_utc_ts"] < end),
+            "updated": now_ts}
 
 
 def native_route(method, path):
@@ -276,13 +287,6 @@ def register(app, ns):
         try:
             tasks = await ns["api_todos"](request=request)
             reminders = await ns["api_reminders_list"](request=request)
-            from datetime import datetime, timezone, timedelta
-            now = datetime.now(timezone(timedelta(hours=3)))
-            end = int((now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).timestamp())
-            return reply({"tasks": sum(1 for t in tasks if isinstance(t, dict) and not t.get("done")),
-                          "reminders": sum(1 for t in reminders["items"] if t.get("status") == "active"
-                                           and type(t.get("next_run_utc_ts")) is int
-                                           and t["next_run_utc_ts"] < end),
-                          "updated": int(now.timestamp())})
+            return reply(widget_counts(tasks, reminders["items"], int(time.time())))
         finally:
             context.reset(reset)
