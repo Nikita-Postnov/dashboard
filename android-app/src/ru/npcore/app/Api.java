@@ -38,18 +38,19 @@ final class Api {
         boolean pairing = "pair".equals(action) || "full/pair".equals(action) || "full/user-pair".equals(action);
         boolean webSession = "full/web-session".equals(action) || "full/user-web-session".equals(action);
         boolean offlineCreate = "offline-create".equals(action);
-        boolean post = pairing || offlineCreate || "disconnect".equals(action) || webSession || "telegram/notification-status".equals(action);
+        boolean notificationWatch = "telegram/notification-watch".equals(action);
+        boolean post = pairing || offlineCreate || notificationWatch || "disconnect".equals(action) || webSession || "telegram/notification-status".equals(action);
         if (!post && !("session".equals(action) || "notes".equals(action) ||
                        "todos".equals(action) || "reminders".equals(action) || "widget-summary".equals(action) || "offline-snapshot".equals(action)))
             throw new IllegalArgumentException("Unsupported action");
         if (pairing ? token != null || body == null :
-            token == null || !token.matches("[A-Za-z0-9_-]{43}") || (offlineCreate ? body == null : body != null))
+            token == null || !token.matches("[A-Za-z0-9_-]{43}") || ((offlineCreate || notificationWatch) ? body == null : body != null))
             throw new IllegalArgumentException("Invalid credentials");
         HttpsURLConnection c = (HttpsURLConnection) new URL(origin(server) + "/api/android/" + action).openConnection();
         try {
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(10000);
-            c.setReadTimeout("telegram/notification-status".equals(action) ? 100000 : 15000);
+            c.setReadTimeout("telegram/notification-status".equals(action) ? 100000 : notificationWatch ? 35000 : 15000);
             c.setUseCaches(false);
             c.setRequestMethod(post ? "POST" : "GET");
             c.setRequestProperty("Accept", "application/json");
