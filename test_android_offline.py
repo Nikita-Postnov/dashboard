@@ -59,8 +59,26 @@ def test_native_offline_receipts_and_scope(attachment_client, monkeypatch):
     assert json.loads(todos.read_text())["333"]["default"][0]["text"] == "Чужая задача"
     result = client.get(snap, headers=bearer(owner))
     assert result.status_code == 200 and result.headers["cache-control"] == "no-store"
-    assert result.json()["notes"] == [{"text":"Synthetic note"}]
-    assert result.json()["tasks"] == [{"text":"Synthetic task","done":False,"list":"default"}]
+    note, = result.json()["notes"]
+    todo, = result.json()["tasks"]
+    assert note["text"] == "Synthetic note" and note["id"] == first.json()["id"]
+    assert todo["text"] == "Synthetic task" and todo["done"] is False and todo["list"] == "default"
+    assert len(note["revision"]) == len(todo["revision"]) == 64
+    note_edit = {"kind": "note", "text": "Updated note", "record_id": note["id"],
+                 "revision": note["revision"], "request_id": "c" * 32}
+    edit_result = client.post(path, headers=bearer(owner), json=note_edit)
+    assert edit_result.status_code == 200 and edit_result.json()["ok"]
+    assert client.post(path, headers=bearer(owner), json=note_edit).json() == edit_result.json()
+    assert client.post(path, headers=bearer(owner), json={**note_edit, "request_id": "d" * 32}).status_code == 409
+    todo_edit = {"kind": "todo", "text": "Updated task", "record_id": todo["id"],
+                 "revision": todo["revision"], "request_id": "e" * 32}
+    edited = client.post(path, headers=bearer(owner), json=todo_edit)
+    assert edited.status_code == 200 and edited.json()["ok"]
+    fresh = client.get(snap, headers=bearer(owner)).json()
+    assert fresh["notes"][0]["text"] == "Updated note"
+    assert fresh["tasks"][0]["text"] == "Updated task" and fresh["tasks"][0]["list"] == "default"
+    assert fresh["tasks"][0]["done"] is False
+    assert client.post(path, headers=bearer(owner), json={**note_edit, "record_id": 9, "request_id": "f" * 32}).status_code == 404
     A.credential_store(vars(D)).revoke(D._ADMIN_USER_ID, owner["device_id"])
     assert client.get(snap, headers=bearer(owner)).status_code == 401
     assert client.post(path, headers=bearer(owner), json=body).status_code == 401
@@ -88,3 +106,6 @@ def test_native_offline_source_security():
     assert 'if(!wanted)new OfflineStore(activity).disable();' in privacy
     assert "stopOfflineNetwork()" in activity
     assert "new OfflineQueue(MainActivity.this).discardAll()" in activity
+    assert ".setKeySize(256)" in snapshot and ".setKeySize(256)" in queue
+    assert "addEdit(" in queue and "addEdit(" in activity
+    assert "onReceivedError(WebView view" in activity
