@@ -28,6 +28,7 @@ _NATIVE = frozenset({
     ("GET", "/api/android/session"),
     ("POST", "/api/android/disconnect"),
     ("POST", "/api/android/telegram/notification-status"),
+    ("POST", "/api/android/telegram/notification-watch"),
     ("GET", "/api/android/notes"),
     ("GET", "/api/android/todos"),
     ("GET", "/api/android/reminders"),
