@@ -21,12 +21,11 @@ public final class TodayWidget extends AppWidgetProvider {
     private static final int JOB=7230;
     private static long epoch;
     private static SharedPreferences prefs(Context c){return c.getSharedPreferences("npcore_native_privacy_v1",Context.MODE_PRIVATE);}
-    static boolean enabled(Context c){return OWNER.equals(c.getPackageName())&&prefs(c).getBoolean("widget_counts",false);}
-    static boolean allowed(Context c){return enabled(c)&&!prefs(c).getBoolean("lock",false);}
-    private static int[] ids(Context c){return AppWidgetManager.getInstance(c).getAppWidgetIds(new ComponentName(c,TodayWidget.class));}
+    static boolean enabled(Context c){try{return OWNER.equals(c.getPackageName())&&prefs(c).getBoolean("widget_counts",false);}catch(RuntimeException e){return false;}}
+    static boolean allowed(Context c){try{return enabled(c)&&!prefs(c).getBoolean("lock",false);}catch(RuntimeException e){return false;}}
+    private static int[] ids(Context c){try{AppWidgetManager m=AppWidgetManager.getInstance(c);return m==null?new int[0]:m.getAppWidgetIds(new ComponentName(c,TodayWidget.class));}catch(RuntimeException e){return new int[0];}}
     static synchronized boolean setEnabled(Context c,boolean value){
-        if(!OWNER.equals(c.getPackageName())||!prefs(c).edit().putBoolean("widget_counts",value).commit())return false;
-        clear(c);refresh(c);return true;
+        try{if(!OWNER.equals(c.getPackageName())||!prefs(c).edit().putBoolean("widget_counts",value).commit())return false;clear(c);refresh(c);return true;}catch(RuntimeException e){return false;}
     }
     private static PendingIntent launch(Context c,String mode,int code){
         Intent i=new Intent(c,MainActivity.class).setAction(NativeIntake.QUICK)
@@ -45,14 +44,13 @@ public final class TodayWidget extends AppWidgetProvider {
         v.setOnClickPendingIntent(R.id.widget_add,launch(c,"todo",7234));
         Intent update=new Intent(c,TodayWidget.class).setAction(REFRESH);
         v.setOnClickPendingIntent(R.id.widget_refresh,PendingIntent.getBroadcast(c,7235,update,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT));
-        AppWidgetManager.getInstance(c).updateAppWidget(widgets,v);
+        try{AppWidgetManager.getInstance(c).updateAppWidget(widgets,v);}catch(RuntimeException ignored){}
     }
     static synchronized void clear(Context c){
         if(!OWNER.equals(c.getPackageName()))return;
         epoch++;
-        JobScheduler js=c.getSystemService(JobScheduler.class);
-        if(js!=null)js.cancel(JOB);
-        render(c,"—","—",prefs(c).getBoolean("lock",false)?"Скрыто: блокировка NPCore":enabled(c)?"Нет актуальных данных":"Включи счётчики в настройках NPCore");
+        try{JobScheduler js=c.getSystemService(JobScheduler.class);if(js!=null)js.cancel(JOB);}catch(RuntimeException ignored){}
+        try{render(c,"—","—",prefs(c).getBoolean("lock",false)?"Скрыто: блокировка NPCore":enabled(c)?"Нет актуальных данных":"Включи счётчики в настройках NPCore");}catch(RuntimeException ignored){}
     }
     static synchronized void refresh(Context c){
         if(!OWNER.equals(c.getPackageName())||ids(c).length==0)return;
