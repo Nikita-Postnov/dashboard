@@ -8,6 +8,7 @@ on:
       - test_android_telegram_*
       - test_telegram_userbot_bridge_patch.py
       - scripts/prepare_telegram_userbot_bridge.py
+      - scripts/deploy_android_0216.sh
       - scripts/deploy_android_telegram_0214.sh
       - scripts/deploy_android_media_and_pairing.sh
       - scripts/check_android_media_patch.py
@@ -34,11 +35,11 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install -r requirements.txt pytest
-      - run: env -u NPCORE_ANDROID_USER_PILOT NPCORE_BOT_DIR="$RUNNER_TEMP/npcore-isolated-bot" python -m pytest -q test_android_telegram_startup.py test_android_telegram_access.py test_android_telegram_bridge.py test_android_telegram_performance_privacy.py test_telegram_userbot_bridge_patch.py test_android_app_api.py test_android_sessions.py test_android_user_pilot.py
+      - run: env -u NPCORE_ANDROID_USER_PILOT NPCORE_BOT_DIR="$RUNNER_TEMP/npcore-isolated-bot" python -m pytest -q test_android_telegram_startup.py test_android_telegram_access.py test_android_telegram_bridge.py test_android_telegram_performance_privacy.py test_android_telegram_native_privacy.py test_telegram_userbot_bridge_patch.py test_android_app_api.py test_android_sessions.py test_android_user_pilot.py
       - run: python scripts/check_android_media_patch.py npcore_telegram_bridge.py
       - run: python scripts/check_android_conversation_ui.py npcore_telegram_bridge.py
       - run: python scripts/check_android_chats_2_0.py .
-      - run: bash -n scripts/deploy_android_0215.sh && bash -n scripts/deploy_android_media_and_pairing.sh && bash -n scripts/deploy_android_conversation_ui.sh && bash -n scripts/deploy_android_saved_attachments.sh && bash -n scripts/deploy_android_visual_refresh.sh
+      - run: bash -n scripts/deploy_android_0216.sh && bash -n scripts/deploy_android_0215.sh && bash -n scripts/deploy_android_media_and_pairing.sh && bash -n scripts/deploy_android_conversation_ui.sh && bash -n scripts/deploy_android_saved_attachments.sh && bash -n scripts/deploy_android_visual_refresh.sh
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -66,5 +67,5 @@ jobs:
           "$sdk/build-tools/35.0.0/aapt" dump permissions android-app/out/npcore-test.apk | grep -F android.permission.ACCESS_NETWORK_STATE
       - uses: actions/upload-artifact@v4
         with:
-          name: NPCore-0.2.15-test-only
+          name: NPCore-0.2.16-test-only
           path: android-app/out/npcore-test.apk
