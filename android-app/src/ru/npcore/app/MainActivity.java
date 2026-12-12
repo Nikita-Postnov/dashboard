@@ -82,7 +82,11 @@ public final class MainActivity extends Activity {
             server = null; token = null;
             Toast.makeText(this, "Не удалось открыть сохранённое подключение", Toast.LENGTH_LONG).show();
         }
-        if (token == null) pairing(); else { startup(); if (!userEdition()) TelegramNotifyJob.restore(this); }
+        Runnable launch = () -> { if (token == null) pairing(); else { startup(); if (!userEdition()) TelegramNotifyJob.restore(this); } };
+        if (nativePrivacy != null && nativePrivacy.lockEnabled()) {
+            privateContent(new FrameLayout(this));
+            nativePrivacy.startWhenUnlocked(launch);
+        } else launch.run();
     }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private void page(String title) {
