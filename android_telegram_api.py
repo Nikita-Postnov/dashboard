@@ -97,7 +97,7 @@ def register(app, ns):
                 raise ValueError()
             op = data.pop("op", None)
             permitted = {
-                "catalog": set(), "list": set(), "add": {"peer"},
+                "catalog": set(), "list": set(), "drafts": set(), "save_draft": {"peer", "text"}, "add": {"peer"},
                 "remove": {"peer"}, "notifications": {"peer", "enabled"},
                 "history": {"peer", "limit", "offset"},
                 "search": {"peer", "limit", "offset", "query"},
@@ -125,6 +125,11 @@ def register(app, ns):
             store = access.Selection(owner, verified["owner"], access.DEFAULT_DIR)
             if op == "list":
                 result = {"selected": await asyncio.to_thread(store.list)}
+            elif op == "drafts":
+                result = {"drafts": await asyncio.to_thread(store.drafts)}
+            elif op == "save_draft":
+                await asyncio.to_thread(store.save_draft, data["peer"], data.get("text"))
+                result = {"ok": True}
             elif op == "catalog":
                 result = await rpc(owner, op)
             elif op == "add":
