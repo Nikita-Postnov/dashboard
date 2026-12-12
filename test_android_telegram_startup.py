@@ -16,7 +16,7 @@ def test_network_jobs_declare_required_permission():
 
 def test_restore_never_precedes_main_workspace_startup():
     activity = (JAVA / "MainActivity.java").read_text()
-    assert "startup(); if (!userEdition()) TelegramNotifyJob.restore(this);" in activity
+    assert "startup(); TelegramNotifyJob.restore(this);" in activity
     assert "if(TelegramNotifyJob.enabled(this)) TelegramNotifyJob.enable(this); startup();" not in activity
 
 

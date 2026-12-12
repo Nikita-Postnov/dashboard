@@ -7,6 +7,7 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 import android_app_api as android
+import android_sessions as sessions
 
 SOCKET = Path("/var/lib/npcore-user-telegram/bridge.sock")
 MAX_BODY = 12 * 1024 * 1024
@@ -51,6 +52,37 @@ async def rpc(uid, device, payload):
                 pass
 
 def register(app, ns):
+    @app.post("/api/android/user-telegram/notification-status")
+    async def notification(request: Request):
+        if not enabled():
+            raise HTTPException(403,"User chats unavailable")
+        value = request.headers.get("Authorization","")
+        if not value.startswith("Bearer "):
+            raise HTTPException(401,"Android session required")
+        credential = value[7:]
+        async def authenticate():
+            try:
+                uid = await asyncio.to_thread(android.credential_store(ns,user_only=True).authenticate_full,credential)
+            except sessions.AccessDenied:
+                raise HTTPException(401,"Android session required") from None
+            if type(uid) is not int or uid==ns["_ADMIN_USER_ID"] or not android.user_android_allowed(ns,uid):
+                raise HTTPException(403,"User Android session required")
+            return uid
+        uid = await authenticate()
+        if request.headers.get("X-NPCore-Notification-Preview","hidden")!="hidden":
+            raise HTTPException(422,"Only private notification previews")
+        result = await rpc(uid,hashlib.sha256(credential.encode("ascii")).hexdigest(),{"op":"notification_status"})
+        if await authenticate()!=uid:
+            raise HTTPException(403,"Account mismatch")
+        if type(result) is not dict or type(result.get("chats")) is not list:
+            raise HTTPException(503,"Invalid notification response")
+        rows = []
+        for row in result["chats"]:
+            if (type(row) is dict and type(row.get("peer_id")) is str and
+                type(row.get("last_id")) is int and type(row.get("unread")) is int):
+                rows.append({k:row[k] for k in ("peer_id","last_id","unread")})
+        return JSONResponse({"chats":rows},headers={"Cache-Control":"no-store"})
+
     @app.get("/api/android/user-telegram/ui.js")
     async def ui(request: Request):
         await require_user(request, ns)

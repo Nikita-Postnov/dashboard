@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from fastapi import HTTPException
 from npcore_telegram_bridge import Bridge, private_dir
 from user_telegram_commands import execute
+import android_telegram_access as access
 
 ROOT = Path("/var/lib/npcore-user-telegram")
 LIMIT = 12 * 1024 * 1024
@@ -278,6 +279,21 @@ class Manager:
                 except BaseException:
                     await client.disconnect()
                     raise
+            if op=="notification_status":
+                if set(payload)!={"op"}:
+                    fail(422)
+                if not await self.load(uid,slot):
+                    return {"chats":[]}
+                store = access.Selection(uid,uid,slot.directory)
+                if (await asyncio.to_thread(store.privacy))["notifications"]=="none":
+                    return {"chats":[]}
+                peers = {x["peer_id"] for x in await asyncio.to_thread(store.list) if x["notifications"]}
+                if not peers:
+                    return {"chats":[]}
+                catalog = await slot.bridge.dispatch({"owner":uid,"op":"catalog"})
+                access.verify_telegram_account(uid,catalog["owner"])
+                return {"chats":[{k:row[k] for k in ("peer_id","last_id","unread")}
+                                 for row in catalog["dialogs"] if row["peer_id"] in peers]}
             if not await self.load(uid,slot):
                 fail(428)
             return await execute(uid,payload,slot.bridge,slot.directory)

@@ -62,7 +62,7 @@ def test_permission_lifecycle_source():
     assert "media.grant(resources)" in source
     assert "hardwareResultReady&&quickResumed&&!privacyBlocked()" in source
     assert 'if("NPCore:media-permissions:v1".equals(message))' in source
-    assert "userEdition()||token==null||vaultVisible||!quickResumed||!trustedWorkspace(view,url)" in source
+    assert "token==null||vaultVisible||!quickResumed||!trustedWorkspace(view,url)" in source
     assert "NPCoreTelegramSuspendRecording" in source
 
 
@@ -99,7 +99,7 @@ def test_recording_uses_telegram_native_attributes(tmp_path,monkeypatch):
     asyncio.run(scenario())
 
 
-def test_native_chat_recorder_is_owner_scoped_and_releases_local_media():
+def test_native_chat_recorder_is_authenticated_and_releases_local_media():
     from pathlib import Path
     root = Path(__file__).resolve().parent
     java = root / "android-app/src/ru/npcore/app"
@@ -107,7 +107,7 @@ def test_native_chat_recorder_is_owner_scoped_and_releases_local_media():
     recorder = (java / "NativeChatRecorder.java").read_text(encoding="utf-8")
     ui = (root / "android_telegram_ui.js").read_text(encoding="utf-8")
     gate = activity.split('if("NPCore:chat-record:v1".equals(message))',1)[1].split('if("NPCore:media-permissions:v1".equals(message))',1)[0]
-    assert "userEdition()||token==null||vaultVisible||!quickReady(view)||!trustedWorkspace(view,url)" in gate
+    assert "token==null||vaultVisible||!quickReady(view)||!trustedWorkspace(view,url)" in gate
     assert "android.Manifest.permission.RECORD_AUDIO" in gate
     assert "android.Manifest.permission.CAMERA" in gate
     for handler in ("onPause()", "onDestroy()", "leaveWorkspace()"):

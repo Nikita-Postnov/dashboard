@@ -28,8 +28,8 @@ case "$variant" in
   user)
     manifest=out/user-manifest.xml
     package=ru.npcore.user
-    version_code=6
-    version_name=1.0.3
+    version_code=7
+    version_name=1.0.4
     /usr/bin/python3 - <<'PY_USER'
 from pathlib import Path
 import re
@@ -42,8 +42,7 @@ for name in ("WIDGET", "ACTIONS", "LIVE_PERMISSIONS", "LIVE_SERVICE"):
     src, count = re.subn(r"<!-- NPCORE_OWNER_"+name+r"_BEGIN -->.*?<!-- NPCORE_OWNER_"+name+r"_END -->", "", src, flags=re.S)
     assert count == 1
 src = src.replace(' android:launchMode="singleTop"', "")
-src, count = re.subn(r'\s*<service android:name="ru\.npcore\.app\.TelegramNotifyJob"[^>]*/>', "", src)
-assert count == 1
+assert src.count('android:name="ru.npcore.app.TelegramNotifyJob"') == 1
 # Distinguish the two independently installed packages on the launcher.
 src = src.replace('android:label="NPCore"', 'android:label="NPCore User"')
 Path("out/user-manifest.xml").write_text(src, encoding="utf-8")

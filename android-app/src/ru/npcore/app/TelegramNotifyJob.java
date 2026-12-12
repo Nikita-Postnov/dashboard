@@ -28,7 +28,7 @@ public final class TelegramNotifyJob extends JobService {
     static boolean allowed(Context c) {
         try {
             NotificationManager nm = c.getSystemService(NotificationManager.class);
-            return "ru.npcore.app".equals(c.getPackageName()) &&
+            return ("ru.npcore.app".equals(c.getPackageName()) || "ru.npcore.user".equals(c.getPackageName())) &&
                 c.checkSelfPermission("android.permission.ACCESS_NETWORK_STATE") == PackageManager.PERMISSION_GRANTED &&
                 (Build.VERSION.SDK_INT < 33 || c.checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED)
                 && nm != null && nm.areNotificationsEnabled();
@@ -40,6 +40,7 @@ public final class TelegramNotifyJob extends JobService {
         return c.getSharedPreferences("telegram-notify", Context.MODE_PRIVATE);
     }
     static String previewMode(Context c) {
+        if("ru.npcore.user".equals(c.getPackageName()))return "hidden";
         try {
             String mode = c.getSharedPreferences("npcore_native_privacy_v1", Context.MODE_PRIVATE).getString("notification_preview", "hidden");
             return "full".equals(mode) || "sender".equals(mode) || "none".equals(mode) ? mode : "hidden";
@@ -100,7 +101,7 @@ public final class TelegramNotifyJob extends JobService {
     }
     static synchronized void disable(Context c) {
         settingsEpoch++;
-        TelegramLiveService.stop(c);
+        if("ru.npcore.app".equals(c.getPackageName()))TelegramLiveService.stop(c);
         try { prefs(c).edit().clear().commit(); }
         catch (RuntimeException e) { warn(e); }
         try {
@@ -142,7 +143,7 @@ public final class TelegramNotifyJob extends JobService {
             if(saved==null){if(valid.getAsBoolean())disable(c);return true;}
             JSONObject result;
             try{
-                result=(JSONObject)Api.request(saved.getString("origin"),"telegram/notification-status",saved.getString("token"),null,preview);
+                result=(JSONObject)Api.request(saved.getString("origin"),"ru.npcore.user".equals(c.getPackageName())?"user-telegram/notification-status":"telegram/notification-status",saved.getString("token"),null,preview);
             }catch(Api.HttpError e){
                 synchronized(TelegramNotifyJob.class){
                     if(!valid.getAsBoolean()||ticket!=settingsEpoch||!saved.toString().equals(String.valueOf(new Credentials(c).load())))return true;
@@ -191,7 +192,7 @@ public final class TelegramNotifyJob extends JobService {
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Telegram — выбранные чаты",
             NotificationManager.IMPORTANCE_DEFAULT));
         Intent launch = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        if(changed==1&&latest!=null){
+        if("ru.npcore.app".equals(c.getPackageName())&&changed==1&&latest!=null){
             String selectedPeer=latest.optString("peer_id","");
             if(selectedPeer.matches("-?[1-9][0-9]{0,18}"))launch.setAction(NativeIntake.QUICK).setData(android.net.Uri.parse("npcore://quick/chat/"+selectedPeer));
         }

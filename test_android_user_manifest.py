@@ -22,7 +22,10 @@ def test_generated_user_manifest(tmp_path):
     assert app.get(A+"roundIcon") == "@mipmap/npcore_adaptive_round"
     assert app.get(A+"allowBackup") == "false"
     assert app.get(A+"usesCleartextTraffic") == "false"
-    assert app.findall("service") == app.findall("receiver") == []
+    assert app.findall("receiver") == []
+    job, = app.findall("service")
+    assert job.get(A+"name") == "ru.npcore.app.TelegramNotifyJob"
+    assert job.get(A+"exported") == "false" and job.get(A+"permission") == "android.permission.BIND_JOB_SERVICE"
     activity, = app.findall("activity")
     assert activity.get(A+"name") == "ru.npcore.app.MainActivity"
     assert activity.get(A+"launchMode") is None
@@ -50,4 +53,4 @@ def test_user_first_launch_uses_telegram_without_manual_code():
     assert 'button("Вход по коду (резервный способ)"' in source
     assert 'full/user-link/redeem' in source
     assert 'credentials.savePending(loginProof,loginUntil)' in source
-    assert "version_code=6\n    version_name=1.0.3" in (APP / "build-direct-release.sh").read_text()
+    assert "version_code=7\n    version_name=1.0.4" in (APP / "build-direct-release.sh").read_text()

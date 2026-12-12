@@ -144,7 +144,7 @@ public final class MainActivity extends Activity {
             server = null; token = null;
             Toast.makeText(this, "Не удалось открыть сохранённое подключение", Toast.LENGTH_LONG).show();
         }
-        Runnable launch = () -> { if (token == null) pairing(); else { startup(); if (!userEdition()) TelegramNotifyJob.restore(this); } };
+        Runnable launch = () -> { if (token == null) pairing(); else { startup(); TelegramNotifyJob.restore(this); } };
         if (nativePrivacy != null && nativePrivacy.lockEnabled()) {
             privateContent(new FrameLayout(this));
             nativePrivacy.startWhenUnlocked(launch);
@@ -549,7 +549,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results) {
         super.onRequestPermissionsResult(code,permissions,results);
-        if(code==45 && results.length>0 && results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED && !userEdition() && token!=null) TelegramNotifyJob.enable(this);
+        if(code==45 && results.length>0 && results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED && token!=null) TelegramNotifyJob.enable(this);
         if(code==WEB_PERMISSION) {
             permissionPromptInFlight=false;
             hardwareResultReady=true;
@@ -692,7 +692,7 @@ public final class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setGeolocationEnabled(true);
         settings.setTextZoom(90);
-        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1 NPCoreAndroidFiles/1 NPCoreAndroidCompact/1 NPCoreAndroidBio/1 NPCoreAndroidCapture/2"+(userEdition()?"":" NPCoreAndroidTelegram/1 NPCoreAndroidPrivacy/1 NPCoreAndroidQuick/1 NPCoreAndroidMedia/1 NPCoreAndroidNativeRecord/1"));
+        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1 NPCoreAndroidFiles/1 NPCoreAndroidCompact/1 NPCoreAndroidBio/1 NPCoreAndroidCapture/2"+(userEdition()?" NPCoreAndroidUserTelegram/1 NPCoreAndroidMedia/1 NPCoreAndroidNativeRecord/1":" NPCoreAndroidTelegram/1 NPCoreAndroidPrivacy/1 NPCoreAndroidQuick/1 NPCoreAndroidMedia/1 NPCoreAndroidNativeRecord/1"));
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);
@@ -760,7 +760,7 @@ public final class MainActivity extends Activity {
                     result.confirm("ok");view.post(()->{if(!privacyBlocked()&&trustedWorkspace(view,url))nativePrivacy.showSettings();});return true;
                 }
                 if("NPCore:chat-record:v1".equals(message)){
-                    if(userEdition()||token==null||vaultVisible||!quickReady(view)||!trustedWorkspace(view,url)){
+                    if(token==null||vaultVisible||!quickReady(view)||!trustedWorkspace(view,url)){
                         result.cancel();return true;
                     }
                     if(!hasPermission(android.Manifest.permission.RECORD_AUDIO)||
@@ -771,7 +771,7 @@ public final class MainActivity extends Activity {
                     result.confirm(chatRecorder.command(value));return true;
                 }
                 if("NPCore:media-permissions:v1".equals(message)){
-                    if(userEdition()||token==null||vaultVisible||!quickResumed||!trustedWorkspace(view,url)||
+                    if(token==null||vaultVisible||!quickResumed||!trustedWorkspace(view,url)||
                         (!"audio".equals(value)&&!"video".equals(value))){result.cancel();return true;}
                     java.util.ArrayList<String> missing=new java.util.ArrayList<>();
                     if(!hasPermission(android.Manifest.permission.RECORD_AUDIO))missing.add(android.Manifest.permission.RECORD_AUDIO);
@@ -783,7 +783,7 @@ public final class MainActivity extends Activity {
                     return true;
                 }
                 if("NPCore:telegram-notify:v1".equals(message)){
-                    if(userEdition()||token==null||!trustedWorkspace(view,url)){result.cancel();return true;}
+                    if(token==null||!quickReady(view)||!trustedWorkspace(view,url)){result.cancel();return true;}
                     if("off".equals(value)){TelegramNotifyJob.disable(MainActivity.this);result.confirm("ok");}
                     else if("on".equals(value)){
                         if(android.os.Build.VERSION.SDK_INT>=33&&!hasPermission("android.permission.POST_NOTIFICATIONS")){
@@ -1228,7 +1228,7 @@ public final class MainActivity extends Activity {
     @Override protected void onPause() {
         clearChatRecorder();
         quickResumed=false;
-        if(!userEdition()&&web!=null&&trustedWorkspace(web,web.getUrl()))web.evaluateJavascript("if(window.NPCoreTelegramSuspendRecording)window.NPCoreTelegramSuspendRecording()",null);
+        if(web!=null&&trustedWorkspace(web,web.getUrl()))web.evaluateJavascript("if(window.NPCoreTelegramSuspendRecording)window.NPCoreTelegramSuspendRecording()",null);
         loginHandler.removeCallbacks(loginTick);
         if(offlineEditForm!=null)offlineEditForm.dismiss();
         stopOfflineNetwork();

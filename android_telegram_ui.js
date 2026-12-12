@@ -3,6 +3,7 @@
   'use strict';
   if (!Number.isSafeInteger(window.NPCoreAndroidUid) || window.NPCoreAndroidUid <= 0) return;
   const userChats=window.NPCoreUserTelegram===true;
+  const userNotify=userChats&&/\bNPCoreAndroidUserTelegram\/1\b/.test(navigator.userAgent||'');
   const chatEndpoint=userChats?'/api/android/user-telegram/command':'/api/android/telegram/command';
   let linkTimer=null,linkPending=false;
   const MAX_FILE=8*1024*1024,MAX_PREVIEW=2*1024*1024,MEDIA_BUDGET=32*1024*1024;
@@ -423,7 +424,7 @@
     panel.append(el('div','Статус «печатает…» не передаётся NPCore.','nt-meta'));
     const lab=el('label','Уведомления Telegram на всех устройствах NPCore'),select=el('select');select.className='nt-input';
     for(const [key,label] of [['hidden','Разрешить (по умолчанию без текста)'],['none','Отключить']]){const opt=el('option',label);opt.value=key;select.append(opt);}
-    select.value=privacy.notifications;select.addEventListener('change',()=>save({...privacy,notifications:select.value}));lab.append(select);if(!userChats){panel.append(lab);controls.push(select);}
+    select.value=privacy.notifications;select.addEventListener('change',()=>save({...privacy,notifications:select.value}));lab.append(select);if(!userChats||userNotify){panel.append(lab);controls.push(select);}
     async function save(next){
       for(const control of controls)control.disabled=true;
       try{const r=await rpc('set_privacy',next);if(!active(gen))return;privacy=r;status.textContent='Настройки конфиденциальности сохранены.';}
@@ -452,7 +453,7 @@
               if(chosen){map.delete(c.peer_id);drafts.delete(c.peer_id);draftPending.delete(c.peer_id);preferences.pins=preferences.pins.filter(x=>x!==c.peer_id);savePreferences();}else map.set(c.peer_id,{peer_id:c.peer_id,notifications:true});draw();
             }catch(e){if(active(gen)){report(e);b.disabled=false;}}
           }));
-          if(chosen&&!userChats){const lab=el('label',' Уведомления');const cb=el('input');cb.type='checkbox';cb.checked=chosen.notifications;lab.prepend(cb);controls.append(lab);
+          if(chosen&&(!userChats||userNotify)){const lab=el('label',' Уведомления');const cb=el('input');cb.type='checkbox';cb.checked=chosen.notifications;lab.prepend(cb);controls.append(lab);
             cb.addEventListener('change',async()=>{cb.disabled=true;const wanted=cb.checked;try{await rpc('notifications',{peer:c.peer_id,enabled:wanted});chosen.notifications=wanted;}catch(e){cb.checked=!wanted;report(e);}finally{cb.disabled=false;}});
           }
           row.append(controls);list.append(row);
@@ -460,11 +461,11 @@
       }
       find.addEventListener('input',draw);
       const native=el('div',undefined,'nt-row');
-      if(/\bNPCoreAndroidTelegram\/1\b/.test(navigator.userAgent)){
+      if(userNotify||/\bNPCoreAndroidTelegram\/1\b/.test(navigator.userAgent)){
         native.append(action('Включить фоновые уведомления',()=>{const result=prompt('NPCore:telegram-notify:v1','on');status.textContent=result==='ok'?'Фоновая проверка включена (обычно от 15 минут).':result==='permission'?'Подтверди разрешение Android.':'Разреши уведомления в настройках Android.';}),
         action('Выключить фоновые уведомления',()=>{prompt('NPCore:telegram-notify:v1','off');status.textContent='Фоновые уведомления выключены.';}));
       }else if(!userChats)native.append(el('p','Для фоновых уведомлений требуется новая версия APK.'));
-      if(userChats)native.append(el('p','В этой версии сообщения обновляются при открытых чатах. Фоновые уведомления ещё не подключены.'),action('Отключить Telegram',async()=>{if(!confirm('Отозвать серверную Telegram-сессию NPCore на всех своих устройствах?'))return;try{await rpc('link_disconnect',{confirm:true});if(active(gen)){drafts.clear();draftPending.clear();retryKeys.clear();void showUserLink();}}catch(e){if(active(gen))report(e);}}));
+      if(userChats)native.append(el('p',userNotify?'Фоновые уведомления не содержат имён или текста; Android проверяет их периодически.':'Для фоновых уведомлений требуется NPCore User 1.0.4.'),action('Отключить Telegram',async()=>{if(!confirm('Отозвать серверную Telegram-сессию NPCore на всех своих устройствах?'))return;try{await rpc('link_disconnect',{confirm:true});if(active(gen)){if(userNotify)try{prompt('NPCore:telegram-notify:v1','off');}catch(_){}drafts.clear();draftPending.clear();retryKeys.clear();void showUserLink();}}catch(e){if(active(gen))report(e);}}));
       if(privacyAvailable)body.append(privacyPanel(gen));body.append(native,find,list);draw();status.textContent='Убрать чат из NPCore — не значит удалить его в Telegram.';
     }catch(e){if(active(gen))report(e);}
   }
@@ -522,12 +523,30 @@
     openMenu('Отложенная отправка',[{label:'Запланировать',run:async()=>{const at=Math.floor(new Date(field.value).getTime()/1000);if(!active(g)||!Number.isSafeInteger(at)||at<Date.now()/1000+60){status.textContent='Выбери время минимум через минуту.';return;}if(!confirm('Отправить текст в Telegram в '+new Date(at*1000).toLocaleString('ru-RU')+'?'))return;if(await mutate('schedule',{text:value,at,confirm:true})){clearSentDraft(p,version,value);if(active(g)){resizeComposer();status.textContent='Сообщение запланировано в Telegram';}}}}]);menu.querySelector('.nt-menu').insertBefore(field,menu.querySelector('.nt-menu button'));
   }
   function emojiMenu(m){openMenu('Реакция', ['👍','❤️','🔥','😂','😢','👏','🎉','👎',''].map(emoji=>({label:emoji||'Убрать реакцию',run:()=>mutate('react',{message_id:m.id,emoji})})));}
+  function userDraft(kind,source){
+    if(!userChats||document.hidden||document.querySelector('.modal-overlay.show,.workspace-sheet,#workspace-sheet,#records-sheet,dialog[open],#attach-lightbox')||typeof showTab!=='function')return false;
+    const tabs={todo:'todos',note:'notes',reminder:'reminders'};
+    if(!tabs[kind])return false;
+    showTab(tabs[kind]);if(document.body.dataset.npView!==tabs[kind])return false;
+    if(kind==='reminder'){
+      if(typeof openCreateModal!=='function')return false;
+      openCreateModal();
+      const f=document.getElementById('rem-text');
+      if(!f||!document.getElementById('modal-overlay')?.classList.contains('show'))return false;
+      f.value=f.value?f.value+'\n'+source:source;f.dispatchEvent(new Event('input',{bubbles:true}));return true;
+    }
+    if(typeof window.qcOpen!=='function')return false;
+    window.qcOpen(kind);
+    const f=document.getElementById('qc-text');
+    if(!f||!document.getElementById('qc-overlay')?.classList.contains('show')||window._qcMode!==kind||window._qcEditNoteId||window._qcEditTodoId)return false;
+    f.value=f.value?f.value+'\n'+source:source;f.dispatchEvent(new Event('input',{bubbles:true}));window._qcCaptureDraft?.();return true;
+  }
   function createFromMessage(m,kind){
-    if(!window.NPCoreNativeQuick||!m.text||!currentChat)return;
+    if((!userChats&&!window.NPCoreNativeQuick)||!m.text||!currentChat)return;
     if(busy||editing||recording||selectedFile||preparingUpload||albumFiles.length){status.textContent='Заверши текущую отправку или редактирование.';return;}
     if(document.querySelector('.modal-overlay.show,.workspace-sheet,#workspace-sheet,#records-sheet,#attach-lightbox')){status.textContent='Сначала закрой открытую форму NPCore.';return;}
     const source=String(m.text).slice(0,15000)+'\n\nTelegram · '+String(currentChat.title).slice(0,256)+(m.date?' · '+new Date(m.date).toLocaleString('ru-RU'):'');
-    dialog.addEventListener('close',()=>{try{const q=window.NPCoreNativeQuick;if(!q.begin({mode:kind,text:source,files:[]})||!q.finish()){if(typeof toast==='function')toast('Не удалось открыть форму NPCore');}}catch(_){}},{once:true});
+    dialog.addEventListener('close',()=>{try{const q=window.NPCoreNativeQuick;const ok=userChats?userDraft(kind,source):q.begin({mode:kind,text:source,files:[]})&&q.finish();if(!ok&&typeof toast==='function')toast('Не удалось открыть форму NPCore');}catch(_){}},{once:true});
     dialog.close();
   }
   async function transcribe(m){
@@ -550,7 +569,7 @@
     const items=[{label:'Ответить',run:()=>selectReply(m)},{label:'Реакция',run:()=>emojiMenu(m)},{label:m.pinned?'Открепить сообщение':'Закрепить сообщение',run:()=>{if(confirm((m.pinned?'Открепить':'Закрепить')+' сообщение в Telegram?'))mutate('pin',{message_id:m.id,enabled:!m.pinned,confirm:true});}},{label:selection.has(m.id)?'Снять выделение':'Выделить',run:()=>{if(selection.has(m.id))selection.delete(m.id);else if(selection.size<30)selection.add(m.id);syncSelection();}}];
     if(m.text)items.push({label:'Копировать текст',run:async()=>{try{await navigator.clipboard.writeText(m.text);status.textContent='Текст скопирован';}catch(_){status.textContent='Не удалось скопировать текст';}}});
     if(chats3&&m.voice)items.push({label:'Расшифровать голосовое',run:()=>transcribe(m)});
-    if(chats3&&m.text&&window.NPCoreNativeQuick)items.push(...[['todo','Создать задачу'],['note','Создать заметку'],['reminder','Создать напоминание']].map(([kind,label])=>({label,run:()=>createFromMessage(m,kind)})));
+    if(chats3&&m.text&&(userChats||window.NPCoreNativeQuick))items.push(...[['todo','Создать задачу'],['note','Создать заметку'],['reminder','Создать напоминание']].map(([kind,label])=>({label,run:()=>createFromMessage(m,kind)})));
     items.push({label:'Переслать',run:()=>forwardMessage(m)});
     if(m.out&&m.text&&!m.media)items.push({label:'Изменить',run:()=>selectEdit(m)});
     if(m.out)items.push({label:'Удалить',danger:true,run:async()=>{if(confirm('Удалить это сообщение в Telegram у всех?'))await mutate('delete',{message_id:m.id,confirm:true});}});
