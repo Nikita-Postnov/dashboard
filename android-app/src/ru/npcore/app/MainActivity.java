@@ -44,6 +44,51 @@ public final class MainActivity extends Activity {
     private NativePrivacy nativePrivacy;
     private NativeIntake nativeIntake;
     private boolean quickResumed;
+    private boolean offlineSyncRunning;
+    private android.net.ConnectivityManager.NetworkCallback offlineNetwork;
+    private Runnable queueRefresh;
+    private boolean onlineForQueue(){
+        try{
+            android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
+            android.net.Network network=cm==null?null:cm.getActiveNetwork();
+            android.net.NetworkCapabilities caps=network==null?null:cm.getNetworkCapabilities(network);
+            return caps!=null&&caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        }catch(RuntimeException e){return false;}
+    }
+    private void scheduleOfflineSync(){
+        if(userEdition()||!quickResumed||privacyBlocked()||offlineSyncRunning||token==null||!onlineForQueue())return;
+        OfflineQueue queue=new OfflineQueue(this);
+        if(!new OfflineStore(this).lockEnabled()||!queue.exists())return;
+        final String origin=server,credential=token;
+        offlineSyncRunning=true;
+        worker.execute(()->{
+            int sent=0;
+            try{sent=queue.sync(origin,credential);}catch(Exception ignored){}
+            final int confirmed=sent;
+            runOnUiThread(()->{
+                offlineSyncRunning=false;
+                if(!alive||!quickResumed||privacyBlocked())return;
+                if(!busy&&queueRefresh!=null)queueRefresh.run();
+                if(confirmed==10)scheduleOfflineSync();
+            });
+        });
+    }
+    private void listenOfflineNetwork(){
+        if(userEdition()||offlineNetwork!=null)return;
+        try{
+            android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
+            if(cm==null)return;
+            android.net.ConnectivityManager.NetworkCallback cb=new android.net.ConnectivityManager.NetworkCallback(){
+                @Override public void onAvailable(android.net.Network network){runOnUiThread(()->{if(alive)scheduleOfflineSync();});}
+            };
+            cm.registerDefaultNetworkCallback(cb);offlineNetwork=cb;
+        }catch(RuntimeException ignored){}
+    }
+    private void stopOfflineNetwork(){
+        if(offlineNetwork==null)return;
+        try{android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);if(cm!=null)cm.unregisterNetworkCallback(offlineNetwork);}catch(RuntimeException ignored){}
+        offlineNetwork=null;
+    }
     private boolean quickReady(WebView view) { return quickResumed && view!=null && view==web && !privacyBlocked() && workspaceReady && trustedWorkspace(view,view.getUrl()); }
     private void pumpQuick() { if(nativeIntake!=null && web!=null)nativeIntake.pump(web); }
     private void acceptQuick(Intent intent) { if(nativeIntake!=null)nativeIntake.receive(intent); setIntent(new Intent(this,MainActivity.class)); }
@@ -53,6 +98,7 @@ public final class MainActivity extends Activity {
         if (!privacyCaptureAllowed()) { captureEpoch++; getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE); }
         else if (web != null) { allowRegularCapture(web); if(trustedWorkspace(web,web.getUrl())) web.evaluateJavascript("if(typeof NPCoreAndroidCaptureReady==='function')NPCoreAndroidCaptureReady();",null); }
         pumpQuick();
+        scheduleOfflineSync();
     }
     private void privateContent(View view) { setContentView(nativePrivacy == null ? view : nativePrivacy.wrap(view)); }
     private static final int BLOB_LIMIT=8*1024*1024;
@@ -100,6 +146,7 @@ public final class MainActivity extends Activity {
     }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private void page(String title) {
+        queueRefresh=null;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         screen++;
         if (android.os.Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(true);
@@ -198,6 +245,7 @@ public final class MainActivity extends Activity {
     }
     private TextView connectionStatus;
     private void startup() {
+        queueRefresh=null;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         screen++;
         LinearLayout splash = new LinearLayout(this);
@@ -241,6 +289,7 @@ public final class MainActivity extends Activity {
         if (!userEdition()) {
             if(nativePrivacy!=null) button("Конфиденциальность NPCore", () -> nativePrivacy.showSettings());
             button("Офлайн-копия задач и заметок", () -> offlineRecords());
+            button("Очередь офлайн-записей", () -> offlineQueue());
             button("Задачи", () -> records("todos", "Задачи"));
             button("Заметки", () -> records("notes", "Заметки"));
             button("Напоминания", () -> records("reminders", "Напоминания"));
@@ -250,7 +299,7 @@ public final class MainActivity extends Activity {
             value -> status.setText("Подключение активно"), status));
         button("Отключить устройство", () -> {
             if (busy || opening) return;
-            new AlertDialog.Builder(this).setMessage(userEdition() ? "Отозвать ключ этого телефона и удалить локальные черновики и кэш приложения? Серверные записи сохранятся." : "Отозвать ключ этого телефона?")
+            new AlertDialog.Builder(this).setMessage(userEdition() ? "Отозвать ключ этого телефона и удалить локальные черновики и кэш приложения? Серверные записи сохранятся." : "Отозвать ключ этого телефона и удалить локальную копию и очередь неотправленных записей? Серверные записи сохранятся.")
                 .setNegativeButton("Отмена", null).setPositiveButton("Отключить", (d, w) -> run(() -> {
                     try { Api.request(server, "disconnect", token, null); }
                     catch (Api.HttpError e) { if (e.status != 401) throw e; }
@@ -258,7 +307,7 @@ public final class MainActivity extends Activity {
                         try { VaultBiometrics.forget(this,server,token); } catch(Exception ignored) {}
                     }
                     TelegramNotifyJob.disable(this);
-                    if(!userEdition())new OfflineStore(MainActivity.this).disable();
+                    if(!userEdition()){new OfflineStore(MainActivity.this).disable();new OfflineQueue(MainActivity.this).discardAll();}
                     credentials.clear();
                     TodayWidget.clear(MainActivity.this);
                     CookieManager.getInstance().removeAllCookies(null);
@@ -268,13 +317,13 @@ public final class MainActivity extends Activity {
         });
         button("Забыть локальное подключение", () -> {
             if (busy || opening) return;
-            new AlertDialog.Builder(this).setMessage(userEdition() ? "Удалить локальное подключение, черновики и кэш? Серверные записи сохранятся. Ключ останется действующим до отзыва или истечения срока." : "Ключ на сервере останется действующим до отзыва в MiniApp или истечения срока.")
+            new AlertDialog.Builder(this).setMessage(userEdition() ? "Удалить локальное подключение, черновики и кэш? Серверные записи сохранятся. Ключ останется действующим до отзыва или истечения срока." : "Удалить локальную копию и очередь неотправленных записей? Ключ на сервере останется действующим до отзыва в MiniApp или истечения срока.")
                 .setNegativeButton("Отмена", null).setPositiveButton("Забыть", (d,w) -> run(() -> {
                     if(android.os.Build.VERSION.SDK_INT>=30) {
                         try { VaultBiometrics.forget(this,server,token); } catch(Exception ignored) {}
                     }
                     TelegramNotifyJob.disable(this);
-                    if(!userEdition())new OfflineStore(MainActivity.this).disable();
+                    if(!userEdition()){new OfflineStore(MainActivity.this).disable();new OfflineQueue(MainActivity.this).discardAll();}
                     credentials.clear();
                     TodayWidget.clear(MainActivity.this);
                     CookieManager.getInstance().removeAllCookies(null);
@@ -779,6 +828,79 @@ public final class MainActivity extends Activity {
             chooser=null;
         }
     }
+    private void offlineQueue() {
+        if(userEdition()||busy||opening||privacyBlocked()||token==null)return;
+        page("Офлайн-записи");
+        button("← Главная",()->{if(!busy)home();});
+        if(!new OfflineStore(this).lockEnabled()){
+            text("Включи блокировку NPCore в настройках конфиденциальности.",16);return;
+        }
+        text("Новые заметки и задачи сохраняются в зашифрованной очереди. При восстановлении связи приложение отправляет их с неизменным идентификатором. Задачи создаются в списке по умолчанию.",14);
+        OfflineQueue queue=new OfflineQueue(this);
+        final String origin=server,credential=token;
+        android.widget.Spinner kind=new android.widget.Spinner(this);
+        kind.setAdapter(new android.widget.ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Заметка","Задача"}));
+        content.addView(kind);
+        EditText body=new EditText(this);
+        body.setHint("Текст новой записи");body.setMinLines(3);body.setMaxLines(8);
+        body.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        body.setSaveEnabled(false);body.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        body.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4000)});
+        content.addView(body);
+        TextView status=text("",15);
+        LinearLayout rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);content.addView(rows);
+        int generation=screen;
+        Result draw=value->{
+            rows.removeAllViews();
+            JSONArray pending=(JSONArray)value;
+            status.setText("В очереди: "+pending.length());
+            for(int i=0;i<pending.length();i++){
+                JSONObject row=pending.getJSONObject(i);
+                String state=row.getString("state"),id=row.getString("request_id");
+                TextView item=new TextView(this);item.setTextSize(15);item.setPadding(0,dp(8),0,dp(6));
+                item.setText(("todo".equals(row.getString("kind"))?"Задача":"Заметка")+" · "+
+                    ("review".equals(state)?"Проверить на сервере":"error".equals(state)?"Ошибка — нужна проверка":"Ожидает отправки")+"\n"+row.getString("text"));
+                rows.addView(item);
+                Button remove=new Button(this);remove.setAllCaps(false);remove.setText("Убрать из очереди");rows.addView(remove);
+                remove.setOnClickListener(v->{
+                    if(busy||offlineSyncRunning||privacyBlocked())return;
+                    new AlertDialog.Builder(this).setMessage("Убрать локальную запись? Если сервер уже сохранил её, серверная запись останется.")
+                        .setNegativeButton("Отмена",null).setPositiveButton("Убрать",(d,w)->{
+                            if(!busy&&!offlineSyncRunning&&!privacyBlocked())run(()->{queue.remove(origin,credential,id);return queue.list(origin,credential);},thisValue->{
+                                // Refresh through the active screen callback.
+                                if(queueRefresh!=null)queueRefresh.run();
+                            },status);
+                        }).show();
+                });
+            }
+        };
+        queueRefresh=()->{
+            if(screen==generation&&!busy&&!privacyBlocked())run(()->queue.list(origin,credential),draw,status);
+        };
+        button("Сохранить в очередь",()->{
+            if(busy||privacyBlocked())return;
+            final String value=body.getText().toString();
+            if(value.trim().isEmpty()){status.setText("Введи текст записи");return;}
+            final String type=kind.getSelectedItemPosition()==0?"note":"todo";
+            run(()->{queue.add(origin,credential,type,value);return queue.list(origin,credential);},result->{
+                if(body.getText().toString().equals(value))body.setText("");
+                draw.accept(result);scheduleOfflineSync();
+            },status);
+        });
+        button("Синхронизировать",()->{
+            if(busy||offlineSyncRunning||privacyBlocked())return;
+            run(()->{queue.sync(origin,credential);return queue.list(origin,credential);},draw,status);
+        });
+        button("Обновить список",()->{if(queueRefresh!=null)queueRefresh.run();});
+        button("Удалить всю локальную очередь",()->{
+            if(busy||offlineSyncRunning||privacyBlocked())return;
+            new AlertDialog.Builder(this).setMessage("Удалить все неотправленные записи с телефона? Серверные записи сохранятся.")
+                .setNegativeButton("Отмена",null).setPositiveButton("Удалить",(d,w)->{
+                    if(!busy&&!offlineSyncRunning&&!privacyBlocked())run(()->{queue.discardAll();return new JSONArray();},draw,status);
+                }).show();
+        });
+        queueRefresh.run();
+    }
     private void offlineRecords() {
         if(userEdition()||busy||opening||privacyBlocked()||token==null)return;
         OfflineStore store=new OfflineStore(this);
@@ -788,6 +910,7 @@ public final class MainActivity extends Activity {
             text("Включи блокировку NPCore в настройках конфиденциальности. Без неё локальная копия недоступна.",16);
             return;
         }
+        button("Создать запись без связи / очередь",()->offlineQueue());
         text("Только чтение: до 50 заметок и 200 задач. Без вложений и переписки. Копия хранится до 24 часов и удаляется после перезагрузки телефона при следующем открытии.",14);
         TextView status=text("",15);
         LinearLayout rows=new LinearLayout(this);
@@ -893,12 +1016,15 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         quickResumed=true;
+        listenOfflineNetwork();
         if(nativePrivacy!=null)nativePrivacy.resume();
         pumpQuick();
+        scheduleOfflineSync();
         if(!userEdition())TodayWidget.refresh(this);
     }
     @Override protected void onPause() {
         quickResumed=false;
+        stopOfflineNetwork();
         if(nativeIntake!=null)nativeIntake.pause();
         if(nativePrivacy!=null)nativePrivacy.pause();
         super.onPause();
@@ -910,6 +1036,7 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy() {
+        stopOfflineNetwork();queueRefresh=null;
         if(nativeIntake!=null)nativeIntake.destroy();
         if(nativePrivacy!=null)nativePrivacy.destroy();
         captureEpoch++;
