@@ -95,3 +95,20 @@ def test_insecure_storage(tmp_path):
     with pytest.raises(OSError):
         A.Selection(42, 42, directory).list()
     assert outside.read_text() == "unchanged"
+
+
+def test_draft_persistence_and_scope(tmp_path):
+    directory = tmp_path / "private"
+    a = A.Selection(42, 42, directory)
+    b = A.Selection(43, 43, directory)
+    a.add("11", {"11"})
+    a.save_draft("11", "unsent")
+    assert A.Selection(42, 42, directory).drafts() == {"11": "unsent"}
+    assert b.drafts() == {}
+    with pytest.raises(HTTPException):
+        b.save_draft("11", "denied")
+    with pytest.raises(ValueError):
+        a.save_draft("11", "x" * 4097)
+    a.remove("11")
+    a.add("11", {"11"})
+    assert a.drafts() == {}
