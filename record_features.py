@@ -320,10 +320,12 @@ class Records:
                 if opts['after'] and (not date or date < opts['after']) or opts['before'] and (not date or date > opts['before']):
                     continue
                 hay = str(item.get('text', '')) + ' ' + ' '.join(map(str, item.get('tags') or []))
-                if kind == 'check':
-                    hay += ' ' + item['list']
+                if kind in ('todo', 'check'):
+                    hay += ' ' + str(item.get('list', ''))
+                if kind == 'todo':
+                    hay += ' ' + ' '.join(str(step.get('text', '')) for step in (item.get('subtasks') or []) if isinstance(step, dict))
                 hay += ' ' + ' '.join(str(a.get('name', '')) for a in item.get('attachments', []) if isinstance(a, dict))
-                rank = score(hay, query, terms) if meaning and query else int(not query or folded(query) in folded(hay))
+                rank = score(hay, query, terms) if meaning and query else int(all(word in folded(hay) for word in folded(query).split()))
                 if rank:
                     hit = self.public(item)
                     if kind == 'check':
