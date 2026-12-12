@@ -75,6 +75,9 @@ class Selection:
                     hide_previews INTEGER NOT NULL CHECK(hide_previews IN (0,1)),
                     notifications TEXT NOT NULL CHECK(notifications IN ('hidden','none'))
                 )""")
+                conn.execute("""CREATE TABLE IF NOT EXISTS archived (
+                    owner TEXT NOT NULL, peer TEXT NOT NULL, PRIMARY KEY(owner,peer)
+                )""")
                 yield conn
         finally:
             conn.close()
@@ -99,6 +102,7 @@ class Selection:
             value = peer_id(value)
             conn.execute("DELETE FROM selected WHERE owner=? AND peer=?", (self.owner, value))
             conn.execute("DELETE FROM drafts WHERE owner=? AND peer=?", (self.owner, value))
+            conn.execute("DELETE FROM archived WHERE owner=? AND peer=?", (self.owner, value))
 
     def require_selected(self, value):
         value = peer_id(value)
@@ -152,3 +156,22 @@ class Selection:
             conn.execute("INSERT INTO privacy VALUES(?,?,?,?) ON CONFLICT(owner) DO UPDATE SET read_lock=excluded.read_lock,hide_previews=excluded.hide_previews,notifications=excluded.notifications",
                          (self.owner, int(read_lock), int(hide_previews), notifications))
         return {"read_lock": read_lock, "hide_previews": hide_previews, "notifications": notifications}
+
+
+    def archived(self):
+        with self._db() as conn:
+            return [p for (p,) in conn.execute(
+                "SELECT a.peer FROM archived a JOIN selected s ON a.owner=s.owner AND a.peer=s.peer WHERE a.owner=? ORDER BY a.peer", (self.owner,))]
+
+    def set_archive(self, value, enabled):
+        value = peer_id(value)
+        if type(enabled) is not bool:
+            raise ValueError("Invalid archive setting")
+        with self._db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not conn.execute("SELECT 1 FROM selected WHERE owner=? AND peer=?", (self.owner,value)).fetchone():
+                raise HTTPException(404, "Чат недоступен")
+            if enabled:
+                conn.execute("INSERT OR IGNORE INTO archived VALUES(?,?)",(self.owner,value))
+            else:
+                conn.execute("DELETE FROM archived WHERE owner=? AND peer=?",(self.owner,value))
