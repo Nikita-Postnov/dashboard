@@ -133,7 +133,7 @@ def register(app, ns):
             verified = await rpc(owner, "identity")
             store = access.Selection(owner, verified["owner"], access.DEFAULT_DIR)
             if op == "list":
-                result = {"selected": await asyncio.to_thread(store.list), "watch": True,
+                result = {"selected": await asyncio.to_thread(store.list), "watch": True, "outgoing_ids": True,
                           "privacy": await asyncio.to_thread(store.privacy)}
             elif op == "set_privacy":
                 result = await asyncio.to_thread(store.set_privacy, data["read_lock"], data["hide_previews"], data["notifications"])
