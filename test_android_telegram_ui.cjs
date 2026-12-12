@@ -14,7 +14,7 @@ function setup(owner=true,attachments=[],options={}){
   let privacy={read_lock:false,hide_previews:false,notifications:'hidden',...(options.privacy||{})};
   let revision='a'.repeat(32),watchPending=null,failOnce=!!options.failOnce;const receipts=new Set();
   function updateRevision(){revision=revision==='a'.repeat(32)?'b'.repeat(32):'a'.repeat(32);if(watchPending){const resolve=watchPending;watchPending=null;resolve({revision});}}
-  const savedDrafts={};let selected=[], messages=[{id:10,text:'<img src=x onerror=alert(1)>',out:false,date:'2026-12-11T12:00:00Z',sender_id:'11',media:false},...attachments];
+  const savedDrafts={},archived=new Set();let selected=[], messages=[{id:10,text:'<img src=x onerror=alert(1)>',out:false,date:'2026-12-11T12:00:00Z',sender_id:'11',media:false},...attachments];
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
   w.confirm=()=>true;
@@ -27,7 +27,10 @@ function setup(owner=true,attachments=[],options={}){
     assert.equal(fetchOptions.credentials,'same-origin');
     assert.equal(fetchOptions.cache,'no-store');
     const req=JSON.parse(fetchOptions.body);calls.push(req);let data={};
-    if(req.op==='list')data={selected,...(options.watch?{watch:true}:{}),...(options.outgoing?{outgoing_ids:true}:{}),...(options.privacy?{privacy}:{})};
+    if(req.op==='list')data={selected,...(options.watch?{watch:true}:{}),...(options.outgoing?{outgoing_ids:true}:{}),...(options.privacy?{privacy}:{}),...(options.chats3?{chats3:true,archived:[...archived]}:{})};
+    if(req.op==='archive'){if(req.enabled)archived.add(req.peer);else archived.delete(req.peer);}
+    if(req.op==='search_selected')data={matches:req.peers.map(peer_id=>({peer_id,id:10,text:'synthetic search',date:'2026-12-11T12:00:00Z'})),failed:[],capped:[]};
+    if(req.op==='transcribe')data={text:'synthetic voice',pending:false};
     if(req.op==='set_privacy'){privacy={read_lock:req.read_lock,hide_previews:req.hide_previews,notifications:req.notifications};data=privacy;}
     if(req.op==='watch'){
       if(req.since!==revision)data={revision};else data=await new Promise(resolve=>{watchPending=resolve;fetchOptions.signal?.addEventListener?.('abort',()=>resolve({revision}));});
@@ -343,4 +346,53 @@ test('native privacy controls only invoke supported owner APK bridge',async()=>{
       }
     }finally{dom.window.close();}
   }
+});
+
+
+test('Chats 3: local archive is reversible without deleting selected chat',async()=>{
+  const {dom,w,press,calls}=setup(true,[],{chats3:true});try{
+    await press('💬 Чаты');await press('Настройки');
+    await press('Добавить',[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes('Test chat')));
+    await press('Назад');
+    let row=w.document.querySelector('.nt-chat-row');row.dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+    await press('В архив NPCore');assert.equal(w.document.querySelector('.nt-chat-row').hidden,true);
+    await press('Архив');row=w.document.querySelector('.nt-chat-row');assert.equal(row.hidden,false);
+    row.dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+    await press('Вернуть из архива');await press('Все');assert.equal(w.document.querySelector('.nt-chat-row').hidden,false);
+    assert.deepEqual(calls.filter(x=>x.op==='archive').map(x=>x.enabled),[true,false]);
+    assert.ok(!calls.some(x=>x.op==='remove'||x.op==='delete'||x.op==='read'));
+  }finally{dom.window.close();}
+});
+
+test('Chats 3: global search and notification target only selected peers',async()=>{
+  const {dom,w,press,calls}=setup(true,[],{chats3:true});try{
+    await press('💬 Чаты');await press('Настройки');
+    await press('Добавить',[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes('Test chat')));
+    await press('Назад');await press('Поиск сообщений');
+    w.document.querySelector('.nt-list input[type=search]').value='word';await press('Найти');
+    assert.deepEqual(calls.find(x=>x.op==='search_selected').peers,['11']);
+    const result=[...w.document.querySelectorAll('.nt-list button')].find(x=>x.textContent.includes('synthetic search'));
+    assert.ok(result);result.click();for(let i=0;i<8;i++)await tick();
+    assert.ok(w.document.querySelector('.nt-message'));
+    assert.equal(w.NPCoreTelegramOpenPeer('99'),true);
+    for(let i=0;i<8;i++)await tick();
+    assert.ok(!calls.some(x=>x.op==='history'&&x.peer==='99'));
+    assert.ok(!calls.some(x=>x.op==='read'));
+  }finally{dom.window.close();}
+});
+
+test('Chats 3: confirmed voice transcription and explicit record draft',async()=>{
+  const {dom,w,press,calls}=setup(true,[{id:20,text:'',voice:true,out:false,media:false}],{chats3:true});try{
+    const received=[];w.NPCoreNativeQuick={begin:value=>{received.push(value);return true;},finish:()=>true};
+    await press('💬 Чаты');await press('Настройки');
+    await press('Добавить',[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes('Test chat')));
+    await press('Назад');await press('Test chat · 1 непрочитанных');
+    const nodes=w.document.querySelectorAll('.nt-message');nodes[nodes.length-1].click();await press('Расшифровать голосовое');
+    assert.ok(calls.some(x=>x.op==='transcribe'&&x.confirm===true&&x.message_id===20));
+    assert.match(w.document.querySelector('.nt-transcript').textContent,/synthetic voice/);
+    w.document.querySelector('.nt-message').click();await press('Создать задачу');
+    assert.equal(received[0].mode,'todo');assert.match(received[0].text,/<img src=x/);
+    assert.equal(w.document.querySelector('dialog').open,false);
+    assert.ok(!calls.some(x=>x.op==='read'||x.op==='send'));
+  }finally{dom.window.close();}
 });
