@@ -1,0 +1,56 @@
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).parent
+APP = ROOT / "android-app"
+JAVA = APP / "src/ru/npcore/app"
+A = "{http://schemas.android.com/apk/res/android}"
+
+
+def test_owner_native_components_and_shortcut_destinations():
+    app = ET.parse(APP / "AndroidManifest.xml").getroot().find("application")
+    activity = app.find("activity")
+    assert activity.get(A+"launchMode") == "singleTop"
+    actions = {a.get(A+"name") for a in activity.findall("intent-filter/action")}
+    assert {"android.intent.action.SEND","android.intent.action.SEND_MULTIPLE"} <= actions
+    receiver = app.find("receiver")
+    assert receiver.get(A+"name") == ".TodayWidget" and receiver.get(A+"exported") == "false"
+    job = next(s for s in app.findall("service") if "TodayWidget" in s.get(A+"name"))
+    assert job.get(A+"exported") == "false"
+    assert job.get(A+"permission") == "android.permission.BIND_JOB_SERVICE"
+    shortcuts = ET.parse(APP / "res/xml/npcore_shortcuts.xml").getroot()
+    assert {s.find("intent").get(A+"data") for s in shortcuts} == {
+        "npcore://quick/todo","npcore://quick/note","npcore://quick/reminder","npcore://quick/expense"}
+    assert all(s.find("intent").get(A+"targetPackage") == "ru.npcore.app" for s in shortcuts)
+    release = (APP / "build-direct-release.sh").read_text()
+    assert 'for name in ("WIDGET", "ACTIONS")' in release
+    assert 'assert count == 1' in release
+
+
+def test_share_intake_never_bypasses_owner_lock_and_limits():
+    activity = (JAVA / "MainActivity.java").read_text()
+    source = (JAVA / "NativeIntake.java").read_text()
+    assert "if (!userEdition()) {" in activity
+    assert "nativeIntake = new NativeIntake(this,this::quickReady)" in activity
+    assert "quickResumed && !privacyBlocked() && workspaceReady && trustedWorkspace" in activity
+    assert "if(nativeIntake!=null)nativeIntake.pause();" in activity
+    assert '!"content".equals(uri.getScheme())' in source
+    assert "uris.size()>3" in source and "text.length()>16000" in source
+    assert "MAX_FILE = 8*1024*1024, MAX_TOTAL = 16*1024*1024" in source
+    assert "out.size()+n>limit" in source
+    assert "JSONObject.quote(data.toString())" in source
+    assert "Arrays.fill(p.bytes,(byte)0)" in source
+    assert "Api.request" not in source
+
+
+def test_widget_disclosure_opt_in_and_lock_invalidation():
+    widget = (JAVA / "TodayWidget.java").read_text()
+    privacy = (JAVA / "NativePrivacy.java").read_text()
+    assert 'getBoolean("widget_counts",false)' in widget
+    assert 'enabled(c)&&!prefs(c).getBoolean("lock",false)' in widget
+    assert "ticket==epoch&&allowed(this)" in widget
+    assert "saved.toString().equals(current.toString())" in widget
+    assert "PendingIntent.FLAG_IMMUTABLE" in widget
+    assert "TodayWidget.clear(activity)" in privacy
+    assert 'result.getInt("tasks")' in widget and 'result.getInt("reminders")' in widget
+    assert 'result.getString("text")' not in widget
