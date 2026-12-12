@@ -160,6 +160,7 @@ public final class MainActivity extends Activity {
                     try { result.accept(output); } catch (Exception e) { status.setText("Не удалось обработать ответ"); }
                 } else if (error instanceof Api.HttpError) {
                     int http = ((Api.HttpError) error).status;
+                    if (!userEdition() && token != null && (http == 401 || http == 403)) new OfflineStore(this).clearData();
                     status.setText(http == 401 ? "Код или подключение недействительны" :
                         http == 409 ? "Достигнут лимит устройств" : "Ошибка сервера: " + http);
                 } else status.setText("Не удалось выполнить запрос. Проверь адрес и связь.");
@@ -215,6 +216,8 @@ public final class MainActivity extends Activity {
         status.setGravity(android.view.Gravity.CENTER);
         Button retry = button("Повторить", () -> startup());
         Button manage = button("Управление подключением", () -> home());
+        Button offline = !userEdition() ? button("Офлайн-копия", () -> offlineRecords()) : null;
+        if(offline!=null)offline.setVisibility(View.GONE);
         retry.setVisibility(View.GONE);
         manage.setVisibility(View.GONE);
         status.addTextChangedListener(new android.text.TextWatcher() {
@@ -223,6 +226,7 @@ public final class MainActivity extends Activity {
                 boolean loading = "Выполняется…".contentEquals(s) || "Подключение…".contentEquals(s);
                 retry.setVisibility(loading ? View.GONE : View.VISIBLE);
                 manage.setVisibility(loading ? View.GONE : View.VISIBLE);
+                if(offline!=null)offline.setVisibility(loading ? View.GONE : View.VISIBLE);
             }
             public void afterTextChanged(android.text.Editable e) {}
         });
@@ -236,6 +240,7 @@ public final class MainActivity extends Activity {
         text("Если подключение создано в версии 0.1, отключи его и получи код полного доступа.", 14);
         if (!userEdition()) {
             if(nativePrivacy!=null) button("Конфиденциальность NPCore", () -> nativePrivacy.showSettings());
+            button("Офлайн-копия задач и заметок", () -> offlineRecords());
             button("Задачи", () -> records("todos", "Задачи"));
             button("Заметки", () -> records("notes", "Заметки"));
             button("Напоминания", () -> records("reminders", "Напоминания"));
@@ -253,6 +258,7 @@ public final class MainActivity extends Activity {
                         try { VaultBiometrics.forget(this,server,token); } catch(Exception ignored) {}
                     }
                     TelegramNotifyJob.disable(this);
+                    if(!userEdition())new OfflineStore(MainActivity.this).disable();
                     credentials.clear();
                     TodayWidget.clear(MainActivity.this);
                     CookieManager.getInstance().removeAllCookies(null);
@@ -268,6 +274,7 @@ public final class MainActivity extends Activity {
                         try { VaultBiometrics.forget(this,server,token); } catch(Exception ignored) {}
                     }
                     TelegramNotifyJob.disable(this);
+                    if(!userEdition())new OfflineStore(MainActivity.this).disable();
                     credentials.clear();
                     TodayWidget.clear(MainActivity.this);
                     CookieManager.getInstance().removeAllCookies(null);
@@ -771,6 +778,68 @@ public final class MainActivity extends Activity {
             chooser.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode,data));
             chooser=null;
         }
+    }
+    private void offlineRecords() {
+        if(userEdition()||busy||opening||privacyBlocked()||token==null)return;
+        OfflineStore store=new OfflineStore(this);
+        page("Офлайн-копия");
+        button("← Главная", () -> {if(!busy)home();});
+        if(!store.lockEnabled()){
+            text("Включи блокировку NPCore в настройках конфиденциальности. Без неё локальная копия недоступна.",16);
+            return;
+        }
+        text("Только чтение: до 50 заметок и 200 задач. Без вложений и переписки. Копия хранится до 24 часов и удаляется после перезагрузки телефона при следующем открытии.",14);
+        TextView status=text("",15);
+        LinearLayout rows=new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        content.addView(rows);
+        final String origin=server, credential=token;
+        Result display=value->{
+            rows.removeAllViews();
+            if(value==null){status.setText("Нет действующей локальной копии. Обнови при подключении к серверу.");return;}
+            JSONObject data=(JSONObject)value;
+            String date=new java.text.SimpleDateFormat("dd.MM.yyyy HH:mm",java.util.Locale.getDefault()).format(new java.util.Date(data.getLong("updated")*1000L));
+            status.setText("Копия от "+date+(data.optBoolean("limited")?" · показана часть записей":""));
+            for(String section:new String[]{"tasks","notes"}){
+                TextView label=new TextView(this);label.setText("tasks".equals(section)?"Задачи":"Заметки");label.setTextSize(20);label.setPadding(0,dp(16),0,dp(8));rows.addView(label);
+                JSONArray items=data.getJSONArray(section);
+                if(items.length()==0){TextView empty=new TextView(this);empty.setText("Нет записей");rows.addView(empty);}
+                for(int i=0;i<items.length();i++){
+                    JSONObject item=items.getJSONObject(i);
+                    TextView row=new TextView(this);row.setTextSize(16);row.setPadding(0,dp(8),0,dp(8));
+                    String list=item.optString("list","");
+                    row.setText((list.isEmpty()?"":list+" · ")+(item.optBoolean("done")?"✓ ":"")+item.getString("text"));rows.addView(row);
+                }
+            }
+        };
+        Runnable read=()->{
+            if(busy||privacyBlocked())return;
+            rows.removeAllViews();run(()->store.load(origin,credential),display,status);
+        };
+        Runnable refresh=()->{
+            if(busy||privacyBlocked())return;
+            rows.removeAllViews();
+            run(()->{
+                JSONObject data=(JSONObject)Api.request(origin,"offline-snapshot",credential,null);
+                JSONObject saved=credentials.load();
+                if(saved==null||!origin.equals(saved.getString("origin"))||!credential.equals(saved.getString("token")))throw new IllegalStateException();
+                store.save(origin,credential,data);return data;
+            },display,status);
+        };
+        button("Показать сохранённую копию",read);
+        button("Обновить копию с сервера",()->{
+            if(busy||privacyBlocked())return;
+            if(store.enabled()){refresh.run();return;}
+            new AlertDialog.Builder(this).setTitle("Офлайн-доступ").setMessage("Разрешить сохранить на этом телефоне зашифрованные тексты задач и заметок? При отсутствии связи сервер не может проверить отзыв доступа. Не сохраняй копию на чужом устройстве.")
+                .setNegativeButton("Отмена",null).setPositiveButton("Разрешить",(d,w)->{
+                    if(!privacyBlocked()&&store.enable())refresh.run();
+                }).show();
+        });
+        button("Удалить локальную копию",()->{
+            if(busy||privacyBlocked())return;
+            rows.removeAllViews();run(()->{store.disable();return null;},v->status.setText("Копия удалена, серверные записи сохранены"),status);
+        });
+        if(store.enabled())read.run();else status.setText("Офлайн-копия ещё не включена.");
     }
     private void records(String action, String title) {
         if (busy || opening) return;
