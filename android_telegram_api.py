@@ -89,6 +89,12 @@ def register(app, ns):
             if preview not in ("hidden", "sender", "full"):
                 raise HTTPException(422, "Недопустимый режим уведомлений")
             result = await notification_status(owner, preview)
+            try:
+                current = await asyncio.to_thread(android.credential_store(ns).authenticate_full, value[7:])
+            except sessions.AccessDenied:
+                raise HTTPException(401, "Android session required") from None
+            if current != owner or not android.owner_allowed(ns, current):
+                raise HTTPException(403, "Только для владельца")
         except (ValueError, KeyError, OSError, access.sqlite3.Error):
             raise HTTPException(503, "Telegram недоступен") from None
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
