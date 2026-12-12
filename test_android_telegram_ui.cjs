@@ -56,6 +56,25 @@ function setup(owner=true,attachments=[],options={}){
     if(req.op==='delete'){messages=messages.filter(x=>x.id!==req.message_id);}
     return {ok:true,json:async()=>JSON.parse(JSON.stringify(data))};
   };
+  if(options.recording){
+    Object.defineProperty(w.navigator,'userAgent',{value:'NPCoreAndroidMedia/1'});
+    w.prompt=(name,value)=>{nativePrompts.push([name,value]);return options.permission||'ok';};
+    const track={stop(){options.recording.stopped++;}};
+    const stream={getTracks:()=>[track]};
+    Object.defineProperty(w.navigator,'mediaDevices',{value:{getUserMedia:async constraints=>{
+      options.recording.constraints.push(constraints);
+      if(options.recording.error)throw Object.assign(Error('synthetic'),{name:options.recording.error});
+      if(options.recording.wait)await options.recording.wait;
+      return stream;
+    }}});
+    w.HTMLMediaElement.prototype.play=()=>Promise.resolve();
+    w.MediaRecorder=class{
+      static isTypeSupported(){return true;}
+      constructor(stream,opts){this.mimeType=opts.mimeType;this.state='inactive';}
+      start(){this.state='recording';}
+      stop(){this.state='inactive';this.ondataavailable?.({data:new w.Blob(['synthetic'],{type:this.mimeType})});this.onstop?.();}
+    };
+  }
   w.eval(code);
   const find=(text,scope=w.document)=>[...scope.querySelectorAll('button')].find(x=>x.textContent===text||x.getAttribute('aria-label')===text);
   const press=async(text,scope)=>{const b=find(text,scope);assert.ok(b,'missing '+text);b.click();for(let i=0;i<5;i++)await tick();};
@@ -395,4 +414,60 @@ test('Chats 3: confirmed voice transcription and explicit record draft',async()=
     assert.equal(w.document.querySelector('dialog').open,false);
     assert.ok(!calls.some(x=>x.op==='read'||x.op==='send'));
   }finally{dom.window.close();}
+});
+
+
+async function openRecordingChat(ctx){
+  const {w,press}=ctx;
+  await press('💬 Чаты');await press('Настройки');
+  await press('Добавить',[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes('Test chat')));
+  await press('Назад');await press('Test chat · 1 непрочитанных');
+}
+test('recorded voice and video preview before explicit send',async()=>{
+  for(const [label,kind,tag] of [['Записать голосовое','audio','audio'],['Записать видео','video','video']]){
+    const recording={stopped:0,constraints:[]};
+    const ctx=setup(true,[],{recording});
+    const {dom,w,press,calls}=ctx;
+    try{
+      await openRecordingChat(ctx);await press(label);
+      assert.equal(recording.constraints[0].audio,true);
+      assert.equal(Boolean(recording.constraints[0].video),kind==='video');
+      await press('Остановить запись');
+      assert.ok(w.document.querySelector('.nt-file-chip '+tag));
+      assert.ok(!calls.some(x=>x.op==='upload'));
+      assert.ok(recording.stopped>0);
+      await press('Отправить файл');
+      assert.equal(calls.find(x=>x.op==='upload').capture,kind);
+      assert.equal(w.document.querySelector('.nt-file-chip').hidden,true);
+    }finally{w.NPCoreTelegramSuspendRecording();dom.window.close();}
+  }
+});
+test('permission preflight and cancellation never open hardware without permission',async()=>{
+  const recording={stopped:0,constraints:[]},ctx=setup(true,[],{recording,permission:'permission'});
+  const {dom,w,press,calls}=ctx;
+  try{
+    await openRecordingChat(ctx);await press('Записать видео');
+    assert.match(w.document.querySelector('.nt-status').textContent,/Подтверди разрешения/);
+    assert.equal(recording.constraints.length,0);
+    assert.ok(!calls.some(x=>x.op==='upload'));
+  }finally{w.NPCoreTelegramSuspendRecording();dom.window.close();}
+});
+test('recording permission errors distinguish busy hardware from denied access',async()=>{
+  for(const [error,expected] of [['NotReadableError',/занято/],['NotAllowedError',/доступ отклонён/]]){
+    const recording={stopped:0,constraints:[],error},ctx=setup(true,[],{recording});
+    const {dom,w,press}=ctx;
+    try{await openRecordingChat(ctx);await press('Записать голосовое');assert.match(w.document.querySelector('.nt-status').textContent,expected);}
+    finally{w.NPCoreTelegramSuspendRecording();dom.window.close();}
+  }
+});
+test('pending microphone request cancelled on leave stops late stream and never sends',async()=>{
+  let resolve;const recording={stopped:0,constraints:[],wait:new Promise(r=>resolve=r)},ctx=setup(true,[],{recording});
+  const {dom,w,press,calls}=ctx;
+  try{
+    await openRecordingChat(ctx);await press('Записать голосовое');await press('Отменить запись');
+    resolve();for(let i=0;i<5;i++)await tick();
+    assert.equal(recording.stopped,1);
+    assert.ok(!calls.some(x=>x.op==='upload'));
+    assert.equal(w.document.querySelector('.nt-file-chip').hidden,true);
+  }finally{w.NPCoreTelegramSuspendRecording();dom.window.close();}
 });
