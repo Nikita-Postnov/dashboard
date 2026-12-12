@@ -436,7 +436,7 @@ test('recorded voice and video preview before explicit send',async()=>{
       assert.ok(w.document.querySelector('.nt-file-chip '+tag));
       assert.ok(!calls.some(x=>x.op==='upload'));
       assert.ok(recording.stopped>0);
-      await press('Отправить файл');
+      await press(kind==='audio'?'Отправить голосовое':'Отправить видеосообщение');
       assert.equal(calls.find(x=>x.op==='upload').capture,kind);
       assert.equal(w.document.querySelector('.nt-file-chip').hidden,true);
     }finally{w.NPCoreTelegramSuspendRecording();dom.window.close();}
