@@ -216,7 +216,106 @@ public final class MainActivity extends Activity {
         });
     }
     private boolean userEdition() { return "ru.npcore.user".equals(getPackageName()); }
+    private final android.os.Handler loginHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+    private String loginProof;
+    private long loginUntil;
+    private boolean loginRunning;
+    private TextView loginStatus;
+    private final Runnable loginTick=()->pollUserLogin();
+    private static String loginChallenge(String proof)throws Exception{
+        byte[] bytes=java.security.MessageDigest.getInstance("SHA-256").digest(proof.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        StringBuilder out=new StringBuilder(64);
+        for(byte b:bytes)out.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
+        return out.toString();
+    }
+    private void clearUserLogin(){
+        loginHandler.removeCallbacks(loginTick);
+        loginProof=null;loginUntil=0;loginStatus=null;
+        credentials.clearPending();
+    }
     private void pairing() {
+        if(userEdition()&&!BuildOrigin.VALUE.isEmpty()){userLogin();return;}
+        manualPairing();
+    }
+    private void userLogin(){
+        page("NPCore User");
+        text("Войди через свой Telegram. Копировать код не нужно.",16);
+        loginStatus=text("",15);
+        try{
+            JSONObject saved=credentials.loadPending();
+            if(saved!=null){loginProof=saved.getString("proof");loginUntil=saved.getLong("until");showLoginWaiting();}
+        }catch(Exception e){clearUserLogin();loginStatus=text("Начни новое подключение.",15);}
+        button("Войти через Telegram",()->{
+            if(loginRunning||busy||opening)return;
+            try{
+                if(loginProof==null||System.currentTimeMillis()>=loginUntil){
+                    byte[] random=new byte[32];new java.security.SecureRandom().nextBytes(random);
+                    loginProof=android.util.Base64.encodeToString(random,android.util.Base64.URL_SAFE|android.util.Base64.NO_WRAP|android.util.Base64.NO_PADDING);
+                    java.util.Arrays.fill(random,(byte)0);
+                    loginUntil=System.currentTimeMillis()+300000;
+                    credentials.savePending(loginProof,loginUntil);
+                }
+                showLoginWaiting();
+                String challenge=loginChallenge(loginProof);
+                startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://t.me/NPCore_bot/notes?startapp=npuser_"+challenge)));
+                loginHandler.removeCallbacks(loginTick);
+                loginHandler.postDelayed(loginTick,2000);
+            }catch(Exception e){
+                if(loginStatus!=null)loginStatus.setText("Не удалось открыть Telegram. Можно использовать вход по коду.");
+            }
+        });
+        button("Отменить запрос",()->{
+            if(loginRunning)return;
+            clearUserLogin();userLogin();
+        });
+        button("Вход по коду (резервный способ)",()->{
+            if(loginRunning)return;
+            clearUserLogin();manualPairing();
+        });
+        if(quickResumed)pollUserLogin();
+    }
+    private void showLoginWaiting()throws Exception{
+        if(loginStatus!=null&&loginProof!=null)loginStatus.setText("Подтверди вход в Telegram. Номер запроса: "+loginChallenge(loginProof).substring(0,8).toUpperCase(java.util.Locale.ROOT)+"\nПосле подтверждения вернись в NPCore.");
+    }
+    private void pollUserLogin(){
+        loginHandler.removeCallbacks(loginTick);
+        if(!alive||!quickResumed||!userEdition()||loginProof==null||loginStatus==null||loginRunning||busy||opening||token!=null)return;
+        long remaining=loginUntil-System.currentTimeMillis();
+        if(remaining<=0||remaining>300000){
+            TextView status=loginStatus;clearUserLogin();loginStatus=status;status.setText("Запрос истёк. Нажми «Войти через Telegram».");return;
+        }
+        final String proof=loginProof,origin=BuildOrigin.VALUE;
+        final int generation=screen;
+        loginRunning=true;
+        worker.execute(()->{
+            JSONObject response=null;Exception failure=null;
+            try{
+                response=(JSONObject)Api.request(origin,"full/user-link/redeem",null,new JSONObject().put("proof",proof).put("name",android.os.Build.MODEL));
+            }catch(Exception e){failure=e;}
+            final JSONObject result=response;final Exception error=failure;
+            runOnUiThread(()->{
+                loginRunning=false;
+                if(!alive||generation!=screen||!proof.equals(loginProof)||token!=null)return;
+                if(error==null&&result!=null&&!result.optBoolean("pending",false)){
+                    try{
+                        String next=result.getString("token");
+                        if(!next.matches("[A-Za-z0-9_-]{43}"))throw new IllegalArgumentException();
+                        credentials.save(origin,next);clearUserLogin();server=origin;token=next;startup();return;
+                    }catch(Exception e){loginStatus.setText("Не удалось сохранить подключение. Повторяем.");}
+                }else if(error instanceof Api.HttpError){
+                    int code=((Api.HttpError)error).status;
+                    if(code==401||code==403||code==409||code==422){
+                        TextView status=loginStatus;clearUserLogin();loginStatus=status;
+                        status.setText(code==409?"Достигнут лимит устройств. Отзови старое в MiniApp.":"Запрос недействителен. Начни вход заново.");return;
+                    }
+                    loginStatus.setText("Сервер временно недоступен. Повторяем.");
+                }else if(error!=null)loginStatus.setText("Нет связи. Повторяем автоматически.");
+                else try{showLoginWaiting();}catch(Exception ignored){}
+                if(quickResumed)loginHandler.postDelayed(loginTick,error==null?2000:5000);
+            });
+        });
+    }
+    private void manualPairing() {
         page("NPCore");
         text("Открой MiniApp под своим аккаунтом: Команды → NPCore для Android → Код для полного приложения. Для владельца подключение также доступно в разделе Система.", 16);
         EditText url = field("https://адрес-сервера", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
@@ -240,6 +339,7 @@ public final class MainActivity extends Activity {
                 String newToken = response.getString("token");
                 if (!newToken.matches("[A-Za-z0-9_-]{43}")) throw new IllegalArgumentException();
                 credentials.save(origin, newToken);
+                credentials.clearPending();
                 return newToken;
             }, value -> { server = origin; token = (String) value; startup(); }, status);
         });
@@ -1052,6 +1152,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         quickResumed=true;
+        if(userEdition()&&loginProof!=null)pollUserLogin();
         listenOfflineNetwork();
         if(nativePrivacy!=null)nativePrivacy.resume();
         pumpQuick();
@@ -1060,6 +1161,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onPause() {
         quickResumed=false;
+        loginHandler.removeCallbacks(loginTick);
         if(offlineEditForm!=null)offlineEditForm.dismiss();
         stopOfflineNetwork();
         if(nativeIntake!=null)nativeIntake.pause();
@@ -1082,6 +1184,7 @@ public final class MainActivity extends Activity {
         vaultVisible=false;
         if(vaultBiometrics!=null)vaultBiometrics.cancel();
         alive = false;
+        loginHandler.removeCallbacksAndMessages(null);
         clearBlob();
         finishHardwarePermission(false);
         if (chooser != null) chooser.onReceiveValue(null);
