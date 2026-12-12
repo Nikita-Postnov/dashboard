@@ -112,7 +112,9 @@ public final class MainActivity extends Activity {
     private final Runnable blobTimeout=()->{if(!blobPicker)clearBlob();};
     private static final int WEB_PERMISSION = 44;
     private PermissionRequest pendingMedia;
-    private String pendingMediaResource;
+    private String[] pendingMediaResources;
+    private boolean hardwareResultReady;
+    private boolean hardwareResultAllowed;
     private GeolocationPermissions.Callback pendingLocation;
     private String pendingLocationOrigin;
     private WebView permissionView;
@@ -486,6 +488,20 @@ public final class MainActivity extends Activity {
         if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) return android.Manifest.permission.CAMERA;
         return null;
     }
+    private boolean mediaGranted(String[] resources) {
+        if(resources==null||resources.length<1||resources.length>2)return false;
+        java.util.HashSet<String> seen=new java.util.HashSet<>();
+        for(String resource:resources){
+            String permission=mediaPermission(resource);
+            if(permission==null||!seen.add(resource)||!hasPermission(permission))return false;
+        }
+        return true;
+    }
+    private void completeHardwareIfResumed(){
+        if(hardwareResultReady&&quickResumed&&!privacyBlocked()){
+            finishHardwarePermission(hardwareResultAllowed);
+        }
+    }
     private boolean locationGranted() {
         return hasPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) ||
             hasPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION);
@@ -495,18 +511,18 @@ public final class MainActivity extends Activity {
     }
     private void finishHardwarePermission(boolean allow) {
         PermissionRequest media = pendingMedia;
-        String resource = pendingMediaResource;
+        String[] resources = pendingMediaResources;
+        hardwareResultReady=false;
         GeolocationPermissions.Callback location = pendingLocation;
         String origin = pendingLocationOrigin;
         WebView view = permissionView;
-        pendingMedia = null; pendingMediaResource=null; pendingLocation = null;
+        pendingMedia = null; pendingMediaResources=null; pendingLocation = null;
         pendingLocationOrigin = null; permissionView = null;
         if (media != null) {
             try {
-                String permission=mediaPermission(resource);
-                if (allow && !privacyBlocked() && permission!=null && hardwareOrigin(view,media.getOrigin().toString()) &&
-                    hasPermission(permission))
-                    media.grant(new String[]{resource});
+                if (allow && quickResumed && !privacyBlocked() && hardwareOrigin(view,media.getOrigin().toString()) &&
+                    mediaGranted(resources))
+                    media.grant(resources);
                 else media.deny();
             } catch (Exception ignored) {}
         }
@@ -525,7 +541,9 @@ public final class MainActivity extends Activity {
         if(code==45 && results.length>0 && results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED && !userEdition() && token!=null) TelegramNotifyJob.enable(this);
         if(code==WEB_PERMISSION) {
             permissionPromptInFlight=false;
-            finishHardwarePermission(results.length>0);
+            hardwareResultReady=true;
+            hardwareResultAllowed=results.length>0;
+            completeHardwareIfResumed();
         }
     }
     private boolean trustedWorkspace(WebView view,String url) {
@@ -662,7 +680,7 @@ public final class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setGeolocationEnabled(true);
         settings.setTextZoom(90);
-        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1 NPCoreAndroidFiles/1 NPCoreAndroidCompact/1 NPCoreAndroidBio/1 NPCoreAndroidCapture/2"+(userEdition()?"":" NPCoreAndroidTelegram/1 NPCoreAndroidPrivacy/1 NPCoreAndroidQuick/1"));
+        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1 NPCoreAndroidFiles/1 NPCoreAndroidCompact/1 NPCoreAndroidBio/1 NPCoreAndroidCapture/2"+(userEdition()?"":" NPCoreAndroidTelegram/1 NPCoreAndroidPrivacy/1 NPCoreAndroidQuick/1 NPCoreAndroidMedia/1"));
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);
@@ -728,6 +746,18 @@ public final class MainActivity extends Activity {
                     if(nativePrivacy==null||token==null||!trustedWorkspace(view,url)||!"settings".equals(value)){result.cancel();return true;}
                     result.confirm("ok");view.post(()->{if(!privacyBlocked()&&trustedWorkspace(view,url))nativePrivacy.showSettings();});return true;
                 }
+                if("NPCore:media-permissions:v1".equals(message)){
+                    if(userEdition()||token==null||vaultVisible||!quickResumed||!trustedWorkspace(view,url)||
+                        (!"audio".equals(value)&&!"video".equals(value))){result.cancel();return true;}
+                    java.util.ArrayList<String> missing=new java.util.ArrayList<>();
+                    if(!hasPermission(android.Manifest.permission.RECORD_AUDIO))missing.add(android.Manifest.permission.RECORD_AUDIO);
+                    if("video".equals(value)&&!hasPermission(android.Manifest.permission.CAMERA))missing.add(android.Manifest.permission.CAMERA);
+                    if(missing.isEmpty()){result.confirm("ok");return true;}
+                    if(hardwarePending()){result.confirm("busy");return true;}
+                    result.confirm("permission");
+                    view.post(()->{if(quickResumed&&!privacyBlocked()&&trustedWorkspace(view,url)&&!hardwarePending())askHardware(missing.toArray(new String[0]));});
+                    return true;
+                }
                 if("NPCore:telegram-notify:v1".equals(message)){
                     if(userEdition()||token==null||!trustedWorkspace(view,url)){result.cancel();return true;}
                     if("off".equals(value)){TelegramNotifyJob.disable(MainActivity.this);result.confirm("ok");}
@@ -778,19 +808,24 @@ public final class MainActivity extends Activity {
             @Override public void onPermissionRequest(PermissionRequest request) {
                 String[] resources = request.getResources();
                 if (privacyBlocked() || !hardwareOrigin(permissionOwner,request.getOrigin().toString()) ||
-                    hardwarePending() || resources.length != 1) {
+                    !quickResumed || hardwarePending() || resources==null || resources.length<1 || resources.length>2) {
                     request.deny(); return;
                 }
-                String permission=mediaPermission(resources[0]);
-                if(permission==null){request.deny();return;}
-                if (hasPermission(permission)) {
-                    request.grant(new String[]{resources[0]}); return;
+                java.util.HashSet<String> seen=new java.util.HashSet<>();
+                java.util.ArrayList<String> missing=new java.util.ArrayList<>();
+                for(String resource:resources){
+                    String permission=mediaPermission(resource);
+                    if(permission==null||!seen.add(resource)){request.deny();return;}
+                    if(!hasPermission(permission))missing.add(permission);
                 }
-                pendingMedia=request; pendingMediaResource=resources[0]; permissionView=permissionOwner;
-                askHardware(new String[]{permission});
+                if(missing.isEmpty()){
+                    request.grant(resources.clone());return;
+                }
+                pendingMedia=request; pendingMediaResources=resources.clone(); permissionView=permissionOwner;
+                askHardware(missing.toArray(new String[0]));
             }
             @Override public void onPermissionRequestCanceled(PermissionRequest request) {
-                if(pendingMedia==request){pendingMedia=null;pendingMediaResource=null;permissionView=null;}
+                if(pendingMedia==request){pendingMedia=null;pendingMediaResources=null;permissionView=null;}
             }
             @Override public void onGeolocationPermissionsShowPrompt(String origin,GeolocationPermissions.Callback callback) {
                 if (privacyBlocked() || !hardwareOrigin(permissionOwner,origin) || hardwarePending()) {
@@ -1159,6 +1194,7 @@ public final class MainActivity extends Activity {
         if(userEdition()&&loginProof!=null)pollUserLogin();
         listenOfflineNetwork();
         if(nativePrivacy!=null)nativePrivacy.resume();
+        completeHardwareIfResumed();
         pumpQuick();
         scheduleOfflineSync();
         if(!userEdition())TodayWidget.refresh(this);
@@ -1173,6 +1209,7 @@ public final class MainActivity extends Activity {
         super.onPause();
     }
     @Override protected void onStop() {
+        finishHardwarePermission(false);
         if(nativePrivacy!=null)nativePrivacy.stop();
         if(!userEdition())TodayWidget.refresh(this);
         if(vaultBiometrics!=null)vaultBiometrics.cancel();
