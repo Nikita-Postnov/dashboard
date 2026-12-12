@@ -997,7 +997,7 @@ public final class MainActivity extends Activity {
         if (busy || opening) return;
         if (web != null) {
             if (!workspaceReady) { leaveWorkspace(); return; }
-            web.evaluateJavascript("(typeof NPCoreTelegramBack==='function' && NPCoreTelegramBack()) || (typeof NPCoreAndroidBack==='function' && NPCoreAndroidBack())", result -> {
+            web.evaluateJavascript("(typeof NPCoreAssistantBack==='function' && NPCoreAssistantBack()) || (typeof NPCoreTelegramBack==='function' && NPCoreTelegramBack()) || (typeof NPCoreAndroidBack==='function' && NPCoreAndroidBack())", result -> {
                 if (!"true".equals(result) && web != null) {
                     if(fullscreen){
                         setFullscreen(false);
