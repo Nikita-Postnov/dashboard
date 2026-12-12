@@ -55,7 +55,7 @@
   const stop=()=>{generation++;controller?.abort();controller=null;};
   const active=g=>owned()&&dialog.open&&!document.hidden&&generation===g;
   function reset(){
-    stop();dialog.replaceChildren();
+    stop();dialog._naBack=null;dialog.replaceChildren();
   }
   dialog.addEventListener('close',reset);
   document.addEventListener('visibilitychange',()=>{
@@ -84,7 +84,7 @@
     function show(key){
       if(!pages[key]||!active(g))return;
       currentPage=key;for(const [name,node] of Object.entries(pages))node.hidden=name!==key;
-      heading.textContent=titles[key];back.hidden=key==='home';status.textContent='';dialog.scrollTop=0;
+      heading.textContent=titles[key];back.hidden=key==='home';status.textContent=key==='schedule'&&scheduleDirty?'Изменения не сохранены.':'';dialog.scrollTop=0;
       if((key==='schedule'||key==='journal')&&!fields&&!scheduleBusy)void scheduleRequest(false);
     }
     function menuButton(label,description,key,primary=false){
@@ -102,7 +102,7 @@
     }
     const selected={tasks:check(local,'Задачи',true,invalidate),reminders:check(local,'Напоминания',true,invalidate),notes:check(local,'Последние заметки',false,invalidate)};
     const include=check(local,'Включить примеры текста в AI-контекст',false,invalidate);
-    const rules={overdue:check(rulePanel,'Показывать просроченные задачи',p.overdue,saveRules),priority:check(rulePanel,'Показывать важные задачи',p.priority,saveRules),reminders_due:check(rulePanel,'Показывать напоминания до конца дня',p.reminders_due,saveRules)};
+    const rules={overdue:check(rulePanel,'Показывать просроченные задачи',p.overdue,()=>saveRules(false)),priority:check(rulePanel,'Показывать важные задачи',p.priority,()=>saveRules(false)),reminders_due:check(rulePanel,'Показывать напоминания до конца дня',p.reminders_due,()=>saveRules(false))};
     const keyword=el('input');keyword.type='text';keyword.maxLength=80;keyword.placeholder='Например: сделать до';keyword.value=p.keyword;
     const target=el('select');for(const [v,t] of [['todo','Предложить задачу'],['note','Предложить заметку'],['reminder','Предложить напоминание']]){const opt=el('option',t);opt.value=v;target.append(opt);}target.value=p.keyword_kind;
     const keywordLabel=el('label','Если сообщение содержит фразу');keyword.id='na-keyword';keywordLabel.htmlFor=keyword.id;
@@ -114,15 +114,15 @@
     saveButton.classList.add('na-primary');
     const clearButton=action('Отключить правило',()=>{keyword.value='';if(saveRules()){updateRuleState();status.textContent='Правило отключено.';}});
     const ruleActions=el('div',undefined,'na-actions');ruleActions.append(saveButton,clearButton);chatRule.append(ruleActions);updateRuleState();
-    rulesPage.append(rulePanel,chatRule);
-    function saveRules(){
-      invalidate();
-      const value={overdue:rules.overdue.checked,priority:rules.priority.checked,reminders_due:rules.reminders_due.checked,keyword:keyword.value.trim(),keyword_kind:target.value};
+    const scheduleLink=action('Настроить правила по расписанию',()=>show('schedule'));rulesPage.append(rulePanel,chatRule,scheduleLink);
+    function saveRules(includeChat=true){
+      invalidate();const existing=preferences();
+      const value={overdue:rules.overdue.checked,priority:rules.priority.checked,reminders_due:rules.reminders_due.checked,keyword:includeChat?keyword.value.trim():existing.keyword,keyword_kind:includeChat?target.value:existing.keyword_kind};
       if(!save(value)){status.textContent='Настройки устройства не сохранены.';return false;}
       if(currentPage==='rules')status.textContent='Настройки устройства сохранены.';return true;
     }
     const overview=el('div',undefined,'na-overview'), suggestions=el('div',undefined,'na-suggestions');
-    const context=el('textarea');context.rows=8;context.maxLength=5200;context.placeholder='Контекст, который можно проверить и отредактировать';
+    const context=el('textarea');context.rows=5;context.maxLength=5200;context.placeholder='Контекст, который можно проверить и отредактировать';
     const question=el('textarea');question.rows=3;question.maxLength=1200;question.placeholder='Что мне нужно сделать сегодня?';
     const answer=el('div',undefined,'na-answer');const model=el('small',undefined,'na-muted');
     const answerPanel=el('section');answerPanel.hidden=true;
@@ -183,10 +183,11 @@
     answerPanel.append(el('h3','Ответ помощника'),answer,model,el('p','Сохранение только после проверки черновика.','na-muted'),draftActions);askPage.append(ai,answerPanel);
     const schedule=el('section');schedule.append(el('h3','Автоматизация по расписанию'),el('p','Работает на сервере независимо от телефона. Время — московское (МСК).','na-muted'));
     const scheduleContent=el('div',undefined,'na-schedules'),journal=el('div',undefined,'na-journal');
-    let scheduleVersion=null,fields=null,scheduleBusy=false,scheduleController=null;
+    let scheduleVersion=null,fields=null,scheduleBusy=false,scheduleController=null,scheduleDirty=false;
+    function markScheduleDirty(){scheduleDirty=true;status.textContent='Изменения не сохранены. Нажми «Сохранить расписание».';}
     dialog.addEventListener('close',()=>scheduleController?.abort(),{once:true});
     function renderSchedule(data){
-      scheduleVersion=data.version;
+      scheduleVersion=data.version;scheduleDirty=false;
       scheduleContent.replaceChildren();journal.replaceChildren();fields={};
       const titles={daily:'Ежедневная сводка',weekly:'Еженедельная сводка на ближайшие 7 дней',overdue:'Проверка просроченных задач'};
       for(const kind of Object.keys(titles)){
@@ -201,6 +202,7 @@
           }
           weekday.value=String(row.weekday);panel.append(weekday);
         }
+        for(const control of [enabled,time,weekday])if(control)control.addEventListener('change',markScheduleDirty);
         fields[kind]={enabled,time,weekday};scheduleContent.append(panel);
       }
       for(const event of (data.events||[]).slice(0,60)){
@@ -213,6 +215,7 @@
     }
     async function scheduleRequest(saveSettings){
       if(scheduleBusy||!active(g))return;
+      if(!saveSettings&&scheduleDirty){status.textContent='Сначала сохрани изменения расписания.';return;}
       let payload={op:'get'};
       if(saveSettings){
         if(!fields||!Number.isSafeInteger(scheduleVersion))return;
@@ -223,15 +226,15 @@
         }
         payload={op:'save',version:scheduleVersion,rules:config};
       }
-      scheduleBusy=true;const request=new AbortController();scheduleController=request;status.textContent='Загрузка расписания…';
+      scheduleBusy=true;saveSchedule.disabled=true;loadSchedule.disabled=true;const request=new AbortController();scheduleController=request;status.textContent=saveSettings?'Сохранение расписания…':'Загрузка расписания…';
       try{
         const result=await rpc('automation',payload,request.signal);
         if(!active(g))return;
         renderSchedule(result);status.textContent=saveSettings?'Расписание сохранено.':'Расписание загружено.';
       }catch(e){if(active(g))status.textContent=e.message||'Расписание недоступно.';}
-      finally{scheduleBusy=false;if(scheduleController===request)scheduleController=null;}
+      finally{scheduleBusy=false;saveSchedule.disabled=!fields;loadSchedule.disabled=false;if(scheduleController===request)scheduleController=null;}
     }
-    const loadSchedule=action('Загрузить расписание и журнал',()=>scheduleRequest(false)),saveSchedule=action('Сохранить расписание',()=>scheduleRequest(true));saveSchedule.classList.add('na-primary');
+    const loadSchedule=action('Загрузить расписание и журнал',()=>scheduleRequest(false)),saveSchedule=action('Сохранить расписание',()=>scheduleRequest(true));saveSchedule.classList.add('na-primary');saveSchedule.disabled=true;
     schedule.append(scheduleContent,saveSchedule,loadSchedule);schedulePage.append(schedule);
     const journalCard=el('section');journalCard.append(el('h3','История проверок'),el('p','Только счётчики, без текста личных записей.','na-muted'),journal,action('Обновить журнал',()=>scheduleRequest(false)));journalPage.append(journalCard);
     const help=el('section');help.append(el('h3','Как это работает'),el('p','Сводка и локальные правила работают без внешнего AI. Правило чата предлагает действие по фразе, но не создаёт записи автоматически.'),el('p','AI получает только вопрос и контекст после явного согласия. Можно отредактировать контекст или удалить его целиком.'),el('p','Расписание выполняется на VPS, время МСК. Если сервер выключен весь день, пропущенная сводка не восстанавливается.'));helpPage.append(help);

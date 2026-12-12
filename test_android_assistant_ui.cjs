@@ -134,3 +134,27 @@ test('chat rule can be disabled without losing other local preferences',async()=
    assert.equal(JSON.parse(w.localStorage.getItem('personal_v2:42:assistant_rules_v1')).overdue,true);
  }finally{dom.window.close();}
 });
+
+test('changing summary preferences does not save an unfinished chat rule',async()=>{
+ const {dom,w,press}=setup();
+ try{
+   await press('NPCore AI · Помощник и правила');await press('📋 Мои правила');
+   const input=w.document.getElementById('na-keyword');input.value='Несохранённая фраза';
+   const checkbox=[...w.document.querySelectorAll('label')].find(l=>l.textContent==='Показывать важные задачи').querySelector('input');
+   checkbox.checked=false;checkbox.dispatchEvent(new w.Event('change'));
+   assert.equal(w.NPCoreAutomationMatch({out:false,text:'Несохранённая фраза'}),null);
+   assert.equal(JSON.parse(w.localStorage.getItem('personal_v2:42:assistant_rules_v1')).priority,false);
+ }finally{dom.window.close();}
+});
+test('journal refresh cannot discard unsaved schedule edits',async()=>{
+ const {dom,w,calls,press}=setup();
+ try{
+   await press('NPCore AI · Помощник и правила');await press('🕒 Расписание');
+   const time=w.document.querySelector('[data-page=schedule] input[type=time]');
+   time.value='07:15';time.dispatchEvent(new w.Event('change'));
+   await press('← Назад');await press('🗂 Журнал');await press('Обновить журнал');
+   assert.equal(calls.filter(x=>x.url.endsWith('/automation')).length,1);
+   await press('← Назад');await press('🕒 Расписание');assert.equal(time.value,'07:15');
+   await press('Сохранить расписание');assert.equal(calls.find(x=>x.payload.op==='save').payload.rules.daily.time,'07:15');
+ }finally{dom.window.close();}
+});
