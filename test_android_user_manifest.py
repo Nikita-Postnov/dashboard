@@ -40,3 +40,14 @@ def test_user_uses_separate_pair_and_session():
     assert 'userEdition() ? "full/user-web-session" : "full/web-session"' in source
     assert 'if(userEdition()||!quickResumed||privacyBlocked()' in source
     assert 'if(userEdition()||busy||opening||privacyBlocked()' in source
+
+def test_user_first_launch_uses_telegram_without_manual_code():
+    source = (APP / "src/ru/npcore/app/MainActivity.java").read_text()
+    assert 'if(userEdition()){maybeBeginInitialUserLogin();if(loginProof!=null)pollUserLogin();}' in source
+    assert 'getSharedPreferences("user_onboarding",MODE_PRIVATE)' in source
+    assert 'onboarding.edit().putBoolean("telegram_started",true).commit()' in source
+    assert 'button("Войти через Telegram",this::beginTelegramLogin)' in source
+    assert 'button("Вход по коду (резервный способ)"' in source
+    assert 'full/user-link/redeem' in source
+    assert 'credentials.savePending(loginProof,loginUntil)' in source
+    assert "version_code=6\n    version_name=1.0.3" in (APP / "build-direct-release.sh").read_text()

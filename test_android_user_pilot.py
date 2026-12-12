@@ -44,8 +44,11 @@ def enroll_full(c, uid):
     return rec, bearer, {"Cookie": A.FULL_COOKIE + "=" + rec["token"]}
 
 
-def test_pilot_default_deny(pilot, monkeypatch):
+def test_registered_default_allow_and_explicit_disable(pilot, monkeypatch):
     monkeypatch.delenv("NPCORE_ANDROID_USER_PILOT")
+    assert pilot.get("/api/android/availability", headers=signed(12345)).json()["available"] is True
+    assert pilot.get("/api/android/availability", headers=signed(45678)).json()["available"] is True
+    monkeypatch.setenv("NPCORE_ANDROID_USERS_ENABLED", "0")
     assert pilot.get("/api/android/availability", headers=signed(12345)).json()["available"] is False
     assert pilot.post("/api/android/full/code", headers=signed(12345),
                       json={"confirm_full_access": True}).status_code == 403
@@ -53,8 +56,8 @@ def test_pilot_default_deny(pilot, monkeypatch):
 
 
 def test_pilot_registry_and_isolation_gate(pilot, monkeypatch):
-    assert pilot.get("/api/android/availability", headers=signed(45678)).json()["available"] is False
-    assert pilot.post("/api/android/full/code", headers=signed(45678),
+    assert pilot.get("/api/android/availability", headers=signed(99999)).status_code == 403
+    assert pilot.post("/api/android/full/code", headers=signed(99999),
                       json={"confirm_full_access": True}).status_code == 403
     monkeypatch.setattr(D, "_USERS_ISOLATION_READY", False)
     assert pilot.get("/api/android/availability", headers=signed(12345)).json()["available"] is False
@@ -103,7 +106,7 @@ def test_user_full_account_and_private_data(pilot):
 
 def test_pilot_removal_revokes_access(pilot, monkeypatch):
     _, bearer, cookie = enroll_full(pilot, 12345)
-    monkeypatch.setenv("NPCORE_ANDROID_USER_PILOT", "67890")
+    monkeypatch.setattr(D, "_gate_uid_ok", lambda uid: uid in (D._ADMIN_USER_ID, 67890))
     assert pilot.get("/android/app", headers=cookie).status_code == 401
     assert pilot.post("/api/android/full/web-session", headers=bearer).status_code == 401
 
@@ -118,7 +121,7 @@ def test_public_user_apk_is_separate(pilot, monkeypatch, tmp_path):
     user.write_bytes(b"synthetic user APK")
     result = pilot.get("/api/android/user.apk")
     assert result.status_code == 200 and result.content == b"synthetic user APK"
-    assert "NPCore_User_1.0.2.apk" in result.headers["content-disposition"]
+    assert "NPCore_User_1.0.3.apk" in result.headers["content-disposition"]
     assert pilot.head("/api/android/user.apk").status_code == 200
     assert pilot.get("/api/android/npcore.apk").content == b"synthetic owner APK"
     assert pilot.post("/api/android/user.apk").status_code == 403
@@ -159,14 +162,18 @@ def test_user_cannot_access_owner_android_extensions(pilot):
     _, bearer, cookie = enroll_full(pilot, 12345)
     page = pilot.get("/android/app", headers=cookie)
     assert page.status_code == 200
-    for script in ("telegram/ui.js", "quick.js", "assistant/ui.js"):
+    for script in ("telegram/ui.js", "quick.js"):
         assert "/api/android/" + script not in page.text
         assert pilot.get("/api/android/" + script, headers=cookie).status_code == 403
+    assert "/api/android/assistant/" not in page.text
+    assert pilot.get("/api/android/assistant/ui.js", headers=cookie).status_code == 404
     for path in ("widget-summary", "offline-snapshot"):
         assert pilot.get("/api/android/" + path, headers=bearer).status_code == 403
     write = {**cookie, "Origin": A.FULL_ORIGIN, "Sec-Fetch-Site": "same-origin"}
-    for path in ("telegram/command", "assistant/context", "assistant/ask", "assistant/automation"):
-        assert pilot.post("/api/android/" + path, headers=write, json={}).status_code == 403
+    assert pilot.post("/api/android/telegram/command", headers=write, json={}).status_code == 403
+    for path in ("context", "ask", "automation", "reminder-lookup"):
+        assert pilot.post("/api/android/assistant/" + path, headers=write, json={}).status_code in (403, 404, 405)
+    assert not any(getattr(route, "path", "").startswith("/api/android/assistant/") for route in D.app.routes)
     for path in ("telegram/notification-status", "telegram/notification-watch", "offline-create"):
         assert pilot.post("/api/android/" + path, headers=bearer, json={}).status_code == 403
 
@@ -185,7 +192,7 @@ def test_user_link_signed_approval_retry_and_revocation(pilot, monkeypatch):
     assert pilot.post(prefix+"approve",json={"confirm":True}).status_code == 403
     assert pilot.post(prefix+"approve",headers=signed(12345),json={"confirm":True}).status_code == 403
     assert pilot.post(prefix+"approve",headers=launch(D._ADMIN_USER_ID),json={"confirm":True}).status_code == 403
-    assert pilot.post(prefix+"approve",headers=launch(45678),json={"confirm":True}).status_code == 403
+    assert pilot.post(prefix+"approve",headers=launch(99999),json={"confirm":True}).status_code == 403
     assert pilot.post(prefix+"approve",headers=launch(date=NOW-301),json={"confirm":True}).status_code == 403
     assert pilot.post(prefix+"approve",headers=launch(),json={"confirm":1}).status_code == 422
     forged = launch()
@@ -224,5 +231,25 @@ def test_user_link_removal_during_approval(pilot, monkeypatch):
     headers = {"X-Telegram-Init-Data":telegram(user=json.dumps({"id":12345}),start_param=launch)}
     prefix = "/api/android/full/user-link/"
     assert pilot.post(prefix+"approve",headers=headers,json={"confirm":True}).status_code == 200
-    monkeypatch.setenv("NPCORE_ANDROID_USER_PILOT","67890")
+    monkeypatch.setattr(D, "_gate_uid_ok", lambda uid: uid in (D._ADMIN_USER_ID, 67890))
     assert pilot.post(prefix+"redeem",json={"proof":proof,"name":"Phone"}).status_code == 401
+
+def test_new_registered_account_without_pilot_enrolls_via_telegram(pilot, monkeypatch):
+    import hashlib
+    import secrets
+    from test_auth_signatures import telegram
+    monkeypatch.delenv("NPCORE_ANDROID_USER_PILOT")
+    proof = secrets.token_urlsafe(32)
+    challenge = hashlib.sha256(proof.encode("ascii")).hexdigest()
+    prefix = "/api/android/full/user-link/"
+    body = {"proof": proof, "name": "New phone"}
+    assert pilot.post(prefix+"redeem", json=body).json() == {"pending": True}
+    headers = {"X-Telegram-Init-Data": telegram(user=json.dumps({"id":45678}), start_param="npuser_"+challenge)}
+    assert pilot.post(prefix+"approve", headers=headers, json={"confirm": True}).status_code == 200
+    result = pilot.post(prefix+"redeem", json=body)
+    assert result.status_code == 200
+    bearer = {"Authorization":"Bearer "+result.json()["token"]}
+    assert pilot.post("/api/android/full/user-web-session", headers=bearer).json()["uid"] == 45678
+    assert pilot.get("/api/android/notes", headers=bearer).status_code == 403
+    monkeypatch.setattr(D, "_gate_uid_ok", lambda uid: uid in (D._ADMIN_USER_ID, 12345, 67890))
+    assert pilot.post("/api/android/full/user-web-session", headers=bearer).status_code == 401

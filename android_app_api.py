@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
 import android_sessions as sessions
 
 APK_PATH = Path("/root/npcore-android-releases/1.0.3/NPCore_1.0.3.apk")
-USER_APK_PATH = Path("/root/npcore-android-releases/user/1.0.2/NPCore_User_1.0.2.apk")
+USER_APK_PATH = Path("/root/npcore-android-releases/user/1.0.3/NPCore_User_1.0.3.apk")
 
 _NATIVE = frozenset({
     ("GET", "/api/android/npcore.apk"),
@@ -94,17 +94,14 @@ def owner_allowed(ns, uid):
 
 
 def user_android_allowed(ns, uid):
-    """Explicit, fail-closed pilot gate. Registry membership alone cannot enable Android."""
+    """Allow registered MiniApp accounts only after isolation is ready."""
     if type(uid) is not int or uid <= 0 or not ns["_gate_uid_ok"](uid):
         return False
     if uid == ns["_ADMIN_USER_ID"]:
         return True
     if ns.get("_USERS_ISOLATION_READY") is not True:
         return False
-    if os.environ.get("NPCORE_ANDROID_USERS_ENABLED") == "1":
-        return True
-    pilot = os.environ.get("NPCORE_ANDROID_USER_PILOT", "")
-    return str(uid) in {part.strip() for part in pilot.split(",") if part.strip().isdigit()}
+    return os.environ.get("NPCORE_ANDROID_USERS_ENABLED", "1") == "1"
 
 
 def credential_store(ns, user_only=False):
@@ -182,7 +179,7 @@ def register(app, ns):
         if not USER_APK_PATH.is_file():
             raise HTTPException(503, "Пользовательская сборка пока недоступна")
         return FileResponse(USER_APK_PATH, media_type="application/vnd.android.package-archive",
-                            filename="NPCore_User_1.0.2.apk",
+                            filename="NPCore_User_1.0.3.apk",
                             headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
     @app.get("/api/android/availability")
@@ -264,7 +261,7 @@ def register(app, ns):
         source = source.replace(marker, '<script>window.NPCoreAndroidUid=' + str(int(uid)) +
                                 ';</script><script src="/android/platform.js"></script>', 1)
         if owner_allowed(ns, uid):
-            source = source.replace("</body>", '<script defer src="/api/android/telegram/ui.js"></script><script defer src="/api/android/quick.js"></script><script defer src="/api/android/assistant/ui.js"></script></body>', 1)
+            source = source.replace("</body>", '<script defer src="/api/android/telegram/ui.js"></script><script defer src="/api/android/quick.js"></script></body>', 1)
         return HTMLResponse(source, headers={"Cache-Control": "no-store",
                                              "Referrer-Policy": "no-referrer",
                                              "X-Frame-Options": "DENY"})
@@ -392,7 +389,3 @@ def register(app, ns):
         finally:
             context.reset(reset)
 
-    import npcore_assistant
-    npcore_assistant.register(app, ns)
-    import npcore_automation
-    npcore_automation.register(app, ns)

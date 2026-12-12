@@ -244,14 +244,32 @@ public final class MainActivity extends Activity {
     }
     private void userLogin(){
         page("NPCore User");
-        text("Войди через свой Telegram. Копировать код не нужно.",16);
-        loginStatus=text("",15);
+        text("Вход через твой Telegram. Если ты добавлен в MiniApp, достаточно подтвердить подключение. Код вводить не нужно.",16);
+        loginStatus=text("Вход откроется в Telegram. После подтверждения вернись в NPCore.",15);
         try{
             JSONObject saved=credentials.loadPending();
             if(saved!=null){loginProof=saved.getString("proof");loginUntil=saved.getLong("until");showLoginWaiting();}
         }catch(Exception e){clearUserLogin();loginStatus=text("Начни новое подключение.",15);}
-        button("Войти через Telegram",()->{
-            if(loginRunning||busy||opening)return;
+        button("Войти через Telegram",this::beginTelegramLogin);
+        button("Отменить запрос",()->{
+            if(loginRunning)return;
+            clearUserLogin();userLogin();
+        });
+        button("Вход по коду (резервный способ)",()->{
+            if(loginRunning)return;
+            clearUserLogin();manualPairing();
+        });
+        if(quickResumed){maybeBeginInitialUserLogin();pollUserLogin();}
+    }
+    private void maybeBeginInitialUserLogin(){
+        if(!alive||!quickResumed||!userEdition()||token!=null||loginStatus==null||loginProof!=null||loginRunning||busy||opening)return;
+        android.content.SharedPreferences onboarding=getSharedPreferences("user_onboarding",MODE_PRIVATE);
+        if(onboarding.getBoolean("telegram_started",false))return;
+        if(!onboarding.edit().putBoolean("telegram_started",true).commit())return;
+        beginTelegramLogin();
+    }
+    private void beginTelegramLogin(){
+            if(!alive||!quickResumed||!userEdition()||loginStatus==null||token!=null||loginRunning||busy||opening)return;
             try{
                 if(loginProof==null||System.currentTimeMillis()>=loginUntil){
                     byte[] random=new byte[32];new java.security.SecureRandom().nextBytes(random);
@@ -272,16 +290,6 @@ public final class MainActivity extends Activity {
             }catch(Exception e){
                 if(loginStatus!=null)loginStatus.setText("Не удалось открыть Telegram. Можно использовать вход по коду.");
             }
-        });
-        button("Отменить запрос",()->{
-            if(loginRunning)return;
-            clearUserLogin();userLogin();
-        });
-        button("Вход по коду (резервный способ)",()->{
-            if(loginRunning)return;
-            clearUserLogin();manualPairing();
-        });
-        if(quickResumed)pollUserLogin();
     }
     private void showLoginWaiting()throws Exception{
         if(loginStatus!=null&&loginProof!=null)loginStatus.setText("Подтверди вход в Telegram. Номер запроса: "+loginChallenge(loginProof).substring(0,8).toUpperCase(java.util.Locale.ROOT)+"\nПосле подтверждения вернись в NPCore.");
@@ -1209,7 +1217,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         quickResumed=true;
-        if(userEdition()&&loginProof!=null)pollUserLogin();
+        if(userEdition()){maybeBeginInitialUserLogin();if(loginProof!=null)pollUserLogin();}
         listenOfflineNetwork();
         if(nativePrivacy!=null)nativePrivacy.resume();
         completeHardwareIfResumed();
