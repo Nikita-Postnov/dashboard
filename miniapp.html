@@ -13009,6 +13009,19 @@ async function _todayAction(kind,id,path) {
 window.todayDoneRem = id => _todayAction('reminder',id,'/api/reminders/'+id+'/done');
 window.todaySkipRem = id => _todayAction('reminder',id,'/api/reminders/'+id+'/skip');
 window.todayDoneTodo = id => _todayAction('todo',id,'/api/todo_done/'+id);
+window.todayEditTodo = async function(id) {
+  if (!Number.isSafeInteger(id) || id < 1) return;
+  const owner = _todayIdentity();
+  const overlay = document.getElementById('qc-overlay');
+  if (overlay?.classList.contains('show')) { toast('Сначала закрыть текущую форму'); return; }
+  try {
+    await showTab('todos');
+    if (owner !== _todayIdentity() || overlay?.classList.contains('show')) return;
+    if (!(window._todosCache || []).some(t => t.id === id)) await loadTodos();
+    if (owner === _todayIdentity() && !overlay?.classList.contains('show')) editTodo(id);
+  } catch(e) { if (owner === _todayIdentity()) toast('Не удалось открыть задачу'); }
+};
+
 function _todayCardBody(txt, extra, metadata, attachments) {
   var long = txt.length > 100 || txt.split('\n').length > 2;
   return '<div style="flex:1;min-width:0;">' +
@@ -13149,6 +13162,7 @@ function _wxForecastHtml(w) {
         _todayCardBody(String(t.text || ''), pr, window.NPRecords?.taskMeta(t) || '', _noteAttachPreview(t, '/api/todos')) +
         '<button class="today-act" title="Сделано" ' +
           'onclick="event.stopPropagation();todayDoneTodo(' + t.id + ')">\u2705</button>' +
+        '<button class="today-act" title="Изменить задачу" aria-label="Изменить задачу" onclick="event.stopPropagation();todayEditTodo(' + t.id + ')">✏️</button>' +
         '<span class="today-list-label">' + escHtml(String(t.list || '')) + '</span></div>';
     }).join('');
     html += '</div>';
