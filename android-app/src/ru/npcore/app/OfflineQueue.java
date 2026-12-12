@@ -40,7 +40,7 @@ final class OfflineQueue {
         KeyGenerator g=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");
         g.init(new KeyGenParameterSpec.Builder(ALIAS,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setRandomizedEncryptionRequired(true).build());
+            .setKeySize(256).setRandomizedEncryptionRequired(true).build());
         return g.generateKey();
     }
     private static byte[] aad(String origin,String token)throws Exception{
@@ -58,6 +58,8 @@ final class OfflineQueue {
                 text.trim().isEmpty()||text.length()>4000||
                 !("waiting".equals(state)||"review".equals(state)||"error".equals(state)))
                 throw new IllegalArgumentException("Invalid queue");
+            if(row.has("record_id")!=row.has("revision") || (row.has("record_id") && (row.getLong("record_id")<=0 || !row.getString("revision").matches("[a-f0-9]{64}"))))
+                throw new IllegalArgumentException("Invalid edit");
         }
     }
     private JSONArray read(String origin,String token)throws Exception{
@@ -106,6 +108,21 @@ final class OfflineQueue {
             write(origin,token,rows);return id;
         }
     }
+    String addEdit(String origin,String token,String type,String text,long rid,String revision)throws Exception{
+        synchronized(GUARD){
+            if(!kind(type)||text==null||text.trim().isEmpty()||text.length()>4000||rid<=0||revision==null||!revision.matches("[a-f0-9]{64}"))throw new IllegalArgumentException();
+            JSONArray rows=read(origin,token);
+            if(rows.length()>=COUNT)throw new IllegalStateException("Queue full");
+            for(int i=0;i<rows.length();i++){
+                JSONObject row=rows.getJSONObject(i);
+                if(type.equals(row.getString("kind"))&&row.optLong("record_id",0)==rid)throw new IllegalStateException("Edit already queued");
+            }
+            String id=UUID.randomUUID().toString().replace("-","");
+            rows.put(new JSONObject().put("request_id",id).put("kind",type).put("text",text.trim()).put("state","waiting")
+                .put("record_id",rid).put("revision",revision));
+            write(origin,token,rows);return id;
+        }
+    }
     void remove(String origin,String token,String id)throws Exception{
         synchronized(GUARD){
             JSONArray rows=read(origin,token);
@@ -137,6 +154,7 @@ final class OfflineQueue {
             if(saved==null||!origin.equals(saved.getString("origin"))||!token.equals(saved.getString("token")))break;
             String id=next.getString("request_id");
             JSONObject body=new JSONObject().put("kind",next.getString("kind")).put("text",next.getString("text")).put("request_id",id);
+            if(next.has("record_id"))body.put("record_id",next.getLong("record_id")).put("revision",next.getString("revision"));
             String state=null;
             boolean ok=false;
             try{
@@ -145,6 +163,7 @@ final class OfflineQueue {
                 if(!ok)break;
             }catch(Api.HttpError e){
                 if(e.status==409)state="review";
+                else if(e.status==404)state="review";
                 else if(e.status==400||e.status==413||e.status==422)state="error";
                 else throw e;
             }
