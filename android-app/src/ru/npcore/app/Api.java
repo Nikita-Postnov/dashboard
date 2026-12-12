@@ -37,12 +37,13 @@ final class Api {
             !("sender".equals(preview) || "full".equals(preview)))) throw new IllegalArgumentException("Invalid notification mode");
         boolean pairing = "pair".equals(action) || "full/pair".equals(action) || "full/user-pair".equals(action);
         boolean webSession = "full/web-session".equals(action) || "full/user-web-session".equals(action);
-        boolean post = pairing || "disconnect".equals(action) || webSession || "telegram/notification-status".equals(action);
+        boolean offlineCreate = "offline-create".equals(action);
+        boolean post = pairing || offlineCreate || "disconnect".equals(action) || webSession || "telegram/notification-status".equals(action);
         if (!post && !("session".equals(action) || "notes".equals(action) ||
                        "todos".equals(action) || "reminders".equals(action) || "widget-summary".equals(action) || "offline-snapshot".equals(action)))
             throw new IllegalArgumentException("Unsupported action");
         if (pairing ? token != null || body == null :
-            token == null || !token.matches("[A-Za-z0-9_-]{43}") || body != null)
+            token == null || !token.matches("[A-Za-z0-9_-]{43}") || (offlineCreate ? body == null : body != null))
             throw new IllegalArgumentException("Invalid credentials");
         HttpsURLConnection c = (HttpsURLConnection) new URL(origin(server) + "/api/android/" + action).openConnection();
         try {
