@@ -1,0 +1,178 @@
+package ru.npcore.app;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.OpenableColumns;
+import android.util.Base64;
+import android.webkit.WebView;
+import android.view.WindowManager;
+import android.widget.Toast;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+final class NativeIntake {
+    static final String QUICK = "ru.npcore.app.QUICK";
+    private static final int MAX_FILE = 8*1024*1024, MAX_TOTAL = 16*1024*1024, CHUNK = 192*1024;
+    interface Gate { boolean ready(WebView view); }
+    private final Activity activity;
+    private final Gate gate;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private Request pending;
+    private AlertDialog choice;
+    private boolean running, closed;
+    private long generation;
+    private WebView target;
+    private ArrayList<Part> parts;
+    private static final class Request {
+        final String mode, text;
+        final ArrayList<Uri> uris;
+        Request(String mode,String text,ArrayList<Uri> uris) { this.mode=mode;this.text=text;this.uris=uris; }
+    }
+    private static final class Part {
+        final String name,mime;
+        final byte[] bytes;
+        Part(String name,String mime,byte[] bytes){this.name=name;this.mime=mime;this.bytes=bytes;}
+    }
+    NativeIntake(Activity activity,Gate gate){this.activity=activity;this.gate=gate;}
+    private void notice(String value){if(!closed)Toast.makeText(activity,value,Toast.LENGTH_LONG).show();}
+    static boolean mode(String value){return "today".equals(value)||"todo".equals(value)||"note".equals(value)||"reminder".equals(value)||"expense".equals(value);}
+    void receive(Intent intent){
+        if(closed||intent==null)return;
+        String action=intent.getAction();
+        if(!QUICK.equals(action)&&!Intent.ACTION_SEND.equals(action)&&!Intent.ACTION_SEND_MULTIPLE.equals(action))return;
+        if(pending!=null||running||choice!=null){notice("Заверши текущий импорт NPCore и повтори действие.");return;}
+        try{
+            if(QUICK.equals(action)){
+                Uri uri=intent.getData();
+                if(uri==null||!"npcore".equals(uri.getScheme())||!"quick".equals(uri.getAuthority())||uri.getQuery()!=null||uri.getFragment()!=null||uri.getPathSegments().size()!=1)return;
+                String value=uri.getLastPathSegment();
+                if(mode(value))pending=new Request(value,"",new ArrayList<>());
+                return;
+            }
+            CharSequence shared=intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+            String text=shared==null?"":shared.toString();
+            if(text.length()>16000)throw new IllegalArgumentException();
+            ArrayList<Uri> uris=new ArrayList<>();
+            if(Intent.ACTION_SEND_MULTIPLE.equals(action)){
+                ArrayList<?> list=intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+                if(list!=null)for(Object value:list){if(!(value instanceof Uri))throw new IllegalArgumentException();uris.add((Uri)value);}
+            }else{
+                Object value=intent.getParcelableExtra(Intent.EXTRA_STREAM);
+                if(value!=null){if(!(value instanceof Uri))throw new IllegalArgumentException();uris.add((Uri)value);}
+            }
+            if(uris.size()>3)throw new IllegalArgumentException();
+            for(Uri uri:uris)if(!"content".equals(uri.getScheme())||uri.getAuthority()==null)throw new IllegalArgumentException();
+            if(text.trim().isEmpty()&&uris.isEmpty())throw new IllegalArgumentException();
+            pending=new Request(null,text,uris);
+        }catch(RuntimeException e){notice("Не удалось принять данные. До 16 000 символов и трёх файлов.");}
+    }
+    void pump(WebView view){
+        if(closed||pending==null||running||choice!=null||view==null||!gate.ready(view))return;
+        final Request request=pending;pending=null;
+        if(request.mode!=null){start(view,request,request.mode);return;}
+        String detail=request.uris.size()+" вложений";
+        if(!request.text.isEmpty())detail+=" · текст "+request.text.length()+" симв.";
+        final String[] labels={"Заметка","Задача","Напоминание"};
+        final String[] modes={"note","todo","reminder"};
+        choice=new AlertDialog.Builder(activity).setTitle("Добавить в NPCore")
+            .setMessage(detail+"\nДанные появятся в форме. Сохранение — только после твоего подтверждения.")
+            .setItems(labels,(d,which)->{
+                choice=null;
+                if(gate.ready(view))start(view,request,modes[which]);
+            }).setNegativeButton("Отмена",null).setOnDismissListener(d->choice=null).create();
+        choice.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        choice.show();
+    }
+    private static String safeName(String value){
+        if(value==null)value="attachment";
+        StringBuilder out=new StringBuilder();
+        for(int i=0;i<value.length()&&out.length()<180;i++){
+            char ch=value.charAt(i);
+            if(ch<32||ch==127||ch=='/'||ch=='\\'||Character.getType(ch)==Character.FORMAT)out.append('_');else out.append(ch);
+        }
+        String name=out.toString().trim();return name.isEmpty()||".".equals(name)||"..".equals(name)?"attachment":name;
+    }
+    private Part read(Uri uri,int remaining) throws Exception{
+        String name="attachment";
+        try(Cursor row=activity.getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){
+            if(row!=null&&row.moveToFirst())name=safeName(row.getString(0));
+        }catch(RuntimeException ignored){}
+        String mime=activity.getContentResolver().getType(uri);
+        if(mime==null||!mime.matches("[A-Za-z0-9.+_-]{1,48}/[A-Za-z0-9.+_-]{1,48}")||
+            (mime.startsWith("image/")&&!Arrays.asList("image/jpeg","image/png","image/webp","image/gif").contains(mime)))mime="application/octet-stream";
+        try(InputStream in=activity.getContentResolver().openInputStream(uri);ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            if(in==null)throw new IllegalArgumentException();
+            byte[] buf=new byte[32768];int n,limit=Math.min(MAX_FILE,remaining);
+            try{
+                while((n=in.read(buf))!=-1){if(Thread.currentThread().isInterrupted()||out.size()+n>limit)throw new IllegalArgumentException();out.write(buf,0,n);}
+                if(out.size()==0)throw new IllegalArgumentException();
+                return new Part(name,mime,out.toByteArray());
+            }finally{Arrays.fill(buf,(byte)0);}
+        }
+    }
+    private static void wipe(ArrayList<Part> data){if(data!=null)for(Part p:data)Arrays.fill(p.bytes,(byte)0);}
+    private void start(WebView view,Request request,String mode){
+        running=true;target=view;final long ticket=++generation;
+        if(request.uris.isEmpty()){parts=new ArrayList<>();begin(ticket,view,mode,request.text);return;}
+        worker.execute(()->{
+            ArrayList<Part> result=new ArrayList<>();
+            boolean ok=false;
+            try{
+                int remaining=MAX_TOTAL;
+                for(Uri uri:request.uris){Part p=read(uri,remaining);remaining-=p.bytes.length;result.add(p);}
+                ok=true;
+            }catch(Exception ignored){}
+            final boolean complete=ok;
+            activity.runOnUiThread(()->{
+                if(!current(ticket,view)||!complete){wipe(result);if(ticket==generation){cancel();notice("Файлы недоступны или превышен лимит: 8 МиБ на файл, 16 МиБ всего.");}return;}
+                parts=result;begin(ticket,view,mode,request.text);
+            });
+        });
+    }
+    private boolean current(long ticket,WebView view){return !closed&&running&&ticket==generation&&target==view&&gate.ready(view);}
+    private void begin(long ticket,WebView view,String mode,String text){
+        try{
+            JSONArray list=new JSONArray();
+            for(Part p:parts)list.put(new JSONObject().put("name",p.name).put("mime",p.mime).put("size",p.bytes.length));
+            JSONObject data=new JSONObject().put("mode",mode).put("text",text).put("files",list);
+            call(ticket,view,"begin("+JSONObject.quote(data.toString())+")",()->send(ticket,view,0,0),true);
+        }catch(Exception e){cancel();notice("Не удалось подготовить импорт.");}
+    }
+    private void send(long ticket,WebView view,int index,int offset){
+        if(!current(ticket,view)){cancel();return;}
+        if(index==parts.size()){call(ticket,view,"finish()",()->{cancel();TodayWidget.refresh(activity);},false);return;}
+        Part p=parts.get(index);
+        if(offset==p.bytes.length){send(ticket,view,index+1,0);return;}
+        int length=Math.min(CHUNK,p.bytes.length-offset);
+        String encoded=Base64.encodeToString(p.bytes,offset,length,Base64.NO_WRAP);
+        call(ticket,view,"chunk("+index+","+offset+","+JSONObject.quote(encoded)+")",()->send(ticket,view,index,offset+length),false);
+    }
+    private void call(long ticket,WebView view,String expression,Runnable next,boolean parse){
+        if(!current(ticket,view)){cancel();return;}
+        String expr=parse?expression.replace("begin(","begin(JSON.parse(")+")":expression;
+        view.evaluateJavascript("Boolean(window.NPCoreNativeQuick&&window.NPCoreNativeQuick."+expr+")",result->{
+            if(!current(ticket,view)){if(ticket==generation)cancel();return;}
+            if(!"true".equals(result)){cancel();notice("Не удалось открыть форму. Закрой другие окна NPCore и повтори действие.");return;}
+            next.run();
+        });
+    }
+    void pause(){
+        if(choice!=null){choice.dismiss();choice=null;}
+        if(running)cancel();
+    }
+    void cancel(){
+        generation++;running=false;wipe(parts);parts=null;
+        WebView view=target;target=null;
+        if(view!=null&&gate.ready(view))view.evaluateJavascript("if(window.NPCoreNativeQuick)window.NPCoreNativeQuick.reset()",null);
+    }
+    void destroy(){closed=true;pending=null;pause();worker.shutdownNow();}
+}
