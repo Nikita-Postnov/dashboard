@@ -33,6 +33,7 @@ _NATIVE = frozenset({
     ("GET", "/api/android/reminders"),
     ("GET", "/api/android/widget-summary"),
     ("GET", "/api/android/offline-snapshot"),
+    ("POST", "/api/android/offline-create"),
 })
 
 
