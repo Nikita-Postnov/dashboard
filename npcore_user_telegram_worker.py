@@ -91,6 +91,30 @@ class Slot:
     state: str = "disconnected"
     touched: float = field(default_factory=time.monotonic)
 
+class UserBridge(Bridge):
+    async def outgoing(self, req, invoke):
+        async def traced():
+            try:
+                result = await invoke()
+            except Exception as exc:
+                name = type(exc).__name__
+                if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,80}",name):
+                    name = "UnknownError"
+                print(f"USER_SEND op={req['op']} event=telegram_rejected error={name}",flush=True)
+                raise
+            print(f"USER_SEND op={req['op']} event=telegram_accepted error=none",flush=True)
+            return result
+        try:
+            replay,result = await super().outgoing(req,traced)
+        except Exception as exc:
+            name = type(exc).__name__
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,80}",name):
+                name = "UnknownError"
+            print(f"USER_SEND op={req['op']} event=outgoing_failed error={name}",flush=True)
+            raise
+        print(f"USER_SEND op={req['op']} event={'deduplicated' if replay else 'confirmed'} error=none",flush=True)
+        return replay,result
+
 class Manager:
     def __init__(self, root, factory, codec, matrix=qr_matrix):
         self.root = Path(root)
@@ -122,7 +146,7 @@ class Manager:
             await client.disconnect()
 
     def attach(self, slot, client):
-        bridge = Bridge(client,slot.directory)
+        bridge = UserBridge(client,slot.directory)
         client.add_event_handler(bridge.on_update)
         slot.client,slot.bridge = client,bridge
         slot.state = "connected"
@@ -379,7 +403,22 @@ class Manager:
                                  for row in catalog["dialogs"] if row["peer_id"] in peers]}
             if not await self.load(uid,slot):
                 fail(428)
-            return await execute(uid,payload,slot.bridge,slot.directory)
+            outgoing = op in ("send","upload","album","schedule","forward","forward_many")
+            if outgoing:
+                print(f"USER_SEND op={op} event=command_received error=none",flush=True)
+            try:
+                result = await execute(uid,payload,slot.bridge,slot.directory)
+            except Exception as exc:
+                if outgoing:
+                    name = type(exc).__name__
+                    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,80}",name):
+                        name = "UnknownError"
+                    status = exc.status_code if isinstance(exc,HTTPException) else 503
+                    print(f"USER_SEND op={op} event=command_failed error={name} status={status}",flush=True)
+                raise
+            if outgoing:
+                print(f"USER_SEND op={op} event=command_completed error=none",flush=True)
+            return result
 
     async def reap(self):
         for uid,slot in list(self.slots.items()):

@@ -243,6 +243,7 @@
     if(mode==='chat')resizeComposer();
   }
   function change(next){
+    outgoingFailure=null;
     clearTimeout(linkTimer);linkTimer=null;clearTimeout(linkExpiryTimer);linkExpiryTimer=null;linkVisibility=null;
     stopGlobalSearch?.();stopGlobalSearch=null;flushDrafts();epoch++;clearMedia();closeMenu();clearTimeout(olderTimer);clearTimeout(highlightTimer);mode=next;dialog.dataset.mode=next;peer=null;currentChat=null;
     body.replaceChildren();headerAvatar.replaceChildren();delete headerAvatar.dataset.avatarKey;delete headerAvatar.dataset.avatarVisible;clearAvatarTargets();body.className='nt-list nt-enter-'+(next==='chat'?'chat':'list');composer.replaceChildren();searchBar.replaceChildren();searchBar.hidden=true;status.textContent='';stopRecording();releaseLocalPreview();selectedFile=null;recordedKind=null;pendingSearch=false;windowed=false;
@@ -277,13 +278,22 @@
   }
   function active(gen){return dialog.open&&epoch===gen&&window.NPCoreAndroidUid===nativeOwner;}
   let privacyAvailable=false,privacy={read_lock:false,hide_previews:false,notifications:'hidden'},outgoingIds=false;
+  let outgoingFailure=null;
   const retryKeys=new Map(),outgoingOps=new Set(['send','upload','album','schedule','forward','forward_many']);
   async function outgoingKey(op,p,args){
     if(!outgoingIds||!outgoingOps.has(op))return null;
-    if(!window.crypto?.getRandomValues||!window.crypto?.subtle)throw Error('Для безопасной отправки обнови Android WebView.');
-    const signature=JSON.stringify(args),digest=await window.crypto.subtle.digest('SHA-256',new TextEncoder().encode(signature));
-    const hash=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
-    const key=p+':'+op+':'+hash;
+    if(!window.crypto?.getRandomValues)throw Error('Для безопасной отправки обнови Android WebView.');
+    const signature=JSON.stringify(args);
+    // Exact, bounded, in-memory keys for text and metadata; no dependency on
+    // SubtleCrypto/TextEncoder for ordinary sends. Large media retain SHA-256.
+    let fingerprint;
+    if(signature.length<=32768)fingerprint='text:'+signature;
+    else{
+      if(!window.crypto?.subtle||!window.TextEncoder)throw Error('Для безопасной отправки большого вложения обнови Android WebView.');
+      const digest=await window.crypto.subtle.digest('SHA-256',new TextEncoder().encode(signature));
+      fingerprint='sha256:'+Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
+    }
+    const key=p+':'+op+':'+fingerprint;
     let id=retryKeys.get(key);
     if(!id){if(retryKeys.size>=32)throw Error('Слишком много неподтверждённых отправок. Проверь историю и перезапусти приложение.');id=Array.from(window.crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');retryKeys.set(key,id);}
     return {key,id};
@@ -349,7 +359,10 @@
         if(!row||row.signature!==sig){
           const button=el('button',undefined,'nt-chat-row');button.type='button';button.disabled=Boolean(chat.unavailable);
           button.setAttribute('aria-label',chat.title+' · '+(chat.unread||0)+' непрочитанных');
-          const main=el('div',undefined,'nt-chat-main');main.append(el('div',(pinned?'📌 ':'')+chat.title,'nt-chat-name'),el('div',privacy.hide_previews?'Содержимое скрыто':(drafts.get(chat.peer_id)?.trim()?'Черновик: '+drafts.get(chat.peer_id):((chat.last_out?(chat.last_read===true?'✓✓ Вы: ':'✓ Вы: '):'')+(chat.last_text||'Открыть переписку'))),'nt-chat-preview'));
+          const main=el('div',undefined,'nt-chat-main'),preview=el('div',undefined,'nt-chat-preview');main.append(el('div',(pinned?'📌 ':'')+chat.title,'nt-chat-name'),preview);
+          if(privacy.hide_previews)preview.textContent='Содержимое скрыто';
+          else if(drafts.get(chat.peer_id)?.trim())preview.textContent='Черновик: '+drafts.get(chat.peer_id);
+          else{if(chat.last_out){const check=el('span',undefined,'nt-check');drawReceipt(check,chat.last_read===true);check.style.verticalAlign='middle';preview.append(check,document.createTextNode(' Вы: '));}preview.append(document.createTextNode(chat.last_text||'Открыть переписку'));}
           const side=el('div',undefined,'nt-chat-side');side.append(el('div',timeLabel(chat.last_date,true),'nt-chat-time'));if(chat.unread>0)side.append(el('div',String(Math.min(chat.unread,999))+(chat.unread>999?'+':''),'nt-unread'));
           const face=avatar(chat.title,chat.peer_id);button.append(face,main,side);let hold=null,suppress=false;
           const showActions=()=>{suppress=true;openMenu(chat.title,[{label:pinned?'Открепить чат':'Закрепить чат',run:()=>setPin(chat.peer_id)},{label:'Открыть чат',run:()=>showChat(chat)},{label:'К непрочитанным',run:()=>showChat(chat,true)},...(chats3?[{label:archived.has(chat.peer_id)?'Вернуть из архива':'В архив NPCore',run:async()=>{try{await rpc('archive',{peer:chat.peer_id,enabled:!archived.has(chat.peer_id)});if(active(gen))await refreshList(gen);}catch(e){if(active(gen))report(e);}}}]:[])]);};
@@ -773,13 +786,22 @@
     if(Array.isArray(m.reactions)&&m.reactions.length){const rr=el('div',undefined,'nt-reactions');for(const r of m.reactions){if(typeof r.emoji==='string'&&Number.isSafeInteger(r.count))rr.append(el('span',r.emoji+' '+r.count+(r.chosen?' ✓':'')));}n.append(rr);}
     const footer=el('div',undefined,'nt-time');if(m.edited)footer.append(el('span','изм.'));
     footer.append(el('span',timeLabel(m.date)));
-    if(m.out){const check=el('span','✓','nt-check');check.setAttribute('aria-label','Отправлено');footer.append(check);}
+    if(m.out){const check=el('span',undefined,'nt-check');drawReceipt(check,false);footer.append(check);}
     n.append(footer);bindMessageActions(n,m);return n;
+  }
+  function drawReceipt(node,read){
+    const value=read?'read':'sent';
+    if(node.dataset.receipt===value&&node.childElementCount===1)return;
+    const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path');
+    svg.setAttribute('viewBox','0 0 20 14');svg.setAttribute('width','19');svg.setAttribute('height','13');svg.setAttribute('aria-hidden','true');
+    path.setAttribute('d',read?'M2 7l4 4L15 2 M10 10l8-8':'M4 7l4 4L17 2');
+    path.setAttribute('fill','none');path.setAttribute('stroke','currentColor');path.setAttribute('stroke-width','1.65');path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');
+    svg.append(path);node.replaceChildren(svg);node.dataset.receipt=value;node.setAttribute('role','img');node.setAttribute('aria-label',read?'Прочитано':'Отправлено');node.title=read?'Прочитано':'Отправлено';node.style.display='inline-flex';node.style.alignItems='center';node.style.flexShrink='0';
   }
   function syncReadChecks(){
     for(const [id,v] of rows){const check=v.node.querySelector('.nt-check');if(!check)continue;
       const read=Number.isSafeInteger(readOutbox)&&readOutbox>=id;
-      check.textContent=read?'✓✓':'✓';check.setAttribute('aria-label',read?'Прочитано':'Отправлено');
+      drawReceipt(check,read);
     }
   }
   function labelDates(){
@@ -855,12 +877,12 @@
       if(!older&&!replace&&!search&&!windowed&&r.messages.length){const min=Math.min(...r.messages.map(m=>m.id));const fresh=new Set(r.messages.map(m=>m.id));for(const [id,v] of rows){if(id>=min&&!fresh.has(id)){dropMedia(v.node);v.node.remove();rows.delete(id);labelAlbums();labelDates();}}}
       if(Number.isSafeInteger(r.read_outbox_max_id))readOutbox=r.read_outbox_max_id;
       if(Number.isSafeInteger(r.read_inbox_max_id))readInbox=r.read_inbox_max_id;
-      mergeMessages(r.messages,replace,older);status.textContent='';
+      mergeMessages(r.messages,replace,older);status.textContent=outgoingFailure||'';
     }catch(e){if(active(g))report(e);}finally{busy=false;if(mode==='chat'){resizeComposer();if(pendingSearch){pendingSearch=false;history({replace:true});}else if(epoch!==g&&!rows.size)history({replace:true});}}
   }
   async function mutate(op,args){
     if(busy||mode!=='chat')return false;
-    const g=epoch,p=peer;busy=true;resizeComposer();let ok=false,key=null,pending=null,confirmed=false;
+    const g=epoch,p=peer;busy=true;outgoingFailure=null;resizeComposer();let ok=false,key=null,pending=null,confirmed=false;
     try{
       if(op==='send'&&!windowed&&!search){
         pending=el('div',undefined,'nt-message out nt-pending');pending.append(el('div',args.text,'nt-text'),el('div','Отправляется…','nt-meta'));
@@ -877,7 +899,7 @@
         if(!windowed&&!search&&Array.isArray(response?.messages)){mergeMessages(response.messages);confirmed=true;}
         if(op==='delete'){const v=rows.get(args.message_id);if(v){dropMedia(v.node);v.node.remove();}rows.delete(args.message_id);labelAlbums();labelDates();}
       }
-    }catch(e){if(active(g)){if(key&&(!e.status||e.status>=500))status.textContent='Не удалось подтвердить отправку. Проверь историю; повтор той же операции использует прежний идентификатор.';else report(e);}}
+    }catch(e){if(active(g)){if(key&&(!e.status||e.status>=500))status.textContent='Не удалось подтвердить отправку. Проверь историю; повтор той же операции использует прежний идентификатор.';else report(e);if(outgoingOps.has(op))outgoingFailure=status.textContent;}}
     finally{pending?.remove();busy=false;if(mode==='chat')resizeComposer();}
     if(mode==='chat'&&pendingSearch){pendingSearch=false;await history({replace:true});}
     else if(ok&&active(g)&&!windowed){if(confirmed&&watchAvailable){dirty=true;}else await history();}

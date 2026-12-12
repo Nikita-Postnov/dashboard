@@ -224,3 +224,33 @@ def test_qr_accepted_identity_mismatch_is_rejected(tmp_path,capsys):
         assert c.logged_out and not (m.root/"42"/"session.enc").exists()
     asyncio.run(run())
     assert "event=accepted_identity_mismatch" in capsys.readouterr().out
+
+def test_user_real_bridge_send_with_receipt_and_isolation(tmp_path,capsys):
+    from test_android_telegram_bridge import Client as BridgeClient
+    from npcore_user_telegram_worker import UserBridge
+    async def run():
+        c=BridgeClient()
+        directory=tmp_path/"private"
+        b=UserBridge(c,directory)
+        await execute(42,{"op":"add","peer":"11"},b,directory)
+        payload={"op":"send","peer":"11","text":"private synthetic text","request_id":"a"*32}
+        result=await execute(42,payload,b,directory)
+        assert result["message"]["text"]==payload["text"]
+        assert await execute(42,payload,b,directory)=={"ok":True,"deduplicated":True}
+        assert len([x for x in c.calls if x[0]=="send"])==1
+        with pytest.raises(HTTPException):
+            await execute(42,{**payload,"peer":"12"},b,directory)
+        class Rejected(Exception):
+            pass
+        async def reject(*args,**kwargs):
+            raise Rejected("secret error message")
+        c.send_message=reject
+        failed={**payload,"request_id":"b"*32}
+        with pytest.raises(HTTPException) as exc:
+            await execute(42,failed,b,directory)
+        assert exc.value.status_code==409
+    asyncio.run(run())
+    log=capsys.readouterr().out
+    assert "event=telegram_accepted" in log and "event=deduplicated" in log
+    assert "event=telegram_rejected error=Rejected" in log
+    assert "secret error message" not in log and "private synthetic text" not in log

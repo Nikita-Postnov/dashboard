@@ -32,7 +32,7 @@ function setup(owner=true,attachments=[],options={}){
     if(req.op==='link_begin')linkState='pending';
     if(req.op==='link_cancel'||req.op==='link_disconnect')linkState='disconnected';
     if(req.op.startsWith('link_'))return {ok:true,json:async()=>({state:linkState,...(linkState==='pending'?{qr:Array(25).fill('1'.repeat(25)),ttl_ms:options.qrTTL??30000}:{})})};
-    if(req.op==='list')data={selected,...(options.watch?{watch:true}:{}),...(options.outgoing?{outgoing_ids:true}:{}),...(options.privacy?{privacy}:{}),...(options.chats3?{chats3:true,archived:[...archived]}:{})};
+    if(req.op==='list')data={selected,...(options.watch?{watch:true}:{}),...((options.outgoing||options.userChats)?{outgoing_ids:true}:{}),...(options.privacy?{privacy}:{}),...(options.chats3?{chats3:true,archived:[...archived]}:{})};
     if(req.op==='archive'){if(req.enabled)archived.add(req.peer);else archived.delete(req.peer);}
     if(req.op==='search_selected')data={matches:req.peers.map(peer_id=>({peer_id,id:10,text:'synthetic search',date:'2026-12-11T12:00:00Z'})),failed:[],capped:[]};
     if(req.op==='transcribe')data={text:'synthetic voice',pending:false};
@@ -118,7 +118,7 @@ test('selected chat lifecycle, plain-text rendering, send/edit/delete/read',asyn
     assert.ok(calls.some(x=>x.op==='send'&&x.text==='new text'));
     assert.equal(input.value,'');
     await press('Меню чата');await press('Прочитано');assert.ok(calls.some(x=>x.op==='read'&&x.message_id===11));
-    const own=w.document.querySelector('.nt-message.out');assert.equal(own.querySelector('.nt-check').textContent,'✓✓');own.click();await press('Изменить');
+    const own=w.document.querySelector('.nt-message.out');assert.equal(own.querySelector('.nt-check').getAttribute('aria-label'),'Прочитано');assert.equal(own.querySelectorAll('.nt-check svg').length,1);own.click();await press('Изменить');
     assert.equal(input.value,'new text');input.value='corrected';input.dispatchEvent(new w.Event('input'));await press('Отправить');
     assert.ok(calls.some(x=>x.op==='edit'&&x.message_id===11&&x.text==='corrected'));
     w.document.querySelector('.nt-message.out').click();await press('Удалить');
@@ -557,7 +557,7 @@ test('connected user can select own chats, send and disconnect through user gate
     await press('Добавить',row);
     await press('Назад');await press('Test chat · 1 непрочитанных');
     const input=w.document.querySelector('textarea');input.value='own message';input.dispatchEvent(new w.Event('input'));
-    await press('Отправить');assert.ok(calls.some(x=>x.op==='send'&&x.text==='own message'));
+    await press('Отправить');const sent=calls.find(x=>x.op==='send'&&x.text==='own message');assert.ok(sent);assert.match(sent.request_id,/^[a-f0-9]{32}$/);assert.equal(input.value,'');
     await press('Меню чата');await press('Настройки Telegram');
     await press('Отключить Telegram');
     assert.ok(calls.some(x=>x.op==='link_disconnect'&&x.confirm===true));
@@ -575,5 +575,22 @@ test('user login does not render an expiring or expired QR',async()=>{
     assert.match(w.document.querySelector('dialog').textContent,/Обновляем QR-код/);
     await press('Отменить подключение');
     assert.ok(find('Подключить Telegram').disabled);
+  }finally{dom.window.close();}
+});
+
+test('user outgoing text uses secure request ID without SubtleCrypto and preserves retry ID',async()=>{
+  const {dom,w,press,calls}=setup(true,[],{userChats:true,linkState:'connected',chats3:true,failOnce:true});
+  try{
+    assert.equal(w.crypto.subtle,undefined);
+    await press('💬 Чаты');await press('Настройки');
+    const row=[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes('Test chat'));
+    await press('Добавить',row);await press('Назад');await press('Test chat · 1 непрочитанных');
+    const input=w.document.querySelector('textarea');input.value='retry safely';input.dispatchEvent(new w.Event('input'));
+    await press('Отправить');assert.equal(input.value,'retry safely');
+    await press('Отправить');const sent=calls.filter(x=>x.op==='send');
+    assert.equal(sent.length,2);assert.match(sent[0].request_id,/^[a-f0-9]{32}$/);assert.equal(sent[0].request_id,sent[1].request_id);
+    assert.equal(input.value,'');const receipt=w.document.querySelector('.nt-message.out .nt-check');
+    assert.equal(receipt.querySelectorAll('svg').length,1);assert.equal(receipt.getAttribute('aria-label'),'Прочитано');
+    assert.equal(w.document.querySelectorAll('.nt-message:not(.out) .nt-check').length,0);
   }finally{dom.window.close();}
 });
