@@ -46,7 +46,7 @@ function setup(owner=true,attachments=[],options={}){
     if(req.op==='add')selected.push({peer_id:req.peer,notifications:true});
     if(req.op==='remove')selected=selected.filter(x=>x.peer_id!==req.peer);
     if(req.op==='notifications')selected.find(x=>x.peer_id===req.peer).notifications=req.enabled;
-    if(req.op==='history'||req.op==='search')data={messages,read_outbox_max_id:11,read_inbox_max_id:9};
+    if(req.op==='history'||req.op==='search'){if(options.beforeHistory)await options.beforeHistory(req);data={messages,read_outbox_max_id:11,read_inbox_max_id:9};}
     if(req.op==='first_unread')data={message_id:10};
     if(req.op==='react'){messages=messages.map(m=>m.id===req.message_id?{...m,reactions:req.emoji?[{emoji:req.emoji,count:1,chosen:true}]:[]}:m);}
     if(req.op==='pin'){messages=messages.map(m=>m.id===req.message_id?{...m,pinned:req.enabled}:m);}
@@ -56,6 +56,7 @@ function setup(owner=true,attachments=[],options={}){
     if(req.op==='send'&&req.request_id&&receipts.has(req.request_id))return {ok:true,json:async()=>({ok:true,deduplicated:true})};
     if(req.op==='send'){if(req.request_id)receipts.add(req.request_id);const mid=Math.max(...messages.map(x=>x.id))+1;const original=messages.find(x=>x.id===req.reply_to);messages=[...messages,{id:mid,text:req.text,out:true,date:null,media:false,reply_to:req.reply_to,reply_preview:original?{id:original.id,text:original.text,out:original.out}:undefined}];}
     if(req.op==='send'&&failOnce){failOnce=false;return {ok:false,status:503};}
+    if(req.op==='send'){if(options.beforeSendAck)await options.beforeSendAck(req);if(options.sendAck)data={message:messages.at(-1)};}
     if(req.op==='upload'){messages=[...messages,{id:Math.max(...messages.map(x=>x.id))+1,text:req.text,out:true,date:null,media:true,attachment:{name:req.name,size:3,mime:'application/octet-stream'},base64:req.base64}];}
     if(req.op==='edit'){messages=messages.map(x=>x.id===req.message_id?{...x,text:req.text}:x);}
     if(req.op==='delete'){messages=messages.filter(x=>x.id!==req.message_id);}
@@ -593,4 +594,40 @@ test('user outgoing text uses secure request ID without SubtleCrypto and preserv
     assert.equal(receipt.querySelectorAll('svg').length,1);assert.equal(receipt.getAttribute('aria-label'),'Прочитано');
     assert.equal(w.document.querySelectorAll('.nt-message:not(.out) .nt-check').length,0);
   }finally{dom.window.close();}
+});
+
+test('confirmed text clears before delayed history and newer drafts survive for both Android variants',async()=>{
+  for(const userChats of [false,true]){
+    let holdHistory=false,holdSend=false,historyRelease=null,sendRelease=null;
+    const options={userChats,linkState:'connected',chats3:true,outgoing:true,sendAck:true,
+      beforeHistory:()=>holdHistory?new Promise(r=>{historyRelease=r;}):undefined,
+      beforeSendAck:()=>holdSend?new Promise(r=>{sendRelease=r;}):undefined};
+    const {dom,w,press,calls}=setup(true,[],options);
+    try{
+      await press('💬 Чаты');await press('Настройки');
+      const row=[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes('Test chat'));
+      await press('Добавить',row);await press('Назад');await press('Test chat · 1 непрочитанных');
+      const input=w.document.querySelector('textarea');
+      const type=text=>{input.value=text;input.dispatchEvent(new w.Event('input'));};
+      type('first confirmed message');holdHistory=true;
+      await press('Отправить');
+      assert.ok(historyRelease,'history request should still be pending');
+      assert.equal(input.value,'','acknowledged message must already be cleared');
+      assert.ok(w.document.querySelector('.nt-message.out').textContent.includes('first confirmed message'));
+      type('new draft while history loads');
+      holdHistory=false;historyRelease();historyRelease=null;
+      for(let i=0;i<5;i++)await tick();
+      assert.equal(input.value,'new draft while history loads');
+      holdSend=true;holdHistory=true;
+      await press('Отправить');assert.ok(sendRelease);
+      type('new text while send is pending');holdSend=false;sendRelease();sendRelease=null;
+      for(let i=0;i<5;i++)await tick();
+      assert.ok(historyRelease);
+      assert.equal(input.value,'new text while send is pending');
+      holdHistory=false;historyRelease();historyRelease=null;
+      for(let i=0;i<5;i++)await tick();
+      assert.equal(input.value,'new text while send is pending');
+      assert.equal(calls.filter(x=>x.op==='send').length,2);
+    }finally{holdHistory=false;holdSend=false;historyRelease?.();sendRelease?.();dom.window.close();}
+  }
 });
