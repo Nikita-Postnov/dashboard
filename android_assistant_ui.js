@@ -41,7 +41,7 @@
     +'#np-assistant-dialog button:disabled{opacity:.5;cursor:default}#np-assistant-dialog button:focus-visible,#np-assistant-dialog input:focus-visible,#np-assistant-dialog textarea:focus-visible,#np-assistant-dialog select:focus-visible{outline:2px solid #438bcc;outline-offset:2px}'
     +'#np-assistant-dialog .na-primary{background:#2867a0;color:white;border-color:#2867a0;font-weight:600}#np-assistant-dialog .na-menu{display:grid;gap:9px}#np-assistant-dialog .na-menu button{text-align:left;display:grid;gap:3px;padding:14px}#np-assistant-dialog .na-menu button span{font-size:13px;font-weight:400;opacity:.82}'
     +'#np-assistant-dialog .na-actions{display:flex;gap:8px;flex-wrap:wrap}#np-assistant-dialog .na-actions button{flex:1 1 130px}#np-assistant-dialog .na-answer{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;margin:0;font:inherit;max-height:none}'
-    +'#np-assistant-dialog details{display:grid;gap:8px}#np-assistant-dialog details summary{cursor:pointer;min-height:44px;padding:10px 0;box-sizing:border-box;font-weight:600}#np-assistant-dialog details[open]>*:not(summary){margin-top:8px}'
+    +'#np-assistant-dialog details:not([open])>*:not(summary){display:none!important}#np-assistant-dialog details{display:grid;gap:8px}#np-assistant-dialog details summary{cursor:pointer;min-height:44px;padding:10px 0;box-sizing:border-box;font-weight:600}#np-assistant-dialog details[open]>*:not(summary){margin-top:8px}'
     +'#np-assistant-dialog .na-overview,#np-assistant-dialog .na-suggestions,#np-assistant-dialog .na-journal,#np-assistant-dialog .na-schedules{display:grid;gap:10px}#np-assistant-dialog .na-suggestions>div,#np-assistant-dialog .na-journal>div{border-top:1px solid color-mix(in srgb,currentColor 14%,transparent);padding-top:10px}'
     +'#np-android-assistant-entry{width:calc(100% - 16px);margin:4px 8px;min-height:46px}';
   document.head.append(style);
@@ -51,8 +51,8 @@
   const anchor=document.getElementById('np-android-telegram-entry')||document.querySelector('.tabs');
   if(anchor)anchor.after(entry);else document.body.prepend(entry);
   document.body.append(dialog);
-  let generation=0,controller=null;
-  const stop=()=>{generation++;controller?.abort();controller=null;};
+  let generation=0,controller=null,contextController=null;
+  const stop=()=>{generation++;controller?.abort();contextController?.abort();controller=null;contextController=null;};
   const active=g=>owned()&&dialog.open&&!document.hidden&&generation===g;
   function reset(){
     stop();dialog._naBack=null;dialog.replaceChildren();
@@ -86,6 +86,7 @@
       currentPage=key;for(const [name,node] of Object.entries(pages))node.hidden=name!==key;
       heading.textContent=titles[key];back.hidden=key==='home';status.textContent=key==='schedule'&&scheduleDirty?'Изменения не сохранены.':'';dialog.scrollTop=0;
       if((key==='schedule'||key==='journal')&&!fields&&!scheduleBusy)void scheduleRequest(false);
+      if((key==='ask'||key==='summary')&&!contextReady&&!refreshBusy&&!messageMode)void refresh();
     }
     function menuButton(label,description,key,primary=false){
       const b=action(label,()=>show(key));b.append(el('span',description));if(primary)b.classList.add('na-primary');return b;
@@ -100,8 +101,8 @@
     function check(host,label,value,onChange){
       const l=el('label'),b=el('input');b.type='checkbox';b.checked=value;b.addEventListener('change',onChange||(()=>{}));l.append(b,document.createTextNode(label));host.append(l);return b;
     }
-    const selected={tasks:check(local,'Задачи',true,invalidate),reminders:check(local,'Напоминания',true,invalidate),notes:check(local,'Последние заметки',false,invalidate)};
-    const include=check(local,'Включить примеры текста в AI-контекст',false,invalidate);
+    const selected={tasks:check(local,'Задачи',true,()=>sourcesChanged(selected)),reminders:check(local,'Напоминания',true,()=>sourcesChanged(selected)),notes:check(local,'Последние заметки',false,()=>sourcesChanged(selected))};
+    const include=check(local,'Показать содержание записей (ограниченная выборка)',false,()=>sourcesChanged(selected));
     const rules={overdue:check(rulePanel,'Показывать просроченные задачи',p.overdue,()=>saveRules(false)),priority:check(rulePanel,'Показывать важные задачи',p.priority,()=>saveRules(false)),reminders_due:check(rulePanel,'Показывать напоминания до конца дня',p.reminders_due,()=>saveRules(false))};
     const keyword=el('input');keyword.type='text';keyword.maxLength=80;keyword.placeholder='Например: сделать до';keyword.value=p.keyword;
     const target=el('select');for(const [v,t] of [['todo','Предложить задачу'],['note','Предложить заметку'],['reminder','Предложить напоминание']]){const opt=el('option',t);opt.value=v;target.append(opt);}target.value=p.keyword_kind;
@@ -116,26 +117,89 @@
     const ruleActions=el('div',undefined,'na-actions');ruleActions.append(saveButton,clearButton);chatRule.append(ruleActions);updateRuleState();
     const scheduleLink=action('Настроить правила по расписанию',()=>show('schedule'));rulesPage.append(rulePanel,chatRule,scheduleLink);
     function saveRules(includeChat=true){
-      invalidate();const existing=preferences();
+      if(!includeChat)invalidate();const existing=preferences();
       const value={overdue:rules.overdue.checked,priority:rules.priority.checked,reminders_due:rules.reminders_due.checked,keyword:includeChat?keyword.value.trim():existing.keyword,keyword_kind:includeChat?target.value:existing.keyword_kind};
       if(!save(value)){status.textContent='Настройки устройства не сохранены.';return false;}
       if(currentPage==='rules')status.textContent='Настройки устройства сохранены.';return true;
     }
     const overview=el('div',undefined,'na-overview'), suggestions=el('div',undefined,'na-suggestions');
-    const context=el('textarea');context.rows=5;context.maxLength=5200;context.placeholder='Контекст, который можно проверить и отредактировать';
-    const question=el('textarea');question.rows=3;question.maxLength=1200;question.placeholder='Что мне нужно сделать сегодня?';
+    const question=el('textarea');question.rows=3;question.maxLength=1200;question.placeholder='Например, что мне нужно сделать сегодня?';question.setAttribute('aria-label','Вопрос помощнику');
+    const context=el('textarea');context.rows=5;context.maxLength=5200;context.placeholder='Дополнительные данные не передаются';context.setAttribute('aria-label','Передаваемые данные');
     const answer=el('div',undefined,'na-answer');const model=el('small',undefined,'na-muted');
     const answerPanel=el('section');answerPanel.hidden=true;
-    let busy=false,revision=0;
+    const messageMode=typeof message==='string'&&Boolean(message);
+    let busy=false,refreshBusy=false,revision=0,refreshRevision=0,contextReady=messageMode;
     const consent=el('input');consent.type='checkbox';
-    function invalidate(){revision++;consent.checked=false;status.textContent='Настройки изменились. Обнови сводку или проверь контекст перед отправкой.';answer.textContent='';model.textContent='';answerPanel.hidden=true;overview.replaceChildren();suggestions.replaceChildren();}
+    const sources=el('div',undefined,'na-card');
+    sources.append(el('strong','Учитывать при ответе'));
+    const aiSelected={tasks:check(sources,'Мои задачи',true,()=>sourcesChanged(aiSelected)),reminders:check(sources,'Мои напоминания',true,()=>sourcesChanged(aiSelected)),notes:check(sources,'Мои заметки',false,()=>sourcesChanged(aiSelected))};
+    const aiInclude=check(sources,'Учитывать текст записей',false,()=>sourcesChanged(aiSelected));
+    const dataHint=el('p',undefined,'na-muted');sources.append(dataHint);
+    function hint(){
+      const any=Object.values(aiSelected).some(x=>x.checked);
+      dataHint.textContent=!any?'Только твой вопрос, без личных записей.':aiInclude.checked?'Учитываются ограниченная выборка текста и сроки выбранных записей.':'Учитывается только количество записей и их состояние. Чтобы помощник знал содержание, включи текст записей.';
+      aiInclude.disabled=!any;
+    }
+    function clearAnswer(){revision++;consent.checked=false;answer.textContent='';model.textContent='';answerPanel.hidden=true;}
+    function updateSend(){consent.disabled=busy||!contextReady;send.disabled=busy||!contextReady||!question.value.trim()||!consent.checked;}
+    function invalidate(){
+      refreshRevision++;contextController?.abort();contextController=null;refreshBusy=false;
+      clearAnswer();overview.replaceChildren();suggestions.replaceChildren();
+      if(!messageMode){contextReady=false;context.value='';}
+      updateSend();
+    }
+    function sourcesChanged(from){
+      const other=from===selected?aiSelected:selected;
+      for(const key of Object.keys(from))other[key].checked=from[key].checked;
+      if(from===selected)aiInclude.checked=include.checked;else include.checked=aiInclude.checked;
+      hint();invalidate();void refresh();
+    }
+    function readableContext(raw){
+      let data;
+      try{data=JSON.parse(raw);}catch(_){return String(raw||'').slice(0,5200);}
+      if(!data||typeof data!=='object'||!data.counts||typeof data.counts!=='object')return String(raw||'').slice(0,5200);
+      const lines=[];
+      const add=line=>{if(typeof line==='string'&&line.trim())lines.push(line);};
+      const count=data.counts;
+      if(typeof data.date_moscow==='string')add('Дата (МСК): '+data.date_moscow);
+      if(count.tasks&&typeof count.tasks==='object')add('Задачи: открыто '+count.tasks.open+', просрочено '+count.tasks.overdue+', важных '+count.tasks.high_priority+'.');
+      if(count.reminders&&typeof count.reminders==='object')add('Напоминания: активных '+count.reminders.active+', до конца дня '+count.reminders.due_before_end_of_day+'.');
+      if(count.notes&&typeof count.notes==='object')add('Последние заметки: '+count.notes.returned_recent+'.');
+      const groups=data.selected_examples||{};
+      for(const [key,title] of [['tasks','Задачи'],['reminders','Напоминания до конца дня'],['notes','Заметки']]){
+        if(!Array.isArray(groups[key])||!groups[key].length)continue;
+        add(title+':');
+        for(const row of groups[key]){
+          if(!row||typeof row.text!=='string')continue;
+          const extras=[];
+          if(row.priority==='high')extras.push('важная');
+          if(typeof row.deadline==='string')extras.push('срок '+row.deadline.replace('T',' ').replace('+03:00',' МСК'));
+          if(typeof row.due==='string')extras.push('время '+row.due.replace('T',' ').replace('+03:00',' МСК'));
+          add('• '+row.text+(extras.length?' ('+extras.join(', ')+')':''));
+        }
+      }
+      if(!lines.length)return String(raw||'').slice(0,5200);
+      const result=[];let total=0;
+      for(const line of lines){
+        if(total+line.length+1>5140){result.push('Часть записей не включена из-за ограничения объёма.');break;}
+        result.push(line);total+=line.length+1;
+      }
+      return result.join('\n');
+    }
     async function refresh(){
       if(busy||!active(g))return;
-      invalidate();context.value='';const current=revision;busy=true;const request=new AbortController();controller=request;status.textContent='Получение локальной сводки…';
+      invalidate();const current=refreshRevision;
+      const sections=Object.keys(selected).filter(k=>selected[k].checked);
+      if(!sections.length){
+        overview.append(el('p','Источники не выбраны.'));
+        if(!messageMode){contextReady=true;context.value='';updateSend();}
+        status.textContent='Личные записи не будут переданы.';return;
+      }
+      refreshBusy=true;const request=new AbortController();contextController=request;status.textContent='Подбираю данные…';updateSend();
       try{
-        const result=await rpc('context',{sections:Object.keys(selected).filter(k=>selected[k].checked),
+        const result=await rpc('context',{sections,
           rules:Object.fromEntries(Object.keys(rules).map(k=>[k,rules[k].checked])),include_text:include.checked},request.signal);
-        if(!active(g)||current!==revision)return;
+        if(!active(g)||current!==refreshRevision)return;
         const c=result.counts||{};
         if(c.tasks)overview.append(el('p','Задачи: '+c.tasks.open+' открыто · '+c.tasks.overdue+' просрочено · '+c.tasks.high_priority+' важных'));
         if(c.reminders)overview.append(el('p','Напоминания: '+c.reminders.due_before_end_of_day+' до конца дня (МСК)'));
@@ -144,32 +208,39 @@
           const item=el('div');item.append(el('strong',String(row.label||'')),el('p',String(row.text||'')));
           suggestions.append(item);
         }
-        context.value=String(result.context||'').slice(0,5200);
-        status.textContent=result.limited?'Сводка готова. Текстовые примеры ограничены по объёму.':'Сводка готова.';
-      }catch(e){if(active(g))status.textContent=e.message||'Нет связи.';}
-      finally{busy=false;if(controller===request)controller=null;}
+        if(!messageMode){context.value=readableContext(String(result.context||''));contextReady=true;clearAnswer();}
+        status.textContent=currentPage==='summary'?'Сводка готова.':currentPage==='ask'?'Данные готовы к отправке.':'';
+      }catch(e){if(active(g)&&current===refreshRevision)status.textContent=e.message||'Не удалось получить данные. Повтори загрузку или отключи источники.';}
+      finally{if(contextController===request){contextController=null;refreshBusy=false;if(active(g))updateSend();}}
     }
     const refreshButton=action('Обновить локальную сводку',refresh);refreshButton.classList.add('na-primary');
     local.append(refreshButton);const summaryCard=el('section');summaryCard.append(el('h3','Результаты'),overview,suggestions);summaryPage.append(local,summaryCard,action('Спросить AI по сводке',()=>show('ask')));
     const ai=el('section');ai.append(el('h3','Задай вопрос'),question);
-    const examples=el('div',undefined,'na-actions');for(const example of ['Что мне нужно сделать сегодня?','Что сделать в первую очередь?','Помоги составить план дня.'])examples.append(action(example,()=>{question.value=example;question.dispatchEvent(new Event('input'));question.focus();}));ai.append(examples);
-    const contextDetails=el('details');contextDetails.append(el('summary','Контекст для AI · проверить перед отправкой'),el('p','Можно удалить или изменить любой текст.','na-muted'),context,action('Обновить контекст из сводки',refresh));ai.append(contextDetails);
-    const confirmLabel=el('label');confirmLabel.append(consent,document.createTextNode('Разрешаю передачу вопроса и показанного контекста Groq / OpenRouter, включая возможную обработку резервной моделью.'));
-    contextDetails.append(confirmLabel);contextDetails.open=true;
-    for(const input of [question,context])input.addEventListener('input',()=>{revision++;consent.checked=false;answer.textContent='';model.textContent='';answerPanel.hidden=true;});
-    const send=action('Отправить AI',async()=>{
-      if(busy||!active(g))return;
-      if(!question.value.trim()||!consent.checked){status.textContent='Введи вопрос и подтверди передачу.';contextDetails.open=true;return;}
+    const examples=el('details');examples.append(el('summary','Примеры вопросов'));
+    const exampleActions=el('div',undefined,'na-actions');for(const example of ['Что мне нужно сделать сегодня?','Что сделать в первую очередь?','Помоги составить план дня.'])exampleActions.append(action(example,()=>{question.value=example;question.dispatchEvent(new Event('input'));examples.open=false;question.focus();}));examples.append(exampleActions);ai.append(examples);
+    if(messageMode)ai.append(el('p','Помощник разберёт выбранное сообщение. Остальные личные записи не добавляются.','na-muted'));else ai.append(sources);
+    const contextDetails=el('details');contextDetails.className='na-data-details';
+    contextDetails.append(el('summary','Посмотреть передаваемые данные'),el('p','Можно удалить или изменить текст. Именно эти данные будут отправлены вместе с вопросом.','na-muted'),context);
+    if(!messageMode)contextDetails.append(action('Обновить данные',refresh));
+    contextDetails.open=messageMode;ai.append(contextDetails);
+    const confirmLabel=el('label');confirmLabel.append(consent,document.createTextNode('Разрешаю отправить вопрос и выбранные данные внешнему ИИ (Groq / OpenRouter).'));
+    ai.append(confirmLabel);
+    for(const input of [question,context])input.addEventListener('input',()=>{clearAnswer();updateSend();});
+    consent.addEventListener('change',updateSend);
+    const send=action('Отправить вопрос',async()=>{
+      if(busy||!active(g)||!contextReady||!question.value.trim()||!consent.checked)return;
       if(context.value.length>5200||question.value.length>1200){status.textContent='Сократи передаваемый текст.';return;}
       const payload={question:question.value,context:context.value,confirm_external:true};
-      const current=revision;consent.checked=false;busy=true;send.disabled=true;const request=new AbortController();controller=request;status.textContent='Запрос к AI…';answer.textContent='';model.textContent='';answerPanel.hidden=true;
+      const current=revision;consent.checked=false;busy=true;updateSend();const request=new AbortController();controller=request;status.textContent='Помощник готовит ответ…';answer.textContent='';model.textContent='';answerPanel.hidden=true;
       try{
         const result=await rpc('ask',payload,request.signal);
         if(!active(g)||current!==revision)return;
         answer.textContent=String(result.text||'');model.textContent=String(result.model||'');answerPanel.hidden=false;status.textContent='Ответ получен. Записи не изменены.';
+        if(currentPage==='ask')answerPanel.scrollIntoView?.({block:'nearest',behavior:'smooth'});
       }catch(e){if(active(g))status.textContent=e.message||'ИИ недоступен.';}
-      finally{busy=false;send.disabled=false;if(controller===request)controller=null;}
+      finally{busy=false;if(controller===request)controller=null;if(active(g))updateSend();}
     });
+    hint();updateSend();
     function draft(kind){
       if(busy||!active(g)||!answer.textContent||!window.NPCoreNativeQuick)return;
       const text=answer.textContent.slice(0,12000);
@@ -180,7 +251,8 @@
     }
     send.classList.add('na-primary');ai.append(send);
     const draftActions=el('div',undefined,'na-actions');draftActions.append(action('Ответ в черновик заметки',()=>draft('note')),action('Ответ в черновик задачи',()=>draft('todo')),action('Ответ в черновик напоминания',()=>draft('reminder')));
-    answerPanel.append(el('h3','Ответ помощника'),answer,model,el('p','Сохранение только после проверки черновика.','na-muted'),draftActions);askPage.append(ai,answerPanel);
+    const answerDetails=el('details');answerDetails.append(el('summary','Дополнительные сведения'),model);
+    answerPanel.append(el('h3','Ответ помощника'),answer,el('p','Сохранение только после проверки черновика.','na-muted'),draftActions,answerDetails);askPage.append(ai,answerPanel);
     const schedule=el('section');schedule.append(el('h3','Автоматизация по расписанию'),el('p','Работает на сервере независимо от телефона. Время — московское (МСК).','na-muted'));
     const scheduleContent=el('div',undefined,'na-schedules'),journal=el('div',undefined,'na-journal');
     let scheduleVersion=null,fields=null,scheduleBusy=false,scheduleController=null,scheduleDirty=false;
@@ -241,7 +313,7 @@
     dialog.showModal();
     if(typeof message==='string'&&message){
       question.value='Разбери сообщение и предложи дальнейшие действия.';
-      context.value=message.slice(0,5200);show('ask');contextDetails.open=true;status.textContent='Выбранное сообщение. Проверь текст перед отправкой.';
+      context.value=message.slice(0,5200);show('ask');contextDetails.open=true;updateSend();status.textContent='Выбранное сообщение. Проверь данные перед отправкой.';
     }else{show('home');void refresh();}
     dialog._naBack=()=>{if(currentPage!=='home'){show('home');return true;}dialog.close();return true;};
     return true;

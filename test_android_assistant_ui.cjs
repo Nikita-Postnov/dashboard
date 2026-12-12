@@ -12,7 +12,7 @@ function setup(owner=true){
   w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
   w.fetch=async (url,options)=>{
     const payload=JSON.parse(options.body);calls.push({url,payload});
-    if(url.endsWith('/context'))return {ok:true,json:async()=>({counts:{tasks:{open:1,overdue:1,high_priority:0}},suggestions:[{label:'Просроченная задача',text:'<img src=x onerror=alert(1)>'}],context:'{"counts":{"tasks":1}}'})};
+    if(url.endsWith('/context'))return {ok:true,json:async()=>({counts:{tasks:{open:1,overdue:1,high_priority:0}},suggestions:[{label:'Просроченная задача',text:'<img src=x onerror=alert(1)>'}],context:JSON.stringify({date_moscow:'2026-12-12',counts:Object.fromEntries(payload.sections.map(k=>[k,k==='tasks'?{open:1,overdue:1,high_priority:0}:k==='reminders'?{active:2,due_before_end_of_day:1}:{returned_recent:1}])),selected_examples:payload.include_text?Object.fromEntries(payload.sections.map(k=>[k,[{text:'Текст '+k}]])): {}})})};
     if(url.endsWith('/ask'))return {ok:true,json:async()=>({text:'<img src=x onerror=alert(1)>',model:'synthetic'})};
     if(url.endsWith('/automation')){
       const rules={daily:{enabled:false,time:'08:00'},weekly:{enabled:false,time:'09:00',weekday:0},overdue:{enabled:false,time:'18:00'}};
@@ -39,10 +39,10 @@ test('local rules and summary never call AI without consent',async()=>{
     assert.equal(w.document.querySelector('img'),null);
     await press('💬 Спросить помощника');
     const [question,context]=w.document.querySelectorAll('#np-assistant-dialog textarea');
-    question.value='Что сегодня?';await press('Отправить AI');assert.equal(calls.length,1);
-    consent().checked=true;context.value='Changed';context.dispatchEvent(new w.Event('input'));
-    await press('Отправить AI');assert.equal(calls.length,1);
-    consent().checked=true;await press('Отправить AI');
+    question.value='Что сегодня?';question.dispatchEvent(new w.Event('input'));await press('Отправить вопрос');assert.equal(calls.length,1);
+    consent().checked=true;consent().dispatchEvent(new w.Event('change'));context.value='Changed';context.dispatchEvent(new w.Event('input'));
+    await press('Отправить вопрос');assert.equal(calls.length,1);
+    consent().checked=true;consent().dispatchEvent(new w.Event('change'));await press('Отправить вопрос');
     assert.deepEqual(calls[1].payload,{question:'Что сегодня?',context:'Changed',confirm_external:true});
     assert.equal(w.document.querySelector('img'),null);
     assert.equal(drafts.length,0);
@@ -57,8 +57,8 @@ test('selected message requires consent and does not fetch private records',asyn
     assert.equal(w.NPCoreAssistantOpenMessage('private message'),true);
     assert.equal(calls.length,0);
     assert.equal(w.document.querySelectorAll('textarea')[1].value,'private message');
-    await press('Отправить AI');assert.equal(calls.length,0);
-    consent().checked=true;await press('Отправить AI');
+    await press('Отправить вопрос');assert.equal(calls.length,0);
+    consent().checked=true;consent().dispatchEvent(new w.Event('change'));await press('Отправить вопрос');
     assert.equal(calls[0].payload.context,'private message');
     assert.equal(w.NPCoreAssistantBack(),true);
     assert.equal(w.document.querySelector('[data-page=home]').hidden,false);
@@ -156,5 +156,62 @@ test('journal refresh cannot discard unsaved schedule edits',async()=>{
    assert.equal(calls.filter(x=>x.url.endsWith('/automation')).length,1);
    await press('← Назад');await press('🕒 Расписание');assert.equal(time.value,'07:15');
    await press('Сохранить расписание');assert.equal(calls.find(x=>x.payload.op==='save').payload.rules.daily.time,'07:15');
+ }finally{dom.window.close();}
+});
+
+test('question screen hides technical details and shows only chosen sources and consent',async()=>{
+ const {dom,w,calls,press,consent}=setup();
+ try{
+   await press('NPCore AI · Помощник и правила');await press('💬 Спросить помощника');
+   const page=w.document.querySelector('[data-page=ask]'),details=page.querySelector('.na-data-details');
+   assert.equal(details.open,false);
+   assert.equal(consent().closest('details'),null);
+   assert.ok(page.textContent.includes('Учитывать при ответе'));
+   assert.ok(details.querySelector('textarea').value.includes('Задачи: открыто 1'));
+   assert.ok(!details.querySelector('textarea').value.includes('selected_examples'));
+   const labels=[...page.querySelectorAll('label')];
+   const toggle=label=>{const box=labels.find(x=>x.textContent===label).querySelector('input');box.click();};
+   toggle('Мои задачи');for(let i=0;i<5;i++)await tick();
+   assert.deepEqual(calls.at(-1).payload.sections,['reminders']);
+   assert.ok(!details.querySelector('textarea').value.includes('Задачи:'));
+   toggle('Учитывать текст записей');for(let i=0;i<5;i++)await tick();
+   assert.equal(calls.at(-1).payload.include_text,true);
+   assert.match(details.querySelector('textarea').value,/Текст reminders/);
+   assert.doesNotMatch(details.querySelector('textarea').value,/Текст tasks/);
+   const question=page.querySelector('textarea');question.value='Что дальше?';question.dispatchEvent(new w.Event('input'));
+   consent().click();await press('Отправить вопрос');
+   const sent=calls.at(-1).payload;
+   assert.equal(sent.context,details.querySelector('textarea').value);
+   assert.equal(sent.confirm_external,true);
+   assert.equal(page.querySelector('.na-answer').textContent,'<img src=x onerror=alert(1)>');
+   assert.equal(page.querySelector('.na-answer').parentElement.querySelector('details').open,false);
+ }finally{dom.window.close();}
+});
+test('unselecting every source permits sending only the question with explicit consent',async()=>{
+ const {dom,w,calls,press,consent}=setup();
+ try{
+   await press('NPCore AI · Помощник и правила');await press('💬 Спросить помощника');
+   const page=w.document.querySelector('[data-page=ask]');
+   for(const name of ['Мои задачи','Мои напоминания']){
+     [...page.querySelectorAll('label')].find(x=>x.textContent===name).querySelector('input').click();
+     for(let i=0;i<5;i++)await tick();
+   }
+   const question=page.querySelector('textarea');question.value='Привет';question.dispatchEvent(new w.Event('input'));
+   await press('Отправить вопрос');assert.ok(!calls.some(x=>x.url.endsWith('/ask')));
+   consent().click();await press('Отправить вопрос');
+   assert.deepEqual(calls.at(-1).payload,{question:'Привет',context:'',confirm_external:true});
+ }finally{dom.window.close();}
+});
+test('source changes clear old approval and block sending stale data',async()=>{
+ const {dom,w,calls,press,consent}=setup();
+ try{
+   await press('NPCore AI · Помощник и правила');await press('💬 Спросить помощника');
+   const page=w.document.querySelector('[data-page=ask]');
+   const question=page.querySelector('textarea');question.value='Что сегодня?';question.dispatchEvent(new w.Event('input'));
+   consent().click();
+   [...page.querySelectorAll('label')].find(x=>x.textContent==='Мои заметки').querySelector('input').click();
+   assert.equal(consent().checked,false);assert.equal(consent().disabled,true);
+   await press('Отправить вопрос');assert.ok(!calls.some(x=>x.url.endsWith('/ask')));
+   consent().click();await press('Отправить вопрос');assert.ok(calls.some(x=>x.url.endsWith('/ask')));
  }finally{dom.window.close();}
 });
