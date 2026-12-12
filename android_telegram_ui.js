@@ -26,7 +26,7 @@
     back:'M15 5l-7 7 7 7',close:'M6 6l12 12M18 6L6 18',search:'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0z',
     more:'M12 5h.01M12 12h.01M12 19h.01',settings:'M4 6h16M4 12h16M4 18h16M9 4v4M15 10v4M8 16v4',
     attach:'M21 11.5l-9.2 9a5.5 5.5 0 0 1-7.8-7.8l10-10a3.6 3.6 0 0 1 5 5L8.7 18a1.8 1.8 0 1 1-2.5-2.5L15 6.7',
-    send:'M3 11l18-8-6 18-4-7-8-3zM11 14L21 3',mic:'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 11v1a7 7 0 0 0 14 0v-1M12 19v3M9 22h6',
+    camera:'M3 6h12v12H3zM15 10l6-4v12l-6-4',send:'M3 11l18-8-6 18-4-7-8-3zM11 14L21 3',mic:'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 11v1a7 7 0 0 0 14 0v-1M12 19v3M9 22h6',
     stop:'M7 7h10v10H7z',down:'M6 9l6 6 6-6',check:'M5 12l4 4L19 6'
   };
   function icon(name,label,fn){
@@ -165,6 +165,8 @@
     recordRequest=null;
     if(recording){const r=recording;recording=null;r.cancel=true;clearInterval(r.timer);try{if(r.rec.state!=='inactive')r.rec.stop();}catch(_){}r.stream.getTracks().forEach(t=>t.stop());}
     if(recordPanel){recordPanel.replaceChildren();recordPanel.hidden=true;}
+    if(recordButton){setIcon(recordButton,'mic');recordButton.setAttribute('aria-label','Записать голосовое');recordButton.title='Записать голосовое';}
+    if(videoButton){setIcon(videoButton,'camera');videoButton.setAttribute('aria-label','Записать видео');videoButton.title='Записать видео';}
     if(mode==='chat')resizeComposer();
   }
   function change(next){
@@ -821,7 +823,7 @@
     sendButton.hidden=capturing||(!has&&!editing&&canRecord);
     recordButton.hidden=(!canRecord||has||editing||recording?.kind==='video')&&!recordRequest&&recording?.kind!=='audio';
     if(recording?.kind==='video'||recordRequest?.kind==='video')recordButton.hidden=true;
-    if(videoButton){videoButton.hidden=(!canRecord||has||editing||recording?.kind==='audio'||recordRequest?.kind==='audio')&&recording?.kind!=='video';videoButton.disabled=busy||preparingUpload||Boolean(recordRequest);}
+    if(videoButton){videoButton.hidden=(!videoButton.dataset.supported||!canRecord||has||editing||recording?.kind==='audio'||recordRequest?.kind==='audio')&&recording?.kind!=='video';videoButton.disabled=busy||preparingUpload||Boolean(recordRequest);}
     recordButton.disabled=busy||preparingUpload||Boolean(recordRequest);
     sendButton.setAttribute('aria-label',hasAttachment?'Отправить файл':'Отправить');
     sendButton.title=hasAttachment?'Отправить файл (подпись необязательна)':'Отправить';
@@ -879,7 +881,7 @@
       media.style.cssText='max-width:100%;max-height:150px;min-width:0;width:100%';
       fileChip.prepend(media);
     }catch(_){releaseLocalPreview();}
-    status.textContent='Запись готова. Прослушай или просмотри её и нажми «Отправить».';
+    status.textContent='Запись готова. Проверь её и нажми «Отправить». Видео будет отправлено круглым видеосообщением.';
     resizeComposer();
   }
   async function recordMedia(g,kind){
@@ -918,7 +920,7 @@
       rec.start(500);setIcon(button,'stop');button.setAttribute('aria-label','Остановить запись');button.title='Остановить запись';
       state.timer=setInterval(()=>{const sec=Math.floor((Date.now()-start)/1000);label.textContent='Запись '+Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0')+' / '+limit+' с';if(sec>=limit&&rec.state!=='inactive')rec.stop();},250);
       status.textContent='Идёт запись. Нажми квадрат для остановки.';resizeComposer();
-    }catch(e){if(stream)stream.getTracks().forEach(t=>t.stop());if(recording?.stream===stream)stopRecording();if(active(g)&&recordRequest===request)status.textContent=recordingError(e,kind);}
+    }catch(e){if(stream)stream.getTracks().forEach(t=>t.stop());if(recording?.stream===stream)stopRecording();if(active(g)&&(recordRequest===request||recording===null&&stream!==null)&&!document.hidden)status.textContent=recordingError(e,kind);}
     finally{if(recordRequest===request)recordRequest=null;if(active(g))resizeComposer();}
   }
   function showChat(chat,jumpUnread=false,targetId=null){
@@ -944,6 +946,7 @@
     recordButton=icon('mic','Записать голосовое',()=>recordMedia(g,'audio'));recordButton.classList.add('nt-send');
     if(window.MediaRecorder&&navigator.mediaDevices?.getUserMedia)recordButton.dataset.supported='1';
     videoButton=icon('camera','Записать видео',()=>recordMedia(g,'video'));videoButton.classList.add('nt-send');
+    if(/\bNPCoreAndroidMedia\/1\b/.test(navigator.userAgent)&&recordButton.dataset.supported)videoButton.dataset.supported='1';
     recordPanel=el('div',undefined,'nt-row');recordPanel.hidden=true;
     const cancelRecording=icon('close','Отменить запись',()=>{stopRecording();setIcon(recordButton,'mic');setIcon(videoButton,'camera');recordButton.setAttribute('aria-label','Записать голосовое');videoButton.setAttribute('aria-label','Записать видео');resizeComposer();status.textContent='Запись отменена';});cancelRecording.classList.add('nt-record-cancel');cancelRecording.hidden=true;
     const composeRow=el('div',undefined,'nt-compose-row');const emojis=action('☺',()=>openMenu('Эмодзи',['😀','😂','❤️','👍','🔥','🎉','😊','😢','🙏','✅'].map(v=>({label:v,run:()=>{const a=input.selectionStart,b=input.selectionEnd;input.setRangeText(v,a,b,'end');input.dispatchEvent(new Event('input'));input.focus();}}))));emojis.setAttribute('aria-label','Эмодзи');emojis.classList.add('nt-icon');composeRow.append(attachButton,emojis,input,cancelRecording,recordButton,videoButton,sendButton);
@@ -970,13 +973,13 @@
     if(window.NPCoreAndroidUid!==nativeOwner||typeof id!=='string'||!/^-?[1-9][0-9]{0,18}$/.test(id)||document.hidden)return false;
     if(document.querySelector('.modal-overlay.show,.workspace-sheet,#workspace-sheet,#records-sheet,#attach-lightbox'))return false;
     if(document.getElementById('np-assistant-dialog')?.open)return false;
-    if(dialog.open&&(busy||recording||preparingUpload||selectedFile||editing||viewer||menu))return false;
+    if(dialog.open&&(busy||recording||recordRequest||preparingUpload||selectedFile||editing||viewer||menu))return false;
     if(!dialog.open)open();
     const g=epoch;
     void (async()=>{
       try{
         const [selected,catalog]=await lists();
-        if(!active(g)||busy||recording||preparingUpload||selectedFile||editing||viewer||menu)return;
+        if(!active(g)||busy||recording||recordRequest||preparingUpload||selectedFile||editing||viewer||menu)return;
         const chat=catalog.find(c=>c.peer_id===id);
         if(!chat||!selected.some(c=>c.peer_id===id)){status.textContent='Чат больше не выбран в NPCore.';return;}
         showChat(chat);
