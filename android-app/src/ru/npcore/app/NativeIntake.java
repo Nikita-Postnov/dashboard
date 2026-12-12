@@ -57,7 +57,16 @@ final class NativeIntake {
         try{
             if(QUICK.equals(action)){
                 Uri uri=intent.getData();
-                if(uri==null||!"npcore".equals(uri.getScheme())||!"quick".equals(uri.getAuthority())||uri.getQuery()!=null||uri.getFragment()!=null||uri.getPathSegments().size()!=1)return;
+                if(uri==null||!"npcore".equals(uri.getScheme())||!"quick".equals(uri.getAuthority())||uri.getQuery()!=null||uri.getFragment()!=null)return;
+                if(uri.getPathSegments().size()==2&&"chat".equals(uri.getPathSegments().get(0))){
+                    String peer=uri.getLastPathSegment();
+                    if(peer!=null&&peer.matches("-?[1-9][0-9]{0,18}")){
+                        Long.parseLong(peer);
+                        pending=new Request("chat",peer,new ArrayList<>());
+                    }
+                    return;
+                }
+                if(uri.getPathSegments().size()!=1)return;
                 String value=uri.getLastPathSegment();
                 if(mode(value))pending=new Request(value,"",new ArrayList<>());
                 return;
@@ -87,6 +96,10 @@ final class NativeIntake {
     void pump(WebView view){
         if(closed||pending==null||running||choice!=null||view==null||!gate.ready(view))return;
         final Request request=pending;pending=null;
+        if("chat".equals(request.mode)){
+            view.evaluateJavascript("Boolean(window.NPCoreTelegramOpenPeer&&window.NPCoreTelegramOpenPeer("+JSONObject.quote(request.text)+"))",result->{if(!"true".equals(result)&&gate.ready(view))notice("Открой нужный чат вручную.");});
+            return;
+        }
         if(request.mode!=null){start(view,request,request.mode);return;}
         String detail=request.uris.size()+" вложений";
         if(!request.text.isEmpty())detail+=" · текст "+request.text.length()+" симв.";
