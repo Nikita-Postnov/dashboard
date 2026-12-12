@@ -131,6 +131,12 @@ def quote(m):
             "sender_name": sender_name(m)}
 
 
+def formats(m):
+    kinds = {"MessageEntityBold": "bold", "MessageEntityItalic": "italic", "MessageEntityCode": "code", "MessageEntityPre": "pre", "MessageEntityStrike": "strike", "MessageEntityUnderline": "underline"}
+    return [{"kind": kinds[type(e).__name__], "offset": e.offset, "length": e.length}
+            for e in (getattr(m, "entities", None) or []) if type(e).__name__ in kinds][:100]
+
+
 def message(m):
     a = attachment(m)
     group = getattr(m, "grouped_id", None)
@@ -142,7 +148,7 @@ def message(m):
             "reply_external": getattr(getattr(m, "reply_to", None), "reply_to_peer_id", None) is not None,
             "forwarded": bool(getattr(m, "fwd_from", None)),
             "edited": bool(getattr(m, "edit_date", None)),
-            "pinned": bool(getattr(m, "pinned", False)),
+            "pinned": bool(getattr(m, "pinned", False)), "formats": formats(m),
             "reactions": [{"emoji": r.reaction.emoticon, "count": r.count, "chosen": getattr(r, "chosen_order", None) is not None}
                           for r in (getattr(getattr(m, "reactions", None), "results", None) or [])
                           if isinstance(getattr(getattr(r, "reaction", None), "emoticon", None), str)][:20],
@@ -489,6 +495,10 @@ class Bridge:
             return {"ok": True}
         if op in ("send", "edit"):
             body = req.get("text")
+            fmt = req.get("format")
+            if fmt not in (None, "markdown"):
+                raise ValueError()
+            parse_mode = "md" if fmt == "markdown" else None
             if type(body) is not str or not body.strip() or len(body) > 4096:
                 raise ValueError()
             mid = req.get("message_id" if op == "edit" else "reply_to")
@@ -500,9 +510,9 @@ class Bridge:
             if not selected(self.directory, owner, peer):
                 raise Denied()
             if op == "edit":
-                result = await self.client.edit_message(entity, mid, body, parse_mode=None)
+                result = await self.client.edit_message(entity, mid, body, parse_mode=parse_mode)
             else:
-                result = await self.client.send_message(entity, body, reply_to=mid, parse_mode=None)
+                result = await self.client.send_message(entity, body, reply_to=mid, parse_mode=parse_mode)
             return {"message": message(result)}
         mid = number(req.get("message_id"), 1, 2147483647)
         old = await self.client.get_messages(entity, ids=mid)
