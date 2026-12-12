@@ -18,7 +18,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.concurrent.TimeUnit;
 
-/** Periodic, opt-in, generic notifications; never persist message text or chat titles. */
+/** Periodic opt-in notifications; never persist message text or chat titles in app storage. */
 public final class TelegramNotifyJob extends JobService {
     private static final int PERIODIC = 7221, IMMEDIATE = 7222, NOTICE = 7223;
     private static final String CHANNEL = "npcore-telegram";
@@ -36,6 +36,23 @@ public final class TelegramNotifyJob extends JobService {
     }
     private static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("telegram-notify", Context.MODE_PRIVATE);
+    }
+    static String previewMode(Context c) {
+        try {
+            String mode = c.getSharedPreferences("npcore_native_privacy_v1", Context.MODE_PRIVATE).getString("notification_preview", "hidden");
+            return "full".equals(mode) || "sender".equals(mode) || "none".equals(mode) ? mode : "hidden";
+        } catch (RuntimeException e) { return "hidden"; }
+    }
+    static synchronized boolean setPreviewMode(Context c, String mode) {
+        if (!"ru.npcore.app".equals(c.getPackageName()) ||
+            !("hidden".equals(mode) || "sender".equals(mode) || "full".equals(mode) || "none".equals(mode))) return false;
+        try {
+            if (!c.getSharedPreferences("npcore_native_privacy_v1", Context.MODE_PRIVATE).edit().putString("notification_preview",mode).commit()) return false;
+            NotificationManager nm = c.getSystemService(NotificationManager.class);
+            if (nm != null) nm.cancel(NOTICE);
+            if (!"none".equals(mode)) immediate(c);
+            return true;
+        } catch (RuntimeException e) { warn(e); return false; }
     }
     private static void warn(RuntimeException e) {
         android.util.Log.w("NPCoreTelegramNotify", "Scheduler unavailable: " + e.getClass().getSimpleName());
@@ -70,7 +87,7 @@ public final class TelegramNotifyJob extends JobService {
         }
     }
     static void immediate(Context c) {
-        if (!allowed(c) || !enabled(c)) return;
+        if (!allowed(c) || !enabled(c) || "none".equals(previewMode(c))) return;
         try {
             JobScheduler js = c.getSystemService(JobScheduler.class);
             if (js == null || js.getPendingJob(IMMEDIATE) != null) return;
@@ -91,7 +108,8 @@ public final class TelegramNotifyJob extends JobService {
         } catch (RuntimeException e) { warn(e); }
     }
     @Override public boolean onStartJob(JobParameters params) {
-        if (!enabled(this) || !allowed(this)) return false;
+        final String preview = previewMode(this);
+        if (!enabled(this) || !allowed(this) || "none".equals(preview)) return false;
         running.put(params, Boolean.TRUE);
         new Thread(() -> {
             boolean retry = false;
@@ -100,9 +118,9 @@ public final class TelegramNotifyJob extends JobService {
                 if (saved == null) { disable(this); }
                 else {
                     JSONObject result = (JSONObject) Api.request(saved.getString("origin"),
-                        "telegram/notification-status", saved.getString("token"), null);
+                        "telegram/notification-status", saved.getString("token"), null, preview);
                     synchronized (TelegramNotifyJob.class) {
-                        if (running.containsKey(params) && enabled(this) && allowed(this) && saved.toString().equals(String.valueOf(new Credentials(this).load()))) process(result);
+                        if (running.containsKey(params) && enabled(this) && allowed(this) && preview.equals(previewMode(this)) && saved.toString().equals(String.valueOf(new Credentials(this).load()))) process(result, preview);
                     }
                 }
             } catch (Api.HttpError e) {
@@ -116,13 +134,14 @@ public final class TelegramNotifyJob extends JobService {
         return true;
     }
     @Override public boolean onStopJob(JobParameters params) { running.remove(params); return enabled(this); }
-    private void process(JSONObject result) throws Exception {
+    private void process(JSONObject result, String preview) throws Exception {
         JSONArray chats = result.getJSONArray("chats");
         SharedPreferences p = prefs(this);
         JSONObject previous = new JSONObject(p.getString("seen", "{}"));
         JSONObject next = new JSONObject();
         int unread = 0;
-        boolean changed = false;
+        int changed = 0;
+        JSONObject latest = null;
         for (int i=0; i<chats.length(); i++) {
             JSONObject item = chats.getJSONObject(i);
             String peer = item.getString("peer_id");
@@ -132,20 +151,30 @@ public final class TelegramNotifyJob extends JobService {
             next.put(peer, last);
             if (count > 0) {
                 unread += Math.min(count, 100000);
-                if (previous.has(peer) && last > previous.optLong(peer)) changed = true;
+                if (previous.has(peer) && last > previous.optLong(peer)) { changed++; latest = item; }
             }
         }
         if (!p.edit().putString("seen", next.toString()).commit()) return;
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (unread == 0) { nm.cancel(NOTICE); return; }
-        if (!changed) return;
+        if (changed == 0) return;
+        String title = "NPCore", text = "Новые сообщения Telegram";
+        if (changed == 1 && latest != null && ("sender".equals(preview) || "full".equals(preview))) {
+            String name = latest.optString("title", "");
+            if (!name.isEmpty() && name.length() <= 256) title = name;
+            if ("full".equals(preview)) {
+                String body = latest.optString("text", "");
+                if (!body.isEmpty() && body.length() <= 512) text = body;
+            }
+        }
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Telegram — выбранные чаты",
             NotificationManager.IMPORTANCE_DEFAULT));
         Intent launch = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent open = PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification note = new Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
-            .setContentTitle("NPCore").setContentText("Новые сообщения Telegram")
+            .setContentTitle(title).setContentText(text)
+            .setLocalOnly(true)
             .setVisibility(Notification.VISIBILITY_SECRET).setContentIntent(open)
             .setAutoCancel(true).setOnlyAlertOnce(false).build();
         nm.notify(NOTICE, note);
