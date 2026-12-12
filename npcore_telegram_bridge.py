@@ -10,6 +10,7 @@ import json
 import os
 import sqlite3
 import stat
+import subprocess
 import secrets
 import time
 from contextlib import asynccontextmanager, AsyncExitStack
@@ -21,6 +22,68 @@ MAX_PREVIEW = 2 * 1024 * 1024
 MAX_AVATAR = 256 * 1024
 MAX_REQUEST = 12 * 1024 * 1024
 MAX_RESPONSE = 12 * 1024 * 1024
+
+
+def normalize_capture(raw, name, kind):
+    """Bounded local conversion of browser media; no persistent files or network inputs."""
+    if kind not in ("audio", "video"):
+        raise ValueError()
+    ext = name.rsplit(".", 1)[-1].lower()
+    if ext not in (("ogg", "webm", "m4a") if kind == "audio" else ("webm", "mp4")):
+        raise ValueError()
+    if ext == "ogg":
+        if not raw.startswith(b"OggS") or b"OpusHead" not in raw[:256]:
+            raise ValueError()
+        demux = "ogg"
+    elif ext == "webm":
+        if not raw.startswith(bytes.fromhex("1a45dfa3")):
+            raise ValueError()
+        demux = "matroska"
+    else:
+        if len(raw)<12 or raw[4:8]!=b"ftyp":
+            raise ValueError()
+        demux = "mov"
+    fd = os.memfd_create("npcore-capture", os.MFD_CLOEXEC)
+    try:
+        args = ["/usr/bin/ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                "-protocol_whitelist", "pipe,file", "-threads", "1", "-f", demux, "-i", "pipe:0",
+                "-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn", "-filter_threads", "1",
+                "-map", "0:a:0"]
+        if kind == "audio":
+            args += ["-vn", "-t", "120", "-ac", "1", "-ar", "48000", "-c:a", "libopus", "-b:a", "48k", "-f", "ogg"]
+        else:
+            args += ["-map", "0:v:0", "-t", "45", "-vf", "crop=min(iw\\,ih):min(iw\\,ih),scale=384:384,setsar=1,fps=20",
+                     "-c:v", "libx264", "-threads", "1", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                     "-b:v", "550k", "-maxrate", "650k", "-bufsize", "1300k",
+                     "-c:a", "aac", "-b:a", "64k", "-ac", "1", "-movflags", "+faststart", "-f", "mp4"]
+        args += ["-fs", str(MAX_FILE), "/proc/self/fd/"+str(fd)]
+        subprocess.run(args, input=raw, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       pass_fds=(fd,), timeout=25, check=True)
+        size = os.fstat(fd).st_size
+        if not 0 < size < MAX_FILE:
+            raise ValueError()
+        os.lseek(fd,0,os.SEEK_SET)
+        with os.fdopen(os.dup(fd),"rb") as f:
+            data=f.read(MAX_FILE+1)
+        probe=subprocess.run(["/usr/bin/ffprobe","-v","error","-protocol_whitelist","file",
+                              "-show_entries","format=duration:stream=codec_type,codec_name,width,height",
+                              "-of","json","/proc/self/fd/"+str(fd)], pass_fds=(fd,), stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, timeout=5, check=True)
+        info=json.loads(probe.stdout)
+        duration=float(info["format"]["duration"])
+        if not 0 < duration <= (121 if kind=="audio" else 46):
+            raise ValueError()
+        streams=info["streams"]
+        if kind=="audio":
+            if len(streams)!=1 or streams[0]["codec_name"]!="opus" or not data.startswith(b"OggS"):
+                raise ValueError()
+        elif not any(s.get("codec_name")=="h264" and s.get("width")==s.get("height")==384 for s in streams) or not any(s.get("codec_name")=="aac" for s in streams):
+            raise ValueError()
+        return data, max(1, int(duration+0.5))
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
+        raise ValueError("Recording conversion failed") from None
+    finally:
+        os.close(fd)
 
 
 class Denied(Exception):
@@ -645,6 +708,9 @@ class Bridge:
             name, encoded = req.get("name"), req.get("base64")
             caption, voice = req.get("text", ""), req.get("voice", False)
             force_document = req.get("force_document", False)
+            capture = req.get("capture")
+            if capture not in (None, "audio", "video") or (capture is not None and (voice or force_document)):
+                raise ValueError()
             if type(force_document) is not bool or (voice and force_document):
                 raise ValueError()
             if (type(name) is not str or not 1 <= len(name) <= 160 or
@@ -665,11 +731,24 @@ class Bridge:
                     raise Denied()
             if not selected(self.directory, owner, peer):
                 raise Denied()
+            extra = {}
+            if capture:
+                raw, duration = await asyncio.to_thread(normalize_capture, raw, name, capture)
+                from telethon.tl.types import DocumentAttributeAudio, DocumentAttributeVideo
+                if capture == "audio":
+                    name, voice = "voice.ogg", True
+                    extra = {"attributes": [DocumentAttributeAudio(duration=duration, voice=True)], "mime_type": "audio/ogg"}
+                else:
+                    name = "video.mp4"
+                    extra = {"video_note": True, "supports_streaming": True, "mime_type": "video/mp4",
+                             "attributes": [DocumentAttributeVideo(duration=duration, w=384, h=384, round_message=True, supports_streaming=True)]}
+                if not selected(self.directory, owner, peer):
+                    raise Denied()
             stream = io.BytesIO(raw)
             stream.name = name
             # An attachment is a complete message, even with no caption.
             replay, result = await self.outgoing(req, lambda: self.client.send_file(entity, stream, caption=caption if caption.strip() else "",
-                reply_to=reply, voice_note=voice, parse_mode=None, **({"force_document": True} if force_document else {})))
+                reply_to=reply, voice_note=voice, parse_mode=None, **extra, **({"force_document": True} if force_document else {})))
             if replay:
                 return {"ok": True, "deduplicated": True}
             return {"message": message(result)}
