@@ -13,6 +13,7 @@ function setup(owner=true){
   w.fetch=async (url,options)=>{
     const payload=JSON.parse(options.body);calls.push({url,payload});
     if(url.endsWith('/context'))return {ok:true,json:async()=>({counts:{tasks:{open:1,overdue:1,high_priority:0}},suggestions:[{label:'Просроченная задача',text:'<img src=x onerror=alert(1)>'}],context:JSON.stringify({date_moscow:'2026-12-12',counts:Object.fromEntries(payload.sections.map(k=>[k,k==='tasks'?{open:1,overdue:1,high_priority:0}:k==='reminders'?{active:2,due_before_end_of_day:1}:{returned_recent:1}])),selected_examples:payload.include_text?Object.fromEntries(payload.sections.map(k=>[k,[{text:'Текст '+k}]])): {}})})};
+    if(url.endsWith('/reminder-lookup'))return {ok:true,json:async()=>({handled:true,text:'13.12.2026 в 00:05 — Synthetic call',model:'NPCore · данные из расписания'})};
     if(url.endsWith('/ask'))return {ok:true,json:async()=>({text:payload.question==='format test'?'**План**\n- Первое дело\n- <img src=x onerror=alert(1)>':'<img src=x onerror=alert(1)>',model:'synthetic'})};
     if(url.endsWith('/automation')){
       const rules={daily:{enabled:false,time:'08:00'},weekly:{enabled:false,time:'09:00',weekday:0},overdue:{enabled:false,time:'18:00'}};
@@ -249,5 +250,36 @@ test('answer formatting uses safe DOM and preserves original text in drafts',asy
    assert.doesNotMatch(answer.textContent,/\*\*/);
    await press('Ответ в черновик задачи');
    assert.equal(drafts[0].text,'**План**\n- Первое дело\n- <img src=x onerror=alert(1)>');
+ }finally{dom.window.close();}
+});
+
+test('direct reminder dates are rendered from local lookup without external consent or AI',async()=>{
+ const {dom,w,calls,press,consent}=setup();
+ try{
+   await press('NPCore AI · Помощник и правила');await press('💬 Спросить помощника');
+   const question=w.document.querySelector('[data-page=ask] textarea');
+   question.value='Какие у меня ближайшие напоминания?';question.dispatchEvent(new w.Event('input'));
+   assert.equal(consent().checked,false);assert.equal(consent().closest('label').hidden,true);
+   await press('Отправить вопрос');
+   assert.deepEqual(calls.at(-1).payload,{question:'Какие у меня ближайшие напоминания?'});
+   assert.ok(calls.at(-1).url.endsWith('/reminder-lookup'));
+   assert.ok(!calls.some(x=>x.url.endsWith('/ask')));
+   assert.match(w.document.querySelector('.na-answer').textContent,/13\.12\.2026 в 00:05/);
+   question.value='Привет';question.dispatchEvent(new w.Event('input'));
+   assert.equal(consent().closest('label').hidden,false);
+   await press('Отправить вопрос');assert.ok(!calls.some(x=>x.url.endsWith('/ask')));
+ }finally{dom.window.close();}
+});
+test('reminder lookup respects excluded sources and selected message mode',async()=>{
+ const {dom,w,calls,press,consent}=setup();
+ try{
+   await press('NPCore AI · Помощник и правила');await press('💬 Спросить помощника');
+   const page=w.document.querySelector('[data-page=ask]');
+   [...page.querySelectorAll('label')].find(x=>x.textContent==='Мои напоминания').querySelector('input').click();
+   for(let i=0;i<5;i++)await tick();
+   const question=page.querySelector('textarea');question.value='Ближайшие напоминания';question.dispatchEvent(new w.Event('input'));
+   assert.equal(consent().closest('label').hidden,false);
+   await press('Отправить вопрос');
+   assert.ok(!calls.some(x=>x.url.endsWith('/reminder-lookup')));
  }finally{dom.window.close();}
 });

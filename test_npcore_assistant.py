@@ -139,3 +139,55 @@ def test_selected_text_includes_actual_tasks_and_upcoming_active_reminders():
     assert "PRIVATE paused" not in result["context"]
     assert "PRIVATE note" not in result["context"]
     assert "never send" not in result["context"]
+
+@pytest.mark.parametrize("question,mode", [
+    ("Какие у меня ближайшие напоминания?", "upcoming"),
+    ("Ближайшие напоминания", "upcoming"),
+    ("Покажи напоминания на завтра", "завтра"),
+    ("Какие напоминания на сегодня?", "сегодня"),
+    ("Напоминания на неделю", "week"),
+    ("Что мне сделать сегодня?", None),
+    ("Придумай напоминания", None),
+])
+def test_exact_reminder_intent(question, mode):
+    assert S.reminder_intent(question) == mode
+
+
+def test_reminder_lookup_uses_fresh_owner_data_not_gpt(monkeypatch):
+    now = int(datetime(2026, 12, 12, 23, 55, tzinfo=S.MSK).timestamp())
+    expected = int(datetime(2026, 12, 13, 0, 5, tzinfo=S.MSK).timestamp())
+    context = ContextVar("exact_uid", default=None)
+    read = []
+    async def require(request, ns):
+        if request.headers.get("x-test") != "owner":
+            raise HTTPException(403)
+        return 42
+    async def reminders(request):
+        assert request.state.uid == context.get() == 42
+        read.append(True)
+        return {"items": [
+            {"text":"Synthetic call", "status":"active", "next_run_utc_ts":expected},
+            {"text":"Synthetic paused", "status":"paused", "next_run_utc_ts":expected},
+            {"text":"Synthetic completed", "status":"active", "next_run_utc_ts":expected, "precompleted_due_ts":expected},
+            {"text":"Synthetic next day", "status":"active", "next_run_utc_ts":expected+86400},
+        ]}
+    async def forbidden(*args, **kwargs):
+        raise AssertionError("External AI must not run")
+    monkeypatch.setattr(S.access, "require_owner", require)
+    monkeypatch.setattr(S.time, "time", lambda: now)
+    app = FastAPI()
+    S.register(app, {"_REQ_UID":context, "api_reminders_list":reminders, "api_gpt":forbidden})
+    client = TestClient(app)
+    url = "/api/android/assistant/reminder-lookup"
+    headers = {"x-test":"owner"}
+    assert client.post(url, json={"question":"Ближайшие напоминания"}).status_code == 403
+    assert client.post(url, headers=headers, json={"question":"Привет"}).json() == {"handled":False}
+    assert not read
+    data = client.post(url, headers=headers, json={"question":"Напоминания на завтра"}).json()
+    assert data["handled"] is True
+    assert "13.12.2026 в 00:05 — Synthetic call" in data["text"]
+    assert "14.12.2026" not in data["text"]
+    assert "Synthetic paused" not in data["text"]
+    assert "Synthetic completed" not in data["text"]
+    assert len(read) == 1
+    assert context.get() is None
