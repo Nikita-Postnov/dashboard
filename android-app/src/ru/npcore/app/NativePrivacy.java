@@ -30,6 +30,7 @@ final class NativePrivacy {
     private AlertDialog settings, confirmation;
     private CancellationSignal pending;
     private boolean promptRunning;
+    private Runnable deferredStartup;
 
     NativePrivacy(Activity activity, Runnable captureChanged) {
         this.activity = activity;
@@ -102,13 +103,23 @@ final class NativePrivacy {
             unlock.setEnabled(!promptRunning);
         }
     }
+    void startWhenUnlocked(Runnable action) {
+        deferredStartup = action;
+        runDeferredStartup();
+    }
+    private void runDeferredStartup() {
+        if (closed || locked || !resumed || deferredStartup == null) return;
+        Runnable action = deferredStartup;
+        deferredStartup = null;
+        action.run();
+    }
     void resume() {
         if (closed) return;
         resumed = true;
         updateRecents();
         apply();
         if (locked) requestUnlock();
-        else captureChanged.run();
+        else { runDeferredStartup(); captureChanged.run(); }
     }
     void pause() {
         resumed = false;
@@ -123,6 +134,7 @@ final class NativePrivacy {
     }
     void destroy() {
         closed = true;
+        deferredStartup = null;
         if (confirmation != null) confirmation.dismiss();
         if (settings != null) settings.dismiss();
         CancellationSignal signal = pending;
@@ -145,7 +157,7 @@ final class NativePrivacy {
             locked = false;
             updateRecents();
             apply();
-            if (resumed) captureChanged.run();
+            if (resumed) { runDeferredStartup(); captureChanged.run(); }
         }, () -> { if (status != null) status.setText("Подтверди личность для доступа к NPCore"); });
     }
     private void authenticate(String title, Runnable success, Runnable failure) {
