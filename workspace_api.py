@@ -245,12 +245,17 @@ def register(app, env):
             raw.extend(part)
         try:
             body = json.loads(raw)
-            if not isinstance(body, dict) or set(body) != {"kind", "text", "request_id"}:
+            if not isinstance(body, dict) or set(body) not in (
+                    {"kind", "text", "request_id"}, {"kind", "text", "request_id", "record_id", "revision"}):
                 raise ValueError()
             kind, text, token = body["kind"], body["text"], body["request_id"]
             if kind not in ("note", "todo") or type(text) is not str or not 1 <= len(text.strip()) <= 4000 or len(text) > 4000:
                 raise ValueError()
             if type(token) is not str or not re.fullmatch(r"[a-f0-9]{32}", token):
+                raise ValueError()
+            editing = "record_id" in body
+            if editing and (type(body["record_id"]) is not int or not 1 <= body["record_id"] <= 2**63-1
+                            or type(body["revision"]) is not str or not re.fullmatch(r"[a-f0-9]{64}", body["revision"])):
                 raise ValueError()
         except (ValueError, TypeError):
             raise HTTPException(422, "Некорректная запись") from None
@@ -264,7 +269,32 @@ def register(app, env):
         reset = context.set(uid)
         try:
             path = "/api/notes" if kind == "note" else "/api/todos"
-            result = await create({"path": path, "body": {"text": text.strip()}, "request_id": token}, request)
+            if not editing:
+                result = await create({"path": path, "body": {"text": text.strip()}, "request_id": token}, request)
+            else:
+                import record_history
+                rid, revision = body["record_id"], body["revision"]
+                async def edit():
+                    current = env["_record_features"].get(uid, kind, rid)
+                    if kind == "note" and current.get("collection") == "memes":
+                        raise HTTPException(404, "Запись недоступна")
+                    original = {k: v for k, v in current.items() if k != "type"}
+                    if record_history.revision(original, kind, current.get("list")) != revision:
+                        return JSONResponse({"ok": False, "conflict": True, "review": True}, status_code=409)
+                    value = {"text": text.strip(), "expected_text": current.get("text", "")}
+                    if kind == "note":
+                        tags = current.get("tags", [])
+                        if not isinstance(tags, list):
+                            raise ValueError("Теги требуют проверки")
+                        value.update(tags=tags, expected_tags=tags)
+                        return await env["api_note_update"](rid, value, request)
+                    value.update(list=current["list"], expected_list=current["list"],
+                                 expected_done=bool(current.get("done")),
+                                 expected_planning={"priority": current.get("priority", "normal"),
+                                                    "deadline_at": current.get("deadline_at")},
+                                 expected_subtasks=current.get("subtasks", []))
+                    return await env["api_todo_update"](rid, value, request)
+                result = await receipt("/api/android/offline-edit", body, token, request, edit)
             result.headers["Cache-Control"] = "no-store"
             return result
         finally:
