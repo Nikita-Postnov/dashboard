@@ -47,6 +47,7 @@ public final class MainActivity extends Activity {
     private boolean offlineSyncRunning;
     private android.net.ConnectivityManager.NetworkCallback offlineNetwork;
     private Runnable queueRefresh;
+    private AlertDialog offlineEditForm;
     private boolean onlineForQueue(){
         try{
             android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
@@ -984,6 +985,8 @@ public final class MainActivity extends Activity {
         body.setText(item.optString("text"));body.setMinLines(3);
         AlertDialog form=new AlertDialog.Builder(this).setTitle("Офлайн-правка текста").setView(body)
             .setNegativeButton("Отмена",null).setPositiveButton("В очередь",null).create();
+        offlineEditForm=form;
+        form.setOnDismissListener(d->{if(offlineEditForm==form)offlineEditForm=null;});
         form.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         form.show();
         form.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
@@ -1057,6 +1060,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onPause() {
         quickResumed=false;
+        if(offlineEditForm!=null)offlineEditForm.dismiss();
         stopOfflineNetwork();
         if(nativeIntake!=null)nativeIntake.pause();
         if(nativePrivacy!=null)nativePrivacy.pause();
@@ -1069,6 +1073,7 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy() {
+        if(offlineEditForm!=null)offlineEditForm.dismiss();
         stopOfflineNetwork();queueRefresh=null;
         if(nativeIntake!=null)nativeIntake.destroy();
         if(nativePrivacy!=null)nativePrivacy.destroy();
