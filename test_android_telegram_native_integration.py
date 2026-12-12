@@ -23,7 +23,7 @@ def test_owner_native_components_and_shortcut_destinations():
         "npcore://quick/todo","npcore://quick/note","npcore://quick/reminder","npcore://quick/expense"}
     assert all(s.find("intent").get(A+"targetPackage") == "ru.npcore.app" for s in shortcuts)
     release = (APP / "build-direct-release.sh").read_text()
-    assert 'for name in ("WIDGET", "ACTIONS")' in release
+    assert 'for name in ("WIDGET", "ACTIONS", "LIVE_PERMISSIONS", "LIVE_SERVICE")' in release
     assert 'assert count == 1' in release
 
 
