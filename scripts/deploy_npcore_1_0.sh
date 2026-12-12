@@ -145,7 +145,21 @@ worktree=1
     if [ -d "$repo/node_modules/jsdom" ] && [ -d "$repo/node_modules/fake-indexeddb" ]; then
         export NODE_PATH="$repo/node_modules"
     fi
-    bash scripts/preflight_npcore_1_0.sh
+    if ! node -e "require.resolve('jsdom');require.resolve('fake-indexeddb')" >/dev/null 2>&1; then
+        timeout 240 npm ci --ignore-scripts --no-audit --no-fund
+    fi
+    isolated=$(mktemp -d "$stage/.private-test.XXXXXX")
+    mkdir -m 700 "$isolated/bot" "$isolated/userbot" "$isolated/npcore" "$isolated/config"
+    unshare --mount --net --propagation private --fork /bin/bash -s -- "$isolated" <<'ISOLATED'
+set -Eeuo pipefail
+mount --bind "$1/bot" /root/telegram_bot/Data
+mount --bind "$1/userbot" /root/tg_userbot/Data
+mount --bind "$1/npcore" /var/lib/npcore
+mount --bind "$1/config" /root/.config/npcore
+echo ISOLATED_PRODUCTION_DATA_AND_NETWORK=PASS
+bash scripts/preflight_npcore_1_0.sh
+ISOLATED
+    rm -rf -- "$isolated"
 )
 export ANDROID_SDK_ROOT="$sdk"
 export NPCORE_APP_ORIGIN=https://45-15-252-19.sslip.io
