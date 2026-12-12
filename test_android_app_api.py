@@ -63,9 +63,13 @@ def test_exact_scope_and_no_cross_credentials(client):
     assert client.get("/api/android/session", headers=signed()).status_code == 401
     assert client.get("/api/android/session", params={"token": auth["Authorization"][7:]}).status_code == 401
     assert client.get("/api/desk/reminders", headers=auth).status_code == 401
-    assert client.get("/api/android/devices", headers=signed(12345)).status_code == 403
+    other_devices = client.get("/api/android/devices", headers=signed(12345))
+    assert other_devices.status_code == 200 and other_devices.json() == {"devices": []}
+    assert client.get("/api/android/devices", headers=signed(99999)).status_code == 403
     assert client.post("/api/android/code", headers=signed(12345)).status_code == 403
-    assert client.post("/api/android/revoke", headers=signed(12345), json={"device_id": device_id}).status_code == 403
+    other_revoke = client.post("/api/android/revoke", headers=signed(12345), json={"device_id": device_id})
+    assert other_revoke.status_code == 200 and other_revoke.json() == {"ok": False}
+    assert client.get("/api/android/devices", headers=signed()).json()["devices"][0]["id"] == device_id
     assert client.get("/api/android/session", headers=auth).status_code == 200
 
 
@@ -100,8 +104,19 @@ def test_full_session_scope_and_revocation(client, monkeypatch):
     legacy, _ = enroll(client)
     assert client.post("/api/android/full/web-session", headers=legacy).status_code == 401
     assert client.post("/api/android/full/code", headers=signed(), json={}).status_code == 422
-    assert client.post("/api/android/full/code", headers=signed(12345),
+    assert client.post("/api/android/full/code", headers=signed(99999),
                        json={"confirm_full_access": True}).status_code == 403
+    user_code = client.post("/api/android/full/code", headers=signed(12345),
+                            json={"confirm_full_access": True})
+    assert user_code.status_code == 200
+    user_pair = client.post("/api/android/full/user-pair",
+                            json={"code":user_code.json()["code"],"name":"Registered user"})
+    assert user_pair.status_code == 200
+    user_auth = {"Authorization":"Bearer " + user_pair.json()["token"]}
+    assert client.post("/api/android/full/user-web-session", headers=user_auth).json()["uid"] == 12345
+    user_cookie = {"Cookie": A.FULL_COOKIE + "=" + user_pair.json()["token"]}
+    for restricted in ("/api/users","/api/system","/api/vault/meta"):
+        assert client.get(restricted,headers=user_cookie).status_code == 403
     response = client.post("/api/android/full/code", headers=signed(),
                            json={"confirm_full_access": True})
     assert response.status_code == 200

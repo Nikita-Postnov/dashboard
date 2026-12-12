@@ -51,7 +51,9 @@ def test_release_versions_and_separate_user_variant():
     test = (ROOT / "android-app/build-direct-test.sh").read_text()
     server = (ROOT / "android_app_api.py").read_text()
     assert "version_code=23" in release and "version_name=1.0.3" in release
-    assert "version_code=5" in release and "version_name=1.0.2" in release
+    user_variant = release.split("  user)", 1)[1].split("    ;;", 1)[0]
+    assert "version_code=6" in user_variant and "version_name=1.0.3" in user_variant
+    assert "package=ru.npcore.user" in user_variant
     assert "--version-code 23" in test and "--version-name 1.0.3" in test
     assert "/1.0.3/NPCore_1.0.3.apk" in server
-    assert "/user/1.0.2/NPCore_User_1.0.2.apk" in server
+    assert "/user/1.0.3/NPCore_User_1.0.3.apk" in server
