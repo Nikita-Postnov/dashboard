@@ -74,5 +74,5 @@ def test_owner_manifest_and_shortcuts():
     assert all(x.get(A+"icon") == "@mipmap/npcore_adaptive" for x in shortcuts)
     release = (ROOT / "build-direct-release.sh").read_text()
     assert "version_code=21" in release and "version_name=1.0.1" in release
-    assert "version_code=3" in release and "version_name=0.3.2" in release
-    assert ".replace('@mipmap/npcore_adaptive', '@mipmap/npcore_launcher')" in release
+    assert "version_code=4" in release and "version_name=1.0.1" in release
+    assert "replace('@mipmap/npcore_adaptive" not in release
