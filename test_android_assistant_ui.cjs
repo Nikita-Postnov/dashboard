@@ -23,7 +23,7 @@ function setup(owner=true){
   w.NPCoreNativeQuick={begin:value=>{drafts.push(value);return true;},finish:()=>true};
   w.eval(code);
   const press=async text=>{const b=[...w.document.querySelectorAll('button')].find(x=>(x.textContent===text||x.firstChild?.textContent===text)&&!x.closest('[hidden]'));assert.ok(b,text);b.click();for(let i=0;i<5;i++)await tick();};
-  const consent=()=>[...w.document.querySelectorAll('#np-assistant-dialog label')].find(x=>x.textContent.includes('Разрешаю передачу')).querySelector('input');
+  const consent=()=>[...w.document.querySelectorAll('#np-assistant-dialog label')].find(x=>x.textContent.includes('Разрешаю отправить')).querySelector('input');
   return {dom,w,calls,drafts,press,consent};
 }
 test('assistant unavailable outside Android identity',()=>{

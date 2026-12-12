@@ -137,7 +137,7 @@
     const dataHint=el('p',undefined,'na-muted');sources.append(dataHint);
     function hint(){
       const any=Object.values(aiSelected).some(x=>x.checked);
-      dataHint.textContent=!any?'Только твой вопрос, без личных записей.':aiInclude.checked?'Учитываются ограниченная выборка текста и сроки выбранных записей.':'Учитывается только количество записей и их состояние. Чтобы помощник знал содержание, включи текст записей.';
+      dataHint.textContent=!any?'Личные записи не добавляются автоматически.':aiInclude.checked?'Учитываются ограниченная выборка текста и сроки выбранных записей.':'Учитывается только количество записей и их состояние. Чтобы помощник знал содержание, включи текст записей.';
       aiInclude.disabled=!any;
     }
     function clearAnswer(){revision++;consent.checked=false;answer.textContent='';model.textContent='';answerPanel.hidden=true;}
@@ -187,7 +187,7 @@
       return result.join('\n');
     }
     async function refresh(){
-      if(busy||!active(g))return;
+      if(!active(g))return;
       invalidate();const current=refreshRevision;
       const sections=Object.keys(selected).filter(k=>selected[k].checked);
       if(!sections.length){
@@ -209,7 +209,7 @@
           suggestions.append(item);
         }
         if(!messageMode){context.value=readableContext(String(result.context||''));contextReady=true;clearAnswer();}
-        status.textContent=currentPage==='summary'?'Сводка готова.':currentPage==='ask'?'Данные готовы к отправке.':'';
+        status.textContent=busy?'Помощник готовит ответ…':currentPage==='summary'?'Сводка готова.':currentPage==='ask'?'Данные готовы к отправке.':'';
       }catch(e){if(active(g)&&current===refreshRevision)status.textContent=e.message||'Не удалось получить данные. Повтори загрузку или отключи источники.';}
       finally{if(contextController===request){contextController=null;refreshBusy=false;if(active(g))updateSend();}}
     }
