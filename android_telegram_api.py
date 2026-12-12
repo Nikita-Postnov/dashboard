@@ -105,7 +105,13 @@ def register(app, ns):
                 "edit": {"peer", "text", "message_id"},
                 "read": {"peer", "message_id"},
                 "delete": {"peer", "message_id", "confirm"},
-                "upload": {"peer", "name", "base64", "text", "voice", "reply_to"},
+                "upload": {"peer", "name", "base64", "text", "voice", "reply_to", "force_document"},
+                "album": {"peer", "files", "text", "reply_to"},
+                "first_unread": {"peer"},
+                "react": {"peer", "message_id", "emoji"},
+                "pin": {"peer", "message_id", "enabled", "confirm"},
+                "schedule": {"peer", "text", "at", "confirm"},
+                "forward_many": {"peer", "message_ids", "target_peer", "confirm"},
                 "download": {"peer", "message_id"},
                 "preview": {"peer", "message_id"},
                 "avatar": {"peer"},
@@ -135,7 +141,7 @@ def register(app, ns):
                 result = {"ok": True}
             else:
                 await asyncio.to_thread(store.require_selected, data["peer"])
-                if op == "forward":
+                if op in ("forward", "forward_many"):
                     access.peer_id(data.get("target_peer"))
                     if data.get("confirm") is not True:
                         raise ValueError()
