@@ -1201,6 +1201,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onPause() {
         quickResumed=false;
+        if(!userEdition()&&web!=null&&trustedWorkspace(web,web.getUrl()))web.evaluateJavascript("if(window.NPCoreTelegramSuspendRecording)window.NPCoreTelegramSuspendRecording()",null);
         loginHandler.removeCallbacks(loginTick);
         if(offlineEditForm!=null)offlineEditForm.dismiss();
         stopOfflineNetwork();
