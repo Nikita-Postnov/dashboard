@@ -892,6 +892,23 @@
     updateTheme();dialog.showModal();
     recordVisit();
     watchAvailable=false;outgoingIds=false;dirty=false;lastRefresh=Date.now();showList();timer=setInterval(()=>{if(!dialog.open||document.hidden)return;if(!watchAvailable)refreshLive(true);else refreshLive();},8000);}
+  window.NPCoreTelegramOpenPeer=id=>{
+    if(window.NPCoreAndroidUid!==nativeOwner||typeof id!=='string'||!/^-?[1-9][0-9]{0,18}$/.test(id)||document.hidden)return false;
+    if(document.querySelector('.modal-overlay.show,.workspace-sheet,#workspace-sheet,#records-sheet,#attach-lightbox'))return false;
+    if(dialog.open&&(busy||recording||preparingUpload||selectedFile||editing||viewer||menu))return false;
+    if(!dialog.open)open();
+    const g=epoch;
+    void (async()=>{
+      try{
+        const [selected,catalog]=await lists();
+        if(!active(g)||busy||recording||preparingUpload||selectedFile||editing||viewer||menu)return;
+        const chat=catalog.find(c=>c.peer_id===id);
+        if(!chat||!selected.some(c=>c.peer_id===id)){status.textContent='Чат больше не выбран в NPCore.';return;}
+        showChat(chat);
+      }catch(e){if(active(g))report(e);}
+    })();
+    return true;
+  };
   window.NPCoreTelegramBack=()=>{if(!dialog.open)return false;if(viewer){closeViewer();return true;}if(menu){closeMenu();return true;}if(!searchBar.hidden){toggleSearch();return true;}if(mode==='list')dialog.close();else showList();return true;};
   dialog.addEventListener('cancel',e=>{if(viewer||menu||!searchBar.hidden||mode!=='list'){e.preventDefault();window.NPCoreTelegramBack();}});
   dialog.addEventListener('close',()=>{flushDrafts();draftsLoaded=false;filterBar?.remove();filterBar=null;epoch++;clearInterval(timer);stopWatch();clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();releaseLocalPreview();clearMedia();closeMenu();rows.clear();drafts.clear();selection.clear();albumFiles=[];selectedFile=null;forceDocument=false;body.replaceChildren();composer.replaceChildren();clearAvatars();chatRows.clear();currentChat=null;status.textContent='';mode='';peer=null;notifyNavigation();});
