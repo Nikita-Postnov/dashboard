@@ -23,6 +23,14 @@ IDLE_SECONDS = 180
 QR_LINK_SECONDS = 300
 QR_HIDE_SECONDS = 3
 
+def qr_trace(slot, event, error=None):
+    # No account IDs, QR tokens, API credentials, session strings or exception messages.
+    if slot.attempt:
+        name = type(error).__name__ if error is not None else "none"
+        name = name if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,80}",name) else "UnknownError"
+        print(f"USER_QR attempt={slot.attempt} event={event} error={name}",flush=True)
+
+
 def fail(status):
     raise HTTPException(status, "User Telegram operation unavailable")
 
@@ -79,6 +87,7 @@ class Slot:
     device: str = ""
     qr: object = None
     qr_deadline: float = 0.0
+    attempt: str = ""
     state: str = "disconnected"
     touched: float = field(default_factory=time.monotonic)
 
@@ -168,6 +177,7 @@ class Manager:
     async def stop_pending(self, slot):
         task = slot.task
         if task:
+            qr_trace(slot,"cancel_requested")
             pending = slot.pending_client
             task.cancel()
             await asyncio.gather(task,return_exceptions=True)
@@ -187,14 +197,21 @@ class Manager:
         keep = False
         wrote = False
         state = "expired"
+        phase = "wait"
         try:
+            qr_trace(slot,"waiting_for_scan")
             for _ in range(24):
                 if time.monotonic()>=deadline:
                     return
                 remaining = min(slot.qr_deadline-time.monotonic(),deadline-time.monotonic())
                 if remaining>0:
                     try:
-                        await qr.wait(timeout=remaining)
+                        accepted = await qr.wait(timeout=remaining)
+                        qr_trace(slot,"telegram_accepted")
+                        if accepted is not None and (getattr(accepted,"id",None)!=uid or getattr(accepted,"bot",False)):
+                            state = "wrong_account"
+                            qr_trace(slot,"accepted_identity_mismatch")
+                            return
                         break
                     except Exception as exc:
                         if not isinstance(exc,asyncio.TimeoutError) and type(exc).__name__!="AuthTokenExpiredError":
@@ -205,29 +222,57 @@ class Manager:
                 remaining = deadline-time.monotonic()
                 if remaining<=QR_HIDE_SECONDS:
                     return
+                phase = "rotate"
+                qr_trace(slot,"token_rotation")
                 await asyncio.wait_for(qr.recreate(),timeout=min(15,remaining))
                 self.publish_qr(slot,qr,deadline)
+                phase = "wait"
             else:
                 return
+            phase = "identity"
+            qr_trace(slot,"identity_check")
             me = await client.get_me()
-            if not me or me.id != uid or me.bot:
-                state = "wrong_account"
+            if me is None:
+                # A successful QR response can precede a usable get_me response.
+                # Retry only this read-only check, never bypass it.
+                for _ in range(2):
+                    await asyncio.sleep(0.5)
+                    me = await client.get_me()
+                    if me is not None:
+                        break
+            if me is None:
+                state = "identity_unavailable"
+                qr_trace(slot,"identity_missing")
                 return
+            if me.id != uid or me.bot:
+                state = "wrong_account"
+                qr_trace(slot,"identity_mismatch")
+                return
+            qr_trace(slot,"identity_verified")
+            phase = "persist"
             async with slot.lock:
                 if slot.task is not asyncio.current_task():
                     return
                 save_key(slot.directory/"session.enc",client.session.save(),self.codec)
                 wrote = True
+                qr_trace(slot,"session_saved")
+                phase = "attach"
                 self.attach(slot,client)
                 keep = True
                 state = "connected"
+                qr_trace(slot,"connected")
         except asyncio.CancelledError:
             state = "disconnected"
+            qr_trace(slot,"cancelled")
             raise
         except Exception as exc:
-            state = "two_factor" if type(exc).__name__=="SessionPasswordNeededError" else "unavailable"
+            state = "two_factor" if type(exc).__name__=="SessionPasswordNeededError" else {
+                "identity":"identity_unavailable","persist":"session_storage_failed","attach":"session_attach_failed"
+            }.get(phase,"unavailable")
+            qr_trace(slot,"failure_"+phase,exc)
         finally:
             if not keep:
+                qr_trace(slot,"cleanup_"+state)
                 if wrote:
                     (slot.directory/"session.enc").unlink(missing_ok=True)
                 try:
@@ -298,10 +343,14 @@ class Manager:
                     return self.pending(slot,device)
                 if await self.load(uid,slot):
                     return {"state":"connected"}
+                slot.attempt = secrets.token_hex(6)
+                qr_trace(slot,"begin")
                 client = self.factory(None)
                 try:
                     await client.connect()
+                    qr_trace(slot,"transport_connected")
                     qr = await client.qr_login()
+                    qr_trace(slot,"token_created")
                     deadline = time.monotonic()+QR_LINK_SECONDS
                     self.publish_qr(slot,qr,deadline)
                     slot.device = device
@@ -309,7 +358,8 @@ class Manager:
                     slot.pending_client = client
                     slot.task = asyncio.create_task(self.wait_qr(uid,slot,client,qr,deadline))
                     return self.pending(slot,device)
-                except BaseException:
+                except BaseException as exc:
+                    qr_trace(slot,"failure_begin",exc)
                     await client.disconnect()
                     raise
             if op=="notification_status":

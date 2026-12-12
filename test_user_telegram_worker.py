@@ -190,3 +190,37 @@ def test_qr_expiry_rotation_and_no_stale_token(tmp_path):
         await call("link_cancel")
         assert client.closed and not (slot.directory/"session.enc").exists()
     asyncio.run(run())
+
+def test_qr_failure_trace_does_not_log_secrets(tmp_path,capsys):
+    async def run():
+        class FailedQR(QR):
+            async def wait(self,timeout=None):
+                raise RuntimeError("PRIVATE_QR_TOKEN_DO_NOT_LOG")
+        c=Client(None)
+        c.qr=FailedQR()
+        m=Manager(tmp_path/"private",lambda _:c,Fernet(Fernet.generate_key()),lambda _:["1"*25]*25)
+        await m.dispatch(42,D1,{"op":"link_begin","confirm":True})
+        task=m.slots[42].task
+        await task
+        assert await m.dispatch(42,D1,{"op":"link_status"})=={"state":"unavailable"}
+        assert c.logged_out and c.closed
+    asyncio.run(run())
+    output=capsys.readouterr().out
+    assert "event=token_created" in output and "event=failure_wait error=RuntimeError" in output
+    assert "event=cleanup_unavailable" in output
+    assert "PRIVATE_QR_TOKEN_DO_NOT_LOG" not in output and D1 not in output
+
+def test_qr_accepted_identity_mismatch_is_rejected(tmp_path,capsys):
+    async def run():
+        class WrongQR(QR):
+            async def wait(self,timeout=None):
+                return SimpleNamespace(id=99,bot=False)
+        c=Client(None)
+        c.qr=WrongQR()
+        m=Manager(tmp_path/"private",lambda _:c,Fernet(Fernet.generate_key()),lambda _:["1"*25]*25)
+        await m.dispatch(42,D1,{"op":"link_begin","confirm":True})
+        await m.slots[42].task
+        assert await m.dispatch(42,D1,{"op":"link_status"})=={"state":"wrong_account"}
+        assert c.logged_out and not (m.root/"42"/"session.enc").exists()
+    asyncio.run(run())
+    assert "event=accepted_identity_mismatch" in capsys.readouterr().out
