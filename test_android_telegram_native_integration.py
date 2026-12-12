@@ -32,7 +32,7 @@ def test_share_intake_never_bypasses_owner_lock_and_limits():
     source = (JAVA / "NativeIntake.java").read_text()
     assert "if (!userEdition()) {" in activity
     assert "nativeIntake = new NativeIntake(this,this::quickReady)" in activity
-    assert "quickResumed && !privacyBlocked() && workspaceReady && trustedWorkspace" in activity
+    assert "quickResumed && view!=null && view==web && !privacyBlocked() && workspaceReady && trustedWorkspace" in activity
     assert "if(nativeIntake!=null)nativeIntake.pause();" in activity
     assert '!"content".equals(uri.getScheme())' in source
     assert "uris.size()>3" in source and "text.length()>16000" in source
