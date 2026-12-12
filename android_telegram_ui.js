@@ -805,10 +805,10 @@
   }
 
   function releaseLocalPreview(){if(localPreviewUrl){URL.revokeObjectURL(localPreviewUrl);localPreviewUrl=null;}}
-  function clearFile(){releaseLocalPreview();albumFiles=[];forceDocument=false;selectedFile=null;recordedKind=null;if(file)file.value='';if(fileChip){fileChip.replaceChildren();fileChip.hidden=true;}if(input)input.placeholder='Сообщение';resizeComposer();}
+  function clearFile(){releaseLocalPreview();albumFiles=[];forceDocument=false;selectedFile=null;recordedKind=null;if(file)file.value='';if(fileChip){fileChip.replaceChildren();fileChip.hidden=true;fileChip.style.flexWrap='';}if(input)input.placeholder='Сообщение';resizeComposer();}
   function chooseFile(f){
     if(!f)return;if(!f.size||f.size>MAX_FILE){status.textContent='Размер файла должен быть от 1 байта до 8 МиБ.';clearFile();return;}
-    releaseLocalPreview();albumFiles=[];forceDocument=false;recordedKind=null;selectedFile=f;fileChip.replaceChildren();
+    releaseLocalPreview();albumFiles=[];forceDocument=false;recordedKind=null;selectedFile=f;fileChip.replaceChildren();fileChip.style.flexWrap='';
     if(f.size<=MAX_PREVIEW&&['image/jpeg','image/png','image/gif','image/webp'].includes(f.type)){try{localPreviewUrl=URL.createObjectURL(f);const img=el('img');img.src=localPreviewUrl;img.alt='Предпросмотр';img.style.cssText='width:44px;height:44px;border-radius:6px;object-fit:cover';fileChip.append(img);}catch(_){releaseLocalPreview();}}
     fileChip.append(el('span',f.name+' · '+Math.ceil(f.size/1024)+' КиБ'),icon('close','Убрать вложение',clearFile));if(String(f.type).startsWith('image/')){const original=action('Как фото',()=>{forceDocument=!forceDocument;original.textContent=forceDocument?'Как файл':'Как фото';});fileChip.append(original);}fileChip.hidden=false;input.placeholder='Подпись (необязательно)';status.textContent='';resizeComposer();
   }
@@ -825,8 +825,9 @@
     if(recording?.kind==='video'||recordRequest?.kind==='video')recordButton.hidden=true;
     if(videoButton){videoButton.hidden=(!videoButton.dataset.supported||!canRecord||has||editing||recording?.kind==='audio'||recordRequest?.kind==='audio')&&recording?.kind!=='video';videoButton.disabled=busy||preparingUpload||Boolean(recordRequest);}
     recordButton.disabled=busy||preparingUpload||Boolean(recordRequest);
-    sendButton.setAttribute('aria-label',hasAttachment?'Отправить файл':'Отправить');
-    sendButton.title=hasAttachment?'Отправить файл (подпись необязательна)':'Отправить';
+    const sendLabel=recordedKind==='audio'?'Отправить голосовое':recordedKind==='video'?'Отправить видеосообщение':hasAttachment?'Отправить файл':'Отправить';
+    sendButton.setAttribute('aria-label',sendLabel);
+    sendButton.title=sendLabel;
     const cancel=composer.querySelector('.nt-record-cancel');if(cancel)cancel.hidden=!capturing;
     input.readOnly=capturing||Boolean(editing&&busy);
     sendButton.disabled=busy||preparingUpload||!has||capturing;
@@ -879,7 +880,8 @@
     try{
       localPreviewUrl=URL.createObjectURL(selectedFile);
       const media=el(kind==='audio'?'audio':'video');media.src=localPreviewUrl;media.controls=true;media.preload='metadata';media.playsInline=true;
-      media.style.cssText='max-width:100%;max-height:150px;min-width:0;width:100%';
+      media.style.cssText=kind==='audio'?'flex:0 0 100%;max-width:100%;min-width:0;width:100%':'flex:0 0 auto;width:144px;height:144px;max-width:100%;object-fit:cover;border-radius:50%';
+      fileChip.style.flexWrap='wrap';
       fileChip.prepend(media);
     }catch(_){releaseLocalPreview();}
     status.textContent='Запись готова. Проверь её и нажми «Отправить».'+(kind==='video'?' Видео будет обрезано до квадратного кадра и отправлено кружком.':'');
@@ -905,7 +907,7 @@
       let total=0;const start=Date.now(),limit=kind==='video'?45:120;
       const button=kind==='audio'?recordButton:videoButton;
       const label=el('span','Запись 0:00');recordPanel.replaceChildren(label);recordPanel.hidden=false;
-      if(kind==='video'){const v=el('video');v.srcObject=stream;v.muted=true;v.autoplay=true;v.playsInline=true;v.style.cssText='width:140px;max-height:140px;object-fit:contain';recordPanel.prepend(v);v.play()?.catch(()=>{});}
+      if(kind==='video'){const v=el('video');v.srcObject=stream;v.muted=true;v.autoplay=true;v.playsInline=true;v.style.cssText='width:144px;height:144px;object-fit:cover;border-radius:50%';recordPanel.prepend(v);v.play()?.catch(()=>{});}
       rec.ondataavailable=e=>{if(state.cancel)return;total+=e.data.size;if(total>MAX_FILE){state.cancel=true;if(rec.state!=='inactive')rec.stop();}else if(e.data.size)chunks.push(e.data);};
       rec.onstop=()=>{
         clearInterval(state.timer);stream.getTracks().forEach(t=>t.stop());
