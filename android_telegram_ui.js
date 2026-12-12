@@ -464,6 +464,12 @@
     openMenu('Отложенная отправка',[{label:'Запланировать',run:async()=>{const at=Math.floor(new Date(field.value).getTime()/1000);if(!active(g)||!Number.isSafeInteger(at)||at<Date.now()/1000+60){status.textContent='Выбери время минимум через минуту.';return;}if(!confirm('Отправить текст в Telegram в '+new Date(at*1000).toLocaleString('ru-RU')+'?'))return;if(await mutate('schedule',{text:value,at,confirm:true})){clearSentDraft(p,version,value);if(active(g)){resizeComposer();status.textContent='Сообщение запланировано в Telegram';}}}}]);menu.querySelector('.nt-menu').insertBefore(field,menu.querySelector('.nt-menu button'));
   }
   function emojiMenu(m){openMenu('Реакция', ['👍','❤️','🔥','😂','😢','👏','🎉','👎',''].map(emoji=>({label:emoji||'Убрать реакцию',run:()=>mutate('react',{message_id:m.id,emoji})})));}
+  function openAssistantMessage(m){
+    if(!window.NPCoreAssistantOpenMessage||!m.text||busy||editing||recording||selectedFile||preparingUpload||albumFiles.length){status.textContent='Заверши текущую отправку или редактирование.';return;}
+    const source=String(m.text).slice(0,5200);
+    dialog.addEventListener('close',()=>{if(!window.NPCoreAssistantOpenMessage(source)&&typeof toast==='function')toast('Не удалось открыть помощника NPCore');},{once:true});
+    dialog.close();
+  }
   function createFromMessage(m,kind){
     if(!window.NPCoreNativeQuick||!m.text||!currentChat)return;
     if(busy||editing||recording||selectedFile||preparingUpload||albumFiles.length){status.textContent='Заверши текущую отправку или редактирование.';return;}
@@ -491,6 +497,7 @@
     if(mode!=='chat')return;
     const items=[{label:'Ответить',run:()=>selectReply(m)},{label:'Реакция',run:()=>emojiMenu(m)},{label:m.pinned?'Открепить сообщение':'Закрепить сообщение',run:()=>{if(confirm((m.pinned?'Открепить':'Закрепить')+' сообщение в Telegram?'))mutate('pin',{message_id:m.id,enabled:!m.pinned,confirm:true});}},{label:selection.has(m.id)?'Снять выделение':'Выделить',run:()=>{if(selection.has(m.id))selection.delete(m.id);else if(selection.size<30)selection.add(m.id);syncSelection();}}];
     if(m.text)items.push({label:'Копировать текст',run:async()=>{try{await navigator.clipboard.writeText(m.text);status.textContent='Текст скопирован';}catch(_){status.textContent='Не удалось скопировать текст';}}});
+    if(chats3&&m.text&&window.NPCoreAssistantOpenMessage)items.push({label:'Разобрать сообщение в NPCore AI',run:()=>openAssistantMessage(m)});
     if(chats3&&m.voice)items.push({label:'Расшифровать голосовое',run:()=>transcribe(m)});
     if(chats3&&m.text&&window.NPCoreNativeQuick)items.push(...[['todo','Создать задачу'],['note','Создать заметку'],['reminder','Создать напоминание']].map(([kind,label])=>({label,run:()=>createFromMessage(m,kind)})));
     items.push({label:'Переслать',run:()=>forwardMessage(m)});
@@ -667,6 +674,11 @@
       n.append(quoteView(original,m.reply_external?'Ответ из другого чата':original?author(original):'Ответ на сообщение',m.reply_external?null:()=>jumpTo(m.reply_to)));
     }
     if(m.text)n.append(formattedText(m));
+    if(chats3&&window.NPCoreAutomationMatch&&window.NPCoreNativeQuick){
+      const kind=window.NPCoreAutomationMatch(m);
+      const label={todo:'Предложение: создать задачу',note:'Предложение: создать заметку',reminder:'Предложение: создать напоминание'}[kind];
+      if(label){const suggestion=action(label,e=>{e.stopPropagation();createFromMessage(m,kind);});suggestion.classList.add('nt-automation');n.append(suggestion);}
+    }
     else if(!m.media)n.append(el('div','Сообщение','nt-text'));
     if(m.media&&(m.attachment||m.file_name||m.file_size))n.append(attachmentView(m,n));
     else if(m.media)n.append(el('div','Вложение недоступно для просмотра в NPCore.','nt-meta'));
