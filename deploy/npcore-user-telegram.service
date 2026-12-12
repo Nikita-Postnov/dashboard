@@ -1,0 +1,34 @@
+[Unit]
+Description=NPCore isolated Telegram service for registered users
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=npcore-user-telegram
+Group=npcore-user-telegram
+UMask=0077
+StateDirectory=npcore-user-telegram
+StateDirectoryMode=0700
+EnvironmentFile=/etc/npcore/user-telegram.env
+WorkingDirectory=/opt/npcore-user-telegram/app
+ExecStart=/opt/npcore-user-telegram/venv/bin/python -B /opt/npcore-user-telegram/app/npcore_user_telegram_worker.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+InaccessiblePaths=-/var/lib/npcore
+MemoryMax=512M
+TasksMax=64
+CPUQuota=100%
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

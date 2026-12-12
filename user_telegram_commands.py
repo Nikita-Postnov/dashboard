@@ -72,7 +72,7 @@ async def execute(owner, payload, bridge, directory):
             still = {p["peer_id"] for p in await asyncio.to_thread(store.list)}
             result["matches"] = [row for row in result["matches"] if row["peer_id"] in still]
             if await verified_uid() != owner:
-                raise HTTPException(403, "Только для владельца")
+                raise HTTPException(403, "Аккаунт Telegram не подтверждён")
         elif op == "set_privacy":
             result = await asyncio.to_thread(store.set_privacy, data["read_lock"], data["hide_previews"], data["notifications"])
         elif op == "drafts":
@@ -112,11 +112,11 @@ async def execute(owner, payload, bridge, directory):
             if op == "transcribe":
                 await asyncio.to_thread(store.require_selected, data["peer"])
                 if await verified_uid() != owner:
-                    raise HTTPException(403, "Только для владельца")
+                    raise HTTPException(403, "Аккаунт Telegram не подтверждён")
     except (ValueError, TypeError, KeyError):
         raise HTTPException(422, "Некорректный запрос") from None
     except (OSError, access.sqlite3.Error):
         raise HTTPException(503, "Хранилище недоступно") from None
     if await verified_uid() != owner:
-        raise HTTPException(403, "Только для владельца")
+        raise HTTPException(403, "Аккаунт Telegram не подтверждён")
     return result

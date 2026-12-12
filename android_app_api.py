@@ -139,6 +139,8 @@ async def full_web_uid(request, ns):
 
 
 def register(app, ns):
+    import user_telegram_gateway
+    user_telegram_gateway.register(app, ns)
     def store(user_only=False):
         return credential_store(ns, user_only=user_only)
 
@@ -262,6 +264,8 @@ def register(app, ns):
                                 ';</script><script src="/android/platform.js"></script>', 1)
         if owner_allowed(ns, uid):
             source = source.replace("</body>", '<script defer src="/api/android/telegram/ui.js"></script><script defer src="/api/android/quick.js"></script></body>', 1)
+        elif user_telegram_gateway.enabled() and user_android_allowed(ns, uid):
+            source = source.replace("</body>", '<script>window.NPCoreUserTelegram=true;</script><script defer src="/api/android/user-telegram/ui.js"></script></body>', 1)
         return HTMLResponse(source, headers={"Cache-Control": "no-store",
                                              "Referrer-Policy": "no-referrer",
                                              "X-Frame-Options": "DENY"})
