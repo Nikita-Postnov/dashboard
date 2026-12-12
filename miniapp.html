@@ -12890,7 +12890,10 @@ function _todaySharedWidgetBoot() {
     if (status) status.textContent = 'Не удалось загрузить общие списки. Обнови MiniApp.';
   }
 }
+var _todayLoadSequence = 0;
+function _todayIdentity() { return String(window.Telegram?.WebApp?.initDataUnsafe?.user?.id || '') + ':' + String(window.NPCoreAndroidUid || ''); }
 async function loadToday() {
+  const sequence = ++_todayLoadSequence, owner = _todayIdentity();
   _todaySharedWidgetBoot();
   var box = document.getElementById('today-list');
   if (!box) return;
@@ -12898,6 +12901,7 @@ async function loadToday() {
   var fxSequence = ++_todayFxSequence;
   try {
     var d = await _cachedJson('/api/today');
+    if (sequence !== _todayLoadSequence || owner !== _todayIdentity()) return;
     if (window.NPWorkspace?.deferRender('today')) return;
     window._npcoreTodayPayload = d;
     window._npcoreTodayOwner = window.Telegram?.WebApp?.initDataUnsafe?.user?.id ?? null;
@@ -12928,11 +12932,12 @@ async function loadToday() {
     _tmTick();
     _updateTodayBadge(d);
   } catch (e) {
+    if (sequence !== _todayLoadSequence || owner !== _todayIdentity()) return;
     window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.today-sec,.empty')) box.innerHTML = '<div class="empty">Ошибка загрузки</div>';
   } finally {
     // НП: Первый экран уже получил данные либо обработал ошибку.
     // НП: Фоновые загрузки могут начинаться после первичного отображения.
-    if (!window._npcoreTodaySettled) {
+    if (sequence === _todayLoadSequence && owner === _todayIdentity() && !window._npcoreTodaySettled) {
       window._npcoreTodaySettled = true;
       window.dispatchEvent(new Event('npcore-today-settled'));
     }
@@ -12984,27 +12989,26 @@ window.todayMore = function (btn) {
     prev.parentNode.removeChild(prev);
   }
 };
-const _todayDoneRemPending = new Set();
-window.todayDoneRem = async function (id) {
-  if (_todayDoneRemPending.has(id)) return;
-  _todayDoneRemPending.add(id);
+const _todayActionsPending = new Set();
+async function _todayAction(kind,id,path) {
+  if (!Number.isSafeInteger(id) || id < 1) return;
+  const owner = _todayIdentity(), key = owner + ':' + kind + ':' + id;
+  if (_todayActionsPending.has(key)) return;
+  _todayActionsPending.add(key);
   try {
-    const response = await fetch('/api/reminders/' + id + '/done', { method: 'POST' });
+    const response = await fetch(path, {method:'POST'});
     const data = await response.json();
-    if (!response.ok || !data.ok) toast('Не удалось отметить: ' + (data.error || 'ошибка'));
-  } catch (e) { toast('Ошибка сети'); }
-  finally { _todayDoneRemPending.delete(id); loadToday(); }
-};
-window.todaySkipRem = async function (id) {
-  try { await fetch('/api/reminders/' + id + '/skip', { method: 'POST' }); }
-  catch (e) {}
-  loadToday();
-};
-window.todayDoneTodo = async function (id) {
-  try { await fetch('/api/todo_done/' + id, { method: 'POST' }); }
-  catch (e) {}
-  loadToday();
-};
+    if (owner !== _todayIdentity()) return;
+    if (!response.ok || !data.ok) toast('Не удалось выполнить: ' + (data.error || 'ошибка'));
+  } catch (e) { if (owner === _todayIdentity()) toast('Ошибка сети'); }
+  finally {
+    _todayActionsPending.delete(key);
+    if (owner === _todayIdentity()) loadToday();
+  }
+}
+window.todayDoneRem = id => _todayAction('reminder',id,'/api/reminders/'+id+'/done');
+window.todaySkipRem = id => _todayAction('reminder',id,'/api/reminders/'+id+'/skip');
+window.todayDoneTodo = id => _todayAction('todo',id,'/api/todo_done/'+id);
 function _todayCardBody(txt, extra, metadata, attachments) {
   var long = txt.length > 100 || txt.split('\n').length > 2;
   return '<div style="flex:1;min-width:0;">' +
@@ -13020,7 +13024,7 @@ function _renderToday(d) {
   rems = rems.filter(function (r) {
     var s = String(r.datetime_local || '');
     if (!s) return true;
-    var t = Date.parse(s.replace(' ', 'T'));
+    var t = Date.parse(s.replace(' ', 'T') + (/Z$|[+-]\d\d:\d\d$/.test(s) ? '' : '+03:00'));
     return isNaN(t) ? true : (t >= _nowMs - 60000);
   });
   var total = rems.length + todos.length + bdays.length;
