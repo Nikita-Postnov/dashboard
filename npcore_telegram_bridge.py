@@ -142,6 +142,10 @@ def message(m):
             "reply_external": getattr(getattr(m, "reply_to", None), "reply_to_peer_id", None) is not None,
             "forwarded": bool(getattr(m, "fwd_from", None)),
             "edited": bool(getattr(m, "edit_date", None)),
+            "pinned": bool(getattr(m, "pinned", False)),
+            "reactions": [{"emoji": r.reaction.emoticon, "count": r.count, "chosen": getattr(r, "chosen_order", None) is not None}
+                          for r in (getattr(getattr(m, "reactions", None), "results", None) or [])
+                          if isinstance(getattr(getattr(r, "reaction", None), "emoticon", None), str)][:20],
             "media": bool(m.media),
             "file_name": a["name"] if a else None,
             "file_size": a["size"] if a else None,
@@ -168,7 +172,7 @@ class Bridge:
         op = req.get("op")
         if op == "identity":
             return {"owner": owner}
-        if op not in ("catalog", "history", "search", "send", "edit", "read", "delete", "upload", "download", "preview", "forward", "avatar"):
+        if op not in ("catalog", "history", "search", "send", "edit", "read", "delete", "upload", "download", "preview", "forward", "avatar", "react", "pin", "first_unread", "schedule", "album", "forward_many"):
             raise ValueError()
         peer = req.get("peer")
         if op != "catalog":
@@ -199,6 +203,14 @@ class Bridge:
                     row.update({"last_text": short_message(last),
                                 "last_date": last.date.isoformat() if last.date else None,
                                 "last_out": bool(last.out)})
+                if ident in chosen:
+                    state = getattr(d, "dialog", None)
+                    outbox = getattr(state, "read_outbox_max_id", None)
+                    if last and last.out and type(outbox) is int:
+                        row["last_read"] = last.id <= outbox
+                    ent = getattr(d, "entity", None)
+                    row["kind"] = ("saved" if ident == self_peer else "channel" if getattr(ent, "broadcast", False)
+                                   else "group" if ident.startswith("-") else "private")
                 dialogs.append(row)
             elif ident == peer:
                 entity = d.input_entity
@@ -219,7 +231,7 @@ class Bridge:
             still_chosen = selected_peers(self.directory, owner)
             for row in dialogs:
                 if row["peer_id"] not in still_chosen:
-                    for key in ("last_text", "last_date", "last_out", "avatar_key"):
+                    for key in ("last_text", "last_date", "last_out", "avatar_key", "last_read", "kind"):
                         row.pop(key, None)
             return {"owner": owner, "dialogs": dialogs}
         if peer == self_peer:
@@ -245,16 +257,53 @@ class Bridge:
             else:
                 raise ValueError()
             return {"mime": mime, "base64": base64.b64encode(raw).decode("ascii")}
-        if op == "forward":
+        if op == "first_unread":
+            inbox = getattr(dialog_state, "read_inbox_max_id", None)
+            if type(inbox) is not int:
+                return {"message_id": None}
+            async for item in self.client.iter_messages(entity, min_id=inbox, reverse=True, limit=200):
+                if not selected(self.directory, owner, peer):
+                    raise Denied()
+                if item and str(item.chat_id) == peer and not item.out:
+                    return {"message_id": item.id}
+            return {"message_id": None}
+        if op in ("react", "pin"):
             mid = number(req.get("message_id"), 1, 2147483647)
+            old = await self.client.get_messages(entity, ids=mid)
+            if not old or str(old.chat_id) != peer or not selected(self.directory, owner, peer):
+                raise Denied()
+            if op == "pin":
+                if type(req.get("enabled")) is not bool or req.get("confirm") is not True:
+                    raise ValueError()
+                if req["enabled"]:
+                    await self.client.pin_message(entity, mid, notify=False)
+                else:
+                    await self.client.unpin_message(entity, mid)
+            else:
+                emoji = req.get("emoji")
+                if type(emoji) is not str or emoji not in ("", "👍", "❤️", "🔥", "😂", "😢", "👏", "🎉", "👎"):
+                    raise ValueError()
+                from telethon import functions, types
+                await self.client(functions.messages.SendReactionRequest(
+                    peer=entity, msg_id=mid, reaction=[types.ReactionEmoji(emoticon=emoji)] if emoji else []))
+            return {"ok": True}
+        if op in ("forward", "forward_many"):
+            if op == "forward_many":
+                mids = req.get("message_ids")
+                if type(mids) is not list or not 1 <= len(mids) <= 30:
+                    raise ValueError()
+                mids = sorted(set(number(x, 1, 2147483647) for x in mids))
+            else:
+                mids = [number(req.get("message_id"), 1, 2147483647)]
             dest = req.get("target_peer")
             if type(dest) is not str or len(dest) > 20 or req.get("confirm") is not True:
                 raise ValueError()
             if not selected(self.directory, owner, dest):
                 raise Denied()
-            old = await self.client.get_messages(entity, ids=mid)
-            if not old or str(old.chat_id) != peer:
-                raise Denied()
+            for mid in mids:
+                old = await self.client.get_messages(entity, ids=mid)
+                if not old or str(old.chat_id) != peer:
+                    raise Denied()
             target = None
             if dest == peer:
                 target = entity
@@ -267,7 +316,7 @@ class Bridge:
                         break
             if target is None or not selected(self.directory, owner, peer) or not selected(self.directory, owner, dest):
                 raise Denied()
-            await self.client.forward_messages(target, mid, from_peer=entity)
+            await self.client.forward_messages(target, mids if op == "forward_many" else mids[0], from_peer=entity)
             return {"ok": True}
         if op in ("delete", "download", "preview"):
             mid = number(req.get("message_id"), 1, 2147483647)
@@ -318,9 +367,46 @@ class Bridge:
                 raise Denied()
             return {"name": info["name"], "mime": info["mime"],
                     "base64": base64.b64encode(buffer.getbuffer()).decode("ascii")}
+        if op == "album":
+            files = req.get("files")
+            caption = req.get("text", "")
+            if type(files) is not list or not 2 <= len(files) <= 10 or type(caption) is not str or len(caption) > 1024:
+                raise ValueError()
+            streams, total = [], 0
+            for item in files:
+                if type(item) is not dict or set(item) != {"name", "base64"}:
+                    raise ValueError()
+                name, encoded = item["name"], item["base64"]
+                if (type(name) is not str or not 1 <= len(name) <= 160 or
+                    any(ord(c) < 32 or c in "/\\\\:" for c in name) or
+                    not name.lower().endswith((".jpg", ".jpeg", ".png")) or
+                    type(encoded) is not str or len(encoded) > (MAX_FILE + 2) // 3 * 4):
+                    raise ValueError()
+                raw = base64.b64decode(encoded, validate=True)
+                if not (raw.startswith(b"\\xff\\xd8\\xff") or raw.startswith(b"\\x89PNG\\r\\n\\x1a\\n")):
+                    raise ValueError()
+                total += len(raw)
+                if total > MAX_FILE:
+                    raise ValueError()
+                stream = io.BytesIO(raw)
+                stream.name = name
+                streams.append(stream)
+            reply = req.get("reply_to")
+            if reply is not None:
+                number(reply, 1, 2147483647)
+                old = await self.client.get_messages(entity, ids=reply)
+                if not old or str(old.chat_id) != peer:
+                    raise Denied()
+            if not selected(self.directory, owner, peer):
+                raise Denied()
+            result = await self.client.send_file(entity, streams, caption=caption, reply_to=reply, parse_mode=None)
+            return {"messages": [message(m) for m in result]}
         if op == "upload":
             name, encoded = req.get("name"), req.get("base64")
             caption, voice = req.get("text", ""), req.get("voice", False)
+            force_document = req.get("force_document", False)
+            if type(force_document) is not bool or (voice and force_document):
+                raise ValueError()
             if (type(name) is not str or not 1 <= len(name) <= 160 or
                 any(ord(c) < 32 or c in "/\\\\:" for c in name) or name in (".", "..") or
                 type(encoded) is not str or len(encoded) > (MAX_FILE + 2) // 3 * 4 or
@@ -343,7 +429,7 @@ class Bridge:
             stream.name = name
             # An attachment is a complete message, even with no caption.
             result = await self.client.send_file(entity, stream, caption=caption if caption.strip() else "",
-                reply_to=reply, voice_note=voice, parse_mode=None)
+                reply_to=reply, voice_note=voice, parse_mode=None, **({"force_document": True} if force_document else {}))
             return {"message": message(result)}
         if op in ("history", "search"):
             limit = number(req.get("limit", 30), 1, 30)
@@ -388,6 +474,19 @@ class Bridge:
             return {"messages": result,
                     "read_outbox_max_id": outbox if type(outbox) is int else None,
                     "read_inbox_max_id": inbox if type(inbox) is int else None}
+        if op == "schedule":
+            import time
+            from datetime import datetime, timezone
+            body = req.get("text")
+            at = req.get("at")
+            if (type(body) is not str or not body.strip() or len(body) > 4096 or
+                type(at) is not int or not time.time() + 60 <= at <= time.time() + 365 * 86400 or
+                req.get("confirm") is not True or peer == self_peer):
+                raise ValueError()
+            if not selected(self.directory, owner, peer):
+                raise Denied()
+            await self.client.send_message(entity, body, schedule=datetime.fromtimestamp(at, timezone.utc), parse_mode=None)
+            return {"ok": True}
         if op in ("send", "edit"):
             body = req.get("text")
             if type(body) is not str or not body.strip() or len(body) > 4096:
