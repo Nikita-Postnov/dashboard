@@ -96,8 +96,8 @@ async def run(B):
                 return
             raise AssertionError("Expected request rejection")
 
-        data = await bridge.dispatch(request)
-        assert data == {"name": "telegram-9.jpg", "mime": "image/jpeg",
+        original_download = await bridge.dispatch(request)
+        assert original_download == {"name": "telegram-9.jpg", "mime": "image/jpeg",
                         "base64": base64.b64encode(client.data).decode()}
         history = await bridge.dispatch({**request, "op": "history"})
         assert history["messages"][0]["attachment"] == {
@@ -118,9 +118,9 @@ async def run(B):
         await reject(B.Denied, op="avatar", owner=43)
         await reject(B.Denied, op="avatar", peer="12")
         assert client.avatar_calls == 1
-        for mime, data in [("image/png", b"\x89PNG\r\n\x1a\n"), ("image/webp", b"RIFF0000WEBP")]:
-            client.avatar_data = data
-            assert await avatar() == {"mime":mime,"base64":base64.b64encode(data).decode()}
+        for mime, avatar_bytes in [("image/png", b"\x89PNG\r\n\x1a\n"), ("image/webp", b"RIFF0000WEBP")]:
+            client.avatar_data = avatar_bytes
+            assert await avatar() == {"mime":mime,"base64":base64.b64encode(avatar_bytes).decode()}
         client.avatar_data = None
         assert await avatar() == {"mime":None,"base64":""}
         client.avatar_data = b"not an image"
@@ -174,7 +174,7 @@ async def run(B):
         client.old.file.mime_type = ""
         assert B.message(client.old)["attachment"]["mime"] == "image/jpeg"
         client.old.file.size = 999
-        assert (await bridge.dispatch(request))["base64"] == data["base64"]
+        assert (await bridge.dispatch(request))["base64"] == original_download["base64"]
         count = client.downloads
         await reject(B.Denied, owner=43)
         await reject(B.Denied, peer="12")
