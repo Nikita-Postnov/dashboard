@@ -331,3 +331,25 @@ def test_widget_summary_and_quick_script_scope(client, monkeypatch):
     assert script not in client.get("/android/app",headers=cookie(other)).text
     assert client.post("/api/android/revoke",headers=signed(),json={"device_id":owner["device_id"]}).status_code==200
     assert client.get(path,headers=bearer(owner)).status_code==401
+
+
+@pytest.mark.parametrize("hour,minute", [(0,0),(12,30),(23,59)])
+def test_widget_counts_moscow_day_boundary(hour, minute):
+    from datetime import datetime, timezone, timedelta
+    from android_app_api import widget_counts
+    zone = timezone(timedelta(hours=3))
+    now = datetime(2027,1,15,hour,minute,tzinfo=zone)
+    ts = int(now.timestamp())
+    end = int(datetime(2027,1,16,tzinfo=zone).timestamp())
+    records = [
+        {"status":"active","next_run_utc_ts":ts-60},
+        {"status":"active","next_run_utc_ts":end-1},
+        {"status":"active","next_run_utc_ts":end},
+        {"status":"active","next_run_utc_ts":end+1},
+        {"status":"paused","next_run_utc_ts":ts},
+        {"status":"completed","next_run_utc_ts":ts},
+        {"status":"active","next_run_utc_ts":str(ts)},
+        {"status":"active","next_run_utc_ts":True},
+    ]
+    assert widget_counts([{"done":False},{"done":True}],records,ts) == {
+        "tasks":1,"reminders":2,"updated":ts}
