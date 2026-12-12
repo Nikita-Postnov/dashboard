@@ -222,6 +222,7 @@ final class NativePrivacy {
                     locked = false;
                     updateRecents();
                     apply();
+                    if(!wanted)new OfflineStore(activity).disable();
                     TodayWidget.clear(activity);
                     TodayWidget.refresh(activity);
                     captureChanged.run();
