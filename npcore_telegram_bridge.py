@@ -213,7 +213,7 @@ def message(m):
             "reactions": [{"emoji": r.reaction.emoticon, "count": r.count, "chosen": getattr(r, "chosen_order", None) is not None}
                           for r in (getattr(getattr(m, "reactions", None), "results", None) or [])
                           if isinstance(getattr(getattr(r, "reaction", None), "emoticon", None), str)][:20],
-            "media": bool(m.media),
+            "media": bool(m.media), "voice": bool(getattr(m, "voice", None)),
             "file_name": a["name"] if a else None,
             "file_size": a["size"] if a else None,
             "attachment": a, "group_id": str(group) if type(group) is int else None}
@@ -227,6 +227,7 @@ class Bridge:
         self.revision = secrets.token_hex(16)
         self.changed = asyncio.Event()
         self.watchers = 0
+        self.transcripts = {}
 
     def invalidate(self):
         previous = self.changed
@@ -235,6 +236,16 @@ class Bridge:
         previous.set()
 
     async def on_update(self, update):
+        if type(update).__name__ == "UpdateTranscribedAudio":
+            try:
+                from telethon.utils import get_peer_id
+                key = (str(get_peer_id(update.peer)), update.msg_id)
+                current = self.transcripts.get(key)
+                if current and current[0] > time.monotonic() and current[1] == update.transcription_id:
+                    self.transcripts[key] = (current[0], current[1], str(update.text or "")[:16384], bool(update.pending))
+            except Exception:
+                pass
+            return
         if type(update).__name__ in {
             'UpdateNewMessage', 'UpdateNewChannelMessage', 'UpdateEditMessage',
             'UpdateEditChannelMessage', 'UpdateDeleteMessages', 'UpdateDeleteChannelMessages',
@@ -299,6 +310,69 @@ class Bridge:
                 self.invalidate()
             return result
 
+    async def search_selected(self, owner, req):
+        peers, query = req.get("peers"), req.get("query")
+        if type(peers) is not list or not 1 <= len(peers) <= 5 or type(query) is not str or not 1 <= len(query.strip()) <= 256:
+            raise ValueError()
+        if any(type(p) is not str or not selected(self.directory, owner, p) for p in peers):
+            raise Denied()
+        wanted = set(peers)
+        entities = {str(owner): "me"} if str(owner) in wanted else {}
+        async for d in self.client.iter_dialogs(limit=500, ignore_migrated=True):
+            ident = str(d.id)
+            if ident in wanted and ident not in entities:
+                entities[ident] = d.input_entity
+            if len(entities) == len(wanted):
+                break
+        matches, failed, capped = [], [], []
+        for peer in dict.fromkeys(peers):
+            if peer not in entities or not selected(self.directory, owner, peer):
+                failed.append(peer)
+                continue
+            try:
+                rows = await asyncio.wait_for(self.client.get_messages(entities[peer], limit=11, search=query.strip()), timeout=6)
+            except Exception:
+                failed.append(peer)
+                continue
+            if not selected(self.directory, owner, peer):
+                failed.append(peer)
+                continue
+            current = [m for m in rows if m and str(m.chat_id) == peer]
+            if len(current) > 10:
+                capped.append(peer)
+            matches.extend({"peer_id": peer, "id": m.id, "text": short_message(m),
+                            "date": m.date.isoformat() if m.date else None} for m in current[:10])
+        return {"matches": [m for m in matches if selected(self.directory, owner, m["peer_id"])],
+                "failed": failed, "capped": capped}
+
+    async def transcribe_voice(self, owner, peer, entity, req):
+        if req.get("confirm") is not True:
+            raise ValueError()
+        mid = number(req.get("message_id"), 1, 2147483647)
+        old = await self.client.get_messages(entity, ids=mid)
+        if not old or str(old.chat_id) != peer or not selected(self.directory, owner, peer):
+            raise Denied()
+        if not getattr(old, "voice", None):
+            raise ValueError()
+        now = time.monotonic()
+        for key in list(self.transcripts):
+            if self.transcripts[key][0] <= now:
+                self.transcripts.pop(key, None)
+        key = (peer, mid)
+        entry = self.transcripts.get(key)
+        if entry:
+            return {"text": entry[2], "pending": entry[3]}
+        if len(self.transcripts) >= 32:
+            raise ValueError()
+        from telethon import functions
+        result = await asyncio.wait_for(self.client(functions.messages.TranscribeAudioRequest(peer=entity, msg_id=mid)), timeout=20)
+        if not selected(self.directory, owner, peer):
+            raise Denied()
+        text = str(result.text or "")[:16384]
+        pending = bool(result.pending)
+        self.transcripts[key] = (now + 180, result.transcription_id, text, pending)
+        return {"text": text, "pending": pending}
+
     async def _dispatch(self, req):
         if not isinstance(req, dict):
             raise ValueError()
@@ -309,7 +383,9 @@ class Bridge:
         op = req.get("op")
         if op == "identity":
             return {"owner": owner}
-        if op not in ("catalog", "history", "search", "send", "edit", "read", "delete", "upload", "download", "preview", "forward", "avatar", "react", "pin", "first_unread", "schedule", "album", "forward_many"):
+        if op == "search_selected":
+            return await self.search_selected(owner, req)
+        if op not in ("catalog", "history", "search", "transcribe", "send", "edit", "read", "delete", "upload", "download", "preview", "forward", "avatar", "react", "pin", "first_unread", "schedule", "album", "forward_many"):
             raise ValueError()
         peer = req.get("peer")
         if op != "catalog":
@@ -375,6 +451,8 @@ class Bridge:
             entity = "me"
         if entity is None or not selected(self.directory, owner, peer):
             raise Denied()
+        if op == "transcribe":
+            return await self.transcribe_voice(owner, peer, entity, req)
         if op == "avatar":
             if peer == self_peer or profile_entity is None:
                 return {"mime": None, "base64": ""}
