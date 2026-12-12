@@ -10,6 +10,7 @@ import re
 import sqlite3
 import stat
 import time
+import task_fields
 from types import SimpleNamespace
 
 from fastapi import HTTPException, Request
@@ -68,7 +69,7 @@ def counts(tasks, reminders, now, kind):
     dt = datetime.fromtimestamp(now, MSK)
     end = int((dt.replace(hour=0, minute=0, second=0, microsecond=0)
                + timedelta(days=7 if kind == "weekly" else 1)).timestamp())
-    opened = [x for x in tasks if isinstance(x, dict) and not x.get("done")]
+    opened = [dict(x, deadline_at=task_fields.timestamp(x.get("deadline_at"))) for x in tasks if isinstance(x, dict) and not x.get("done")]
     overdue = sum(type(x.get("deadline_at")) is int and x["deadline_at"] < now for x in opened)
     result = {"overdue": overdue}
     if kind != "overdue":
