@@ -257,7 +257,11 @@ public final class MainActivity extends Activity {
                 }
                 showLoginWaiting();
                 String challenge=loginChallenge(loginProof);
-                startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://t.me/NPCore_bot/notes?startapp=npuser_"+challenge)));
+                try{
+                    startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("tg://resolve?domain=NPCore_bot&appname=notes&startapp=npuser_"+challenge)));
+                }catch(android.content.ActivityNotFoundException e){
+                    startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://t.me/NPCore_bot/notes?startapp=npuser_"+challenge)));
+                }
                 loginHandler.removeCallbacks(loginTick);
                 loginHandler.postDelayed(loginTick,2000);
             }catch(Exception e){
