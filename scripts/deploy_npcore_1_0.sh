@@ -25,10 +25,12 @@ check_base() {
     test -z "$(git status --porcelain)"
     test "$(git rev-parse HEAD)" = "$previous"
     test "$(cat "$registry/dashboard.sha")" = "$previous"
-    test -f "$module" && test ! -L "$module"
+    test -f "$module"
+    test ! -L "$module"
     cmp -s "$module" "$repo/npcore_telegram_bridge.py"
     test -s "$old"
-    test ! -e "$release" && test ! -L "$release"
+    test ! -e "$release"
+    test ! -L "$release"
     systemctl is-active --quiet dashboard
     systemctl is-active --quiet tg_userbot
 }
