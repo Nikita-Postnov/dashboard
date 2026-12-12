@@ -68,6 +68,11 @@ def offline_snapshot(notes, tasks, now_ts):
                 name = record.get("list")
                 if isinstance(name, str):
                     row["list"] = name[:120]
+            rid, revision = record.get("id"), record.get("_revision")
+            if (len(body) <= 4000 and type(rid) is int and 0 < rid <= 2**63-1
+                    and type(revision) is str and re.fullmatch(r"[a-f0-9]{64}", revision)
+                    and (key == "notes" or (isinstance(record.get("list"), str) and len(record["list"]) <= 120))):
+                row.update(id=rid, revision=revision)
             result[key].append(row)
     return result
 
