@@ -2221,7 +2221,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=591780d54b45c7e9" defer></script>
+<script src="/miniapp/records.js?v=20261212-stage1" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -14521,6 +14521,7 @@ function _srDoScroll(elId) {
   setTimeout(function() { window._srGotoActive = false; }, 1700);
 }
 function _srScrollTo(elId, tries) {
+  if(!tries){const m=/^(note|todo|rem)-[1-9][0-9]*$/.exec(elId);if(m)window.NPRecordQuick?.reveal(m[1]==='rem'?'reminder':m[1]);}
   var el = document.getElementById(elId);
   if (el) { _srDoScroll(elId); return; }
   if (tries >= 30) { window._srGotoActive = false; return; }
@@ -15422,6 +15423,7 @@ function openEditModal(r) {
   }
   window.NPRecords?.clearReminderLink();
   editingRemId = Number(r.id);
+  window.NPRecordQuick?.remember('reminder',editingRemId);
   window._remNewClear?.();
   if (document.getElementById('rem-new-attachments')) document.getElementById('rem-new-attachments').hidden = true;
   document.getElementById('modal-title').textContent = 'Изменить';
@@ -17381,6 +17383,7 @@ function editNote(id) {
   const notes = (window._notesCache || []).concat(window.NPMemes?.items || []);
   const note = notes.find(x => x.id === id);
   if (!note) { if (typeof toast === 'function') toast('Нет заметки'); return; }
+  if(note.collection !== 'memes')window.NPRecordQuick?.remember('note',Number(id));
   window._qcMode = note.collection === 'memes' ? 'meme' : 'note';
   window._qcEditTodoId = null;
   window._qcEditNoteId = id;
@@ -17426,6 +17429,7 @@ function editTodo(id) {
   const todos = window._todosCache || [];
   const todo = todos.find(x => x.id === id);
   if (!todo) { if (typeof toast === 'function') toast('Нет задачи'); return; }
+  window.NPRecordQuick?.remember('todo',Number(id));
   window._qcMode = 'todo';
   window._qcEditTodoId = id;
   window.NPRecords?.taskForm('todo', todo);
@@ -23077,7 +23081,7 @@ window.loadDev = async function _devLazy () {
   var names=['Часы','Минуты'];
   var taskSource=document.getElementById('qc-deadline'), taskTrigger=document.getElementById('qc-deadline-wheel');
   var source=taskSource, trigger=taskTrigger, mode='datetime-local', heading, columns, clearButton, error;
-  var panel, calendar, lists=[], inputs=[], drafts=[], wheelAt=[], state=[], values=[], syncing=false;
+  var panel, calendar, lists=[], inputs=[], drafts=[], wheelAt=[], state=[], values=[], syncing=false, compactTime=false, wheelToggle;
   function pad(v){return String(v).padStart(2,'0');}
   function range(a,b){return Array.from({length:b-a+1},function(_,i){return a+i;});}
   function days(y,m){return new Date(Date.UTC(y,m,0)).getUTCDate();}
@@ -23125,11 +23129,16 @@ window.loadDev = async function _devLazy () {
     var v=Math.max(values[i][0],Math.min(values[i][values[i].length-1],state[i+3]+delta));
     select(i,v,true);
   }
+  function setCompactTime(value){
+    compactTime=!!value;
+    lists.forEach(function(list,i){list.style.display=compactTime?'none':'';if(!compactTime)paint(i,true);});
+    if(wheelToggle){wheelToggle.textContent=compactTime?'Показать прокрутку':'Скрыть прокрутку';wheelToggle.setAttribute('aria-expanded',String(!compactTime));}
+  }
   function close(){panel.hidden=true;if(trigger && trigger.isConnected)trigger.focus();}
   function save(clear){
     if(!clear && mode!=='date'){
       for(var i=0;i<inputs.length;i++){
-        var v=drafts[i]?typedValue(i):values[i][Math.round(lists[i].scrollTop/36)];
+        var v=drafts[i]?typedValue(i):compactTime?state[i+3]:values[i][Math.round(lists[i].scrollTop/36)];
         if(v==null){
           inputs[i].setAttribute('aria-invalid','true');
           error.textContent=i===0?'Укажите часы от 00 до 23':'Укажите минуты от 00 до 59';
@@ -23182,6 +23191,8 @@ window.loadDev = async function _devLazy () {
       var col=document.createElement('div');col.className='np-wheel-column';var title=document.createElement('div');title.textContent=name;col.appendChild(title);
       var input=document.createElement('input');input.type='text';input.inputMode='numeric';input.autocomplete='off';input.spellcheck=false;input.className='np-wheel-direct';
       input.setAttribute('aria-label',i===0?'Ввести часы':'Ввести минуты');inputs.push(input);col.appendChild(input);
+      var stepRow=document.createElement('div');stepRow.style.cssText='display:flex;gap:6px;justify-content:center;margin:4px 0';
+      [-1,1].forEach(function(delta){var b=document.createElement('button');b.type='button';b.textContent=delta<0?'−':'+';b.setAttribute('aria-label',(delta<0?'Уменьшить ':'Увеличить ')+(i===0?'часы':'минуты'));b.style.cssText='min-width:44px;min-height:38px;padding:4px 8px';b.onclick=function(){stepTime(i,delta);};stepRow.appendChild(b);});col.appendChild(stepRow);
       input.addEventListener('focus',function(){input.select();});
       input.addEventListener('input',function(){
         drafts[i]=true;var v=typedValue(i);
@@ -23205,6 +23216,7 @@ window.loadDev = async function _devLazy () {
       list.addEventListener('keydown',function(e){var delta=e.key==='ArrowDown'?1:e.key==='ArrowUp'?-1:0;if(delta){e.preventDefault();e.stopPropagation();stepTime(i,delta);}});
       col.appendChild(list);columns.appendChild(col);
     });box.appendChild(columns);
+    wheelToggle=document.createElement('button');wheelToggle.type='button';wheelToggle.style.cssText='width:100%;min-height:38px;margin-top:6px';wheelToggle.onclick=function(){setCompactTime(!compactTime);};box.appendChild(wheelToggle);
     error=document.createElement('div');error.setAttribute('role','alert');box.appendChild(error);
     var actions=document.createElement('div');actions.className='np-wheel-actions';
     [['Без срока',function(){save(true);}],['Отмена',close],['Выбрать',function(){save(false);}]].forEach(function(pair){var b=document.createElement('button');b.type='button';b.textContent=pair[0];b.addEventListener('click',pair[1]);if(pair[0]==='Без срока')clearButton=b;actions.appendChild(b);});box.appendChild(actions);panel.appendChild(box);
@@ -23223,7 +23235,8 @@ window.loadDev = async function _devLazy () {
     clearButton.hidden=locked;clearButton.style.display=locked?'none':'';clearButton.textContent=field===taskSource?'Без срока':'Очистить';
     calendar.hidden=mode==='time';columns.hidden=mode==='date';columns.style.display=mode==='date'?'none':'';
     panel.hidden=false;if(mode!=='time')renderCalendar();
-    if(mode!=='date'){syncing=true;values.forEach(function(_,i){inputs[i].value=pad(state[i+3]);inputs[i].removeAttribute('aria-invalid');renderColumn(i);});syncing=false;lists[0].focus({preventScroll:true});}
+    wheelToggle.hidden=mode==='date';wheelToggle.style.display=mode==='date'?'none':'';
+    if(mode!=='date'){syncing=true;values.forEach(function(_,i){inputs[i].value=pad(state[i+3]);inputs[i].removeAttribute('aria-invalid');renderColumn(i);});setCompactTime(!!window.matchMedia?.('(pointer: fine) and (hover: hover)').matches);syncing=false;if(compactTime)inputs[0].focus({preventScroll:true});else lists[0].focus({preventScroll:true});}
     else calendar.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
     heading.parentElement.scrollTop=0;
   }
