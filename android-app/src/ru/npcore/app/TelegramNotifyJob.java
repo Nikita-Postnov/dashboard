@@ -169,13 +169,18 @@ public final class TelegramNotifyJob extends JobService {
         }
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Telegram — выбранные чаты",
             NotificationManager.IMPORTANCE_DEFAULT));
-        Intent launch = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        Intent launch = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        if(changed==1&&latest!=null){
+            String selectedPeer=latest.optString("peer_id","");
+            if(selectedPeer.matches("-?[1-9][0-9]{0,18}"))launch.setAction(NativeIntake.QUICK).setData(android.net.Uri.parse("npcore://quick/chat/"+selectedPeer));
+        }
         PendingIntent open = PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification note = new Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle(title).setContentText(text)
             .setLocalOnly(true)
             .setVisibility(Notification.VISIBILITY_SECRET).setContentIntent(open)
+            .setNumber(Math.min(unread,9999))
             .setAutoCancel(true).setOnlyAlertOnce(false).build();
         nm.notify(NOTICE, note);
     }
