@@ -41,6 +41,14 @@ public final class MainActivity extends Activity {
     private String captureRestoreTab;
     private boolean vaultVisible;
     private VaultBiometrics vaultBiometrics;
+    private NativePrivacy nativePrivacy;
+    private boolean privacyBlocked() { return nativePrivacy != null && nativePrivacy.blocked(); }
+    private boolean privacyCaptureAllowed() { return nativePrivacy == null || nativePrivacy.permitsCapture(); }
+    private void refreshPrivacyCapture() {
+        if (!privacyCaptureAllowed()) { captureEpoch++; getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE); }
+        else if (web != null) { allowRegularCapture(web); if(trustedWorkspace(web,web.getUrl())) web.evaluateJavascript("if(typeof NPCoreAndroidCaptureReady==='function')NPCoreAndroidCaptureReady();",null); }
+    }
+    private void privateContent(View view) { setContentView(nativePrivacy == null ? view : nativePrivacy.wrap(view)); }
     private static final int BLOB_LIMIT=8*1024*1024;
     private static final int BLOB_CHUNK=48*1024;
     private String blobId, blobName;
@@ -60,6 +68,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if (!userEdition()) nativePrivacy = new NativePrivacy(this, this::refreshPrivacyCapture);
         credentials = new Credentials(this);
         if(android.os.Build.VERSION.SDK_INT>=30) vaultBiometrics=new VaultBiometrics(this);
         try {
@@ -86,7 +95,7 @@ public final class MainActivity extends Activity {
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(20), dp(28), dp(20), dp(28));
         scroll.addView(content);
-        setContentView(scroll);
+        privateContent(scroll);
         TextView heading = text(title, 28);
         heading.setTypeface(null, android.graphics.Typeface.BOLD);
     }
@@ -181,7 +190,7 @@ public final class MainActivity extends Activity {
         splash.setGravity(android.view.Gravity.CENTER);
         splash.setPadding(dp(24),dp(32),dp(24),dp(32));
         splash.setBackgroundColor(Color.rgb(14,17,22));
-        setContentView(splash);
+        privateContent(splash);
         content = splash;
         TextView title = text("NPCore", 30);
         title.setTextColor(Color.WHITE);
@@ -212,6 +221,7 @@ public final class MainActivity extends Activity {
         button("Открыть NPCore", () -> openWorkspace(status));
         text("Если подключение создано в версии 0.1, отключи его и получи код полного доступа.", 14);
         if (!userEdition()) {
+            if(nativePrivacy!=null) button("Конфиденциальность NPCore", () -> nativePrivacy.showSettings());
             button("Задачи", () -> records("todos", "Задачи"));
             button("Заметки", () -> records("notes", "Заметки"));
             button("Напоминания", () -> records("reminders", "Напоминания"));
@@ -317,14 +327,14 @@ public final class MainActivity extends Activity {
         if (media != null) {
             try {
                 String permission=mediaPermission(resource);
-                if (allow && permission!=null && hardwareOrigin(view,media.getOrigin().toString()) &&
+                if (allow && !privacyBlocked() && permission!=null && hardwareOrigin(view,media.getOrigin().toString()) &&
                     hasPermission(permission))
                     media.grant(new String[]{resource});
                 else media.deny();
             } catch (Exception ignored) {}
         }
         if (location != null) {
-            try { location.invoke(origin,allow && hardwareOrigin(view,origin) && locationGranted(),false); }
+            try { location.invoke(origin,allow && !privacyBlocked() && hardwareOrigin(view,origin) && locationGranted(),false); }
             catch (Exception ignored) {}
         }
     }
@@ -426,11 +436,11 @@ public final class MainActivity extends Activity {
     // A vault-bearing WebView must never be unprotected. Destroy it first.
     private void allowRegularCapture(WebView view) {
         final long epoch=++captureEpoch;
-        if(!captureReady||vaultCaptureLocked||vaultVisible||!trustedWorkspace(view,view.getUrl()))return;
+        if(!privacyCaptureAllowed()||!captureReady||vaultCaptureLocked||vaultVisible||!trustedWorkspace(view,view.getUrl()))return;
         view.postVisualStateCallback(epoch,new WebView.VisualStateCallback(){
             @Override public void onComplete(long id){
                 view.post(()->{
-                    if(epoch==captureEpoch&&captureReady&&!vaultCaptureLocked&&!vaultVisible&&
+                    if(epoch==captureEpoch&&privacyCaptureAllowed()&&captureReady&&!vaultCaptureLocked&&!vaultVisible&&
                         trustedWorkspace(view,view.getUrl()))
                         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
                 });
@@ -474,7 +484,7 @@ public final class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setGeolocationEnabled(true);
         settings.setTextZoom(90);
-        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1 NPCoreAndroidFiles/1 NPCoreAndroidCompact/1 NPCoreAndroidBio/1 NPCoreAndroidCapture/2"+(userEdition()?"":" NPCoreAndroidTelegram/1"));
+        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1 NPCoreAndroidFiles/1 NPCoreAndroidCompact/1 NPCoreAndroidBio/1 NPCoreAndroidCapture/2"+(userEdition()?"":" NPCoreAndroidTelegram/1 NPCoreAndroidPrivacy/1"));
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);
@@ -527,6 +537,11 @@ public final class MainActivity extends Activity {
         final WebView permissionOwner = web;
         web.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onJsPrompt(WebView view,String url,String message,String value,JsPromptResult result){
+                if(privacyBlocked()){result.cancel();return true;}
+                if("NPCore:privacy:v1".equals(message)){
+                    if(nativePrivacy==null||token==null||!trustedWorkspace(view,url)||!"settings".equals(value)){result.cancel();return true;}
+                    result.confirm("ok");view.post(()->{if(!privacyBlocked()&&trustedWorkspace(view,url))nativePrivacy.showSettings();});return true;
+                }
                 if("NPCore:telegram-notify:v1".equals(message)){
                     if(userEdition()||token==null||!trustedWorkspace(view,url)){result.cancel();return true;}
                     if("off".equals(value)){TelegramNotifyJob.disable(MainActivity.this);result.confirm("ok");}
@@ -576,7 +591,7 @@ public final class MainActivity extends Activity {
             }
             @Override public void onPermissionRequest(PermissionRequest request) {
                 String[] resources = request.getResources();
-                if (!hardwareOrigin(permissionOwner,request.getOrigin().toString()) ||
+                if (privacyBlocked() || !hardwareOrigin(permissionOwner,request.getOrigin().toString()) ||
                     hardwarePending() || resources.length != 1) {
                     request.deny(); return;
                 }
@@ -657,7 +672,7 @@ public final class MainActivity extends Activity {
             if (android.os.Build.VERSION.SDK_INT >= 30) return android.view.WindowInsets.CONSUMED;
             return insets;
         });
-        setContentView(root);
+        privateContent(root);
         web.requestFocus(View.FOCUS_FORWARD);
         root.requestApplyInsets();
         web.loadUrl(server + "/android/app");
@@ -765,6 +780,7 @@ public final class MainActivity extends Activity {
         load.run();
     }
     @Override public void onBackPressed() {
+        if (privacyBlocked()) { finish(); return; }
         if (busy || opening) return;
         if (web != null) {
             if (!workspaceReady) { leaveWorkspace(); return; }
@@ -780,11 +796,21 @@ public final class MainActivity extends Activity {
         }
         super.onBackPressed();
     }
+    @Override protected void onResume() {
+        super.onResume();
+        if(nativePrivacy!=null)nativePrivacy.resume();
+    }
+    @Override protected void onPause() {
+        if(nativePrivacy!=null)nativePrivacy.pause();
+        super.onPause();
+    }
     @Override protected void onStop() {
+        if(nativePrivacy!=null)nativePrivacy.stop();
         if(vaultBiometrics!=null)vaultBiometrics.cancel();
         super.onStop();
     }
     @Override protected void onDestroy() {
+        if(nativePrivacy!=null)nativePrivacy.destroy();
         captureEpoch++;
         captureReady=false;
         vaultVisible=false;
