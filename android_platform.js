@@ -12,6 +12,25 @@
       try { fn(value); } catch (_) {}
     }
   }
+  if(/\bNPCoreAndroidMedia\/1\b/.test(navigator.userAgent||'')){
+    window.NPCoreAndroidMediaError=e=>{
+      if(e?.name==='NPCorePermissionPending')return 'Подтверди разрешение Android, затем нажми микрофон ещё раз.';
+      if(e?.name==='NPCorePermissionBusy')return 'Дождись завершения запроса разрешения.';
+      if(e?.name==='NotAllowedError'||e?.name==='SecurityError')return 'Доступ к микрофону отклонён. Проверь разрешения NPCore и системный переключатель микрофона.';
+      if(e?.name==='NotReadableError'||e?.name==='AbortError')return 'Микрофон занят или недоступен. Закрой другие приложения записи.';
+      if(e?.name==='NotFoundError'||e?.name==='OverconstrainedError')return 'Микрофон не найден.';
+      return 'Не удалось начать запись. Проверь Android System WebView.';
+    };
+    window.NPCoreAndroidAcquireAudio=async()=>{
+      const answer=prompt('NPCore:media-permissions:v1','audio');
+      if(answer!=='ok'){
+        const e=Error('Microphone preflight');
+        e.name=answer==='permission'?'NPCorePermissionPending':answer==='busy'?'NPCorePermissionBusy':'NotAllowedError';
+        throw e;
+      }
+      return navigator.mediaDevices.getUserMedia({audio:true});
+    };
+  }
   let activePopup = null, activeScanner = null;
   const nativeFiles=/\bNPCoreAndroidFiles\/1\b/.test(navigator.userAgent||'');
   let blobBusy=false;
