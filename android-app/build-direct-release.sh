@@ -32,11 +32,16 @@ case "$variant" in
     version_name=0.3.2
     /usr/bin/python3 - <<'PY_USER'
 from pathlib import Path
+import re
 src = Path("AndroidManifest.xml").read_text(encoding="utf-8")
 assert src.count('package="ru.npcore.app"') == 1
 assert src.count('android:name=".MainActivity"') == 1
 src = src.replace('package="ru.npcore.app"', 'package="ru.npcore.user"')
 src = src.replace('android:name=".MainActivity"', 'android:name="ru.npcore.app.MainActivity"')
+for name in ("WIDGET", "ACTIONS"):
+    src, count = re.subn(r"<!-- NPCORE_OWNER_"+name+r"_BEGIN -->.*?<!-- NPCORE_OWNER_"+name+r"_END -->", "", src, flags=re.S)
+    assert count == 1
+src = src.replace(' android:launchMode="singleTop"', "")
 Path("out/user-manifest.xml").write_text(src, encoding="utf-8")
 PY_USER
     ;;
