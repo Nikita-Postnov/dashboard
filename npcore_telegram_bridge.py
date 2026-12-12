@@ -389,7 +389,7 @@ class Bridge:
                     type(encoded) is not str or len(encoded) > (MAX_FILE + 2) // 3 * 4):
                     raise ValueError()
                 raw = base64.b64decode(encoded, validate=True)
-                if not (raw.startswith(b"\\xff\\xd8\\xff") or raw.startswith(b"\\x89PNG\\r\\n\\x1a\\n")):
+                if not (raw.startswith(b"\xff\xd8\xff") or raw.startswith(b"\x89PNG\r\n\x1a\n")):
                     raise ValueError()
                 total += len(raw)
                 if total > MAX_FILE:
