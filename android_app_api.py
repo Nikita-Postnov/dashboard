@@ -340,3 +340,5 @@ def register(app, ns):
 
     import npcore_assistant
     npcore_assistant.register(app, ns)
+    import npcore_automation
+    npcore_automation.register(app, ns)
