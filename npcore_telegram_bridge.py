@@ -10,6 +10,7 @@ import json
 import os
 import sqlite3
 import stat
+import secrets
 from contextlib import asynccontextmanager, AsyncExitStack
 from pathlib import Path
 
@@ -163,10 +164,64 @@ class Bridge:
         self.client = client
         self.directory = Path(directory)
         self.lock = asyncio.Lock()
+        self.revision = secrets.token_hex(16)
+        self.changed = asyncio.Event()
+        self.watchers = 0
+
+    def invalidate(self):
+        previous = self.changed
+        self.changed = asyncio.Event()
+        self.revision = secrets.token_hex(16)
+        previous.set()
+
+    async def on_update(self, update):
+        if type(update).__name__ in {
+            'UpdateNewMessage', 'UpdateNewChannelMessage', 'UpdateEditMessage',
+            'UpdateEditChannelMessage', 'UpdateDeleteMessages', 'UpdateDeleteChannelMessages',
+            'UpdateReadHistoryInbox', 'UpdateReadHistoryOutbox', 'UpdateReadChannelInbox',
+            'UpdateReadChannelOutbox', 'UpdateMessageReactions', 'UpdatePinnedMessages',
+            'UpdatePinnedChannelMessages', 'UpdateShortMessage', 'UpdateShortChatMessage',
+            'UpdateNewScheduledMessage', 'UpdateDeleteScheduledMessages', 'UpdateUserName',
+            'UpdateUserPhoto', 'UpdateDialogPinned', 'UpdatePinnedDialogs', 'UpdateFolderPeers'
+        }:
+            self.invalidate()
+
+    async def watch(self, req):
+        if set(req) != {'owner', 'op', 'since'}:
+            raise ValueError()
+        owner, since = req['owner'], req['since']
+        if since is not None and (type(since) is not str or len(since) != 32 or any(ch not in '0123456789abcdef' for ch in since)):
+            raise ValueError()
+        if type(owner) is not int or owner <= 0:
+            raise Denied()
+        me = await self.client.get_me()
+        if not me or me.id != owner or me.bot:
+            raise Denied()
+        if since == self.revision:
+            if self.watchers >= 4:
+                raise ValueError()
+            self.watchers += 1
+            try:
+                event = self.changed
+                try:
+                    await asyncio.wait_for(event.wait(), timeout=20)
+                except asyncio.TimeoutError:
+                    pass
+            finally:
+                self.watchers -= 1
+        me = await self.client.get_me()
+        if not me or me.id != owner or me.bot:
+            raise Denied()
+        return {'revision': self.revision}
 
     async def dispatch(self, req):
+        if isinstance(req, dict) and req.get('op') == 'watch':
+            return await self.watch(req)
         async with self.lock:
-            return await self._dispatch(req)
+            result = await self._dispatch(req)
+            if req.get('op') in ('send', 'edit', 'read', 'delete', 'upload', 'album', 'react', 'pin', 'schedule', 'forward', 'forward_many'):
+                self.invalidate()
+            return result
 
     async def _dispatch(self, req):
         if not isinstance(req, dict):
@@ -556,6 +611,8 @@ async def serve(client, directory=DIRECTORY):
     fd = os.open(directory / "bridge.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     server = None
     inode = None
+    bridge = Bridge(client, directory)
+    handler_registered = False
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
@@ -575,12 +632,17 @@ async def serve(client, directory=DIRECTORY):
                 else:
                     raise OSError("Telegram bridge already active")
             sock.unlink()
-        server = await asyncio.start_unix_server(Bridge(client, directory).handle,
+        if callable(getattr(client, 'add_event_handler', None)):
+            client.add_event_handler(bridge.on_update)
+            handler_registered = True
+        server = await asyncio.start_unix_server(bridge.handle,
                                                  path=str(sock), limit=MAX_REQUEST)
         inode = sock.lstat().st_ino
         os.chmod(sock, 0o600)
         yield
     finally:
+        if handler_registered:
+            client.remove_event_handler(bridge.on_update)
         if server is not None:
             server.close()
             await server.wait_closed()
