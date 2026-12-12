@@ -601,9 +601,15 @@ public final class MainActivity extends Activity {
                     view.evaluateJavascript(script+"if(typeof NPCoreAndroidCaptureReady==='function')NPCoreAndroidCaptureReady();else if(typeof NPCoreAndroidTab==='function' && typeof currentTab==='string')NPCoreAndroidTab(currentTab);",ignored->pumpQuick());
                 }
             }
+            @Override public void onReceivedError(WebView view,WebResourceRequest req,android.webkit.WebResourceError error){
+                if(view!=web||!req.isForMainFrame())return;
+                leaveWorkspace();
+                Toast.makeText(MainActivity.this,"Нет связи с NPCore. Можно открыть локальную копию и очередь.",Toast.LENGTH_LONG).show();
+            }
             @Override public void onReceivedHttpError(WebView view, WebResourceRequest req, WebResourceResponse response) {
                 if(view!=web)return;
                 if (req.isForMainFrame() && (response.getStatusCode()==401 || response.getStatusCode()==403)) {
+                    if(!userEdition())new OfflineStore(MainActivity.this).clearData();
                     leaveWorkspace();
                     Toast.makeText(MainActivity.this,"Подключи NPCore заново",Toast.LENGTH_LONG).show();
                 }
@@ -858,7 +864,7 @@ public final class MainActivity extends Activity {
                 JSONObject row=pending.getJSONObject(i);
                 String state=row.getString("state"),id=row.getString("request_id");
                 TextView item=new TextView(this);item.setTextSize(15);item.setPadding(0,dp(8),0,dp(6));
-                item.setText(("todo".equals(row.getString("kind"))?"Задача":"Заметка")+" · "+
+                item.setText(("todo".equals(row.getString("kind"))?"Задача":"Заметка")+(row.has("record_id")?" · правка #"+row.optLong("record_id"):" · новая")+" · "+
                     ("review".equals(state)?"Проверить на сервере":"error".equals(state)?"Ошибка — нужна проверка":"Ожидает отправки")+"\n"+row.getString("text"));
                 rows.addView(item);
                 Button remove=new Button(this);remove.setAllCaps(false);remove.setText("Убрать из очереди");rows.addView(remove);
@@ -911,7 +917,7 @@ public final class MainActivity extends Activity {
             return;
         }
         button("Создать запись без связи / очередь",()->offlineQueue());
-        text("Только чтение: до 50 заметок и 200 задач. Без вложений и переписки. Копия хранится до 24 часов и удаляется после перезагрузки телефона при следующем открытии.",14);
+        text("До 50 заметок и 200 задач. Можно поставить правку текста в очередь; при изменении записи на сервере потребуется проверка. Без вложений и переписки. Копия хранится до 24 часов и удаляется после перезагрузки телефона при следующем открытии.",14);
         TextView status=text("",15);
         LinearLayout rows=new LinearLayout(this);
         rows.setOrientation(LinearLayout.VERTICAL);
@@ -932,6 +938,11 @@ public final class MainActivity extends Activity {
                     TextView row=new TextView(this);row.setTextSize(16);row.setPadding(0,dp(8),0,dp(8));
                     String list=item.optString("list","");
                     row.setText((list.isEmpty()?"":list+" · ")+(item.optBoolean("done")?"✓ ":"")+item.getString("text"));rows.addView(row);
+                    if(item.optLong("id",0)>0&&item.optString("revision","").matches("[a-f0-9]{64}")){
+                        Button edit=new Button(this);edit.setAllCaps(false);edit.setText("Править текст офлайн");rows.addView(edit);
+                        final String type="tasks".equals(section)?"todo":"note";
+                        edit.setOnClickListener(v->offlineEdit(origin,credential,type,item,status));
+                    }
                 }
             }
         };
@@ -963,6 +974,28 @@ public final class MainActivity extends Activity {
             rows.removeAllViews();run(()->{store.disable();return null;},v->status.setText("Копия удалена, серверные записи сохранены"),status);
         });
         if(store.enabled())read.run();else status.setText("Офлайн-копия ещё не включена.");
+    }
+    private void offlineEdit(String origin,String credential,String type,JSONObject item,TextView status){
+        if(busy||offlineSyncRunning||privacyBlocked())return;
+        EditText body=new EditText(this);
+        body.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        body.setSaveEnabled(false);body.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        body.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4000)});
+        body.setText(item.optString("text"));body.setMinLines(3);
+        AlertDialog form=new AlertDialog.Builder(this).setTitle("Офлайн-правка текста").setView(body)
+            .setNegativeButton("Отмена",null).setPositiveButton("В очередь",null).create();
+        form.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        form.show();
+        form.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(busy||offlineSyncRunning||privacyBlocked())return;
+            String value=body.getText().toString();
+            if(value.trim().isEmpty()){body.setError("Нужен текст");return;}
+            if(value.equals(item.optString("text"))){form.dismiss();return;}
+            form.dismiss();
+            run(()->new OfflineQueue(this).addEdit(origin,credential,type,value,item.getLong("id"),item.getString("revision")),output->{
+                status.setText("Правка в очереди. Обнови копию после синхронизации.");scheduleOfflineSync();
+            },status);
+        });
     }
     private void records(String action, String title) {
         if (busy || opening) return;
