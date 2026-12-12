@@ -42,11 +42,17 @@ public final class MainActivity extends Activity {
     private boolean vaultVisible;
     private VaultBiometrics vaultBiometrics;
     private NativePrivacy nativePrivacy;
+    private NativeIntake nativeIntake;
+    private boolean quickResumed;
+    private boolean quickReady(WebView view) { return quickResumed && !privacyBlocked() && workspaceReady && trustedWorkspace(view,view.getUrl()); }
+    private void pumpQuick() { if(nativeIntake!=null && web!=null)nativeIntake.pump(web); }
+    private void acceptQuick(Intent intent) { if(nativeIntake!=null)nativeIntake.receive(intent); setIntent(new Intent(this,MainActivity.class)); }
     private boolean privacyBlocked() { return nativePrivacy != null && nativePrivacy.blocked(); }
     private boolean privacyCaptureAllowed() { return nativePrivacy == null || nativePrivacy.permitsCapture(); }
     private void refreshPrivacyCapture() {
         if (!privacyCaptureAllowed()) { captureEpoch++; getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE); }
         else if (web != null) { allowRegularCapture(web); if(trustedWorkspace(web,web.getUrl())) web.evaluateJavascript("if(typeof NPCoreAndroidCaptureReady==='function')NPCoreAndroidCaptureReady();",null); }
+        pumpQuick();
     }
     private void privateContent(View view) { setContentView(nativePrivacy == null ? view : nativePrivacy.wrap(view)); }
     private static final int BLOB_LIMIT=8*1024*1024;
@@ -68,7 +74,11 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        if (!userEdition()) nativePrivacy = new NativePrivacy(this, this::refreshPrivacyCapture);
+        if (!userEdition()) {
+            nativePrivacy = new NativePrivacy(this, this::refreshPrivacyCapture);
+            nativeIntake = new NativeIntake(this,this::quickReady);
+            if(state==null)acceptQuick(getIntent());
+        }
         credentials = new Credentials(this);
         if(android.os.Build.VERSION.SDK_INT>=30) vaultBiometrics=new VaultBiometrics(this);
         try {
@@ -244,6 +254,7 @@ public final class MainActivity extends Activity {
                     }
                     TelegramNotifyJob.disable(this);
                     credentials.clear();
+                    TodayWidget.clear(MainActivity.this);
                     CookieManager.getInstance().removeAllCookies(null);
                     CookieManager.getInstance().flush();
                     return null;
@@ -258,6 +269,7 @@ public final class MainActivity extends Activity {
                     }
                     TelegramNotifyJob.disable(this);
                     credentials.clear();
+                    TodayWidget.clear(MainActivity.this);
                     CookieManager.getInstance().removeAllCookies(null);
                     CookieManager.getInstance().flush(); return null;
                 }, value -> { token = null; server = null; if(userEdition()) WebStorage.getInstance().deleteAllData(); pairing(); }, status)).show();
@@ -488,7 +500,7 @@ public final class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setGeolocationEnabled(true);
         settings.setTextZoom(90);
-        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1 NPCoreAndroidFiles/1 NPCoreAndroidCompact/1 NPCoreAndroidBio/1 NPCoreAndroidCapture/2"+(userEdition()?"":" NPCoreAndroidTelegram/1 NPCoreAndroidPrivacy/1"));
+        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1 NPCoreAndroidFiles/1 NPCoreAndroidCompact/1 NPCoreAndroidBio/1 NPCoreAndroidCapture/2"+(userEdition()?"":" NPCoreAndroidTelegram/1 NPCoreAndroidPrivacy/1 NPCoreAndroidQuick/1"));
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);
@@ -508,6 +520,7 @@ public final class MainActivity extends Activity {
             }
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 if(view!=web)return;
+                if(nativeIntake!=null)nativeIntake.cancel();
                 captureEpoch++;
                 captureReady=false;
                 vaultVisible=false;
@@ -528,7 +541,7 @@ public final class MainActivity extends Activity {
                     String script="";
                     if(restore!=null)script="if(typeof showTab==='function' && typeof currentTab==='string' && currentTab!=="+
                         JSONObject.quote(restore)+")showTab("+JSONObject.quote(restore)+");";
-                    view.evaluateJavascript(script+"if(typeof NPCoreAndroidCaptureReady==='function')NPCoreAndroidCaptureReady();else if(typeof NPCoreAndroidTab==='function' && typeof currentTab==='string')NPCoreAndroidTab(currentTab);",null);
+                    view.evaluateJavascript(script+"if(typeof NPCoreAndroidCaptureReady==='function')NPCoreAndroidCaptureReady();else if(typeof NPCoreAndroidTab==='function' && typeof currentTab==='string')NPCoreAndroidTab(currentTab);",ignored->pumpQuick());
                 }
             }
             @Override public void onReceivedHttpError(WebView view, WebResourceRequest req, WebResourceResponse response) {
@@ -802,20 +815,31 @@ public final class MainActivity extends Activity {
         }
         super.onBackPressed();
     }
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if(nativeIntake!=null){acceptQuick(intent);pumpQuick();}
+    }
     @Override protected void onResume() {
         super.onResume();
+        quickResumed=true;
         if(nativePrivacy!=null)nativePrivacy.resume();
+        pumpQuick();
+        if(!userEdition())TodayWidget.refresh(this);
     }
     @Override protected void onPause() {
+        quickResumed=false;
+        if(nativeIntake!=null)nativeIntake.pause();
         if(nativePrivacy!=null)nativePrivacy.pause();
         super.onPause();
     }
     @Override protected void onStop() {
         if(nativePrivacy!=null)nativePrivacy.stop();
+        if(!userEdition())TodayWidget.refresh(this);
         if(vaultBiometrics!=null)vaultBiometrics.cancel();
         super.onStop();
     }
     @Override protected void onDestroy() {
+        if(nativeIntake!=null)nativeIntake.destroy();
         if(nativePrivacy!=null)nativePrivacy.destroy();
         captureEpoch++;
         captureReady=false;
