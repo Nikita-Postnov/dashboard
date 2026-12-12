@@ -22,6 +22,8 @@ import java.util.concurrent.TimeUnit;
 public final class TelegramNotifyJob extends JobService {
     private static final int PERIODIC = 7221, IMMEDIATE = 7222, NOTICE = 7223;
     private static final String CHANNEL = "npcore-telegram";
+    private static final java.util.concurrent.atomic.AtomicBoolean FETCHING=new java.util.concurrent.atomic.AtomicBoolean();
+    private static long settingsEpoch;
     private final java.util.concurrent.ConcurrentHashMap<JobParameters,Boolean> running = new java.util.concurrent.ConcurrentHashMap<>();
     static boolean allowed(Context c) {
         try {
@@ -49,8 +51,9 @@ public final class TelegramNotifyJob extends JobService {
         try {
             if (!c.getSharedPreferences("npcore_native_privacy_v1", Context.MODE_PRIVATE).edit().putString("notification_preview",mode).commit()) return false;
             NotificationManager nm = c.getSystemService(NotificationManager.class);
+            settingsEpoch++;
             if (nm != null) nm.cancel(NOTICE);
-            if (!"none".equals(mode)) immediate(c);
+            if ("none".equals(mode)) TelegramLiveService.stop(c); else immediate(c);
             return true;
         } catch (RuntimeException e) { warn(e); return false; }
     }
@@ -96,6 +99,8 @@ public final class TelegramNotifyJob extends JobService {
         } catch (RuntimeException e) { warn(e); }
     }
     static synchronized void disable(Context c) {
+        settingsEpoch++;
+        TelegramLiveService.stop(c);
         try { prefs(c).edit().clear().commit(); }
         catch (RuntimeException e) { warn(e); }
         try {
@@ -114,18 +119,10 @@ public final class TelegramNotifyJob extends JobService {
         new Thread(() -> {
             boolean retry = false;
             try {
-                JSONObject saved = new Credentials(this).load();
-                if (saved == null) { disable(this); }
-                else {
-                    JSONObject result = (JSONObject) Api.request(saved.getString("origin"),
-                        "telegram/notification-status", saved.getString("token"), null, preview);
-                    synchronized (TelegramNotifyJob.class) {
-                        if (running.containsKey(params) && enabled(this) && allowed(this) && preview.equals(previewMode(this)) && saved.toString().equals(String.valueOf(new Credentials(this).load()))) process(result, preview);
-                    }
-                }
-            } catch (Api.HttpError e) {
-                if (e.status == 401 || e.status == 403) disable(this); else retry = true;
-            } catch (Exception e) { retry = true; }
+                retry = !refresh(this, () -> running.containsKey(params));
+            } catch(Api.HttpError e) {
+                if(e.status==401||e.status==403){if(running.containsKey(params))disable(this);}else retry=true;
+            } catch(Exception e){retry=true;}
             if (running.remove(params) != null) {
                 try { jobFinished(params, retry && enabled(this)); }
                 catch (RuntimeException e) { warn(e); }
@@ -134,9 +131,33 @@ public final class TelegramNotifyJob extends JobService {
         return true;
     }
     @Override public boolean onStopJob(JobParameters params) { running.remove(params); return enabled(this); }
-    private void process(JSONObject result, String preview) throws Exception {
+    static boolean refresh(Context c, java.util.function.BooleanSupplier valid) throws Exception {
+        if(!valid.getAsBoolean()||!enabled(c)||!allowed(c)||"none".equals(previewMode(c)))return true;
+        if(!FETCHING.compareAndSet(false,true))return false;
+        try{
+            final String preview;
+            final long ticket;
+            synchronized(TelegramNotifyJob.class){preview=previewMode(c);ticket=settingsEpoch;}
+            JSONObject saved=new Credentials(c).load();
+            if(saved==null){if(valid.getAsBoolean())disable(c);return true;}
+            JSONObject result;
+            try{
+                result=(JSONObject)Api.request(saved.getString("origin"),"telegram/notification-status",saved.getString("token"),null,preview);
+            }catch(Api.HttpError e){
+                synchronized(TelegramNotifyJob.class){
+                    if(!valid.getAsBoolean()||ticket!=settingsEpoch||!saved.toString().equals(String.valueOf(new Credentials(c).load())))return true;
+                }
+                throw e;
+            }
+            synchronized(TelegramNotifyJob.class){
+                if(valid.getAsBoolean()&&ticket==settingsEpoch&&enabled(c)&&allowed(c)&&preview.equals(previewMode(c))&&saved.toString().equals(String.valueOf(new Credentials(c).load())))process(c,result,preview);
+            }
+            return true;
+        }finally{FETCHING.set(false);}
+    }
+    private static void process(Context c,JSONObject result, String preview) throws Exception {
         JSONArray chats = result.getJSONArray("chats");
-        SharedPreferences p = prefs(this);
+        SharedPreferences p = prefs(c);
         JSONObject previous = new JSONObject(p.getString("seen", "{}"));
         JSONObject next = new JSONObject();
         int unread = 0;
@@ -155,7 +176,7 @@ public final class TelegramNotifyJob extends JobService {
             }
         }
         if (!p.edit().putString("seen", next.toString()).commit()) return;
-        NotificationManager nm = getSystemService(NotificationManager.class);
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (unread == 0) { nm.cancel(NOTICE); return; }
         if (changed == 0) return;
         String title = "NPCore", text = "Новые сообщения Telegram";
@@ -169,13 +190,13 @@ public final class TelegramNotifyJob extends JobService {
         }
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Telegram — выбранные чаты",
             NotificationManager.IMPORTANCE_DEFAULT));
-        Intent launch = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        Intent launch = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         if(changed==1&&latest!=null){
             String selectedPeer=latest.optString("peer_id","");
             if(selectedPeer.matches("-?[1-9][0-9]{0,18}"))launch.setAction(NativeIntake.QUICK).setData(android.net.Uri.parse("npcore://quick/chat/"+selectedPeer));
         }
-        PendingIntent open = PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        Notification note = new Notification.Builder(this, CHANNEL)
+        PendingIntent open = PendingIntent.getActivity(c, 0, launch, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification note = new Notification.Builder(c, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle(title).setContentText(text)
             .setLocalOnly(true)
