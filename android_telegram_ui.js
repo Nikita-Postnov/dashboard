@@ -235,6 +235,7 @@
         refreshLive();
       }catch(e){
         if(g!==watchGeneration)return;
+        if(e.status===401||e.status===403){dialog.close();return;}
         refreshLive(true);
         delay=watchBackoff;watchBackoff=Math.min(30000,watchBackoff*2);
       }finally{
@@ -694,7 +695,7 @@
         if(!windowed&&!search&&Array.isArray(response?.messages)){mergeMessages(response.messages);confirmed=true;}
         if(op==='delete'){const v=rows.get(args.message_id);if(v){dropMedia(v.node);v.node.remove();}rows.delete(args.message_id);labelAlbums();labelDates();}
       }
-    }catch(e){if(key&&[401,403,404,413,422].includes(e.status))retryKeys.delete(key.key);if(active(g))report(e);}
+    }catch(e){if(active(g)){if(key&&(!e.status||e.status>=500))status.textContent='Не удалось подтвердить отправку. Проверь историю; повтор той же операции использует прежний идентификатор.';else report(e);}}
     finally{pending?.remove();busy=false;if(mode==='chat')resizeComposer();}
     if(mode==='chat'&&pendingSearch){pendingSearch=false;await history({replace:true});}
     else if(ok&&active(g)&&!windowed){if(confirmed&&watchAvailable){dirty=true;}else await history();}
