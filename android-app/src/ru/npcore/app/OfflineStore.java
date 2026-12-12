@@ -46,7 +46,7 @@ final class OfflineStore {
         KeyGenerator g=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");
         g.init(new KeyGenParameterSpec.Builder(ALIAS,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setRandomizedEncryptionRequired(true).build());
+            .setKeySize(256).setRandomizedEncryptionRequired(true).build());
         return g.generateKey();
     }
     private static byte[] binding(String origin,String token) throws Exception {
