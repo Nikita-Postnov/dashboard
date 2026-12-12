@@ -6,6 +6,8 @@
   const action=(label,fn)=>{const b=el('button',label);b.type='button';b.addEventListener('click',fn);return b;};
   const owned=()=>window.NPCoreAndroidUid===uid;
   const prefix='personal_v2:'+uid+':assistant_rules_v1';
+  const approvalKey='personal_v2:'+uid+':assistant_external_consent_v1';
+  let approvalBlocked=false;
   const defaults=()=>({overdue:true,priority:true,reminders_due:true,keyword:'',keyword_kind:'todo'});
   function preferences(){
     if(!owned())return defaults();
@@ -135,26 +137,36 @@
     sources.append(el('strong','Учитывать при ответе'));
     const aiSelected={tasks:check(sources,'Мои задачи',true,()=>sourcesChanged(aiSelected)),reminders:check(sources,'Мои напоминания',true,()=>sourcesChanged(aiSelected)),notes:check(sources,'Мои заметки',false,()=>sourcesChanged(aiSelected))};
     const aiInclude=check(sources,'Учитывать текст записей',true,()=>sourcesChanged(aiSelected));
+    if(!messageMode&&owned()&&!approvalBlocked){
+      try{
+        const saved=JSON.parse(localStorage.getItem(approvalKey)||'null');
+        const keys=Object.keys(aiSelected);
+        if(saved&&saved.providers==='Groq/OpenRouter'&&Array.isArray(saved.sections)&&
+            saved.sections.every(k=>keys.includes(k))&&new Set(saved.sections).size===saved.sections.length&&typeof saved.include_text==='boolean'){
+          for(const k of keys)selected[k].checked=aiSelected[k].checked=saved.sections.includes(k);
+          include.checked=aiInclude.checked=saved.include_text;
+        }
+      }catch(_){}
+    }
     const dataHint=el('p',undefined,'na-muted');sources.append(dataHint);
     function hint(){
       const any=Object.values(aiSelected).some(x=>x.checked);
       dataHint.textContent=!any?'Личные записи не добавляются автоматически.':aiInclude.checked?'Помощник получит текст и сроки выбранных записей (ограниченная выборка).':'Только количество и состояние. Без текста помощник не сможет назвать конкретные дела.';
       aiInclude.disabled=!any;
     }
-    const approvalKey='personal_v2:'+uid+':assistant_external_consent_v1';
     let manualContext=messageMode,oneTimeApproval=false;
     const scope=()=>JSON.stringify({providers:'Groq/OpenRouter',sections:Object.keys(aiSelected).filter(k=>aiSelected[k].checked),include_text:Object.values(aiSelected).some(x=>x.checked)&&aiInclude.checked});
     function remembered(){
-      if(!owned()||manualContext)return false;
+      if(!owned()||manualContext||approvalBlocked)return false;
       try{return localStorage.getItem(approvalKey)===scope();}catch(_){return false;}
     }
     function forgetApproval(){
-      oneTimeApproval=false;
-      try{if(owned())localStorage.removeItem(approvalKey);}catch(_){}
+      oneTimeApproval=false;approvalBlocked=true;
+      try{if(!owned())return false;localStorage.removeItem(approvalKey);return localStorage.getItem(approvalKey)===null;}catch(_){return false;}
     }
     function rememberApproval(){
       if(!owned()||manualContext)return false;
-      try{localStorage.setItem(approvalKey,scope());return remembered();}catch(_){return false;}
+      try{localStorage.setItem(approvalKey,scope());approvalBlocked=false;return remembered();}catch(_){approvalBlocked=true;return false;}
     }
     let answerRaw='';
     function clearAnswer(){revision++;oneTimeApproval=false;answerRaw='';answer.textContent='';model.textContent='';answerPanel.hidden=true;}
@@ -170,8 +182,8 @@
       const saved=remembered();
       consent.checked=!local&&(saved||oneTimeApproval);
       consent.disabled=busy||!contextReady||local;confirmLabel.hidden=local;
-      consentText.textContent=manualContext?'Разрешаю отправить этот вопрос и выбранный текст внешнему ИИ (Groq / OpenRouter) один раз.':'Разрешаю отправлять вопросы и данные из выбранных источников внешнему ИИ (Groq / OpenRouter). Разрешение запоминается на этом устройстве после отправки.';
-      consentHint.textContent=saved?'Разрешение сохранено. Галочку можно снять в любой момент.':manualContext?'Для выбранного или вручную изменённого текста требуется отдельное подтверждение.':'Подтверди один раз для выбранных источников.';
+      consentText.textContent=saved?'Использовать внешний ИИ (Groq / OpenRouter)':manualContext?'Разрешаю отправить этот вопрос и выбранный текст внешнему ИИ (Groq / OpenRouter) один раз.':'Разрешаю отправлять вопросы и данные из выбранных источников внешнему ИИ (Groq / OpenRouter). Разрешение запоминается на этом устройстве после отправки.';
+      consentHint.textContent=saved?'Разрешение для выбранных источников сохранено.':manualContext?'Для выбранного или вручную изменённого текста требуется отдельное подтверждение.':'Подтверди один раз для выбранных источников.';
       consentHint.hidden=local;consentSettings.textContent=saved?'Разрешение для текущих источников сохранено.':'Для текущих источников нет сохранённого разрешения.';
       send.disabled=busy||refreshBusy||!question.value.trim()||(!local&&(!contextReady||!consent.checked));
       localNotice.hidden=!local;
@@ -265,7 +277,7 @@
     context.addEventListener('input',()=>{manualContext=true;clearAnswer();updateSend();});
     consent.addEventListener('change',()=>{
       if(!owned()||directReminder()||busy||!contextReady){updateSend();return;}
-      if(consent.checked)oneTimeApproval=true;else forgetApproval();
+      if(consent.checked)oneTimeApproval=true;else if(!forgetApproval())status.textContent='Разрешение отключено в текущем сеансе. Не удалось удалить настройку устройства.';
       updateSend();
     });
     function renderAnswer(raw){
@@ -377,7 +389,7 @@
     schedule.append(scheduleContent,saveSchedule,loadSchedule);schedulePage.append(schedule);
     const journalCard=el('section');journalCard.append(el('h3','История проверок'),el('p','Только счётчики, без текста личных записей.','na-muted'),journal,action('Обновить журнал',()=>scheduleRequest(false)));journalPage.append(journalCard);
     const help=el('section');help.append(el('h3','Как это работает'),el('p','Сводка и локальные правила работают без внешнего AI. Правило чата предлагает действие по фразе, но не создаёт записи автоматически.'),el('p','AI получает только вопрос и контекст после явного согласия. Можно отредактировать контекст или удалить его целиком.'),el('p','Расписание выполняется на VPS, время МСК. Если сервер выключен весь день, пропущенная сводка не восстанавливается.'));helpPage.append(help);
-    const privacy=el('section');privacy.append(el('h3','Разрешение на использование ИИ'),consentSettings,el('p','Разрешение действует только на этом устройстве и только для выбранных источников. При изменении источников требуется новое подтверждение.','na-muted'),action('Отозвать разрешение',()=>{forgetApproval();updateSend();status.textContent='Разрешение отозвано. Для следующего внешнего запроса потребуется подтверждение.';}));helpPage.append(privacy);
+    const privacy=el('section');privacy.append(el('h3','Разрешение на использование ИИ'),consentSettings,el('p','Разрешение действует только на этом устройстве и только для выбранных источников. При изменении источников требуется новое подтверждение.','na-muted'),action('Отозвать разрешение',()=>{const removed=forgetApproval();updateSend();status.textContent=removed?'Разрешение отозвано. Для следующего внешнего запроса потребуется подтверждение.':'Разрешение отключено в текущем сеансе. Не удалось удалить настройку устройства.';}));helpPage.append(privacy);
     dialog.showModal();
     if(typeof message==='string'&&message){
       question.value='Разбери сообщение и предложи дальнейшие действия.';

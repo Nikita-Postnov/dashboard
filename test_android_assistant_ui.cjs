@@ -24,7 +24,7 @@ function setup(owner=true){
   w.NPCoreNativeQuick={begin:value=>{drafts.push(value);return true;},finish:()=>true};
   w.eval(code);
   const press=async text=>{const b=[...w.document.querySelectorAll('button')].find(x=>(x.textContent===text||x.firstChild?.textContent===text)&&!x.closest('[hidden]'));assert.ok(b,text);b.click();for(let i=0;i<5;i++)await tick();};
-  const consent=()=>[...w.document.querySelectorAll('#np-assistant-dialog label')].find(x=>x.textContent.startsWith('Разрешаю отправ')).querySelector('input');
+  const consent=()=>[...w.document.querySelectorAll('#np-assistant-dialog label')].find(x=>x.textContent.startsWith('Разрешаю отправ')||x.textContent.startsWith('Использовать внешний ИИ')).querySelector('input');
   return {dom,w,calls,drafts,press,consent};
 }
 test('assistant unavailable outside Android identity',()=>{
@@ -343,5 +343,38 @@ test('saved source consent does not authorize selected private messages and loca
    q.value='Обычный вопрос';q.dispatchEvent(new w.Event('input'));
    assert.equal(consent().checked,true);
    consent().click();assert.equal(w.localStorage.getItem(key),null);assert.equal(consent().checked,false);
+ }finally{dom.window.close();}
+});
+
+test('nondefault approved source selection is restored after reopening',async()=>{
+ const {dom,w,calls,press,consent}=setup();
+ try{
+   await press('NPCore AI · Помощник и правила');await press('💬 Спросить помощника');
+   const page=w.document.querySelector('[data-page=ask]');
+   [...page.querySelectorAll('label')].find(x=>x.textContent==='Мои задачи').querySelector('input').click();
+   [...page.querySelectorAll('label')].find(x=>x.textContent==='Мои заметки').querySelector('input').click();
+   for(let i=0;i<5;i++)await tick();
+   let q=page.querySelector('textarea');q.value='Первый вопрос';q.dispatchEvent(new w.Event('input'));
+   consent().click();await press('Отправить вопрос');
+   await press('Закрыть');await press('NPCore AI · Помощник и правила');await press('💬 Спросить помощника');
+   assert.deepEqual(calls.at(-1).payload.sections,['reminders','notes']);
+   q=w.document.querySelector('[data-page=ask] textarea');q.value='Второй вопрос';q.dispatchEvent(new w.Event('input'));
+   assert.equal(consent().checked,true);await press('Отправить вопрос');
+   assert.doesNotMatch(calls.at(-1).payload.context,/Текст tasks/);
+   assert.match(calls.at(-1).payload.context,/Текст notes/);
+ }finally{dom.window.close();}
+});
+test('failed local storage writes cannot silently authorize subsequent questions',async()=>{
+ const {dom,w,calls,press,consent}=setup();
+ try{
+   await press('NPCore AI · Помощник и правила');await press('💬 Спросить помощника');
+   w.Storage.prototype.setItem=function(){throw Error('Storage unavailable');};
+   const q=w.document.querySelector('[data-page=ask] textarea');
+   q.value='Первый вопрос';q.dispatchEvent(new w.Event('input'));
+   consent().click();await press('Отправить вопрос');
+   assert.equal(calls.filter(c=>c.url.endsWith('/ask')).length,1);
+   q.value='Второй вопрос';q.dispatchEvent(new w.Event('input'));
+   assert.equal(consent().checked,false);await press('Отправить вопрос');
+   assert.equal(calls.filter(c=>c.url.endsWith('/ask')).length,1);
  }finally{dom.window.close();}
 });
