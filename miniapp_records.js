@@ -1000,12 +1000,12 @@
   function filtered(k){const f=state?.filters?.[k];return !!(own()&&f&&(f.mode!=='all'||f.files||f.query.trim()));}
   function setText(node,value){if(node.textContent!==value)node.textContent=value;}
   function apply(){
-    if(!own()){if(panel)panel.hidden=true;if(css)css.textContent='';if(!stopped){stopped=true;observer?.disconnect();}return;}
+    if(!own()){if(panel){panel.hidden=true;panel.replaceChildren();}if(css)css.textContent='';state=null;rendered='';if(!stopped){stopped=true;observer?.disconnect();}return;}
     if(!kind)return;
     const host=$(kinds[kind].tab+'-list');if(!host)return;
     const cards=[...host.querySelectorAll('.card[id]')].filter(n=>n.id.startsWith(kinds[kind].prefix)&&validId(Number(n.id.slice(kinds[kind].prefix.length))));
-    const map=new Map(cache(kind).map(r=>[Number(r.id),r]));
-    const active=filtered(kind),hidden=new Set();
+    const active=filtered(kind),hidden=new Set(),cardSet=new Set(cards);
+    const map=active?new Map(cache(kind).map(r=>[Number(r.id),r])):null;
     if(active)for(const card of cards){const r=map.get(Number(card.id.slice(kinds[kind].prefix.length)));if(!matches(kind,r,state.filters[kind]))hidden.add(card);}
     // Change only a separate stylesheet; never alter the original card markup,
     // group DOM, listeners, drafts or record ordering.
@@ -1015,7 +1015,7 @@
       for(let i=0;i<children.length;i++){
         const n=children[i];
         if(n.matches('.note-grp,.todo-group-hd')){
-          const following=[];for(let j=i+1;j<children.length&&!children[j].matches('.note-grp,.todo-group-hd');j++)if(cards.includes(children[j]))following.push(children[j]);
+          const following=[];for(let j=i+1;j<children.length&&!children[j].matches('.note-grp,.todo-group-hd');j++)if(cardSet.has(children[j]))following.push(children[j]);
           if(following.length&&following.every(c=>hidden.has(c)))selectors.push('#'+host.id+' > :nth-child('+(i+1)+')');
         }
         if(n.matches('details[data-np-key="rem-templates"]')){
@@ -1027,6 +1027,7 @@
     const rules=selectors.length?selectors.join(',')+'{display:none!important}':'';
     if(css.textContent!==rules)css.textContent=rules;
     setText(controls.status,active?'Совпадений: '+(cards.length-hidden.size)+' из '+cards.length+' в текущем списке':'');
+    setText(panel.firstElementChild,active?'Фильтры и быстрый доступ · '+(cards.length-hidden.size)+' из '+cards.length:'Фильтры и быстрый доступ');
     drawShelf();
   }
   function schedule(){if(queued||stopped)return;queued=true;queueMicrotask(()=>{queued=false;syncTab();apply();});}
@@ -1070,22 +1071,22 @@
     const all=cache(kind),byId=new Map(all.map(r=>[Number(r.id),r]));
     const view=controls.shelfMode.value,q=controls.shelfQuery.value.trim().toLocaleLowerCase('ru');
     let rows=view==='recent'?state.recent[kind].map(id=>byId.get(id)).filter(Boolean):view==='pins'?all.filter(r=>pinned(kind,r)):view==='templates'?all.filter(r=>template(kind,r)):all;
-    if(q)rows=rows.filter(r=>[r.text,...(r.tags||[])].some(v=>String(v||'').toLocaleLowerCase('ru').includes(q)));
+    if(q)rows=rows.filter(r=>[r.text,...(Array.isArray(r.tags)?r.tags:[])].some(v=>String(v||'').toLocaleLowerCase('ru').includes(q)));
     const limited=rows.slice(0,40);
     const signature=JSON.stringify([kind,view,rows.length,limited.map(r=>[r.id,r.text,pinned(kind,r),template(kind,r),!!r.done])]);
     if(signature===rendered)return;rendered=signature;controls.rows.replaceChildren();
     for(const r of limited){
-      const id=Number(r.id);if(!validId(id))continue;
+      const k=kind,id=Number(r.id);if(!validId(id))continue;
       const line=el('div');line.className='np-rq-row';
       const text=el('p',String(r.text||'Запись с вложениями').slice(0,160));line.append(text);
       const actions=el('div');actions.className='np-rq-buttons';
-      actions.append(button('Открыть',()=>openRecord(kind,id)));
+      actions.append(button('Открыть',()=>{if(kind===k)openRecord(k,id);}));
       if(kind==='note'){
-        actions.append(button(r.pinned?'Открепить':'Закрепить',()=>{if(guard()&&item('note',id))void window.togglePin?.(id);}));
-      }else actions.append(button(pinned(kind,r)?'Открепить':'Закрепить',()=>{if(guard()&&item(kind,id)){toggleRef(state.pins[kind],id);persist();apply();}}));
+        actions.append(button(r.pinned?'Открепить':'Закрепить',()=>{if(kind===k&&guard()&&item('note',id))void window.togglePin?.(id);}));
+      }else actions.append(button(pinned(kind,r)?'Открепить':'Закрепить',()=>{if(kind===k&&guard()&&item(k,id)){toggleRef(state.pins[k],id);persist();apply();}}));
       if(kind==='todo'){
-        actions.append(button(template(kind,r)?'Убрать из шаблонов':'В шаблоны',()=>{if(guard()&&item(kind,id)){toggleRef(state.templates,id);persist();apply();}}));
-        if(template(kind,r))actions.append(button('Создать по шаблону',()=>makeTask(id)));
+        actions.append(button(template(kind,r)?'Убрать из шаблонов':'В шаблоны',()=>{if(kind===k&&guard()&&item(k,id)){toggleRef(state.templates,id);persist();apply();}}));
+        if(template(kind,r))actions.append(button('Создать по шаблону',()=>{if(kind===k)makeTask(id);}));
       }
       line.append(actions);controls.rows.append(line);
     }

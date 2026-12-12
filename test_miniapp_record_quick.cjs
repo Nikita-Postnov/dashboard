@@ -34,7 +34,7 @@ test('saved filters match own data without replacing cards, keep input and scope
     await flush();assert.match($('np-rq-filter-rules').textContent,/#todo-3/);assert.equal($('todo-1'),card);assert.equal(query.value,'report.pdf');
     w.NPRecordQuick.reveal('todo');assert.equal($('np-rq-filter-rules').textContent,'');assert.equal(query.value,'');
     const guest=setup(333,f.shared);try{assert.equal(guest.field('Сохранённые фильтры').options.length,1);assert.equal(guest.field('Фильтр записей').value,'');}finally{guest.dom.window.close();}
-    w.Telegram.WebApp.initDataUnsafe.user.id=333;d.body.dataset.npView='notes';await flush();assert.equal($('np-record-quick').hidden,true);assert.equal($('np-rq-filter-rules').textContent,'');
+    w.Telegram.WebApp.initDataUnsafe.user.id=333;d.body.dataset.npView='notes';await flush();assert.equal($('np-record-quick').hidden,true);assert.equal($('np-record-quick').textContent,'');assert.equal($('np-rq-filter-rules').textContent,'');
   }finally{f.dom.window.close();}
 });
 test('recent refs, local task pins and template drafts do not auto-save or overwrite',async()=>{
@@ -59,8 +59,24 @@ test('desktop time picker uses direct entry and step buttons without scroll posi
     const box=d.getElementById('np-task-wheel');assert.ok(box&&!box.hidden);assert.equal(box.querySelector('.np-wheel-list').style.display,'none');
     const hours=box.querySelector('[aria-label="Ввести часы"]');hours.value='17';hours.dispatchEvent(new w.Event('input'));
     box.querySelector('[aria-label="Увеличить минуты"]').click();
+    const hidden=box.querySelectorAll('.np-wheel-list')[1];hidden.scrollTop=0;hidden.dispatchEvent(new w.Event('scroll'));
     [...box.querySelectorAll('button')].find(b=>b.textContent==='Выбрать').click();assert.equal(field.value,'17:21');assert.equal(box.hidden,true);
     field.click();hours.value='24';hours.dispatchEvent(new w.Event('input'));
     [...box.querySelectorAll('button')].find(b=>b.textContent==='Выбрать').click();assert.equal(field.value,'17:21');assert.equal(box.hidden,false);assert.equal(hours.getAttribute('aria-invalid'),'true');
   }finally{dom.window.close();}
+});
+
+test('filters are per section and do not change while bulk selection is active',async()=>{
+  const f=setup();try{
+    const {$,field,change,press,w,d}=f;
+    change(field('Состояние записи'),'done');
+    assert.match($('np-rq-filter-rules').textContent,/#todo-1\b/);
+    w._selMode=true;press('Сбросить');assert.match($('np-rq-filter-rules').textContent,/#todo-1\b/);
+    w._selMode=false;d.body.dataset.npView='notes';await flush();
+    assert.equal(field('Состояние записи').value,'all');
+    change(field('Состояние записи'),'pinned');assert.doesNotMatch($('np-rq-filter-rules').textContent,/#note-1\b/);
+    d.body.dataset.npView='todos';await flush();assert.equal(field('Состояние записи').value,'done');
+    assert.match($('np-rq-filter-rules').textContent,/#todo-1\b/);
+    d.body.dataset.npView='today';await flush();assert.equal($('np-record-quick').hidden,true);assert.equal($('np-rq-filter-rules').textContent,'');
+  }finally{f.dom.window.close();}
 });
