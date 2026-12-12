@@ -295,6 +295,32 @@ final class NativePrivacy {
         TextView note = new TextView(activity);
         note.setText("Серверный запрет уведомлений и настройки каждого чата имеют приоритет. Фоновая доставка зависит от Android.");
         panel.addView(note);
+        Button live = new Button(activity);
+        live.setAllCaps(false);
+        live.setText(TelegramLiveService.running()?"Остановить быструю доставку":"Быстрая доставка на 1 час");
+        live.setOnClickListener(v->{
+            if(blocked()||closed)return;
+            if(TelegramLiveService.running()){
+                TelegramLiveService.stop(activity);
+                live.setText("Быстрая доставка на 1 час");
+                return;
+            }
+            if(!TelegramNotifyJob.enabled(activity)||!TelegramNotifyJob.allowed(activity)||"none".equals(TelegramNotifyJob.previewMode(activity))){
+                android.widget.Toast.makeText(activity,"Сначала включи уведомления Telegram и разреши их в Android.",android.widget.Toast.LENGTH_LONG).show();
+                return;
+            }
+            confirmation=new AlertDialog.Builder(activity).setMessage("Включить событийную доставку до одного часа? NPCore покажет постоянное системное уведомление. Можно остановить в любое время. Android может прервать фоновую работу.")
+                .setNegativeButton("Отмена",null).setPositiveButton("Включить",(d,w)->{
+                    if(!blocked()&&!closed&&TelegramLiveService.start(activity))live.setText("Остановить быструю доставку");
+                    else android.widget.Toast.makeText(activity,"Не удалось запустить быструю доставку.",android.widget.Toast.LENGTH_LONG).show();
+                }).create();
+            confirmation.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            confirmation.show();
+        });
+        panel.addView(live);
+        TextView liveNote=new TextView(activity);
+        liveNote.setText("Событийный режим работает при активной фоновой службе. После окончания сеанса остаётся обычная периодическая доставка.");
+        panel.addView(liveNote);
         android.widget.ScrollView scroll = new android.widget.ScrollView(activity);
         scroll.addView(panel);
         settings = new AlertDialog.Builder(activity).setTitle("Конфиденциальность NPCore")
