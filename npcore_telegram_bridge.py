@@ -228,6 +228,8 @@ class Bridge:
         self.changed = asyncio.Event()
         self.watchers = 0
         self.transcripts = {}
+        self.searching = False
+        self.transcribing = False
 
     def invalidate(self):
         previous = self.changed
@@ -310,6 +312,15 @@ class Bridge:
     async def dispatch(self, req):
         if isinstance(req, dict) and req.get('op') == 'watch':
             return await self.watch(req)
+        if isinstance(req, dict) and req.get('op') in ('search_selected', 'transcribe'):
+            flag = 'searching' if req['op'] == 'search_selected' else 'transcribing'
+            if getattr(self, flag):
+                raise ValueError()
+            setattr(self, flag, True)
+            try:
+                return await self._dispatch(req)
+            finally:
+                setattr(self, flag, False)
         async with self.lock:
             result = await self._dispatch(req)
             if req.get('op') in ('send', 'edit', 'read', 'delete', 'upload', 'album', 'react', 'pin', 'schedule', 'forward', 'forward_many'):
