@@ -83,8 +83,7 @@ final class NativeIntake {
         if(!request.text.isEmpty())detail+=" · текст "+request.text.length()+" симв.";
         final String[] labels={"Заметка","Задача","Напоминание"};
         final String[] modes={"note","todo","reminder"};
-        choice=new AlertDialog.Builder(activity).setTitle("Добавить в NPCore")
-            .setMessage(detail+"\nДанные появятся в форме. Сохранение — только после твоего подтверждения.")
+        choice=new AlertDialog.Builder(activity).setTitle("Добавить в NPCore · "+detail+"\nСохранение только после подтверждения")
             .setItems(labels,(d,which)->{
                 choice=null;
                 if(gate.ready(view))start(view,request,modes[which]);
