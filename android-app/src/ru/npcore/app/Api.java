@@ -35,7 +35,7 @@ final class Api {
     static Object request(String server, String action, String token, JSONObject body, String preview) throws Exception {
         if (!"hidden".equals(preview) && (!"telegram/notification-status".equals(action) ||
             !("sender".equals(preview) || "full".equals(preview)))) throw new IllegalArgumentException("Invalid notification mode");
-        boolean pairing = "pair".equals(action) || "full/pair".equals(action) || "full/user-pair".equals(action);
+        boolean pairing = "pair".equals(action) || "full/pair".equals(action) || "full/user-pair".equals(action) || "full/user-link/redeem".equals(action);
         boolean webSession = "full/web-session".equals(action) || "full/user-web-session".equals(action);
         boolean offlineCreate = "offline-create".equals(action);
         boolean notificationWatch = "telegram/notification-watch".equals(action);
