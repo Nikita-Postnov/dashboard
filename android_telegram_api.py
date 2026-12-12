@@ -119,7 +119,7 @@ def register(app, ns):
                 raise ValueError()
             op = data.pop("op", None)
             permitted = {
-                "catalog": set(), "list": set(), "watch": {"since"}, "set_privacy": {"read_lock", "hide_previews", "notifications"}, "drafts": set(), "save_draft": {"peer", "text"}, "add": {"peer"},
+                "catalog": set(), "list": set(), "archive": {"peer", "enabled"}, "search_selected": {"query", "peers"}, "transcribe": {"peer", "message_id", "confirm"}, "watch": {"since"}, "set_privacy": {"read_lock", "hide_previews", "notifications"}, "drafts": set(), "save_draft": {"peer", "text"}, "add": {"peer"},
                 "remove": {"peer"}, "notifications": {"peer", "enabled"},
                 "history": {"peer", "limit", "offset"},
                 "search": {"peer", "limit", "offset", "query"},
@@ -154,7 +154,23 @@ def register(app, ns):
             store = access.Selection(owner, verified["owner"], access.DEFAULT_DIR)
             if op == "list":
                 result = {"selected": await asyncio.to_thread(store.list), "watch": True, "outgoing_ids": True,
-                          "privacy": await asyncio.to_thread(store.privacy)}
+                          "privacy": await asyncio.to_thread(store.privacy),
+                          "archived": await asyncio.to_thread(store.archived), "chats3": True}
+            elif op == "archive":
+                await asyncio.to_thread(store.set_archive, data["peer"], data["enabled"])
+                result = {"ok": True}
+            elif op == "search_selected":
+                peers, query = data["peers"], data["query"]
+                if type(peers) is not list or not 1 <= len(peers) <= 5 or type(query) is not str or not 1 <= len(query.strip()) <= 256:
+                    raise ValueError()
+                peers = list(dict.fromkeys(access.peer_id(p) for p in peers))
+                for p in peers:
+                    await asyncio.to_thread(store.require_selected, p)
+                result = await rpc(owner, op, peers=peers, query=query.strip())
+                still = {p["peer_id"] for p in await asyncio.to_thread(store.list)}
+                result["matches"] = [row for row in result["matches"] if row["peer_id"] in still]
+                if await access.require_owner(request, ns) != owner:
+                    raise HTTPException(403, "Только для владельца")
             elif op == "set_privacy":
                 result = await asyncio.to_thread(store.set_privacy, data["read_lock"], data["hide_previews"], data["notifications"])
             elif op == "drafts":
@@ -183,12 +199,18 @@ def register(app, ns):
                 await asyncio.to_thread(store.require_selected, data["peer"])
                 if op == "read" and (await asyncio.to_thread(store.privacy))["read_lock"]:
                     raise HTTPException(403, "Отметка прочтения отключена")
+                if op == "transcribe" and data.get("confirm") is not True:
+                    raise ValueError()
                 if op in ("forward", "forward_many"):
                     access.peer_id(data.get("target_peer"))
                     if data.get("confirm") is not True:
                         raise ValueError()
                     await asyncio.to_thread(store.require_selected, data["target_peer"])
                 result = await rpc(owner, op, **data)
+                if op == "transcribe":
+                    await asyncio.to_thread(store.require_selected, data["peer"])
+                    if await access.require_owner(request, ns) != owner:
+                        raise HTTPException(403, "Только для владельца")
         except (ValueError, TypeError, KeyError):
             raise HTTPException(422, "Некорректный запрос") from None
         except (OSError, access.sqlite3.Error):
