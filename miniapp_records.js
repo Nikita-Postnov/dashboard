@@ -1021,6 +1021,10 @@
     if(!own()){if(panel){panel.hidden=true;panel.replaceChildren();}if(css)css.textContent='';state=null;rendered='';if(!stopped){stopped=true;observer?.disconnect();}return;}
     if(!kind)return;
     const host=$(kinds[kind].tab+'-list');if(!host)return;
+    if(!filtered(kind)){
+      if(css.textContent)css.textContent='';
+      setText(controls.status,'');setText(panel.firstElementChild,'Фильтры и быстрый доступ');drawShelf();return;
+    }
     const cards=[...host.querySelectorAll('.card[id]')].filter(n=>n.id.startsWith(kinds[kind].prefix)&&validId(Number(n.id.slice(kinds[kind].prefix.length))));
     const active=filtered(kind),hidden=new Set(),cardSet=new Set(cards);
     const map=active?new Map(cache(kind).map(r=>[Number(r.id),r])):null;
