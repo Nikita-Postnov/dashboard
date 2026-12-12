@@ -1,0 +1,345 @@
+"""Independent per-account MTProto service. QR consent only; no owner client, passwords, or OTP."""
+import asyncio
+import json
+import os
+import re
+import secrets
+import socket
+import stat
+import struct
+import time
+from pathlib import Path
+from dataclasses import dataclass, field
+from fastapi import HTTPException
+from npcore_telegram_bridge import Bridge, private_dir
+from user_telegram_commands import execute
+
+ROOT = Path("/var/lib/npcore-user-telegram")
+LIMIT = 12 * 1024 * 1024
+MAX_SLOTS = 8
+IDLE_SECONDS = 180
+
+def fail(status):
+    raise HTTPException(status, "User Telegram operation unavailable")
+
+def read_key(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd,"rb") as file:
+        st = os.fstat(file.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
+            fail(503)
+        data = file.read(4097)
+    if not 1 <= len(data) <= 4096:
+        fail(503)
+    return data.decode("ascii")
+
+def save_key(path, value):
+    data = value.encode("ascii")
+    if not 1 <= len(data) <= 4096:
+        fail(503)
+    tmp = path.with_name(".session-"+secrets.token_hex(16))
+    try:
+        fd = os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+        with os.fdopen(fd,"wb") as file:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(tmp,path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+def qr_matrix(url):
+    import qrcode
+    if not re.fullmatch(r"tg://login\?token=[A-Za-z0-9_=-]{1,2048}",url):
+        fail(503)
+    qr = qrcode.QRCode(border=4,box_size=1)
+    qr.add_data(url)
+    qr.make(fit=True)
+    return ["".join("1" if p else "0" for p in row) for row in qr.get_matrix()]
+
+@dataclass
+class Slot:
+    directory: Path
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    client: object = None
+    bridge: object = None
+    task: object = None
+    device: str = ""
+    qr: object = None
+    state: str = "disconnected"
+    touched: float = field(default_factory=time.monotonic)
+
+class Manager:
+    def __init__(self, root, factory, matrix=qr_matrix):
+        self.root = Path(root)
+        private_dir(self.root)
+        self.factory = factory
+        self.matrix = matrix
+        self.slots = {}
+
+    def slot(self, uid):
+        if type(uid) is not int or not 0 < uid <= 2**63-1:
+            fail(403)
+        if uid not in self.slots:
+            if len(self.slots)>=MAX_SLOTS:
+                fail(429)
+            directory = self.root / str(uid)
+            private_dir(directory)
+            self.slots[uid] = Slot(directory)
+        slot = self.slots[uid]
+        slot.touched = time.monotonic()
+        return slot
+
+    async def close_client(self, slot):
+        client, bridge = slot.client, slot.bridge
+        slot.client = slot.bridge = None
+        if client:
+            if bridge:
+                client.remove_event_handler(bridge.on_update)
+            await client.disconnect()
+
+    def attach(self, slot, client):
+        slot.client = client
+        slot.bridge = Bridge(client,slot.directory)
+        client.add_event_handler(slot.bridge.on_update)
+        slot.state = "connected"
+
+    async def load(self, uid, slot):
+        if slot.task:
+            return False
+        key = slot.directory / "session.key"
+        if slot.client is None:
+            value = read_key(key)
+            if value is None:
+                return False
+            client = self.factory(value)
+            try:
+                await client.connect()
+                me = await client.get_me()
+                if not me or me.id != uid or me.bot:
+                    slot.state = "wrong_account" if me else "disconnected"
+                    key.unlink(missing_ok=True)
+                    await client.disconnect()
+                    return False
+                self.attach(slot,client)
+                return True
+            except BaseException:
+                await client.disconnect()
+                raise
+        me = await slot.client.get_me()
+        if not me or me.id != uid or me.bot:
+            await self.close_client(slot)
+            key.unlink(missing_ok=True)
+            slot.state = "wrong_account" if me else "disconnected"
+            return False
+        return True
+
+    def pending(self, slot, device):
+        if slot.task:
+            if slot.device != device:
+                return {"state":"pending_other_device"}
+            return {"state":"pending","qr":slot.qr}
+        return {"state":slot.state}
+
+    async def stop_pending(self, slot):
+        task = slot.task
+        if task:
+            task.cancel()
+            await asyncio.gather(task,return_exceptions=True)
+            slot.task = slot.qr = None
+            slot.device = ""
+            slot.state = "disconnected"
+
+    async def wait_qr(self, uid, slot, client, qr):
+        keep = False
+        state = "expired"
+        deadline = time.monotonic()+180
+        try:
+            while time.monotonic()<deadline:
+                try:
+                    await qr.wait(timeout=min(35,max(1,deadline-time.monotonic())))
+                    break
+                except asyncio.TimeoutError:
+                    if time.monotonic()>=deadline:
+                        return
+                    await qr.recreate()
+                    slot.qr = self.matrix(qr.url)
+            else:
+                return
+            me = await client.get_me()
+            if not me or me.id != uid or me.bot:
+                state = "wrong_account"
+                return
+            async with slot.lock:
+                if slot.task is not asyncio.current_task():
+                    return
+                save_key(slot.directory/"session.key",client.session.save())
+                self.attach(slot,client)
+                keep = True
+                state = "connected"
+        except asyncio.CancelledError:
+            state = "disconnected"
+            raise
+        except Exception as exc:
+            state = "two_factor" if type(exc).__name__=="SessionPasswordNeededError" else "unavailable"
+        finally:
+            if not keep:
+                try:
+                    await asyncio.wait_for(client.log_out(),5)
+                except Exception:
+                    pass
+                try:
+                    await client.disconnect()
+                except Exception:
+                    pass
+            if slot.task is asyncio.current_task():
+                slot.task = slot.qr = None
+                slot.device = ""
+                slot.state = state
+                slot.touched = time.monotonic()
+
+    async def dispatch(self, uid, device, payload):
+        if type(device) is not str or not re.fullmatch("[a-f0-9]{64}",device):
+            fail(403)
+        if type(payload) is not dict or type(payload.get("op")) is not str:
+            fail(422)
+        if {"uid","owner","device","session","proof","token"} & payload.keys():
+            fail(422)
+        slot = self.slot(uid)
+        async with slot.lock:
+            slot.touched = time.monotonic()
+            op = payload["op"]
+            if op in ("link_status","link_cancel","link_disconnect"):
+                if set(payload)!={"op"} and not (op=="link_disconnect" and payload=={"op":op,"confirm":True}):
+                    fail(422)
+                if op=="link_status":
+                    if slot.task:
+                        return self.pending(slot,device)
+                    if await self.load(uid,slot):
+                        return {"state":"connected"}
+                    return self.pending(slot,device)
+                if op=="link_cancel":
+                    if slot.task and slot.device != device:
+                        fail(403)
+                    await self.stop_pending(slot)
+                    return self.pending(slot,device)
+                if payload!={"op":op,"confirm":True}:
+                    fail(422)
+                await self.stop_pending(slot)
+                if await self.load(uid,slot):
+                    if not await slot.client.log_out():
+                        fail(503)
+                    await self.close_client(slot)
+                    (slot.directory/"session.key").unlink(missing_ok=True)
+                slot.state = "disconnected"
+                return {"state":"disconnected"}
+            if op=="link_begin":
+                if payload!={"op":op,"confirm":True}:
+                    fail(422)
+                if slot.task:
+                    return self.pending(slot,device)
+                if await self.load(uid,slot):
+                    return {"state":"connected"}
+                client = self.factory(None)
+                try:
+                    await client.connect()
+                    qr = await client.qr_login()
+                    slot.qr = self.matrix(qr.url)
+                    slot.device = device
+                    slot.state = "pending"
+                    slot.task = asyncio.create_task(self.wait_qr(uid,slot,client,qr))
+                    return self.pending(slot,device)
+                except BaseException:
+                    await client.disconnect()
+                    raise
+            if not await self.load(uid,slot):
+                fail(428)
+            return await execute(uid,payload,slot.bridge,slot.directory)
+
+    async def reap(self):
+        for uid,slot in list(self.slots.items()):
+            if slot.task or slot.lock.locked() or time.monotonic()-slot.touched<IDLE_SECONDS:
+                continue
+            async with slot.lock:
+                if slot.task or time.monotonic()-slot.touched<IDLE_SECONDS:
+                    continue
+                await self.close_client(slot)
+                self.slots.pop(uid,None)
+
+    async def handle(self, reader, writer):
+        try:
+            sock = writer.get_extra_info("socket")
+            _,uid,_ = struct.unpack("3i",sock.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,struct.calcsize("3i")))
+            if uid!=0:
+                fail(403)
+            raw = await asyncio.wait_for(reader.readline(),5)
+            if not raw.endswith(b"\n") or len(raw)>LIMIT:
+                fail(422)
+            value = json.loads(raw)
+            if type(value) is not dict or set(value)!={"uid","device","payload"}:
+                fail(422)
+            result = await asyncio.wait_for(self.dispatch(value["uid"],value["device"],value["payload"]),90)
+            reply = {"ok":True,"data":result}
+        except HTTPException as exc:
+            reply = {"ok":False,"status":exc.status_code}
+        except Exception:
+            reply = {"ok":False,"status":503}
+        try:
+            data = json.dumps(reply,ensure_ascii=False).encode()+b"\n"
+            if len(data)>LIMIT:
+                data = b'{"ok":false,"status":503}\n'
+            writer.write(data)
+            await asyncio.wait_for(writer.drain(),5)
+        finally:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except OSError:
+                pass
+
+async def main():
+    import fcntl
+    from telethon import TelegramClient
+    from telethon.sessions import StringSession
+    api_id = int(os.environ["NPCORE_USER_TELEGRAM_API_ID"])
+    api_hash = os.environ["NPCORE_USER_TELEGRAM_API_HASH"]
+    if api_id<=0 or not re.fullmatch("[0-9a-fA-F]{32}",api_hash):
+        raise RuntimeError("Invalid app credentials")
+    proxy = None
+    port = os.environ.get("NPCORE_USER_TELEGRAM_SOCKS_PORT")
+    if port:
+        if not 1<=int(port)<=65535:
+            raise RuntimeError("Invalid SOCKS port")
+        proxy = ("socks5","127.0.0.1",int(port),True)
+    manager = Manager(ROOT,lambda key: TelegramClient(StringSession(key or ""),api_id,api_hash,
+                      device_model="NPCore User",app_version="1.0.4",proxy=proxy,
+                      connection_retries=2,request_retries=2,timeout=10))
+    lock_fd = os.open(ROOT/"worker.lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+    fcntl.flock(lock_fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    path = ROOT/"bridge.sock"
+    if path.exists() or path.is_symlink():
+        if not stat.S_ISSOCK(path.lstat().st_mode):
+            raise RuntimeError("Unsafe socket")
+        path.unlink()
+    server = await asyncio.start_unix_server(manager.handle,path=str(path),limit=LIMIT)
+    os.chmod(path,0o600)
+    try:
+        async with server:
+            while True:
+                await asyncio.sleep(30)
+                await manager.reap()
+    finally:
+        server.close()
+        await server.wait_closed()
+        for slot in list(manager.slots.values()):
+            async with slot.lock:
+                await manager.stop_pending(slot)
+                await manager.close_client(slot)
+        path.unlink(missing_ok=True)
+        os.close(lock_fd)
+
+if __name__=="__main__":
+    asyncio.run(main())
