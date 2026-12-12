@@ -14589,6 +14589,8 @@ async function doSearch(mode) {
   mode = mode === 'meaning' ? 'meaning' : 'records';
   _searchSetMode(mode);
   const sequence = ++_searchSequence;
+  const account = () => String(window.Telegram?.WebApp?.initDataUnsafe?.user?.id || '') + ':' + String(window.NPCoreAndroidUid || '');
+  const owner = account();
   const q = (document.getElementById('rc-in').value || '').trim();
   const box = document.getElementById('search-results');
   const options = searchOptions();
@@ -14607,11 +14609,11 @@ async function doSearch(mode) {
       catch (error) { if (mode !== 'records' || !window.NPWorkspace?.searchOffline) throw error; d = await window.NPWorkspace.searchOffline(q, options); }
       if (r) { if (!r.ok) throw new Error((await r.json().catch(()=>({}))).error || 'Поиск недоступен'); d = await r.json(); }
     }
-    if (sequence !== _searchSequence) return;
+    if (sequence !== _searchSequence || account() !== owner) return;
     if (!d || ['notes', 'todos', 'checks', 'reminders'].some(key => !Array.isArray(d[key]))) throw new Error('Некорректный ответ поиска');
     renderSearch(d);
   } catch (e) {
-    if (sequence !== _searchSequence) return;
+    if (sequence !== _searchSequence || account() !== owner) return;
     box.textContent = e.message || 'Ошибка поиска';
   }
 }
