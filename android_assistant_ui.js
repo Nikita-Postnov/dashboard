@@ -141,8 +141,23 @@
       dataHint.textContent=!any?'Личные записи не добавляются автоматически.':aiInclude.checked?'Помощник получит текст и сроки выбранных записей (ограниченная выборка).':'Только количество и состояние. Без текста помощник не сможет назвать конкретные дела.';
       aiInclude.disabled=!any;
     }
+    const approvalKey='personal_v2:'+uid+':assistant_external_consent_v1';
+    let manualContext=messageMode,oneTimeApproval=false;
+    const scope=()=>JSON.stringify({providers:'Groq/OpenRouter',sections:Object.keys(aiSelected).filter(k=>aiSelected[k].checked),include_text:Object.values(aiSelected).some(x=>x.checked)&&aiInclude.checked});
+    function remembered(){
+      if(!owned()||manualContext)return false;
+      try{return localStorage.getItem(approvalKey)===scope();}catch(_){return false;}
+    }
+    function forgetApproval(){
+      oneTimeApproval=false;
+      try{if(owned())localStorage.removeItem(approvalKey);}catch(_){}
+    }
+    function rememberApproval(){
+      if(!owned()||manualContext)return false;
+      try{localStorage.setItem(approvalKey,scope());return remembered();}catch(_){return false;}
+    }
     let answerRaw='';
-    function clearAnswer(){revision++;consent.checked=false;answerRaw='';answer.textContent='';model.textContent='';answerPanel.hidden=true;}
+    function clearAnswer(){revision++;oneTimeApproval=false;answerRaw='';answer.textContent='';model.textContent='';answerPanel.hidden=true;}
     function directReminder(){
       if(messageMode||!aiSelected.reminders.checked||!aiInclude.checked)return false;
       const q=question.value.toLocaleLowerCase('ru').replace(/ё/g,'е').trim().replace(/\s+/g,' ').replace(/[?!. ]+$/,'');
@@ -152,21 +167,26 @@
     }
     function updateSend(){
       const local=directReminder();
+      const saved=remembered();
+      consent.checked=!local&&(saved||oneTimeApproval);
       consent.disabled=busy||!contextReady||local;confirmLabel.hidden=local;
+      consentText.textContent=manualContext?'Разрешаю отправить этот вопрос и выбранный текст внешнему ИИ (Groq / OpenRouter) один раз.':'Разрешаю отправлять вопросы и данные из выбранных источников внешнему ИИ (Groq / OpenRouter). Разрешение запоминается на этом устройстве после отправки.';
+      consentHint.textContent=saved?'Разрешение сохранено. Галочку можно снять в любой момент.':manualContext?'Для выбранного или вручную изменённого текста требуется отдельное подтверждение.':'Подтверди один раз для выбранных источников.';
+      consentHint.hidden=local;consentSettings.textContent=saved?'Разрешение для текущих источников сохранено.':'Для текущих источников нет сохранённого разрешения.';
       send.disabled=busy||refreshBusy||!question.value.trim()||(!local&&(!contextReady||!consent.checked));
       localNotice.hidden=!local;
     }
     function invalidate(){
       refreshRevision++;contextController?.abort();contextController=null;refreshBusy=false;
       clearAnswer();overview.replaceChildren();suggestions.replaceChildren();
-      if(!messageMode){contextReady=false;context.value='';}
+      if(!messageMode){manualContext=false;contextReady=false;context.value='';}
       updateSend();
     }
     function sourcesChanged(from){
       const other=from===selected?aiSelected:selected;
       for(const key of Object.keys(from))other[key].checked=from[key].checked;
       if(from===selected)aiInclude.checked=include.checked;else include.checked=aiInclude.checked;
-      hint();invalidate();void refresh();
+      forgetApproval();hint();invalidate();void refresh();
     }
     function readableContext(raw){
       let data;
@@ -237,11 +257,17 @@
     contextDetails.append(el('summary','Посмотреть передаваемые данные'),el('p','Можно удалить или изменить текст. Именно эти данные будут отправлены вместе с вопросом.','na-muted'),context);
     if(!messageMode)contextDetails.append(action('Обновить данные',refresh));
     contextDetails.open=messageMode;ai.append(contextDetails);
-    const confirmLabel=el('label');confirmLabel.append(consent,document.createTextNode('Разрешаю отправить вопрос и выбранные данные внешнему ИИ (Groq / OpenRouter).'));
+    const confirmLabel=el('label'),consentText=el('span');confirmLabel.append(consent,consentText);
+    const consentHint=el('p',undefined,'na-muted'),consentSettings=el('p',undefined,'na-muted');
     const localNotice=el('p','Ответ напрямую из расписания NPCore. Внешнему ИИ ничего не отправляется.','na-muted');localNotice.hidden=true;
-    ai.append(confirmLabel,localNotice);
-    for(const input of [question,context])input.addEventListener('input',()=>{clearAnswer();updateSend();});
-    consent.addEventListener('change',updateSend);
+    ai.append(confirmLabel,consentHint,localNotice);
+    question.addEventListener('input',()=>{clearAnswer();updateSend();});
+    context.addEventListener('input',()=>{manualContext=true;clearAnswer();updateSend();});
+    consent.addEventListener('change',()=>{
+      if(!owned()||directReminder()||busy||!contextReady){updateSend();return;}
+      if(consent.checked)oneTimeApproval=true;else forgetApproval();
+      updateSend();
+    });
     function renderAnswer(raw){
       answerRaw=String(raw||'');answer.replaceChildren();
       function inline(host,line){
@@ -270,7 +296,8 @@
       if(busy||refreshBusy||!active(g)||!question.value.trim()||(!local&&(!contextReady||!consent.checked)))return;
       if((!local&&context.value.length>5200)||question.value.length>1200){status.textContent='Сократи передаваемый текст.';return;}
       const payload={question:question.value,context:context.value,confirm_external:true};
-      const current=revision;consent.checked=false;busy=true;updateSend();const request=new AbortController();controller=request;status.textContent='Помощник готовит ответ…';answer.textContent='';model.textContent='';answerPanel.hidden=true;
+      if(!local&&!manualContext&&oneTimeApproval)rememberApproval();
+      const current=revision;oneTimeApproval=false;busy=true;updateSend();const request=new AbortController();controller=request;status.textContent='Помощник готовит ответ…';answer.textContent='';model.textContent='';answerPanel.hidden=true;
       try{
         const result=local?await rpc('reminder-lookup',{question:payload.question},request.signal):await rpc('ask',payload,request.signal);
         if(local&&result.handled!==true)throw Error('Не удалось определить период. Уточни вопрос.');
@@ -350,6 +377,7 @@
     schedule.append(scheduleContent,saveSchedule,loadSchedule);schedulePage.append(schedule);
     const journalCard=el('section');journalCard.append(el('h3','История проверок'),el('p','Только счётчики, без текста личных записей.','na-muted'),journal,action('Обновить журнал',()=>scheduleRequest(false)));journalPage.append(journalCard);
     const help=el('section');help.append(el('h3','Как это работает'),el('p','Сводка и локальные правила работают без внешнего AI. Правило чата предлагает действие по фразе, но не создаёт записи автоматически.'),el('p','AI получает только вопрос и контекст после явного согласия. Можно отредактировать контекст или удалить его целиком.'),el('p','Расписание выполняется на VPS, время МСК. Если сервер выключен весь день, пропущенная сводка не восстанавливается.'));helpPage.append(help);
+    const privacy=el('section');privacy.append(el('h3','Разрешение на использование ИИ'),consentSettings,el('p','Разрешение действует только на этом устройстве и только для выбранных источников. При изменении источников требуется новое подтверждение.','na-muted'),action('Отозвать разрешение',()=>{forgetApproval();updateSend();status.textContent='Разрешение отозвано. Для следующего внешнего запроса потребуется подтверждение.';}));helpPage.append(privacy);
     dialog.showModal();
     if(typeof message==='string'&&message){
       question.value='Разбери сообщение и предложи дальнейшие действия.';

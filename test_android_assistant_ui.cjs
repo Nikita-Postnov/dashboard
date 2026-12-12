@@ -24,7 +24,7 @@ function setup(owner=true){
   w.NPCoreNativeQuick={begin:value=>{drafts.push(value);return true;},finish:()=>true};
   w.eval(code);
   const press=async text=>{const b=[...w.document.querySelectorAll('button')].find(x=>(x.textContent===text||x.firstChild?.textContent===text)&&!x.closest('[hidden]'));assert.ok(b,text);b.click();for(let i=0;i<5;i++)await tick();};
-  const consent=()=>[...w.document.querySelectorAll('#np-assistant-dialog label')].find(x=>x.textContent.includes('Разрешаю отправить')).querySelector('input');
+  const consent=()=>[...w.document.querySelectorAll('#np-assistant-dialog label')].find(x=>x.textContent.startsWith('Разрешаю отправ')).querySelector('input');
   return {dom,w,calls,drafts,press,consent};
 }
 test('assistant unavailable outside Android identity',()=>{
@@ -281,5 +281,67 @@ test('reminder lookup respects excluded sources and selected message mode',async
    assert.equal(consent().closest('label').hidden,false);
    await press('Отправить вопрос');
    assert.ok(!calls.some(x=>x.url.endsWith('/reminder-lookup')));
+ }finally{dom.window.close();}
+});
+
+test('explicit consent is remembered only after sending, reused across openings and can be revoked',async()=>{
+ const {dom,w,calls,press,consent}=setup();
+ try{
+   const key='personal_v2:42:assistant_external_consent_v1';
+   await press('NPCore AI · Помощник и правила');await press('💬 Спросить помощника');
+   let q=w.document.querySelector('[data-page=ask] textarea');
+   q.value='Первый вопрос';q.dispatchEvent(new w.Event('input'));
+   assert.equal(consent().checked,false);consent().click();
+   assert.equal(w.localStorage.getItem(key),null);
+   await press('Отправить вопрос');assert.equal(consent().checked,true);
+   assert.deepEqual(JSON.parse(w.localStorage.getItem(key)),{providers:'Groq/OpenRouter',sections:['tasks','reminders'],include_text:true});
+   q.value='Второй вопрос';q.dispatchEvent(new w.Event('input'));
+   assert.equal(consent().checked,true);await press('Отправить вопрос');
+   await press('Закрыть');await press('NPCore AI · Помощник и правила');await press('💬 Спросить помощника');
+   q=w.document.querySelector('[data-page=ask] textarea');q.value='Третий вопрос';q.dispatchEvent(new w.Event('input'));
+   assert.equal(consent().checked,true);await press('Отправить вопрос');
+   assert.equal(calls.filter(c=>c.url.endsWith('/ask')).length,3);
+   await press('← Назад');await press('❔ Справка');await press('Отозвать разрешение');
+   assert.equal(w.localStorage.getItem(key),null);
+   await press('← Назад');await press('💬 Спросить помощника');
+   assert.equal(consent().checked,false);await press('Отправить вопрос');
+   assert.equal(calls.filter(c=>c.url.endsWith('/ask')).length,3);
+ }finally{dom.window.close();}
+});
+test('remembered approval never covers changed sources or manually edited context',async()=>{
+ const {dom,w,calls,press,consent}=setup();
+ try{
+   const key='personal_v2:42:assistant_external_consent_v1';
+   await press('NPCore AI · Помощник и правила');await press('💬 Спросить помощника');
+   const page=w.document.querySelector('[data-page=ask]');
+   const [q,ctx]=page.querySelectorAll('textarea');q.value='Вопрос';q.dispatchEvent(new w.Event('input'));
+   consent().click();await press('Отправить вопрос');assert.ok(w.localStorage.getItem(key));
+   ctx.value='Ручное изменение';ctx.dispatchEvent(new w.Event('input'));
+   assert.equal(consent().checked,false);await press('Отправить вопрос');
+   assert.equal(calls.filter(c=>c.url.endsWith('/ask')).length,1);
+   consent().click();await press('Отправить вопрос');assert.equal(consent().checked,false);
+   assert.equal(calls.filter(c=>c.url.endsWith('/ask')).length,2);
+   [...page.querySelectorAll('label')].find(x=>x.textContent==='Мои заметки').querySelector('input').click();
+   for(let i=0;i<5;i++)await tick();
+   assert.equal(w.localStorage.getItem(key),null);assert.equal(consent().checked,false);
+   await press('Отправить вопрос');assert.equal(calls.filter(c=>c.url.endsWith('/ask')).length,2);
+ }finally{dom.window.close();}
+});
+test('saved source consent does not authorize selected private messages and local schedule needs no consent',async()=>{
+ const {dom,w,calls,press,consent}=setup();
+ try{
+   const key='personal_v2:42:assistant_external_consent_v1';
+   w.localStorage.setItem(key,JSON.stringify({providers:'Groq/OpenRouter',sections:['tasks','reminders'],include_text:true}));
+   assert.equal(w.NPCoreAssistantOpenMessage('private message'),true);
+   assert.equal(consent().checked,false);await press('Отправить вопрос');assert.equal(calls.length,0);
+   consent().click();await press('Отправить вопрос');assert.equal(consent().checked,false);
+   await press('Закрыть');await press('NPCore AI · Помощник и правила');await press('💬 Спросить помощника');
+   const q=w.document.querySelector('[data-page=ask] textarea');q.value='Ближайшие напоминания';q.dispatchEvent(new w.Event('input'));
+   assert.equal(consent().closest('label').hidden,true);
+   await press('Отправить вопрос');assert.ok(calls.at(-1).url.endsWith('/reminder-lookup'));
+   assert.equal(calls.filter(c=>c.url.endsWith('/ask')).length,1);
+   q.value='Обычный вопрос';q.dispatchEvent(new w.Event('input'));
+   assert.equal(consent().checked,true);
+   consent().click();assert.equal(w.localStorage.getItem(key),null);assert.equal(consent().checked,false);
  }finally{dom.window.close();}
 });
