@@ -153,3 +153,19 @@ def test_registered_rollout_requires_isolation_and_registry(pilot, monkeypatch):
     assert pilot.get("/api/android/availability", headers=signed(99999)).status_code == 403
     monkeypatch.setattr(D, "_USERS_ISOLATION_READY", False)
     assert pilot.get("/api/android/availability", headers=signed(45678)).json()["available"] is False
+
+
+def test_user_cannot_access_owner_android_extensions(pilot):
+    _, bearer, cookie = enroll_full(pilot, 12345)
+    page = pilot.get("/android/app", headers=cookie)
+    assert page.status_code == 200
+    for script in ("telegram/ui.js", "quick.js", "assistant/ui.js"):
+        assert "/api/android/" + script not in page.text
+        assert pilot.get("/api/android/" + script, headers=cookie).status_code == 403
+    for path in ("widget-summary", "offline-snapshot"):
+        assert pilot.get("/api/android/" + path, headers=bearer).status_code == 403
+    write = {**cookie, "Origin": A.FULL_ORIGIN, "Sec-Fetch-Site": "same-origin"}
+    for path in ("telegram/command", "assistant/context", "assistant/ask", "assistant/automation"):
+        assert pilot.post("/api/android/" + path, headers=write, json={}).status_code == 403
+    for path in ("telegram/notification-status", "telegram/notification-watch", "offline-create"):
+        assert pilot.post("/api/android/" + path, headers=bearer, json={}).status_code == 403
