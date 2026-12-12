@@ -94,12 +94,13 @@ final class NativeChatRecorder {
             stop=new Button(activity);stop.setText("Остановить запись");stop.setEnabled(false);
             if(isVideo()){
                 preview=new SurfaceView(activity);
+                preview.setSecure(true);
                 panel.addView(preview,new LinearLayout.LayoutParams(-1,(int)(240*activity.getResources().getDisplayMetrics().density)));
                 start.setEnabled(false);
                 preview.getHolder().addCallback(new SurfaceHolder.Callback(){
-                    public void surfaceCreated(SurfaceHolder holder){surfaceReady=true;if("pending".equals(state))start.setEnabled(true);}
+                    public void surfaceCreated(SurfaceHolder holder){if(preview==null||holder!=preview.getHolder())return;surfaceReady=true;if("pending".equals(state))start.setEnabled(true);}
                     public void surfaceChanged(SurfaceHolder holder,int format,int width,int height){}
-                    public void surfaceDestroyed(SurfaceHolder holder){surfaceReady=false;if("recording".equals(state))fail("error:surface");}
+                    public void surfaceDestroyed(SurfaceHolder holder){if(preview==null||holder!=preview.getHolder())return;surfaceReady=false;if("recording".equals(state))fail("error:surface");}
                 });
             }
             Button cancel=new Button(activity);cancel.setText("Отмена");
@@ -136,7 +137,23 @@ final class NativeChatRecorder {
                 int rotation=activity.getWindowManager().getDefaultDisplay().getRotation();
                 int degrees=rotation==Surface.ROTATION_90?90:rotation==Surface.ROTATION_180?180:rotation==Surface.ROTATION_270?270:0;
                 camera.setDisplayOrientation((360-(info.orientation+degrees)%360)%360);
-                CamcorderProfile profile=CamcorderProfile.get(selected,CamcorderProfile.hasProfile(selected,CamcorderProfile.QUALITY_480P)?CamcorderProfile.QUALITY_480P:CamcorderProfile.QUALITY_LOW);
+                CamcorderProfile profile=null;
+                for(int quality:new int[]{CamcorderProfile.QUALITY_480P,CamcorderProfile.QUALITY_720P,CamcorderProfile.QUALITY_LOW}){
+                    if(CamcorderProfile.hasProfile(selected,quality)){profile=CamcorderProfile.get(selected,quality);if(profile!=null)break;}
+                }
+                int width=640,height=480,fps=30;
+                if(profile!=null){width=profile.videoFrameWidth;height=profile.videoFrameHeight;fps=profile.videoFrameRate;}
+                else{
+                    Camera.Parameters params=camera.getParameters();
+                    java.util.List<Camera.Size> sizes=params.getSupportedVideoSizes();
+                    if(sizes==null||sizes.isEmpty())sizes=params.getSupportedPreviewSizes();
+                    Camera.Size best=null;
+                    if(sizes!=null)for(Camera.Size size:sizes){
+                        if(best==null||Math.abs((long)size.width*size.height-307200)<Math.abs((long)best.width*best.height-307200))best=size;
+                    }
+                    if(best==null)throw new IllegalStateException("camera resolution unavailable");
+                    width=best.width;height=best.height;
+                }
                 camera.setPreviewDisplay(preview.getHolder());
                 camera.startPreview();
                 camera.unlock();
@@ -146,8 +163,8 @@ final class NativeChatRecorder {
                 phase="video-config";
                 recorder.setVideoSource(MediaRecorder.VideoSource.CAMERA);
                 recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
-                recorder.setVideoSize(profile.videoFrameWidth,profile.videoFrameHeight);
-                recorder.setVideoFrameRate(profile.videoFrameRate);
+                recorder.setVideoSize(width,height);
+                recorder.setVideoFrameRate(fps);
                 recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264);
                 recorder.setVideoEncodingBitRate(650000);
                 recorder.setOrientationHint((info.orientation+degrees)%360);
@@ -163,7 +180,7 @@ final class NativeChatRecorder {
             recorder.setAudioEncodingBitRate(64000);
             recorder.setAudioSamplingRate(44100);
             recorder.setOutputFile(file.getAbsolutePath());
-            recorder.setMaxDuration(isVideo()?45000:120000);
+            recorder.setMaxDuration(isVideo()?46000:121000);
             recorder.setMaxFileSize(LIMIT-256*1024);
             recorder.setOnInfoListener((r,what,extra)->{if(r==recorder&&(what==MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED||what==MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED))handler.post(()->{if(r==recorder)finish();});});
             recorder.setOnErrorListener((r,what,extra)->handler.post(()->{if(r==recorder)fail("error:recorder");}));

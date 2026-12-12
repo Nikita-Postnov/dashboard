@@ -510,3 +510,19 @@ test('native recording cancellation discards pending capture without upload',asy
     assert.equal(w.document.querySelector('.nt-file-chip').hidden,true);
   }finally{w.NPCoreTelegramSuspendRecording();dom.window.close();}
 });
+
+test('native recording permission denial and native errors never upload or fall back to WebView',async()=>{
+  for(const [options,message] of [
+    [{nativeRecording:{},permission:'permission'},/Подтверди разрешения/],
+    [{nativeRecording:{state:'error:prepare'}},/нативный кодек/],
+    [{nativeRecording:{state:'ready:8388609'}},/Неверный размер/],
+  ]){
+    const ctx=setup(true,[],options);const {dom,w,press,calls}=ctx;
+    try{
+      await openRecordingChat(ctx);await press('Записать голосовое');
+      assert.match(w.document.querySelector('.nt-status').textContent,message);
+      assert.ok(!calls.some(x=>x.op==='upload'));
+      assert.equal(w.document.querySelector('.nt-file-chip').hidden,true);
+    }finally{w.NPCoreTelegramSuspendRecording();dom.window.close();}
+  }
+});

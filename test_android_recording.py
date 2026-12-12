@@ -97,3 +97,29 @@ def test_recording_uses_telegram_native_attributes(tmp_path,monkeypatch):
         assert call[4]["attributes"][0].w==call[4]["attributes"][0].h==384
         assert not any(c[0]=="read" for c in client.calls)
     asyncio.run(scenario())
+
+
+def test_native_chat_recorder_is_owner_scoped_and_releases_local_media():
+    from pathlib import Path
+    root = Path(__file__).resolve().parent
+    java = root / "android-app/src/ru/npcore/app"
+    activity = (java / "MainActivity.java").read_text(encoding="utf-8")
+    recorder = (java / "NativeChatRecorder.java").read_text(encoding="utf-8")
+    ui = (root / "android_telegram_ui.js").read_text(encoding="utf-8")
+    gate = activity.split('if("NPCore:chat-record:v1".equals(message))',1)[1].split('if("NPCore:media-permissions:v1".equals(message))',1)[0]
+    assert "userEdition()||token==null||vaultVisible||!quickReady(view)||!trustedWorkspace(view,url)" in gate
+    assert "android.Manifest.permission.RECORD_AUDIO" in gate
+    assert "android.Manifest.permission.CAMERA" in gate
+    for handler in ("onPause()", "onDestroy()", "leaveWorkspace()"):
+        assert "clearChatRecorder();" in activity.split(handler + " {",1)[1][:120]
+    assert "MediaRecorder.AudioSource.MIC" in recorder
+    assert "MediaRecorder.VideoSource.CAMERA" in recorder
+    assert "MediaRecorder.OutputFormat.MPEG_4" in recorder
+    assert "r.release()" in recorder and "c.release()" in recorder
+    assert "file.delete()" in recorder and "getCacheDir()" in recorder
+    assert "FLAG_SECURE" in recorder and "preview.setSecure(true)" in recorder
+    assert "Api.request" not in recorder
+    assert "if(nativeRecording){await recordNative(g,kind);return;}" in ui
+    native = ui.split("async function recordNative",1)[1].split("async function recordMedia",1)[0]
+    assert "getUserMedia" not in native and "stageRecording(" in native
+    assert "cancel:" in native and "size>MAX_FILE" in native

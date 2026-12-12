@@ -752,8 +752,10 @@ public final class MainActivity extends Activity {
                     result.confirm("ok");view.post(()->{if(!privacyBlocked()&&trustedWorkspace(view,url))nativePrivacy.showSettings();});return true;
                 }
                 if("NPCore:chat-record:v1".equals(message)){
-                    if(userEdition()||token==null||vaultVisible||!quickReady(view)||!trustedWorkspace(view,url)||
-                        !hasPermission(android.Manifest.permission.RECORD_AUDIO)||
+                    if(userEdition()||token==null||vaultVisible||!quickReady(view)||!trustedWorkspace(view,url)){
+                        result.cancel();return true;
+                    }
+                    if(!hasPermission(android.Manifest.permission.RECORD_AUDIO)||
                         ("begin:video".equals(value)&&!hasPermission(android.Manifest.permission.CAMERA))||hardwarePending()){
                         clearChatRecorder();result.cancel();return true;
                     }
