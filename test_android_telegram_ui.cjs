@@ -31,7 +31,7 @@ function setup(owner=true,attachments=[],options={}){
     const req=JSON.parse(fetchOptions.body);calls.push(req);let data={};
     if(req.op==='link_begin')linkState='pending';
     if(req.op==='link_cancel'||req.op==='link_disconnect')linkState='disconnected';
-    if(req.op.startsWith('link_'))return {ok:true,json:async()=>({state:linkState,...(linkState==='pending'?{qr:Array(25).fill('1'.repeat(25))}:{})})};
+    if(req.op.startsWith('link_'))return {ok:true,json:async()=>({state:linkState,...(linkState==='pending'?{qr:Array(25).fill('1'.repeat(25)),ttl_ms:options.qrTTL??30000}:{})})};
     if(req.op==='list')data={selected,...(options.watch?{watch:true}:{}),...(options.outgoing?{outgoing_ids:true}:{}),...(options.privacy?{privacy}:{}),...(options.chats3?{chats3:true,archived:[...archived]}:{})};
     if(req.op==='archive'){if(req.enabled)archived.add(req.peer);else archived.delete(req.peer);}
     if(req.op==='search_selected')data={matches:req.peers.map(peer_id=>({peer_id,id:10,text:'synthetic search',date:'2026-12-11T12:00:00Z'})),failed:[],capped:[]};
@@ -562,5 +562,18 @@ test('connected user can select own chats, send and disconnect through user gate
     await press('Отключить Telegram');
     assert.ok(calls.some(x=>x.op==='link_disconnect'&&x.confirm===true));
     assert.match(w.document.querySelector('dialog').textContent,/Подключить личные чаты/);
+  }finally{dom.window.close();}
+});
+
+test('user login does not render an expiring or expired QR',async()=>{
+  const {dom,w,press,find}=setup(true,[],{userChats:true,qrTTL:1000});
+  try{
+    await press('💬 Чаты');
+    w.document.querySelector('dialog input[type=checkbox]').click();
+    await press('Подключить Telegram');
+    assert.equal(w.document.querySelector('svg[aria-label="QR-код авторизации Telegram"]'),null);
+    assert.match(w.document.querySelector('dialog').textContent,/Обновляем QR-код/);
+    await press('Отменить подключение');
+    assert.ok(find('Подключить Telegram').disabled);
   }finally{dom.window.close();}
 });

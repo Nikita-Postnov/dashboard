@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 import pytest
 from cryptography.fernet import Fernet
@@ -13,10 +14,11 @@ class QR:
     url = "tg://login?token=synthetic"
     def __init__(self):
         self.ready = asyncio.Event()
+        self.expires = datetime.now(timezone.utc)+timedelta(seconds=30)
     async def wait(self,timeout=None):
         await self.ready.wait()
     async def recreate(self):
-        pass
+        self.expires = datetime.now(timezone.utc)+timedelta(seconds=30)
 
 class Client:
     def __init__(self,key):
@@ -142,4 +144,49 @@ def test_selected_chats_drafts_and_send_are_separate(tmp_path):
         await execute(43,{"op":"add","peer":"22"},b,bd)
         await execute(43,{"op":"send","peer":"22","text":"own message"},b,bd)
         assert any(c["op"]=="send" and c["peer"]=="22" for c in b.calls)
+    asyncio.run(run())
+
+def test_qr_expiry_rotation_and_no_stale_token(tmp_path):
+    async def run():
+        class ExpiringQR(QR):
+            def __init__(self):
+                super().__init__()
+                self.expires=datetime.now(timezone.utc)+timedelta(seconds=12)
+                self.waits=[]
+                self.rotating=asyncio.Event()
+                self.resume_rotation=asyncio.Event()
+                self.next_wait=asyncio.Event()
+            async def wait(self,timeout=None):
+                self.waits.append(timeout)
+                if len(self.waits)==1:
+                    raise asyncio.TimeoutError
+                self.next_wait.set()
+                await self.ready.wait()
+            async def recreate(self):
+                self.rotating.set()
+                await self.resume_rotation.wait()
+                self.url="tg://login?token=renewed"
+                self.expires=datetime.now(timezone.utc)+timedelta(seconds=20)
+        client=Client(None)
+        client.qr=ExpiringQR()
+        manager=Manager(tmp_path/"private",lambda _:client,Fernet(Fernet.generate_key()),lambda url:[url])
+        async def call(op,device=D1,**kw):
+            return await manager.dispatch(42,device,{"op":op,**kw})
+        initial=await call("link_begin",confirm=True)
+        assert initial["state"]=="pending" and 3000<initial["ttl_ms"]<=12000
+        assert initial["qr"]==["tg://login?token=synthetic"]
+        await asyncio.wait_for(client.qr.rotating.wait(),2)
+        assert 0<client.qr.waits[0]<=12
+        assert await call("link_status")=={"state":"refreshing"}
+        assert await call("link_status",D2)=={"state":"pending_other_device"}
+        client.qr.resume_rotation.set()
+        await asyncio.wait_for(client.qr.next_wait.wait(),2)
+        fresh=await call("link_status")
+        assert fresh["qr"]==["tg://login?token=renewed"] and 3000<fresh["ttl_ms"]<=20000
+        assert 0<client.qr.waits[1]<=20
+        slot=manager.slots[42]
+        slot.qr_deadline=0
+        assert await call("link_status")=={"state":"refreshing"}
+        await call("link_cancel")
+        assert client.closed and not (slot.directory/"session.enc").exists()
     asyncio.run(run())

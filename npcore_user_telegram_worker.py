@@ -20,6 +20,8 @@ ROOT = Path("/var/lib/npcore-user-telegram")
 LIMIT = 12 * 1024 * 1024
 MAX_SLOTS = 8
 IDLE_SECONDS = 180
+QR_LINK_SECONDS = 300
+QR_HIDE_SECONDS = 3
 
 def fail(status):
     raise HTTPException(status, "User Telegram operation unavailable")
@@ -76,6 +78,7 @@ class Slot:
     pending_client: object = None
     device: str = ""
     qr: object = None
+    qr_deadline: float = 0.0
     state: str = "disconnected"
     touched: float = field(default_factory=time.monotonic)
 
@@ -147,11 +150,19 @@ class Manager:
             return False
         return True
 
+    def publish_qr(self, slot, qr, deadline):
+        remaining = min(qr.expires.timestamp()-time.time(), deadline-time.monotonic())
+        slot.qr_deadline = time.monotonic()+max(0,remaining)
+        slot.qr = self.matrix(qr.url) if remaining>QR_HIDE_SECONDS else None
+
     def pending(self, slot, device):
         if slot.task:
             if slot.device != device:
                 return {"state":"pending_other_device"}
-            return {"state":"pending","qr":slot.qr}
+            remaining = int((slot.qr_deadline-time.monotonic())*1000)
+            if slot.qr is None or remaining<=QR_HIDE_SECONDS*1000:
+                return {"state":"refreshing"}
+            return {"state":"pending","qr":slot.qr,"ttl_ms":remaining}
         return {"state":slot.state}
 
     async def stop_pending(self, slot):
@@ -168,24 +179,34 @@ class Manager:
                 await pending.disconnect()
             slot.pending_client = None
             slot.task = slot.qr = None
+            slot.qr_deadline = 0.0
             slot.device = ""
             slot.state = "disconnected"
 
-    async def wait_qr(self, uid, slot, client, qr):
+    async def wait_qr(self, uid, slot, client, qr, deadline):
         keep = False
         wrote = False
         state = "expired"
-        deadline = time.monotonic()+180
         try:
-            while time.monotonic()<deadline:
-                try:
-                    await qr.wait(timeout=min(35,max(1,deadline-time.monotonic())))
-                    break
-                except asyncio.TimeoutError:
-                    if time.monotonic()>=deadline:
-                        return
-                    await qr.recreate()
-                    slot.qr = self.matrix(qr.url)
+            for _ in range(24):
+                if time.monotonic()>=deadline:
+                    return
+                remaining = min(slot.qr_deadline-time.monotonic(),deadline-time.monotonic())
+                if remaining>0:
+                    try:
+                        await qr.wait(timeout=remaining)
+                        break
+                    except Exception as exc:
+                        if not isinstance(exc,asyncio.TimeoutError) and type(exc).__name__!="AuthTokenExpiredError":
+                            raise
+                # Never serve the old QR while obtaining a replacement.
+                slot.qr = None
+                slot.qr_deadline = 0.0
+                remaining = deadline-time.monotonic()
+                if remaining<=QR_HIDE_SECONDS:
+                    return
+                await asyncio.wait_for(qr.recreate(),timeout=min(15,remaining))
+                self.publish_qr(slot,qr,deadline)
             else:
                 return
             me = await client.get_me()
@@ -219,6 +240,7 @@ class Manager:
                     pass
             if slot.task is asyncio.current_task():
                 slot.task = slot.qr = None
+                slot.qr_deadline = 0.0
                 slot.pending_client = None
                 slot.device = ""
                 slot.state = state
@@ -280,11 +302,12 @@ class Manager:
                 try:
                     await client.connect()
                     qr = await client.qr_login()
-                    slot.qr = self.matrix(qr.url)
+                    deadline = time.monotonic()+QR_LINK_SECONDS
+                    self.publish_qr(slot,qr,deadline)
                     slot.device = device
                     slot.state = "pending"
                     slot.pending_client = client
-                    slot.task = asyncio.create_task(self.wait_qr(uid,slot,client,qr))
+                    slot.task = asyncio.create_task(self.wait_qr(uid,slot,client,qr,deadline))
                     return self.pending(slot,device)
                 except BaseException:
                     await client.disconnect()

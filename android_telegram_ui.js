@@ -5,7 +5,7 @@
   const userChats=window.NPCoreUserTelegram===true;
   const userNotify=userChats&&/\bNPCoreAndroidUserTelegram\/1\b/.test(navigator.userAgent||'');
   const chatEndpoint=userChats?'/api/android/user-telegram/command':'/api/android/telegram/command';
-  let linkTimer=null,linkPending=false;
+  let linkTimer=null,linkExpiryTimer=null,linkPending=false,linkVisibility=null;
   const MAX_FILE=8*1024*1024,MAX_PREVIEW=2*1024*1024,MEDIA_BUDGET=32*1024*1024;
   const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
   const action=(text,fn)=>{const b=el('button',text,'nt-action');b.type='button';b.addEventListener('click',fn);return b;};
@@ -179,19 +179,40 @@
     if(!userChats||!dialog.open)return;
     const g=change('link');stopWatch();title.textContent='Подключение Telegram';subtitle.textContent='Только твой аккаунт';back.hidden=true;settings.hidden=true;findButton.hidden=true;
     const panel=el('div',undefined,'nt-item');body.append(panel);
-    let running=false,last='';
-    function schedule(){clearTimeout(linkTimer);if(active(g)&&mode==='link')linkTimer=setTimeout(()=>{if(!document.hidden)void run('link_status');else schedule();},2000);}
-    function draw(r){
-      if(r.state==='connected'){linkPending=false;clearTimeout(linkTimer);void showList();return;}
-      linkPending=r.state==='pending';
-      const signature=JSON.stringify(r);if(signature===last){if(linkPending||r.state==='pending_other_device')schedule();return;}last=signature;
-      panel.replaceChildren();
+    let running=false,last='',qrNode=null,qrNotice=null,qrDeadline=0;
+    const hideQR=()=>{clearTimeout(linkExpiryTimer);linkExpiryTimer=null;if(qrNode){qrNode.hidden=true;qrNode.style.display='none';}if(qrNotice)qrNotice.textContent='Обновляем QR-код…';};
+    function schedule(){clearTimeout(linkTimer);if(active(g)&&mode==='link'&&!document.hidden)linkTimer=setTimeout(()=>void run('link_status'),1000);}
+    function updateQR(remaining){
+      clearTimeout(linkExpiryTimer);linkExpiryTimer=null;
+      qrDeadline=performance.now()+Math.max(0,remaining);
+      if(!qrNode||!qrNotice)return;
+      function tick(){
+        if(!active(g)||mode!=='link')return;
+        const ms=qrDeadline-performance.now();
+        if(document.hidden||ms<=0){hideQR();return;}
+        qrNode.hidden=false;qrNode.style.display='block';qrNotice.textContent='QR действителен ещё '+Math.ceil(ms/1000)+' сек. При обновлении отсканируй новый код.';
+        linkExpiryTimer=setTimeout(tick,Math.min(250,ms));
+      }
+      tick();
+    }
+    function draw(r,elapsed){
+      if(r.state==='connected'){linkPending=false;hideQR();clearTimeout(linkTimer);void showList();return;}
+      linkPending=r.state==='pending'||r.state==='refreshing';
+      // Account for transport delay; never display a token near expiry.
+      const ttl=r.state==='pending'&&Number.isFinite(r.ttl_ms)?Math.max(0,Math.min(300000,r.ttl_ms)-elapsed-3000):0;
+      const state=r.state==='pending'&&ttl<=0?'refreshing':r.state;
+      const signature=JSON.stringify([state,state==='pending'?r.qr:null]);
+      if(signature===last){if(state==='pending')updateQR(ttl);if(linkPending||r.state==='pending_other_device')schedule();return;}
+      last=signature;hideQR();panel.replaceChildren();qrNode=null;qrNotice=null;
       if(linkPending){
         panel.append(el('strong','Подтверди вход в официальном Telegram'),el('p','Открой Telegram на другом устройстве: Настройки → Устройства → Подключить устройство. Отсканируй QR-код только в своём аккаунте.'));
-        panel.append(renderQR(r.qr),el('p','QR обновляется автоматически. NPCore проверит совпадение Telegram ID.'),action('Отменить подключение',()=>run('link_cancel')));schedule();return;
+        if(state==='pending'){qrNode=renderQR(r.qr);panel.append(qrNode);}
+        qrNotice=el('p','Обновляем QR-код…');panel.append(qrNotice,action('Обновить состояние',()=>run('link_status')),action('Отменить подключение',()=>run('link_cancel')));
+        if(state==='pending')updateQR(ttl);
+        schedule();return;
       }
       if(r.state==='pending_other_device'){panel.append(el('p','Подключение уже начато на другом твоём устройстве.'),action('Проверить состояние',()=>run('link_status')));schedule();return;}
-      const reasons={two_factor:'Telegram требует дополнительный пароль двухэтапной проверки. Этот способ пока не поддерживается. Не отключай защиту.',wrong_account:'Подтверждён другой Telegram-аккаунт. Подключение отклонено.',expired:'QR-код истёк. Начни подключение заново.',unavailable:'Не удалось подключиться к Telegram.'};
+      const reasons={two_factor:'Telegram требует дополнительный пароль двухэтапной проверки. Этот способ пока не поддерживается. Не отключай защиту.',wrong_account:'Подтверждён другой Telegram-аккаунт. Подключение отклонено.',expired:'Время подключения истекло. Начни подключение заново.',unavailable:'Не удалось подключиться к Telegram.'};
       if(reasons[r.state])panel.append(el('p',reasons[r.state]));
       panel.append(el('strong','Подключить личные чаты'),el('p','Для доступа к переписке создаётся отдельная Telegram-сессия на сервере NPCore. Другие пользователи не получат доступ к ней; администратор сервера с root-доступом технически может получить доступ к сессии. Не подключайся, если не доверяешь оператору сервера.'),el('p','Подключение можно отозвать здесь или в Telegram → Настройки → Устройства. SMS-код и пароль не запрашиваются.'));
       const consent=el('input');consent.type='checkbox';const label=el('label',' Я понимаю условия и разрешаю подключение моего аккаунта.');label.prepend(consent);
@@ -202,10 +223,12 @@
       if(running||!active(g))return;
       running=true;clearTimeout(linkTimer);
       const controls=[...panel.querySelectorAll('button')];for(const b of controls)b.disabled=true;
-      try{const r=await rpc(op,args);if(active(g)){status.textContent='';draw(r);}}
-      catch(e){if(active(g)){status.textContent=e.message;last='';panel.replaceChildren(action('Повторить проверку',()=>run('link_status')));}}
+      const started=performance.now();
+      try{const r=await rpc(op,args);if(active(g)){status.textContent='';draw(r,performance.now()-started);}}
+      catch(e){if(active(g)){hideQR();status.textContent=e.message;last='';panel.replaceChildren(action('Повторить проверку',()=>run('link_status')));}}
       finally{running=false;if(active(g)){for(const b of controls)if(b.isConnected)b.disabled=(b.textContent==='Подключить Telegram'&&!panel.querySelector('input')?.checked);if(last&&linkPending)schedule();}}
     }
+    linkVisibility=()=>{if(!active(g))return;if(document.hidden){hideQR();clearTimeout(linkTimer);}else{hideQR();void run('link_status');}};
     status.textContent='Проверяем подключение…';await run('link_status');
   }
   const nativeRecording=/\bNPCoreAndroidNativeRecord\/1\b/.test(navigator.userAgent||'');
@@ -220,7 +243,7 @@
     if(mode==='chat')resizeComposer();
   }
   function change(next){
-    clearTimeout(linkTimer);linkTimer=null;
+    clearTimeout(linkTimer);linkTimer=null;clearTimeout(linkExpiryTimer);linkExpiryTimer=null;linkVisibility=null;
     stopGlobalSearch?.();stopGlobalSearch=null;flushDrafts();epoch++;clearMedia();closeMenu();clearTimeout(olderTimer);clearTimeout(highlightTimer);mode=next;dialog.dataset.mode=next;peer=null;currentChat=null;
     body.replaceChildren();headerAvatar.replaceChildren();delete headerAvatar.dataset.avatarKey;delete headerAvatar.dataset.avatarVisible;clearAvatarTargets();body.className='nt-list nt-enter-'+(next==='chat'?'chat':'list');composer.replaceChildren();searchBar.replaceChildren();searchBar.hidden=true;status.textContent='';stopRecording();releaseLocalPreview();selectedFile=null;recordedKind=null;pendingSearch=false;windowed=false;
     back.hidden=next==='list';settings.hidden=next!=='list';findButton.hidden=next==='settings';menuButton.hidden=next!=='chat';close.hidden=next==='chat';
@@ -1089,9 +1112,9 @@
   };
   window.NPCoreTelegramBack=()=>{if(!dialog.open)return false;if(viewer){closeViewer();return true;}if(menu){closeMenu();return true;}if(!searchBar.hidden){toggleSearch();return true;}if(mode==='list'||mode==='link')dialog.close();else showList();return true;};
   dialog.addEventListener('cancel',e=>{if(viewer||menu||!searchBar.hidden||(mode!=='list'&&mode!=='link')){e.preventDefault();window.NPCoreTelegramBack();}});
-  dialog.addEventListener('close',()=>{clearTimeout(linkTimer);linkTimer=null;if(userChats&&linkPending){linkPending=false;void rpc('link_cancel').catch(()=>{});}stopGlobalSearch?.();stopGlobalSearch=null;flushDrafts();draftsLoaded=false;filterBar?.remove();filterBar=null;epoch++;clearInterval(timer);stopWatch();clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();releaseLocalPreview();clearMedia();closeMenu();rows.clear();drafts.clear();selection.clear();albumFiles=[];selectedFile=null;recordedKind=null;forceDocument=false;body.replaceChildren();composer.replaceChildren();clearAvatars();chatRows.clear();currentChat=null;status.textContent='';mode='';peer=null;notifyNavigation();});
+  dialog.addEventListener('close',()=>{clearTimeout(linkTimer);linkTimer=null;clearTimeout(linkExpiryTimer);linkExpiryTimer=null;linkVisibility=null;if(userChats&&linkPending){linkPending=false;void rpc('link_cancel').catch(()=>{});}stopGlobalSearch?.();stopGlobalSearch=null;flushDrafts();draftsLoaded=false;filterBar?.remove();filterBar=null;epoch++;clearInterval(timer);stopWatch();clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();releaseLocalPreview();clearMedia();closeMenu();rows.clear();drafts.clear();selection.clear();albumFiles=[];selectedFile=null;recordedKind=null;forceDocument=false;body.replaceChildren();composer.replaceChildren();clearAvatars();chatRows.clear();currentChat=null;status.textContent='';mode='';peer=null;notifyNavigation();});
   window.NPCoreTelegramSuspendRecording=()=>{stopRecording();if(recordedKind)clearFile();};
-  document.addEventListener('visibilitychange',()=>{if(document.hidden){stopGlobalSearch?.();stopWatch();window.NPCoreTelegramSuspendRecording();flushDrafts();}else if(dialog.open){dirty=true;refreshLive();startWatch();for(const [node,chat] of avatarObserved)if(node.dataset.avatarVisible==='1')queueAvatar(node,chat);}});
+  document.addEventListener('visibilitychange',()=>{linkVisibility?.();if(document.hidden){stopGlobalSearch?.();stopWatch();window.NPCoreTelegramSuspendRecording();flushDrafts();}else if(dialog.open){dirty=true;refreshLive();startWatch();for(const [node,chat] of avatarObserved)if(node.dataset.avatarVisible==='1')queueAvatar(node,chat);}});
   const entry=action('',open);entry.classList.add('nt-entry');entry.id='np-android-telegram-entry';
   entry.dataset.tab='android-telegram';entry.dataset.npAndroidOwner=String(nativeOwner);entry.dataset.searchAliases='Telegram Телеграм чаты чат переписка сообщения мессенджер telegram chats';
   const entryIcon=el('span','💬','tab-icon');entryIcon.setAttribute('aria-hidden','true');
