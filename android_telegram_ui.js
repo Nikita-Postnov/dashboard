@@ -305,40 +305,46 @@
     const gen=change('global');title.textContent='Поиск по чатам';subtitle.textContent='Все выбранные чаты, включая архив';
     findButton.hidden=true;
     const field=el('input');field.type='search';field.className='nt-input';field.maxLength=256;field.placeholder='Текст сообщения';
-    const resultBox=el('div'), controls=el('div',undefined,'nt-item'), moreSearch=action('Следующие 5 чатов',()=>run(false));
-    let candidates=[],cursor=0,query='',running=false,results=[],failed=0,capped=0;
-    moreSearch.hidden=true;
-    const start=action('Найти',()=>run(true));
-    controls.append(field,start,moreSearch);body.append(controls,resultBox);
+    const resultBox=el('div'), controls=el('div',undefined,'nt-item');
+    let candidates=[],cursor=0,query='',running=false,paused=false,results=[],failed=0,capped=0,missing=0,visible=100,controller=null;
+    const start=action('Найти',()=>run(true)),pause=action('Остановить',()=>{paused=true;controller?.abort();});
+    const moreSearch=action('Продолжить поиск',()=>run(false)),moreResults=action('Показать ещё результаты',()=>{visible+=100;draw();});
+    pause.hidden=true;moreSearch.hidden=true;moreResults.hidden=true;
+    controls.append(field,start,pause,moreSearch);body.append(controls,resultBox,moreResults);
     field.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();run(true);}});
     function draw(){
       resultBox.replaceChildren();
-      for(const row of results){
+      for(const row of results.slice(0,visible)){
         const chat=candidates.find(c=>c.peer_id===row.peer_id);
         if(!chat)continue;
         const b=action('',()=>showChat(chat,false,row.id));b.classList.add('nt-item');
         b.append(el('strong',chat.title),el('span',row.text||'Вложение'),el('span',timeLabel(row.date,true),'nt-meta'));resultBox.append(b);
       }
+      moreResults.hidden=visible>=results.length;
+    }
+    function summary(){
+      status.textContent='Проверено '+cursor+' / '+candidates.length+' · найдено '+results.length+(failed+missing?' · недоступно чатов: '+(failed+missing):'')+(capped?' · в '+capped+' чатах показано до 10 последних совпадений':'');
     }
     async function run(reset){
-      if(running||!active(gen))return;
-      if(reset){query=field.value.trim();if(!query)return;cursor=0;results=[];failed=0;capped=0;resultBox.replaceChildren();}
-      running=true;start.disabled=true;moreSearch.disabled=true;field.disabled=true;
+      if(running||!active(gen)||document.hidden)return;
+      if(reset){query=field.value.trim();if(!query)return;cursor=0;results=[];failed=0;capped=0;missing=0;visible=100;resultBox.replaceChildren();}
+      running=true;paused=false;start.disabled=true;moreSearch.hidden=true;pause.hidden=false;field.disabled=true;
       try{
-        if(reset){const [chosen,catalog]=await lists();if(!active(gen))return;const ids=new Set(chosen.map(x=>x.peer_id));candidates=catalog.filter(c=>ids.has(c.peer_id));}
-        if(cursor<candidates.length){
+        if(reset){const [chosen,catalog]=await lists();if(!active(gen))return;const ids=new Set(chosen.map(x=>x.peer_id));candidates=catalog.filter(c=>ids.has(c.peer_id));missing=ids.size-candidates.length;}
+        while(cursor<candidates.length&&!paused&&active(gen)&&!document.hidden){
           const batch=candidates.slice(cursor,cursor+5);
-          const r=await rpc('search_selected',{query,peers:batch.map(c=>c.peer_id)});
-          if(!active(gen))return;
+          controller=new AbortController();
+          const r=await rpc('search_selected',{query,peers:batch.map(c=>c.peer_id)},controller.signal);
+          if(!active(gen)||paused||document.hidden)return;
           cursor+=batch.length;failed+=(r.failed||[]).length;capped+=(r.capped||[]).length;
           const allowed=new Set(batch.map(c=>c.peer_id));
           results.push(...(r.matches||[]).filter(m=>allowed.has(m.peer_id)&&Number.isSafeInteger(m.id)));
-          results.sort((a,b)=>(Date.parse(b.date)||0)-(Date.parse(a.date)||0));draw();
+          results.sort((a,b)=>(Date.parse(b.date)||0)-(Date.parse(a.date)||0));draw();summary();
+          if(cursor<candidates.length)await new Promise(resolve=>setTimeout(resolve,300));
         }
-        status.textContent='Проверено '+cursor+' / '+candidates.length+' · найдено '+results.length+(failed?' · недоступно чатов: '+failed:'')+(capped?' · в '+capped+' чатах показано до 10 последних совпадений':'');
-        moreSearch.hidden=cursor>=candidates.length;
-      }catch(e){if(active(gen))report(e);}
-      finally{running=false;if(active(gen)){start.disabled=false;moreSearch.disabled=false;field.disabled=false;}}
+        summary();
+      }catch(e){if(active(gen)&&!paused)report(e);}
+      finally{controller=null;running=false;if(active(gen)){start.disabled=false;pause.hidden=true;moreSearch.hidden=cursor>=candidates.length;field.disabled=false;if(paused)summary();}}
     }
     field.focus();
   }
