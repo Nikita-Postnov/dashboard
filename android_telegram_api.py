@@ -93,6 +93,55 @@ def register(app, ns):
             raise HTTPException(503, "Telegram недоступен") from None
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
+    @app.post("/api/android/telegram/notification-watch")
+    async def notification_watch(request: Request):
+        value = request.headers.get("Authorization", "")
+        if not value.startswith("Bearer "):
+            raise HTTPException(401, "Android session required")
+        credential = value[7:]
+        async def authenticate():
+            try:
+                uid = await asyncio.to_thread(android.credential_store(ns).authenticate_full, credential)
+            except sessions.AccessDenied:
+                raise HTTPException(401, "Android session required") from None
+            if type(uid) is not int or not android.owner_allowed(ns, uid):
+                raise HTTPException(403, "Только для владельца")
+            return uid
+        owner = await authenticate()
+        raw = bytearray()
+        async for part in request.stream():
+            if len(raw) + len(part) > 1024:
+                raise HTTPException(413, "Слишком большой запрос")
+            raw.extend(part)
+        try:
+            body = json.loads(raw)
+            if not isinstance(body, dict) or set(body) != {"since"}:
+                raise ValueError()
+            since = body["since"]
+            if since is not None and (type(since) is not str or len(since) != 32
+                                      or any(ch not in "0123456789abcdef" for ch in since)):
+                raise ValueError()
+        except (ValueError, TypeError):
+            raise HTTPException(422, "Некорректный запрос") from None
+        try:
+            verified = await rpc(owner, "identity")
+            store = access.Selection(owner, verified["owner"], access.DEFAULT_DIR)
+            async def allowed():
+                return ((await asyncio.to_thread(store.privacy))["notifications"] != "none"
+                        and any(x["notifications"] for x in await asyncio.to_thread(store.list)))
+            enabled = await allowed()
+            result = await rpc(owner, "watch", since=since) if enabled else {"revision": None}
+            if await authenticate() != owner:
+                raise HTTPException(403, "Только для владельца")
+            enabled = enabled and await allowed()
+            revision = result["revision"] if enabled else None
+            if enabled and (type(revision) is not str or len(revision) != 32
+                            or any(ch not in "0123456789abcdef" for ch in revision)):
+                raise ValueError()
+        except (ValueError, KeyError, OSError, access.sqlite3.Error):
+            raise HTTPException(503, "Telegram недоступен") from None
+        return JSONResponse({"enabled": enabled, "revision": revision}, headers={"Cache-Control": "no-store"})
+
     @app.get("/api/android/telegram/ui.js")
     async def ui(request: Request):
         from fastapi.responses import FileResponse
