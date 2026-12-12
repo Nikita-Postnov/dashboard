@@ -26,7 +26,7 @@ fi
     test_android_telegram_native_integration.py test_android_telegram_chats3.py test_android_telegram_live.py \
     test_android_offline.py test_telegram_userbot_bridge_patch.py test_android_app_api.py \
     test_android_sessions.py test_android_user_pilot.py test_workspace_api.py test_creation_attachments.py \
-    test_user_telegram_gateway.py test_user_telegram_worker.py
+    test_user_telegram_gateway.py test_user_telegram_worker.py test_user_telegram_autoconfig.py
 "$bridge_python" scripts/check_android_media_patch.py npcore_telegram_bridge.py
 "$bridge_python" scripts/check_android_conversation_ui.py npcore_telegram_bridge.py
 "$bridge_python" scripts/check_android_chats_2_0.py .

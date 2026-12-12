@@ -63,8 +63,10 @@ check_base
 test ! -e "$worker_root" && test ! -L "$worker_root"
 test ! -e "$worker_unit" && test ! -L "$worker_unit"
 test ! -e "$dropin" && test ! -L "$dropin"
-test -f "$worker_config" && test ! -L "$worker_config"
-test "$(stat -c '%u:%a' "$worker_config")" = 0:600
+if [ -e "$worker_config" ] || [ -L "$worker_config" ]; then
+    test -f "$worker_config" && test ! -L "$worker_config"
+    test "$(stat -c '%u:%a' "$worker_config")" = 0:600
+fi
 health
 owner_hash=$(sha256sum "$owner_apk" | cut -d' ' -f1)
 test "$(curl -fsS --max-time 20 http://127.0.0.1:8081/api/android/npcore.apk | sha256sum | cut -d' ' -f1)" = "$owner_hash"
@@ -130,6 +132,9 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 git worktree add --detach "$stage" "$target"
 worktree=1
+/usr/bin/python3 -B "$stage/scripts/autoconfigure_npcore_user_telegram.py"
+test -f "$worker_config" && test ! -L "$worker_config"
+test "$(stat -c '%u:%a' "$worker_config")" = 0:600
 (
     cd "$stage"
     export NPCORE_TEST_PYTHON=/usr/bin/python3
