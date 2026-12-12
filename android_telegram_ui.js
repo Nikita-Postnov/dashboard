@@ -881,7 +881,7 @@
       media.style.cssText='max-width:100%;max-height:150px;min-width:0;width:100%';
       fileChip.prepend(media);
     }catch(_){releaseLocalPreview();}
-    status.textContent='Запись готова. Проверь её и нажми «Отправить». Видео будет отправлено круглым видеосообщением.';
+    status.textContent='Запись готова. Проверь её и нажми «Отправить».'+(kind==='video'?' Видео будет обрезано до квадратного кадра и отправлено кружком.':'');
     resizeComposer();
   }
   async function recordMedia(g,kind){
@@ -948,7 +948,7 @@
     videoButton=icon('camera','Записать видео',()=>recordMedia(g,'video'));videoButton.classList.add('nt-send');
     if(/\bNPCoreAndroidMedia\/1\b/.test(navigator.userAgent)&&recordButton.dataset.supported)videoButton.dataset.supported='1';
     recordPanel=el('div',undefined,'nt-row');recordPanel.hidden=true;
-    const cancelRecording=icon('close','Отменить запись',()=>{stopRecording();setIcon(recordButton,'mic');setIcon(videoButton,'camera');recordButton.setAttribute('aria-label','Записать голосовое');videoButton.setAttribute('aria-label','Записать видео');resizeComposer();status.textContent='Запись отменена';});cancelRecording.classList.add('nt-record-cancel');cancelRecording.hidden=true;
+    const cancelRecording=icon('close','Отменить запись',()=>{stopRecording();status.textContent='Запись отменена';});cancelRecording.classList.add('nt-record-cancel');cancelRecording.hidden=true;
     const composeRow=el('div',undefined,'nt-compose-row');const emojis=action('☺',()=>openMenu('Эмодзи',['😀','😂','❤️','👍','🔥','🎉','😊','😢','🙏','✅'].map(v=>({label:v,run:()=>{const a=input.selectionStart,b=input.selectionEnd;input.setRangeText(v,a,b,'end');input.dispatchEvent(new Event('input'));input.focus();}}))));emojis.setAttribute('aria-label','Эмодзи');emojis.classList.add('nt-icon');composeRow.append(attachButton,emojis,input,cancelRecording,recordButton,videoButton,sendButton);
     composer.append(context,recordPanel,fileChip,file,composeRow);resizeComposer();history({replace:true}).then(()=>{if(!active(g))return;if(targetId)jumpTo(targetId);else if(jumpUnread)firstUnread();});
   }
@@ -990,7 +990,8 @@
   window.NPCoreTelegramBack=()=>{if(!dialog.open)return false;if(viewer){closeViewer();return true;}if(menu){closeMenu();return true;}if(!searchBar.hidden){toggleSearch();return true;}if(mode==='list')dialog.close();else showList();return true;};
   dialog.addEventListener('cancel',e=>{if(viewer||menu||!searchBar.hidden||mode!=='list'){e.preventDefault();window.NPCoreTelegramBack();}});
   dialog.addEventListener('close',()=>{stopGlobalSearch?.();stopGlobalSearch=null;flushDrafts();draftsLoaded=false;filterBar?.remove();filterBar=null;epoch++;clearInterval(timer);stopWatch();clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();releaseLocalPreview();clearMedia();closeMenu();rows.clear();drafts.clear();selection.clear();albumFiles=[];selectedFile=null;recordedKind=null;forceDocument=false;body.replaceChildren();composer.replaceChildren();clearAvatars();chatRows.clear();currentChat=null;status.textContent='';mode='';peer=null;notifyNavigation();});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden){stopGlobalSearch?.();stopWatch();stopRecording();if(recordedKind)clearFile();flushDrafts();}else if(dialog.open){dirty=true;refreshLive();startWatch();for(const [node,chat] of avatarObserved)if(node.dataset.avatarVisible==='1')queueAvatar(node,chat);}});
+  window.NPCoreTelegramSuspendRecording=()=>{stopRecording();if(recordedKind)clearFile();};
+  document.addEventListener('visibilitychange',()=>{if(document.hidden){stopGlobalSearch?.();stopWatch();window.NPCoreTelegramSuspendRecording();flushDrafts();}else if(dialog.open){dirty=true;refreshLive();startWatch();for(const [node,chat] of avatarObserved)if(node.dataset.avatarVisible==='1')queueAvatar(node,chat);}});
   const entry=action('',open);entry.classList.add('nt-entry');entry.id='np-android-telegram-entry';
   entry.dataset.tab='android-telegram';entry.dataset.npAndroidOwner=String(nativeOwner);entry.dataset.searchAliases='Telegram Телеграм чаты чат переписка сообщения мессенджер telegram chats';
   const entryIcon=el('span','💬','tab-icon');entryIcon.setAttribute('aria-hidden','true');
