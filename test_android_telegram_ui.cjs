@@ -8,6 +8,8 @@ const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
 function setup(owner=true,attachments=[],options={}){
   const dom=new JSDOM('<!doctype html><html><head></head><body><div class="tabs"></div></body></html>',{url:'https://test.invalid/android/app',runScripts:'outside-only',pretendToBeVisual:true});
   const w=dom.window,calls=[];
+  if(options.nativePrivacy)Object.defineProperty(w.navigator,'userAgent',{value:'NPCoreAndroidPrivacy/1'});
+  const nativePrompts=[];if(options.nativePrivacy)w.prompt=(name,value)=>{nativePrompts.push([name,value]);return 'ok';};
   if(options.outgoing){Object.defineProperty(w.crypto,'subtle',{value:require('node:crypto').webcrypto.subtle});w.TextEncoder=TextEncoder;}
   let privacy={read_lock:false,hide_previews:false,notifications:'hidden',...(options.privacy||{})};
   let revision='a'.repeat(32),watchPending=null,failOnce=!!options.failOnce;const receipts=new Set();
@@ -54,7 +56,7 @@ function setup(owner=true,attachments=[],options={}){
   w.eval(code);
   const find=(text,scope=w.document)=>[...scope.querySelectorAll('button')].find(x=>x.textContent===text||x.getAttribute('aria-label')===text);
   const press=async(text,scope)=>{const b=find(text,scope);assert.ok(b,'missing '+text);b.click();for(let i=0;i<5;i++)await tick();};
-  return {dom,w,calls,find,press,urls,revoked,clipboard,savedDrafts,updateRevision};
+  return {dom,w,calls,find,press,urls,revoked,clipboard,savedDrafts,updateRevision,nativePrompts};
 }
 
 test('no UI if Android identity absent',()=>{const {dom,w}=setup(false);try{assert.equal(w.document.querySelector('.nt-entry'),null);}finally{dom.window.close();}});
@@ -324,4 +326,21 @@ test('revision change refreshes without implicit read and preserves composer',as
     await press('Меню чата');await press('Закрыть Telegram');
     assert.equal(w.document.querySelector('.nt-message'),null);
   }finally{dom.window.close();}
+});
+
+
+test('native privacy controls only invoke supported owner APK bridge',async()=>{
+  for(const nativePrivacy of [false,true]){
+    const {dom,w,press,find,nativePrompts}=setup(true,[],{privacy:{},nativePrivacy});
+    try{
+      await press('💬 Чаты');await press('Настройки');
+      if(nativePrivacy){
+        await press('Блокировка приложения и защита экрана');
+        assert.deepEqual(nativePrompts,[['NPCore:privacy:v1','settings']]);
+      }else{
+        assert.equal(find('Блокировка приложения и защита экрана'),undefined);
+        assert.ok(w.document.body.textContent.includes('NPCore 0.2.16'));
+      }
+    }finally{dom.window.close();}
+  }
 });
