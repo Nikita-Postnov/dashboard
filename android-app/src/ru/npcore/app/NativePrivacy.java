@@ -1,0 +1,267 @@
+package ru.npcore.app;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.hardware.biometrics.BiometricManager;
+import android.hardware.biometrics.BiometricPrompt;
+import android.os.Build;
+import android.os.CancellationSignal;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+/** Device-local app lock and task-preview protection, separate from vault encryption. */
+final class NativePrivacy {
+    private final Activity activity;
+    private final SharedPreferences prefs;
+    private final Runnable captureChanged;
+    private boolean resumed, locked, closed;
+    private FrameLayout frame;
+    private View content, shield;
+    private TextView status;
+    private Button unlock;
+    private AlertDialog settings;
+    private CancellationSignal pending;
+    private boolean promptRunning;
+
+    NativePrivacy(Activity activity, Runnable captureChanged) {
+        this.activity = activity;
+        this.captureChanged = captureChanged;
+        prefs = activity.getSharedPreferences("npcore_native_privacy_v1", Context.MODE_PRIVATE);
+        locked = lockEnabled();
+        updateRecents();
+    }
+    boolean lockEnabled() { return prefs.getBoolean("lock", false); }
+    boolean recentsProtected() { return prefs.getBoolean("recents", true); }
+    boolean blocked() { return locked; }
+    boolean permitsCapture() {
+        return resumed && !locked && !(recentsProtected() && Build.VERSION.SDK_INT < 33);
+    }
+    private void updateRecents() {
+        if (Build.VERSION.SDK_INT >= 33)
+            activity.setRecentsScreenshotEnabled(!recentsProtected() && !lockEnabled());
+        if (!permitsCapture()) secure();
+    }
+    private void secure() {
+        activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    }
+    private int dp(int value) {
+        return Math.round(value * activity.getResources().getDisplayMetrics().density);
+    }
+    View wrap(View next) {
+        frame = new FrameLayout(activity);
+        content = next;
+        frame.addView(content, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout cover = new LinearLayout(activity);
+        cover.setOrientation(LinearLayout.VERTICAL);
+        cover.setGravity(Gravity.CENTER);
+        cover.setPadding(dp(24),dp(24),dp(24),dp(24));
+        cover.setBackgroundColor(Color.rgb(14,17,22));
+        cover.setClickable(true);
+        cover.setFocusableInTouchMode(true);
+        TextView title = new TextView(activity);
+        title.setText("NPCore");
+        title.setTextSize(28);
+        title.setTextColor(Color.WHITE);
+        title.setGravity(Gravity.CENTER);
+        cover.addView(title);
+        status = new TextView(activity);
+        status.setTextColor(Color.LTGRAY);
+        status.setTextSize(16);
+        status.setGravity(Gravity.CENTER);
+        status.setPadding(0,dp(16),0,dp(12));
+        cover.addView(status);
+        unlock = new Button(activity);
+        unlock.setAllCaps(false);
+        unlock.setText("Разблокировать");
+        unlock.setOnClickListener(v -> requestUnlock());
+        cover.addView(unlock);
+        shield = cover;
+        frame.addView(cover,new FrameLayout.LayoutParams(-1,-1));
+        apply();
+        return frame;
+    }
+    private void apply() {
+        boolean hide = locked || (!resumed && (recentsProtected() || lockEnabled()));
+        if (hide) secure();
+        if (shield == null || content == null) return;
+        content.setVisibility(hide ? View.INVISIBLE : View.VISIBLE);
+        shield.setVisibility(hide ? View.VISIBLE : View.GONE);
+        if (hide) {
+            content.clearFocus();
+            shield.requestFocus();
+            status.setText(locked ? "Приложение заблокировано" : "Содержимое скрыто");
+            unlock.setVisibility(locked && resumed ? View.VISIBLE : View.GONE);
+            unlock.setEnabled(!promptRunning);
+        }
+    }
+    void resume() {
+        if (closed) return;
+        resumed = true;
+        updateRecents();
+        apply();
+        if (locked) requestUnlock();
+        else captureChanged.run();
+    }
+    void pause() {
+        resumed = false;
+        if (recentsProtected() || lockEnabled()) secure();
+        apply();
+    }
+    void stop() {
+        if (lockEnabled()) locked = true;
+        if (settings != null) settings.dismiss();
+        apply();
+    }
+    void destroy() {
+        closed = true;
+        if (settings != null) settings.dismiss();
+        CancellationSignal signal = pending;
+        pending = null;
+        promptRunning = false;
+        if (signal != null) signal.cancel();
+    }
+    private boolean available() {
+        if (Build.VERSION.SDK_INT < 30) return false;
+        try {
+            BiometricManager manager = activity.getSystemService(BiometricManager.class);
+            return manager != null && manager.canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG |
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL) == BiometricManager.BIOMETRIC_SUCCESS;
+        } catch (RuntimeException e) { return false; }
+    }
+    private void requestUnlock() {
+        if (!locked || !resumed || promptRunning || closed) return;
+        authenticate("Разблокировка NPCore", () -> {
+            locked = false;
+            updateRecents();
+            apply();
+            if (resumed) captureChanged.run();
+        }, () -> { if (status != null) status.setText("Подтверди личность для доступа к NPCore"); });
+    }
+    private void authenticate(String title, Runnable success, Runnable failure) {
+        if (closed || !resumed || promptRunning) return;
+        if (!available()) { failure.run(); return; }
+        final CancellationSignal signal = new CancellationSignal();
+        pending = signal;
+        promptRunning = true;
+        apply();
+        try {
+            new BiometricPrompt.Builder(activity)
+                .setTitle(title)
+                .setSubtitle("Биометрия или системный PIN / пароль")
+                .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG |
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                .setConfirmationRequired(true).build()
+                .authenticate(signal, activity.getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
+                    @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                        if (closed || pending != signal || signal.isCanceled()) return;
+                        pending = null;
+                        promptRunning = false;
+                        success.run();
+                    }
+                    @Override public void onAuthenticationError(int code, CharSequence message) {
+                        if (closed || pending != signal) return;
+                        pending = null;
+                        promptRunning = false;
+                        apply();
+                        failure.run();
+                    }
+                });
+        } catch (RuntimeException e) {
+            pending = null;
+            promptRunning = false;
+            apply();
+            failure.run();
+        }
+    }
+    void showSettings() {
+        if (closed || locked || !resumed || promptRunning) return;
+        if (settings != null && settings.isShowing()) return;
+        String[] modes = {"Без имени и текста", "Имя чата", "Имя чата и текст", "Отключить на этом устройстве"};
+        String[] values = {"hidden", "sender", "full", "none"};
+        LinearLayout panel = new LinearLayout(activity);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(20),dp(8),dp(20),dp(8));
+        Button lock = new Button(activity);
+        lock.setAllCaps(false);
+        lock.setText(lockEnabled() ? "Блокировка NPCore: включена" : "Блокировка NPCore: выключена");
+        lock.setOnClickListener(v -> {
+            if (settings != null) settings.dismiss();
+            final boolean wanted = !lockEnabled();
+            authenticate(wanted ? "Включение блокировки NPCore" : "Отключение блокировки NPCore", () -> {
+                if (prefs.edit().putBoolean("lock",wanted).commit()) {
+                    locked = false;
+                    updateRecents();
+                    apply();
+                    captureChanged.run();
+                }
+                if (resumed) showSettings();
+            }, () -> android.widget.Toast.makeText(activity,"Системная аутентификация не выполнена",android.widget.Toast.LENGTH_SHORT).show());
+        });
+        panel.addView(lock);
+        TextView explain = new TextView(activity);
+        explain.setText("Блокировка при запуске и возвращении после ухода приложения в фон. Android 11 и новее; требуется системная защита экрана.");
+        panel.addView(explain);
+        android.widget.CheckBox recent = new android.widget.CheckBox(activity);
+        recent.setText("Скрывать содержимое в недавних приложениях");
+        recent.setChecked(recentsProtected());
+        recent.setOnCheckedChangeListener((b, value) -> {
+            if (!prefs.edit().putBoolean("recents",value).commit()) {
+                b.setChecked(recentsProtected());
+                return;
+            }
+            updateRecents();
+            apply();
+            captureChanged.run();
+        });
+        panel.addView(recent);
+        TextView caption = new TextView(activity);
+        caption.setText(Build.VERSION.SDK_INT < 33 ? "На этой версии Android защита также запрещает снимки экрана." : "Защита недавних приложений не мешает обычным снимкам экрана вне хранилища паролей.");
+        panel.addView(caption);
+        TextView notificationLabel = new TextView(activity);
+        notificationLabel.setText("Содержимое уведомлений Telegram на этом устройстве");
+        notificationLabel.setPadding(0,dp(12),0,0);
+        panel.addView(notificationLabel);
+        android.widget.RadioGroup group = new android.widget.RadioGroup(activity);
+        String current = TelegramNotifyJob.previewMode(activity);
+        for (int i=0;i<values.length;i++) {
+            android.widget.RadioButton radio = new android.widget.RadioButton(activity);
+            radio.setId(View.generateViewId());
+            radio.setText(modes[i]);
+            radio.setTag(values[i]);
+            group.addView(radio);
+            if (values[i].equals(current)) group.check(radio.getId());
+        }
+        group.setOnCheckedChangeListener((g,id) -> {
+            View selected = g.findViewById(id);
+            if (selected == null) return;
+            String value = String.valueOf(selected.getTag());
+            if ("sender".equals(value) || "full".equals(value)) {
+                AlertDialog confirm = new AlertDialog.Builder(activity)
+                    .setMessage("Название чата или текст смогут появляться в системных уведомлениях разблокированного телефона. На экране блокировки содержимое скрывается. Продолжить?")
+                    .setPositiveButton("Включить",(d,w) -> { TelegramNotifyJob.setPreviewMode(activity,value); })
+                    .setNegativeButton("Отмена",(d,w) -> { if(settings!=null)settings.dismiss();showSettings(); })
+                    .setOnCancelListener(d -> { if(settings!=null)settings.dismiss();showSettings(); }).create();
+                confirm.getWindow();
+                confirm.show();
+                confirm.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            } else TelegramNotifyJob.setPreviewMode(activity,value);
+        });
+        panel.addView(group);
+        TextView note = new TextView(activity);
+        note.setText("Серверный запрет уведомлений и настройки каждого чата имеют приоритет. Фоновая доставка зависит от Android.");
+        panel.addView(note);
+        settings = new AlertDialog.Builder(activity).setTitle("Конфиденциальность NPCore")
+            .setView(panel).setPositiveButton("Готово",null).create();
+        settings.show();
+        settings.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    }
+}
