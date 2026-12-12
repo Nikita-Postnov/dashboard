@@ -27,7 +27,7 @@ final class NativePrivacy {
     private View content, shield;
     private TextView status;
     private Button unlock;
-    private AlertDialog settings;
+    private AlertDialog settings, confirmation;
     private CancellationSignal pending;
     private boolean promptRunning;
 
@@ -40,7 +40,7 @@ final class NativePrivacy {
     }
     boolean lockEnabled() { return prefs.getBoolean("lock", false); }
     boolean recentsProtected() { return prefs.getBoolean("recents", true); }
-    boolean blocked() { return locked; }
+    boolean blocked() { return locked || (!resumed && (recentsProtected() || lockEnabled())); }
     boolean permitsCapture() {
         return resumed && !locked && !(recentsProtected() && Build.VERSION.SDK_INT < 33);
     }
@@ -117,11 +117,13 @@ final class NativePrivacy {
     }
     void stop() {
         if (lockEnabled()) locked = true;
+        if (confirmation != null) confirmation.dismiss();
         if (settings != null) settings.dismiss();
         apply();
     }
     void destroy() {
         closed = true;
+        if (confirmation != null) confirmation.dismiss();
         if (settings != null) settings.dismiss();
         CancellationSignal signal = pending;
         pending = null;
@@ -182,9 +184,16 @@ final class NativePrivacy {
             failure.run();
         }
     }
+    private void savePreview(String value) {
+        if(!TelegramNotifyJob.setPreviewMode(activity,value)) {
+            android.widget.Toast.makeText(activity,"Не удалось сохранить режим уведомлений",android.widget.Toast.LENGTH_SHORT).show();
+            if(settings!=null)settings.dismiss();
+            activity.getWindow().getDecorView().post(this::showSettings);
+        }
+    }
     void showSettings() {
         if (closed || locked || !resumed || promptRunning) return;
-        if (settings != null && settings.isShowing()) return;
+        if ((settings != null && settings.isShowing()) || (confirmation != null && confirmation.isShowing())) return;
         String[] modes = {"Без имени и текста", "Имя чата", "Имя чата и текст", "Отключить на этом устройстве"};
         String[] values = {"hidden", "sender", "full", "none"};
         LinearLayout panel = new LinearLayout(activity);
@@ -242,26 +251,27 @@ final class NativePrivacy {
         }
         group.setOnCheckedChangeListener((g,id) -> {
             View selected = g.findViewById(id);
-            if (selected == null) return;
+            if (selected == null || blocked() || closed) return;
             String value = String.valueOf(selected.getTag());
             if ("sender".equals(value) || "full".equals(value)) {
-                AlertDialog confirm = new AlertDialog.Builder(activity)
+                confirmation = new AlertDialog.Builder(activity)
                     .setMessage("Название чата или текст смогут появляться в системных уведомлениях разблокированного телефона. На экране блокировки содержимое скрывается. Продолжить?")
-                    .setPositiveButton("Включить",(d,w) -> { TelegramNotifyJob.setPreviewMode(activity,value); })
-                    .setNegativeButton("Отмена",(d,w) -> { if(settings!=null)settings.dismiss();showSettings(); })
-                    .setOnCancelListener(d -> { if(settings!=null)settings.dismiss();showSettings(); }).create();
-                confirm.getWindow();
-                confirm.show();
-                confirm.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-            } else TelegramNotifyJob.setPreviewMode(activity,value);
+                    .setPositiveButton("Включить",(d,w) -> { if(!blocked()&&!closed) savePreview(value); })
+                    .setNegativeButton("Отмена",(d,w) -> { if(settings!=null)settings.dismiss();activity.getWindow().getDecorView().post(this::showSettings); })
+                    .setOnCancelListener(d -> { if(settings!=null)settings.dismiss();activity.getWindow().getDecorView().post(this::showSettings); }).create();
+                confirmation.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                confirmation.show();
+            } else savePreview(value);
         });
         panel.addView(group);
         TextView note = new TextView(activity);
         note.setText("Серверный запрет уведомлений и настройки каждого чата имеют приоритет. Фоновая доставка зависит от Android.");
         panel.addView(note);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(activity);
+        scroll.addView(panel);
         settings = new AlertDialog.Builder(activity).setTitle("Конфиденциальность NPCore")
-            .setView(panel).setPositiveButton("Готово",null).create();
-        settings.show();
+            .setView(scroll).setPositiveButton("Готово",null).create();
         settings.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        settings.show();
     }
 }
