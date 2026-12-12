@@ -846,3 +846,47 @@
     document.addEventListener('DOMContentLoaded',start,{once:true});
   else start();
 })();
+
+;(() => {
+  'use strict';
+  function mountUserLogin(){
+    if(window.NPCoreAndroid||window.NPCoreAndroidUid)return;
+    const tg=window.Telegram?.WebApp,raw=tg?.initData;
+    if(typeof raw!=='string'||!raw)return;
+    const launch=new URLSearchParams(raw).get('start_param')||'';
+    if(!/^npuser_[a-f0-9]{64}$/.test(launch)||document.getElementById('np-user-login'))return;
+    const node=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;return e;};
+    const panel=node('dialog');panel.id='np-user-login';
+    Object.assign(panel.style,{maxWidth:'420px',width:'calc(100% - 32px)',boxSizing:'border-box',borderRadius:'16px',padding:'20px',color:'var(--text-color, #eee)',background:'var(--card-bg, #17212b)',border:'1px solid #666'});
+    const title=node('h2','Вход в NPCore User');
+    const info=node('p','Подтверждай только запрос, который ты сам только что открыл в установленном NPCore User. Сверь номер запроса на обоих экранах.');
+    const number=node('strong',launch.slice(7,15).toUpperCase());
+    const status=node('p');status.setAttribute('role','status');
+    const confirm=node('button','Подтвердить вход'),cancel=node('button','Отмена');
+    confirm.type=cancel.type='button';
+    for(const b of [confirm,cancel])Object.assign(b.style,{display:'block',width:'100%',minHeight:'46px',marginTop:'12px'});
+    let busy=false,done=false;
+    const close=()=>{if(busy)return;panel.close();if(done)try{tg.close();}catch(_){}};
+    cancel.onclick=close;
+    panel.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
+    confirm.onclick=async()=>{
+      if(busy||done)return;
+      busy=true;confirm.disabled=true;cancel.disabled=true;status.textContent='Подтверждение…';
+      try{
+        const r=await fetch('/api/android/full/user-link/approve',{method:'POST',cache:'no-store',credentials:'omit',
+          headers:{'Content-Type':'application/json','X-Telegram-Init-Data':raw},body:JSON.stringify({confirm:true})});
+        if(!r.ok)throw Error(String(r.status));
+        if((await r.json()).ok!==true)throw Error('response');
+        done=true;status.textContent='Вход подтверждён. Вернись в приложение NPCore User — оно подключится автоматически.';
+        cancel.textContent='Закрыть MiniApp';confirm.hidden=true;
+      }catch(e){
+        status.textContent=e.message==='403'?'Запрос устарел или этому аккаунту недоступен NPCore User. Открой новый запрос из APK.':e.message==='409'?'Достигнут лимит устройств. Отзови старое подключение.':'Не удалось подтвердить вход. Повтори.';
+        confirm.disabled=false;
+      }finally{busy=false;cancel.disabled=false;}
+    };
+    panel.append(title,info,number,status,confirm,cancel);
+    document.body.append(panel);panel.showModal();
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mountUserLogin,{once:true});
+  else mountUserLogin();
+})();
