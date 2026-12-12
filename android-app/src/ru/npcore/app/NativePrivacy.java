@@ -217,6 +217,9 @@ final class NativePrivacy {
         lock.setOnClickListener(v -> {
             if (settings != null) settings.dismiss();
             final boolean wanted = !lockEnabled();
+            if(!wanted&&new OfflineQueue(activity).exists()){
+                android.widget.Toast.makeText(activity,"Сначала синхронизируй или явно удали очередь офлайн-записей.",android.widget.Toast.LENGTH_LONG).show();return;
+            }
             authenticate(wanted ? "Включение блокировки NPCore" : "Отключение блокировки NPCore", () -> {
                 if (prefs.edit().putBoolean("lock",wanted).commit()) {
                     locked = false;
