@@ -209,7 +209,7 @@ def register(app, ns):
         source = source.replace(marker, '<script>window.NPCoreAndroidUid=' + str(int(uid)) +
                                 ';</script><script src="/android/platform.js"></script>', 1)
         if owner_allowed(ns, uid):
-            source = source.replace("</body>", '<script defer src="/api/android/telegram/ui.js"></script><script defer src="/api/android/quick.js"></script></body>', 1)
+            source = source.replace("</body>", '<script defer src="/api/android/telegram/ui.js"></script><script defer src="/api/android/quick.js"></script><script defer src="/api/android/assistant/ui.js"></script></body>', 1)
         return HTMLResponse(source, headers={"Cache-Control": "no-store",
                                              "Referrer-Policy": "no-referrer",
                                              "X-Frame-Options": "DENY"})
@@ -336,3 +336,6 @@ def register(app, ns):
             return reply(offline_snapshot(notes, tasks, int(time.time())))
         finally:
             context.reset(reset)
+
+    import npcore_assistant
+    npcore_assistant.register(app, ns)
