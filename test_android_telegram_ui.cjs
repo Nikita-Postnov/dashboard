@@ -5,9 +5,13 @@ const {JSDOM}=require('jsdom');
 const code=fs.readFileSync('android_telegram_ui.js','utf8');
 const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
 
-function setup(owner=true,attachments=[]){
+function setup(owner=true,attachments=[],options={}){
   const dom=new JSDOM('<!doctype html><html><head></head><body><div class="tabs"></div></body></html>',{url:'https://test.invalid/android/app',runScripts:'outside-only',pretendToBeVisual:true});
   const w=dom.window,calls=[];
+  if(options.outgoing){Object.defineProperty(w.crypto,'subtle',{value:require('node:crypto').webcrypto.subtle});w.TextEncoder=TextEncoder;}
+  let privacy={read_lock:false,hide_previews:false,notifications:'hidden',...(options.privacy||{})};
+  let revision='a'.repeat(32),watchPending=null,failOnce=!!options.failOnce;const receipts=new Set();
+  function updateRevision(){revision=revision==='a'.repeat(32)?'b'.repeat(32):'a'.repeat(32);if(watchPending){const resolve=watchPending;watchPending=null;resolve({revision});}}
   const savedDrafts={};let selected=[], messages=[{id:10,text:'<img src=x onerror=alert(1)>',out:false,date:'2026-12-11T12:00:00Z',sender_id:'11',media:false},...attachments];
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
@@ -16,12 +20,16 @@ function setup(owner=true,attachments=[]){
   const clipboard=[];Object.defineProperty(w.navigator,'clipboard',{value:{writeText:async text=>clipboard.push(text)}});
   const urls=[],revoked=[];w.URL.createObjectURL=blob=>{urls.push(blob);return 'blob:https://test.invalid/'+urls.length;};w.URL.revokeObjectURL=url=>revoked.push(url);
   if(owner)w.NPCoreAndroidUid=42;
-  w.fetch=async (url,options)=>{
+  w.fetch=async (url,fetchOptions)=>{
     assert.equal(url,'/api/android/telegram/command');
-    assert.equal(options.credentials,'same-origin');
-    assert.equal(options.cache,'no-store');
-    const req=JSON.parse(options.body);calls.push(req);let data={};
-    if(req.op==='list')data={selected};
+    assert.equal(fetchOptions.credentials,'same-origin');
+    assert.equal(fetchOptions.cache,'no-store');
+    const req=JSON.parse(fetchOptions.body);calls.push(req);let data={};
+    if(req.op==='list')data={selected,...(options.watch?{watch:true}:{}),...(options.outgoing?{outgoing_ids:true}:{}),...(options.privacy?{privacy}:{})};
+    if(req.op==='set_privacy'){privacy={read_lock:req.read_lock,hide_previews:req.hide_previews,notifications:req.notifications};data=privacy;}
+    if(req.op==='watch'){
+      if(req.since!==revision)data={revision};else data=await new Promise(resolve=>{watchPending=resolve;fetchOptions.signal?.addEventListener?.('abort',()=>resolve({revision}));});
+    }
     if(req.op==='drafts')data={drafts:savedDrafts};
     if(req.op==='save_draft'){if(req.text)savedDrafts[req.peer]=req.text;else delete savedDrafts[req.peer];}
     if(req.op==='catalog')data={dialogs:[{peer_id:'42',title:'Избранное',unread:0,is_saved:true},{peer_id:'11',title:'Test chat',unread:1,...(selected.some(x=>x.peer_id==='11')?{avatar_key:'123'}:{})},{peer_id:'12',title:'Other chat',unread:0}]};
@@ -35,7 +43,9 @@ function setup(owner=true,attachments=[]){
     if(req.op==='album'){let mid=Math.max(...messages.map(x=>x.id));const fresh=req.files.map((f,i)=>({id:++mid,text:i===0?req.text:'',out:true,date:null,media:true,group_id:'123',attachment:{name:f.name,size:4,mime:'image/jpeg'},base64:f.base64}));messages=[...messages,...fresh];data={messages:fresh};}
     if(req.op==='avatar'){assert.ok(selected.some(x=>x.peer_id===req.peer));assert.equal(req.peer,'11');data={mime:'image/jpeg',base64:'/9j/2Q=='};}
     if(req.op==='download'||req.op==='preview'){const m=messages.find(x=>x.id===req.message_id);data={name:m.attachment.name,mime:req.op==='preview'?'image/jpeg':m.attachment.mime,base64:req.op==='preview'?'/9j/2Q==':m.base64};}
-    if(req.op==='send'){const mid=Math.max(...messages.map(x=>x.id))+1;const original=messages.find(x=>x.id===req.reply_to);messages=[...messages,{id:mid,text:req.text,out:true,date:null,media:false,reply_to:req.reply_to,reply_preview:original?{id:original.id,text:original.text,out:original.out}:undefined}];}
+    if(req.op==='send'&&req.request_id&&receipts.has(req.request_id))return {ok:true,json:async()=>({ok:true,deduplicated:true})};
+    if(req.op==='send'){if(req.request_id)receipts.add(req.request_id);const mid=Math.max(...messages.map(x=>x.id))+1;const original=messages.find(x=>x.id===req.reply_to);messages=[...messages,{id:mid,text:req.text,out:true,date:null,media:false,reply_to:req.reply_to,reply_preview:original?{id:original.id,text:original.text,out:original.out}:undefined}];}
+    if(req.op==='send'&&failOnce){failOnce=false;return {ok:false,status:503};}
     if(req.op==='upload'){messages=[...messages,{id:Math.max(...messages.map(x=>x.id))+1,text:req.text,out:true,date:null,media:true,attachment:{name:req.name,size:3,mime:'application/octet-stream'},base64:req.base64}];}
     if(req.op==='edit'){messages=messages.map(x=>x.id===req.message_id?{...x,text:req.text}:x);}
     if(req.op==='delete'){messages=messages.filter(x=>x.id!==req.message_id);}
@@ -44,7 +54,7 @@ function setup(owner=true,attachments=[]){
   w.eval(code);
   const find=(text,scope=w.document)=>[...scope.querySelectorAll('button')].find(x=>x.textContent===text||x.getAttribute('aria-label')===text);
   const press=async(text,scope)=>{const b=find(text,scope);assert.ok(b,'missing '+text);b.click();for(let i=0;i<5;i++)await tick();};
-  return {dom,w,calls,find,press,urls,revoked,clipboard,savedDrafts};
+  return {dom,w,calls,find,press,urls,revoked,clipboard,savedDrafts,updateRevision};
 }
 
 test('no UI if Android identity absent',()=>{const {dom,w}=setup(false);try{assert.equal(w.document.querySelector('.nt-entry'),null);}finally{dom.window.close();}});
@@ -257,5 +267,61 @@ test('Chats 2.0: captionless album, drafts and plain-text safety',async()=>{
     assert.equal(w.document.querySelector('textarea').value,'черновик');
     assert.equal(w.document.querySelector('.nt-text img'),null);
     assert.equal(calls.filter(x=>x.op==='read').length,0);
+  }finally{dom.window.close();}
+});
+
+
+test('privacy controls hide previews and disable manual read',async()=>{
+  const {dom,w,calls,press,find}=setup(true,[],{privacy:{}});try{
+    await press('💬 Чаты');await press('Настройки');
+    await press('Добавить',[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes('Test chat')));
+    const panel=[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes('Конфиденциальность NPCore'));
+    const controls=panel.querySelectorAll('input[type=checkbox]');
+    controls[0].click();for(let i=0;i<5;i++)await tick();
+    controls[1].click();for(let i=0;i<5;i++)await tick();
+    assert.ok(calls.some(x=>x.op==='set_privacy'&&x.read_lock&&x.hide_previews));
+    await press('Назад');
+    assert.equal(w.document.querySelector('.nt-chat-preview').textContent,'Содержимое скрыто');
+    await press('Test chat · 1 непрочитанных');await press('Меню чата');
+    assert.equal(find('Прочитано'),undefined);
+    assert.ok(find('Отметка прочтения отключена'));
+    assert.ok(!calls.some(x=>x.op==='read'));
+  }finally{dom.window.close();}
+});
+
+test('outgoing request ID reused after a lost response and draft preserved',async()=>{
+  const {dom,w,calls,press}=setup(true,[],{outgoing:true,failOnce:true});try{
+    await press('💬 Чаты');await press('Настройки');
+    await press('Добавить',[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes('Test chat')));
+    await press('Назад');await press('Test chat · 1 непрочитанных');
+    const input=w.document.querySelector('textarea');input.value='retry safely';input.dispatchEvent(new w.Event('input'));
+    await press('Отправить');
+    for(let i=0;i<20&&!calls.some(x=>x.op==='send');i++)await new Promise(r=>setTimeout(r,5));
+    assert.equal(input.value,'retry safely');
+    await press('Отправить');
+    for(let i=0;i<20&&input.value;i++)await new Promise(r=>setTimeout(r,5));
+    const sent=calls.filter(x=>x.op==='send');
+    assert.equal(sent.length,2);assert.match(sent[0].request_id,/^[a-f0-9]{32}$/);
+    assert.equal(sent[0].request_id,sent[1].request_id);
+    assert.equal(input.value,'');
+    assert.equal([...w.document.querySelectorAll('.nt-message.out')].filter(n=>n.textContent.includes('retry safely')).length,1);
+  }finally{dom.window.close();}
+});
+
+test('revision change refreshes without implicit read and preserves composer',async()=>{
+  const {dom,w,calls,press,updateRevision}=setup(true,[],{watch:true});try{
+    await press('💬 Чаты');await press('Настройки');
+    await press('Добавить',[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes('Test chat')));
+    await press('Назад');await press('Test chat · 1 непрочитанных');
+    const input=w.document.querySelector('textarea');input.value='unsent';input.dispatchEvent(new w.Event('input'));
+    await new Promise(r=>setTimeout(r,900));
+    const n=calls.filter(x=>x.op==='history').length;
+    updateRevision();
+    for(let i=0;i<30&&calls.filter(x=>x.op==='history').length===n;i++)await new Promise(r=>setTimeout(r,20));
+    assert.ok(calls.filter(x=>x.op==='history').length>n);
+    assert.equal(w.document.querySelector('textarea'),input);
+    assert.equal(input.value,'unsent');assert.ok(!calls.some(x=>x.op==='read'));
+    await press('Меню чата');await press('Закрыть Telegram');
+    assert.equal(w.document.querySelector('.nt-message'),null);
   }finally{dom.window.close();}
 });
