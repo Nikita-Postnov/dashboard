@@ -46,12 +46,12 @@ def test_notification_modes_default_private_and_cancel_stale_results():
     assert 'return request(server,action,token,body,"hidden")' in api
 
 
-def test_release_versions_and_user_variant_unchanged():
+def test_release_versions_and_separate_user_variant():
     release = (ROOT / "android-app/build-direct-release.sh").read_text()
     test = (ROOT / "android-app/build-direct-test.sh").read_text()
     server = (ROOT / "android_app_api.py").read_text()
     assert "version_code=21" in release and "version_name=1.0.1" in release
-    assert "version_code=3" in release and "version_name=0.3.2" in release
+    assert "version_code=4" in release and "version_name=1.0.1" in release
     assert "--version-code 21" in test and "--version-name 1.0.1" in test
     assert "/1.0.1/NPCore_1.0.1.apk" in server
-    assert "/user/0.3.2/NPCore_User_0.3.2.apk" in server
+    assert "/user/1.0.1/NPCore_User_1.0.1.apk" in server
