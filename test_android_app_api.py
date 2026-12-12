@@ -288,3 +288,46 @@ def test_telegram_chats_real_android_gate(client, monkeypatch, tmp_path):
     assert client.post("/api/android/revoke",headers=signed(),json={"device_id":device["device_id"]}).status_code == 200
     assert client.post(path,headers=valid,json={"op":"catalog"}).status_code == 401
     assert client.post(notify,headers=bearer).status_code == 401
+
+
+def test_widget_summary_and_quick_script_scope(client, monkeypatch):
+    import time
+    import android_app_api as A
+    legacy, _ = enroll(client)
+    monkeypatch.setattr(D, "_USERS_ISOLATION_READY", True)
+    monkeypatch.setenv("NPCORE_ANDROID_USERS_ENABLED", "1")
+    now = int(time.time())
+    async def tasks(request):
+        assert D._cur_uid() == request.state.uid == D._ADMIN_USER_ID
+        return [{"done":False,"text":"private"},{"done":True},{"done":False}]
+    async def reminders(request):
+        assert D._cur_uid() == request.state.uid == D._ADMIN_USER_ID
+        return {"items":[{"status":"active","next_run_utc_ts":now-60,"text":"secret"},
+                         {"status":"paused","next_run_utc_ts":now-60},
+                         {"status":"active","next_run_utc_ts":now+172800}]}
+    monkeypatch.setattr(D,"api_todos",tasks)
+    monkeypatch.setattr(D,"api_reminders_list",reminders)
+    def full(uid):
+        code=client.post("/api/android/full/code",headers=signed(uid),json={"confirm_full_access":True}).json()["code"]
+        return client.post("/api/android/full/pair",json={"code":code,"name":"widget test"}).json()
+    owner=full(D._ADMIN_USER_ID)
+    other=full(12345)
+    bearer=lambda d: {"Authorization":"Bearer "+d["token"]}
+    cookie=lambda d: {"Cookie":A.FULL_COOKIE+"="+d["token"]}
+    path="/api/android/widget-summary"
+    for headers in ({},signed(),legacy,cookie(owner),bearer(other)):
+        assert client.get(path,headers=headers).status_code in (401,403)
+    result=client.get(path,headers=bearer(owner))
+    assert result.status_code==200
+    assert result.headers["cache-control"]=="no-store"
+    assert set(result.json())=={"tasks","reminders","updated"}
+    assert result.json()["tasks"]==2 and result.json()["reminders"]==1
+    assert "private" not in result.text and "secret" not in result.text
+    script="/api/android/quick.js"
+    assert client.get(script,headers=cookie(owner)).status_code==200
+    assert client.get(script,headers=cookie(other)).status_code==403
+    assert client.get(script,headers=signed()).status_code==403
+    assert script in client.get("/android/app",headers=cookie(owner)).text
+    assert script not in client.get("/android/app",headers=cookie(other)).text
+    assert client.post("/api/android/revoke",headers=signed(),json={"device_id":owner["device_id"]}).status_code==200
+    assert client.get(path,headers=bearer(owner)).status_code==401
