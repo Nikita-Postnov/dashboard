@@ -32,6 +32,7 @@ _NATIVE = frozenset({
     ("GET", "/api/android/todos"),
     ("GET", "/api/android/reminders"),
     ("GET", "/api/android/widget-summary"),
+    ("GET", "/api/android/offline-snapshot"),
 })
 
 
@@ -42,6 +43,31 @@ def widget_counts(tasks, reminders, now_ts):
             "reminders": sum(1 for t in reminders if isinstance(t, dict) and t.get("status") == "active"
                              and type(t.get("next_run_utc_ts")) is int and t["next_run_utc_ts"] < end),
             "updated": now_ts}
+
+
+def offline_snapshot(notes, tasks, now_ts):
+    result = {"version": 1, "updated": now_ts, "notes": [], "tasks": [], "limited": False}
+    for key, records, cap in (("notes", notes, 50), ("tasks", tasks, 200)):
+        if not isinstance(records, list):
+            raise ValueError("Invalid snapshot source")
+        if len(records) > cap:
+            result["limited"] = True
+        for record in records[:cap]:
+            if not isinstance(record, dict):
+                continue
+            body = record.get("text")
+            if not isinstance(body, str) or not body.strip():
+                continue
+            if len(body) > 4000:
+                result["limited"] = True
+            row = {"text": body[:4000]}
+            if key == "tasks":
+                row["done"] = record.get("done") is True
+                name = record.get("list")
+                if isinstance(name, str):
+                    row["list"] = name[:120]
+            result[key].append(row)
+    return result
 
 
 def native_route(method, path):
@@ -288,5 +314,24 @@ def register(app, ns):
             tasks = await ns["api_todos"](request=request)
             reminders = await ns["api_reminders_list"](request=request)
             return reply(widget_counts(tasks, reminders["items"], int(time.time())))
+        finally:
+            context.reset(reset)
+
+
+    @app.get("/api/android/offline-snapshot")
+    async def offline_snapshot_endpoint(request: Request):
+        credential = token(request)
+        uid = await asyncio.to_thread(call, "authenticate_full", credential)
+        if not owner_allowed(ns, uid):
+            raise HTTPException(403, "Только для владельца")
+        request.state.uid = uid
+        context = ns["_REQ_UID"]
+        reset = context.set(uid)
+        try:
+            notes = await ns["api_notes"](request=request)
+            tasks = await ns["api_todos"](request=request)
+            if await asyncio.to_thread(call, "authenticate_full", credential) != uid:
+                raise HTTPException(403, "Только для владельца")
+            return reply(offline_snapshot(notes, tasks, int(time.time())))
         finally:
             context.reset(reset)
