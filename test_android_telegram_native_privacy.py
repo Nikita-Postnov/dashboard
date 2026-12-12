@@ -50,8 +50,8 @@ def test_release_versions_and_user_variant_unchanged():
     release = (ROOT / "android-app/build-direct-release.sh").read_text()
     test = (ROOT / "android-app/build-direct-test.sh").read_text()
     server = (ROOT / "android_app_api.py").read_text()
-    assert "version_code=19" in release and "version_name=0.2.17" in release
+    assert "version_code=20" in release and "version_name=1.0" in release
     assert "version_code=3" in release and "version_name=0.3.2" in release
-    assert "--version-code 19" in test and "--version-name 0.2.17" in test
-    assert "/0.2.17/NPCore_0.2.17.apk" in server
+    assert "--version-code 20" in test and "--version-name 1.0" in test
+    assert "/1.0/NPCore_1.0.apk" in server
     assert "/user/0.3.2/NPCore_User_0.3.2.apk" in server
