@@ -221,6 +221,9 @@ class Management:
                     or len(value) > 2000 or any(ord(c) < 32 for c in value)):
                 invalid('Нужен новый текст одной задачи и её версия')
             update['text'] = value.strip()
+        elif kind == 'todo' and action == 'shift_deadline':
+            if legacy or type(body.get('value')) is not int or not 1 <= abs(body['value']) <= 365:
+                invalid('Указать перенос от 1 до 365 дней в любую сторону')
         elif kind == 'todo' and action in ('priority', 'deadline_at'):
             try:
                 update = task_fields.normalize({action: body.get('value')}, partial=True)
@@ -250,6 +253,13 @@ class Management:
                 if action in ('tags_add', 'tags_remove'):
                     current = tags(item.get('tags') or [])
                     item['tags'] = tags(current + update['tags']) if action == 'tags_add' else [t for t in current if t not in update['tags']]
+                elif action == 'shift_deadline':
+                    deadline = task_fields.timestamp(item.get('deadline_at'))
+                    if deadline is not None:
+                        try:
+                            item.update(task_fields.normalize({'deadline_at': deadline + body['value'] * 86400}, partial=True))
+                        except ValueError as error:
+                            invalid(str(error))
                 elif action == 'list':
                     if update['list'] != name:
                         container[name].remove(item)
