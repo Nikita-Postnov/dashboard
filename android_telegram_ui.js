@@ -73,7 +73,7 @@
     clearTimeout(draftTimer);draftTimer=null;
     const batch=[...draftPending];draftPending.clear();
     if(!batch.length)return draftChain;
-    draftChain=draftChain.catch(()=>{}).then(async()=>{for(const [id,value] of batch){if(window.NPCoreAndroidUid!==nativeOwner)return;try{await rpc('save_draft',{peer:id,text:value});}catch(e){if(!draftPending.has(id)&&drafts.get(id)===value)draftPending.set(id,value);if(dialog.open)status.textContent='Не удалось сохранить черновик.';}}});
+    draftChain=draftChain.catch(()=>{}).then(async()=>{for(const [id,value] of batch){if(window.NPCoreAndroidUid!==nativeOwner)return;try{await rpc('save_draft',{peer:id,text:value});}catch(e){if(!draftPending.has(id)&&(drafts.get(id)||'')===value)draftPending.set(id,value);if(dialog.open)status.textContent='Не удалось сохранить черновик.';}}});
     return draftChain;
   }
   function rememberDraft(id,value,immediate=false){if(!id)return;if(value)drafts.set(id,value);else drafts.delete(id);draftPending.set(id,value);clearTimeout(draftTimer);if(immediate)flushDrafts();else draftTimer=setTimeout(flushDrafts,600);}
@@ -83,7 +83,7 @@
   let preferences={pins:[],filter:'all'};
   try{const x=JSON.parse(localStorage.getItem(preferenceKey)||'{}');if(Array.isArray(x.pins))preferences.pins=x.pins.filter(v=>typeof v==='string'&&/^-?[1-9][0-9]{0,18}$/.test(v)).slice(0,500);if(['all','unread','private','group','channel','saved'].includes(x.filter))preferences.filter=x.filter;}catch(_){}
   function savePreferences(){try{if(window.NPCoreAndroidUid===nativeOwner)localStorage.setItem(preferenceKey,JSON.stringify(preferences));}catch(_){}}
-  let filterBar=null,readInbox=null,selection=new Set(),albumFiles=[],forceDocument=false,searchIndex=-1;
+  let filterBar=null,readInbox=null,selection=new Set(),albumFiles=[],forceDocument=false,searchIndex=-1,markdown=false;
   function setPin(id){preferences.pins=preferences.pins.includes(id)?preferences.pins.filter(x=>x!==id):[id,...preferences.pins].slice(0,500);savePreferences();refreshList();}
   function chatCategory(c){return c.is_saved?'saved':c.kind||(String(c.peer_id).startsWith('-')?'group':'private');}
   function visibleChat(c){const q=listQuery.trim().toLocaleLowerCase('ru'),f=preferences.filter;return (!q||String(c.title||'Недоступный чат').toLocaleLowerCase('ru').includes(q))&&(f==='all'||(f==='unread'?c.unread>0:chatCategory(c)===f));}
@@ -165,7 +165,7 @@
     flushDrafts();epoch++;clearMedia();closeMenu();clearTimeout(olderTimer);clearTimeout(highlightTimer);mode=next;dialog.dataset.mode=next;peer=null;currentChat=null;
     body.replaceChildren();headerAvatar.replaceChildren();delete headerAvatar.dataset.avatarKey;delete headerAvatar.dataset.avatarVisible;clearAvatarTargets();body.className='nt-list nt-enter-'+(next==='chat'?'chat':'list');composer.replaceChildren();searchBar.replaceChildren();searchBar.hidden=true;status.textContent='';stopRecording();releaseLocalPreview();selectedFile=null;pendingSearch=false;windowed=false;
     back.hidden=next==='list';settings.hidden=next!=='list';findButton.hidden=next==='settings';menuButton.hidden=next!=='chat';close.hidden=next==='chat';
-    headerAvatar.hidden=true;subtitle.textContent='';down.hidden=true;filterBar?.remove();filterBar=null;selection.clear();albumFiles=[];forceDocument=false;readInbox=null;searchIndex=-1;return epoch;
+    headerAvatar.hidden=true;subtitle.textContent='';down.hidden=true;filterBar?.remove();filterBar=null;selection.clear();albumFiles=[];forceDocument=false;readInbox=null;searchIndex=-1;markdown=false;return epoch;
   }
   function closeMenu(){if(menu){menu.remove();menu=null;}}
   function openMenu(label,items){
@@ -187,6 +187,7 @@
       {label:'Выделить сообщения',run:()=>{selection.clear();status.textContent='Выбери сообщения через меню каждого сообщения.';}},
       ...(selection.size?[{label:'Переслать выбранные ('+selection.size+')',run:()=>forwardMessage(null,[...selection])},{label:'Снять выделение',run:()=>{selection.clear();syncSelection();}}]:[]),
       {label:'Отложить отправку текста',run:scheduleText},
+      {label:'Форматирование текста',run:formatMenu},
       {label:'Прочитано',run:()=>{const ids=[...rows.keys()];if(ids.length)mutate('read',{message_id:Math.max(...ids)});}},
       {label:'Настройки Telegram',run:showSettings},
       {label:'Закрыть Telegram',run:()=>dialog.close()}
@@ -287,7 +288,7 @@
     const q=el('button',undefined,'nt-quote');q.type='button';q.append(el('b',label||author(m)),el('span',snippet(m)));if(fn)q.onclick=fn;return q;
   }
   function clearContext(){
-    if(editing)input.value=drafts.get(peer)||'';reply=null;editing=null;refreshContext();resizeComposer();
+    markdown=false;if(editing)input.value=drafts.get(peer)||'';reply=null;editing=null;refreshContext();resizeComposer();
   }
   function refreshContext(){
     if(!context)return;context.replaceChildren();context.hidden=!editing&&!reply;
@@ -318,7 +319,7 @@
     if(editing)input.value=drafts.get(peer)||'';editing=null;reply=m.id;refreshContext();resizeComposer();input.focus();
   }
   function selectEdit(m){
-    if(!editing)drafts.set(peer,input.value);editing=m.id;reply=null;clearFile();input.value=m.text||'';refreshContext();resizeComposer();input.focus();
+    markdown=false;if(!editing)drafts.set(peer,input.value);editing=m.id;reply=null;clearFile();input.value=m.text||'';refreshContext();resizeComposer();input.focus();
   }
   function syncSelection(){for(const [id,v] of rows)v.node.classList.toggle('nt-selected',selection.has(id));status.textContent=selection.size?'Выбрано: '+selection.size:'';}
   async function firstUnread(){
@@ -327,8 +328,9 @@
     try{const r=await rpc('first_unread',{peer:p});if(active(g))id=r.message_id;}catch(e){if(active(g))report(e);return;}finally{busy=false;if(mode==='chat')resizeComposer();}
     if(!active(g))return;if(Number.isSafeInteger(id))await jumpTo(id);else status.textContent='Непрочитанные сообщения не найдены.';
   }
+  function formatMenu(){if(mode!=='chat'||recording||busy||selectedFile)return;openMenu('Форматирование Markdown',[['Жирный','**'],['Курсив','__'],['Моноширинный','`']].map(([label,mark])=>({label,run:()=>{const a=input.selectionStart,b=input.selectionEnd;if(a===b){status.textContent='Сначала выдели текст в поле сообщения.';return;}input.setRangeText(mark+input.value.slice(a,b)+mark,a,b,'end');markdown=true;input.dispatchEvent(new Event('input'));input.focus();status.textContent='Markdown включён для следующей отправки.';}})).concat([{label:'Выключить Markdown',run:()=>{markdown=false;status.textContent='Обычный текст';}}]));}
   function scheduleText(){
-    if(mode!=='chat'||busy||editing||selectedFile||!input.value.trim()){status.textContent='Введи текст без вложения для отложенной отправки.';return;}
+    if(mode!=='chat'||busy||editing||selectedFile||markdown||reply||!input.value.trim()){status.textContent='Введи обычный текст без вложения, ответа и форматирования.';return;}
     const g=epoch,value=input.value;const field=el('input');field.type='datetime-local';field.className='nt-input';field.setAttribute('aria-label','Дата и время отправки');
     openMenu('Отложенная отправка',[{label:'Запланировать',run:async()=>{const at=Math.floor(new Date(field.value).getTime()/1000);if(!active(g)||!Number.isSafeInteger(at)||at<Date.now()/1000+60){status.textContent='Выбери время минимум через минуту.';return;}if(!confirm('Отправить текст в Telegram в '+new Date(at*1000).toLocaleString('ru-RU')+'?'))return;if(await mutate('schedule',{text:value,at,confirm:true})&&active(g)){if(input.value===value){input.value='';rememberDraft(peer,'',true);}resizeComposer();status.textContent='Сообщение запланировано в Telegram';}}}]);menu.querySelector('.nt-menu').insertBefore(field,menu.querySelector('.nt-menu button'));
   }
@@ -382,7 +384,7 @@
   const mediaEntries=new Map();
   let mediaQueue=Promise.resolve(),viewer=null,mediaBytes=0;
   function closeViewer(){if(!viewer)return;viewer.remove();viewer=null;}
-  function openViewer(url,name,state){closeViewer();if(state.dead)return;const overlay=el('div',undefined,'nt-viewer');overlay.setAttribute('role','dialog');overlay.setAttribute('aria-label','Просмотр изображения');const img=el('img');img.src=url;img.alt=name;const nav=el('div',undefined,'nt-row');const gallery=[...mediaEntries.values()].filter(x=>!x.dead&&(x.url||x.thumb)&&[...mediaEntries.entries()].some(([n,v])=>v===x&&n.querySelector('.nt-attachment img')));const index=gallery.indexOf(state);const step=d=>{const v=gallery[index+d];if(v)openViewer(v.url||v.thumb,v.name,v);};if(index>0)nav.append(action('←',()=>step(-1)));nav.append(action('Закрыть фото',closeViewer));if(index>=0&&index<gallery.length-1)nav.append(action('→',()=>step(1)));overlay.append(nav,img);viewer=overlay;dialog.append(overlay);}
+  function openViewer(url,name,state){closeViewer();if(state.dead)return;const overlay=el('div',undefined,'nt-viewer');overlay.setAttribute('role','dialog');overlay.setAttribute('aria-label','Просмотр изображения');const img=el('img');img.src=url;img.alt=name;const nav=el('div',undefined,'nt-row');const gallery=[...rows.values()].sort((a,b)=>a.message.id-b.message.id).map(v=>({node:v.node,state:mediaEntries.get(v.node)})).filter(({node,state:x})=>x&&!x.dead&&(x.url||x.thumb)&&node.querySelector('.nt-attachment img')).map(x=>x.state);const index=gallery.indexOf(state);const step=d=>{const v=gallery[index+d];if(v)openViewer(v.url||v.thumb,v.name,v);};if(index>0)nav.append(action('←',()=>step(-1)));nav.append(action('Закрыть фото',closeViewer));if(index>=0&&index<gallery.length-1)nav.append(action('→',()=>step(1)));overlay.append(nav,img);viewer=overlay;dialog.append(overlay);}
   function releaseSlot(state,key){if(state[key]){URL.revokeObjectURL(state[key]);mediaBytes-=state[key+'Bytes']||0;state[key]=null;state[key+'Bytes']=0;}}
   function allocate(state,key,data,type){if(mediaBytes+data.byteLength>MEDIA_BUDGET)throw Error('Закрой чат и открой снова для просмотра других вложений.');const url=URL.createObjectURL(new Blob([data],{type}));state[key]=url;state[key+'Bytes']=data.byteLength;mediaBytes+=data.byteLength;return url;}
   const safeMime=new Set(['image/jpeg','image/png','image/gif','image/webp','video/mp4','video/webm','audio/ogg','audio/mpeg','audio/mp4','audio/wav','audio/webm']);
@@ -497,6 +499,7 @@
     }
     return panel;
   }
+  function formattedText(m){const node=el('div',undefined,'nt-text'),text=String(m.text||'');const tags={bold:'strong',italic:'em',code:'code',pre:'code',strike:'s',underline:'u'};const ranges=Array.isArray(m.formats)?m.formats.filter(r=>Object.prototype.hasOwnProperty.call(tags,r.kind)&&Number.isSafeInteger(r.offset)&&Number.isSafeInteger(r.length)&&r.offset>=0&&r.length>0&&r.offset+r.length<=text.length).slice(0,100):[];const boundaries=[...new Set([0,text.length,...ranges.flatMap(r=>[r.offset,r.offset+r.length])])].sort((a,b)=>a-b);for(let i=0;i<boundaries.length-1;i++){const a=boundaries[i],b=boundaries[i+1];let part=document.createTextNode(text.slice(a,b));for(const r of ranges.filter(r=>r.offset<=a&&r.offset+r.length>=b)){const wrap=el(tags[r.kind]);wrap.append(part);part=wrap;}node.append(part);}return node;}
   function makeMessage(m){
     const n=el('div',undefined,'nt-message'+(m.out?' out':''));
     n.dataset.messageId=String(m.id);n.dataset.date=m.date||'';
@@ -509,7 +512,7 @@
       const original=m.reply_external?null:(m.reply_preview||rows.get(m.reply_to)?.message);
       n.append(quoteView(original,m.reply_external?'Ответ из другого чата':original?author(original):'Ответ на сообщение',m.reply_external?null:()=>jumpTo(m.reply_to)));
     }
-    if(m.text)n.append(el('div',m.text,'nt-text'));
+    if(m.text)n.append(formattedText(m));
     else if(!m.media)n.append(el('div','Сообщение','nt-text'));
     if(m.media&&(m.attachment||m.file_name||m.file_size))n.append(attachmentView(m,n));
     else if(m.media)n.append(el('div','Вложение недоступно для просмотра в NPCore.','nt-meta'));
@@ -620,6 +623,7 @@
     input.readOnly=Boolean(recording)||Boolean(editing&&busy);
     sendButton.disabled=busy||preparingUpload||!has||Boolean(recording);
     if(attachButton)attachButton.disabled=Boolean(editing||recording)||busy||preparingUpload;
+    if(fileChip)for(const button of fileChip.querySelectorAll('button'))button.disabled=busy;
     syncDown();
   }
   function readFileBytes(f){
@@ -629,11 +633,11 @@
   async function upload(f,voice=false){
     if(busy||preparingUpload){status.textContent='Выполняется другой запрос, попробуй отправить ещё раз.';return;}
     if(mode!=='chat'||!f||f.size===0||f.size>MAX_FILE){status.textContent='Файл недоступен или превышает 8 МиБ.';return;}
-    const g=epoch,p=peer,originalText=input.value,caption=originalText.trim()?originalText:'',target=reply;
+    const g=epoch,p=peer,originalText=input.value,caption=originalText.trim()?originalText:'',target=reply,chosenAtStart=selectedFile===f;
     if(caption.length>1024){status.textContent='Подпись к файлу — не более 1024 символов.';return;}
     preparingUpload=true;resizeComposer();status.textContent='Подготовка вложения…';let buf;
     try{buf=new Uint8Array(await readFileBytes(f));if(buf.length!==f.size||!buf.length||buf.length>MAX_FILE)throw Error('Не удалось прочитать вложение полностью.');}catch(e){if(active(g))report(e);return;}finally{preparingUpload=false;if(mode==='chat')resizeComposer();}
-    if(!active(g)||(!voice&&selectedFile!==f))return;
+    if(!active(g)||(chosenAtStart&&selectedFile!==f))return;
     if(busy){status.textContent='Выполняется другой запрос, попробуй отправить ещё раз.';return;}
     let binary='';for(let i=0;i<buf.length;i+=16384)binary+=String.fromCharCode(...buf.subarray(i,i+16384));
     status.textContent='Отправка вложения…';
@@ -645,10 +649,10 @@
     if(busy||preparingUpload||mode!=='chat')return;
     if(albumFiles.length>1&&!editing){await uploadAlbum();return;}
     if(selectedFile&&!editing){await upload(selectedFile);return;}
-    const value=input.value;if(!value.trim())return;const was=editing,target=reply,g=epoch,p=peer;
-    if(await mutate(was?'edit':'send',{text:value,...(was?{message_id:was}:target?{reply_to:target}:{})})&&active(g)){
+    const value=input.value;if(!value.trim())return;const was=editing,target=reply,g=epoch,p=peer,format=markdown;
+    if(await mutate(was?'edit':'send',{text:value,...(format?{format:'markdown'}:{}),...(was?{message_id:was}:target?{reply_to:target}:{})})&&active(g)){
       if(was){input.value=drafts.get(p)||'';}else if(input.value===value){input.value='';rememberDraft(p,'',true);}
-      editing=null;if(reply===target)reply=null;refreshContext();resizeComposer();body.scrollTop=body.scrollHeight;syncDown();
+      markdown=false;editing=null;if(reply===target)reply=null;refreshContext();resizeComposer();body.scrollTop=body.scrollHeight;syncDown();
     }
   }
   async function recordAudio(g){
