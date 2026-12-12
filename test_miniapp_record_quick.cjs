@@ -80,3 +80,44 @@ test('filters are per section and do not change while bulk selection is active',
     d.body.dataset.npView='today';await flush();assert.equal($('np-record-quick').hidden,true);assert.equal($('np-rq-filter-rules').textContent,'');
   }finally{f.dom.window.close();}
 });
+
+test('date filters use Moscow calendar boundaries and ignore completed tasks',()=>{
+  const f=setup();try{
+    const {$,field,change,w}=f;
+    w.Date.now=()=>Date.parse('2026-12-12T21:15:00Z');
+    w._todosCache[0].deadline_at='2026-12-13T23:59:00+03:00';
+    w._todosCache[1].deadline_at='2026-12-13T12:00:00+03:00';
+    const mode=field('Состояние записи'),rules=$('np-rq-filter-rules');
+    change(mode,'today');assert.doesNotMatch(rules.textContent,/#todo-1\b/);assert.match(rules.textContent,/#todo-2\b/);
+    change(mode,'tomorrow');assert.match(rules.textContent,/#todo-1\b/);
+    w._todosCache[0].deadline_at='2026-12-14T00:00:00+03:00';
+    change(mode,'tomorrow');assert.doesNotMatch(rules.textContent,/#todo-1\b/);
+    change(mode,'week');assert.doesNotMatch(rules.textContent,/#todo-1\b/);
+    w._todosCache[0].deadline_at=null;
+    change(mode,'no_deadline');assert.doesNotMatch(rules.textContent,/#todo-1\b/);assert.match(rules.textContent,/#todo-2\b/);
+  }finally{f.dom.window.close();}
+});
+test('non-template task duplication only prepares a draft and preserves source',async()=>{
+  const f=setup();try{
+    const {$,w,press}=f;
+    const source=JSON.stringify(w._todosCache[0]);
+    w.NPRecordQuick.remember('todo',1);
+    $('np-record-quick').querySelector('details').open=true;await flush();
+    press('Копировать в черновик');
+    assert.equal($('qc-text').value,'Отчёт');assert.equal($('qc-subtasks').value,'Шаг');
+    assert.equal($('qc-deadline').value,'');assert.equal(JSON.stringify(w._todosCache[0]),source);
+    assert.match(f.messages.at(-1),/Вложения и срок не скопированы/);
+  }finally{f.dom.window.close();}
+});
+test('shelf can show more than forty records without replacing main list',async()=>{
+  const f=setup();try{
+    const {$,w,field,change,press}=f;const card=$('todo-1');
+    for(let id=3;id<=85;id++)w._todosCache.push({id,text:'Task '+id});
+    const shelf=$('np-record-quick').querySelector('details');shelf.open=true;await flush();
+    change(field('Быстрый доступ к записям'),'all');
+    assert.equal(shelf.querySelectorAll('.np-rq-row').length,40);
+    press('Показать ещё');assert.equal(shelf.querySelectorAll('.np-rq-row').length,80);
+    press('Показать ещё');assert.equal(shelf.querySelectorAll('.np-rq-row').length,85);
+    assert.equal($('todo-1'),card);
+  }finally{f.dom.window.close();}
+});
