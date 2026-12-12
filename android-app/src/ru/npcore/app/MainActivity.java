@@ -496,6 +496,7 @@ public final class MainActivity extends Activity {
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (privacyBlocked()) return true;
                 String url = request.getUrl().toString();
                 if (trusted(url)) return false;
                 if (request.isForMainFrame() && request.hasGesture()) external(url);
@@ -607,7 +608,7 @@ public final class MainActivity extends Activity {
                 if(pendingMedia==request){pendingMedia=null;pendingMediaResource=null;permissionView=null;}
             }
             @Override public void onGeolocationPermissionsShowPrompt(String origin,GeolocationPermissions.Callback callback) {
-                if (!hardwareOrigin(permissionOwner,origin) || hardwarePending()) {
+                if (privacyBlocked() || !hardwareOrigin(permissionOwner,origin) || hardwarePending()) {
                     callback.invoke(origin,false,false); return;
                 }
                 if (locationGranted()) { callback.invoke(origin,true,false); return; }
@@ -621,6 +622,7 @@ public final class MainActivity extends Activity {
                 }
             }
             @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (privacyBlocked() || view != web) { callback.onReceiveValue(null); return true; }
                 if (chooser != null) chooser.onReceiveValue(null);
                 chooser = callback;
                 try { startActivityForResult(params.createIntent(), 42); return true; }
@@ -628,7 +630,7 @@ public final class MainActivity extends Activity {
             }
         });
         web.setDownloadListener((url, ua, disposition, mime, length) -> {
-            if (!trusted(url) || pendingDownload != null || blobId != null || blobPicker) {
+            if (privacyBlocked() || !trusted(url) || pendingDownload != null || blobId != null || blobPicker) {
                 Toast.makeText(this,"Этот способ скачивания недоступен",Toast.LENGTH_SHORT).show();
                 return;
             }
