@@ -21,8 +21,8 @@ mkdir -p out/classes out/dex out/generated/ru/npcore/app
 variant="${NPCORE_APP_VARIANT:-owner}"
 manifest=AndroidManifest.xml
 package=ru.npcore.app
-version_code=20
-version_name=1.0
+version_code=21
+version_name=1.0.1
 case "$variant" in
   owner) ;;
   user)
@@ -42,6 +42,7 @@ for name in ("WIDGET", "ACTIONS", "LIVE_PERMISSIONS", "LIVE_SERVICE"):
     src, count = re.subn(r"<!-- NPCORE_OWNER_"+name+r"_BEGIN -->.*?<!-- NPCORE_OWNER_"+name+r"_END -->", "", src, flags=re.S)
     assert count == 1
 src = src.replace(' android:launchMode="singleTop"', "")
+src = src.replace('@mipmap/npcore_adaptive_round', '@mipmap/npcore_launcher').replace('@mipmap/npcore_adaptive', '@mipmap/npcore_launcher')
 Path("out/user-manifest.xml").write_text(src, encoding="utf-8")
 PY_USER
     ;;
