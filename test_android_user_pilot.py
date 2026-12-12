@@ -169,3 +169,60 @@ def test_user_cannot_access_owner_android_extensions(pilot):
         assert pilot.post("/api/android/" + path, headers=write, json={}).status_code == 403
     for path in ("telegram/notification-status", "telegram/notification-watch", "offline-create"):
         assert pilot.post("/api/android/" + path, headers=bearer, json={}).status_code == 403
+
+
+def test_user_link_signed_approval_retry_and_revocation(pilot, monkeypatch):
+    import hashlib
+    import secrets
+    from test_auth_signatures import telegram, NOW
+    prefix = "/api/android/full/user-link/"
+    proof = secrets.token_urlsafe(32)
+    challenge = hashlib.sha256(proof.encode("ascii")).hexdigest()
+    body = {"proof":proof,"name":"Synthetic phone"}
+    def launch(uid=12345, param="npuser_"+challenge, date=NOW):
+        return {"X-Telegram-Init-Data":telegram(user=json.dumps({"id":uid}),start_param=param,auth_date=str(date))}
+    assert pilot.post(prefix+"redeem",json=body).json() == {"pending":True}
+    assert pilot.post(prefix+"approve",json={"confirm":True}).status_code == 403
+    assert pilot.post(prefix+"approve",headers=signed(12345),json={"confirm":True}).status_code == 403
+    assert pilot.post(prefix+"approve",headers=launch(D._ADMIN_USER_ID),json={"confirm":True}).status_code == 403
+    assert pilot.post(prefix+"approve",headers=launch(45678),json={"confirm":True}).status_code == 403
+    assert pilot.post(prefix+"approve",headers=launch(date=NOW-301),json={"confirm":True}).status_code == 403
+    assert pilot.post(prefix+"approve",headers=launch(),json={"confirm":1}).status_code == 422
+    forged = launch()
+    forged["X-Telegram-Init-Data"] = forged["X-Telegram-Init-Data"].replace(challenge,"0"*64)
+    assert pilot.post(prefix+"approve",headers=forged,json={"confirm":True}).status_code == 403
+    assert pilot.post(prefix+"redeem",json=body).json() == {"pending":True}
+    approved = pilot.post(prefix+"approve",headers=launch(),json={"confirm":True})
+    assert approved.status_code == 200 and approved.json() == {"ok":True}
+    assert approved.headers["cache-control"] == "no-store"
+    assert pilot.post(prefix+"approve",headers=launch(67890),json={"confirm":True}).status_code == 401
+    assert pilot.post(prefix+"redeem",json={"proof":secrets.token_urlsafe(32),"name":"Wrong phone"}).json() == {"pending":True}
+    assert pilot.post(prefix+"redeem",json={"proof":challenge,"name":"Wrong phone"}).status_code == 401
+    first = pilot.post(prefix+"redeem",json=body)
+    assert first.status_code == 200 and first.headers["cache-control"] == "no-store"
+    value = first.json()
+    retry = pilot.post(prefix+"redeem",json=body).json()
+    assert retry["token"] == value["token"] and retry["device_id"] == value["device_id"]
+    assert len(pilot.get("/api/android/devices",headers=signed(12345)).json()["devices"]) == 1
+    bearer = {"Authorization":"Bearer "+value["token"]}
+    assert pilot.post("/api/android/full/user-web-session",headers=bearer).json()["uid"] == 12345
+    cookie = {"Cookie": A.FULL_COOKIE+"="+value["token"]}
+    assert pilot.get("/api/system",headers=cookie).status_code == 403
+    assert [x["text"] for x in pilot.get("/api/notes",headers=cookie).json()] == ["user-one"]
+    assert pilot.post(prefix+"approve",headers={**cookie,"Origin":A.FULL_ORIGIN},json={"confirm":True}).status_code == 403
+    assert pilot.post("/api/android/revoke",headers=signed(12345),json={"device_id":value["device_id"]}).json()["ok"]
+    assert pilot.post(prefix+"redeem",json=body).status_code == 401
+    assert pilot.post("/api/android/full/user-web-session",headers=bearer).status_code == 401
+
+
+def test_user_link_removal_during_approval(pilot, monkeypatch):
+    import hashlib
+    import secrets
+    from test_auth_signatures import telegram
+    proof = secrets.token_urlsafe(32)
+    launch = "npuser_"+hashlib.sha256(proof.encode("ascii")).hexdigest()
+    headers = {"X-Telegram-Init-Data":telegram(user=json.dumps({"id":12345}),start_param=launch)}
+    prefix = "/api/android/full/user-link/"
+    assert pilot.post(prefix+"approve",headers=headers,json={"confirm":True}).status_code == 200
+    monkeypatch.setenv("NPCORE_ANDROID_USER_PILOT","67890")
+    assert pilot.post(prefix+"redeem",json={"proof":proof,"name":"Phone"}).status_code == 401
