@@ -22,11 +22,16 @@ function setup(owner=true,attachments=[],options={}){
   const clipboard=[];Object.defineProperty(w.navigator,'clipboard',{value:{writeText:async text=>clipboard.push(text)}});
   const urls=[],revoked=[];w.URL.createObjectURL=blob=>{urls.push(blob);return 'blob:https://test.invalid/'+urls.length;};w.URL.revokeObjectURL=url=>revoked.push(url);
   if(owner)w.NPCoreAndroidUid=42;
+  if(options.userChats)w.NPCoreUserTelegram=true;
+  let linkState=options.linkState||'disconnected';
   w.fetch=async (url,fetchOptions)=>{
-    assert.equal(url,'/api/android/telegram/command');
+    assert.equal(url,options.userChats?'/api/android/user-telegram/command':'/api/android/telegram/command');
     assert.equal(fetchOptions.credentials,'same-origin');
     assert.equal(fetchOptions.cache,'no-store');
     const req=JSON.parse(fetchOptions.body);calls.push(req);let data={};
+    if(req.op==='link_begin')linkState='pending';
+    if(req.op==='link_cancel'||req.op==='link_disconnect')linkState='disconnected';
+    if(req.op.startsWith('link_'))return {ok:true,json:async()=>({state:linkState,...(linkState==='pending'?{qr:Array(25).fill('1'.repeat(25))}:{})})};
     if(req.op==='list')data={selected,...(options.watch?{watch:true}:{}),...(options.outgoing?{outgoing_ids:true}:{}),...(options.privacy?{privacy}:{}),...(options.chats3?{chats3:true,archived:[...archived]}:{})};
     if(req.op==='archive'){if(req.enabled)archived.add(req.peer);else archived.delete(req.peer);}
     if(req.op==='search_selected')data={matches:req.peers.map(peer_id=>({peer_id,id:10,text:'synthetic search',date:'2026-12-11T12:00:00Z'})),failed:[],capped:[]};
@@ -525,4 +530,37 @@ test('native recording permission denial and native errors never upload or fall 
       assert.equal(w.document.querySelector('.nt-file-chip').hidden,true);
     }finally{w.NPCoreTelegramSuspendRecording();dom.window.close();}
   }
+});
+
+test('user chats first launch requires explicit consent and never calls owner endpoint',async()=>{
+  const {dom,w,calls,press,find}=setup(true,[],{userChats:true});
+  try{
+    await press('💬 Чаты');
+    assert.deepEqual(calls.map(x=>x.op),['link_status']);
+    assert.ok(find('Подключить Telegram').disabled);
+    const consent=w.document.querySelector('dialog input[type=checkbox]');
+    consent.click();await press('Подключить Telegram');
+    assert.deepEqual(calls.at(-1),{op:'link_begin',confirm:true});
+    assert.ok(w.document.querySelector('svg[aria-label="QR-код авторизации Telegram"]'));
+    await press('Отменить подключение');
+    assert.equal(calls.at(-1).op,'link_cancel');
+    assert.ok(find('Подключить Telegram').disabled);
+    assert.ok(!calls.some(x=>x.op==='catalog'));
+  }finally{dom.window.close();}
+});
+test('connected user can select own chats, send and disconnect through user gateway',async()=>{
+  const {dom,w,calls,press}=setup(true,[],{userChats:true,linkState:'connected',chats3:true});
+  try{
+    await press('💬 Чаты');assert.equal(calls[0].op,'link_status');
+    await press('Настройки');
+    const row=[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes('Test chat'));
+    await press('Добавить',row);
+    await press('Назад');await press('Test chat · 1 непрочитанных');
+    const input=w.document.querySelector('textarea');input.value='own message';input.dispatchEvent(new w.Event('input'));
+    await press('Отправить');assert.ok(calls.some(x=>x.op==='send'&&x.text==='own message'));
+    await press('Меню чата');await press('Настройки Telegram');
+    await press('Отключить Telegram');
+    assert.ok(calls.some(x=>x.op==='link_disconnect'&&x.confirm===true));
+    assert.match(w.document.querySelector('dialog').textContent,/Подключить личные чаты/);
+  }finally{dom.window.close();}
 });

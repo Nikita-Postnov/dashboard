@@ -231,6 +231,16 @@ class Manager:
             fail(422)
         if {"uid","owner","device","session","proof","token"} & payload.keys():
             fail(422)
+        if uid==0 and payload=={"op":"service_probe"}:
+            client = self.factory(None)
+            try:
+                await client.connect()
+                qr = await client.qr_login()
+                if not self.matrix(qr.url):
+                    fail(503)
+                return {"ok":True}
+            finally:
+                await client.disconnect()
         slot = self.slot(uid)
         async with slot.lock:
             slot.touched = time.monotonic()
