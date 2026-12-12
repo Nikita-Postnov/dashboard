@@ -1,5 +1,8 @@
 name: Android Telegram integration
 on:
+  push:
+    branches:
+      - release/npcore-1.0-20261212
   pull_request:
     paths:
       - android_telegram_*.py
@@ -25,9 +28,14 @@ on:
       - dashboard.py
       - android-app/**
       - test_android_app_api.py
+      - test_android_offline.py
+      - workspace_api.py
       - .github/workflows/android-telegram-access.yml
 permissions:
   contents: read
+concurrency:
+  group: android-integration-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   access:
     runs-on: ubuntu-latest
@@ -38,7 +46,7 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install -r requirements.txt pytest
-      - run: env -u NPCORE_ANDROID_USER_PILOT NPCORE_BOT_DIR="$RUNNER_TEMP/npcore-isolated-bot" python -m pytest -q test_android_telegram_startup.py test_android_telegram_access.py test_android_telegram_bridge.py test_android_telegram_performance_privacy.py test_android_telegram_native_privacy.py test_android_telegram_native_integration.py test_telegram_userbot_bridge_patch.py test_android_app_api.py test_android_sessions.py test_android_user_pilot.py
+      - run: env -u NPCORE_ANDROID_USER_PILOT NPCORE_BOT_DIR="$RUNNER_TEMP/npcore-isolated-bot" python -m pytest -q test_android_telegram_startup.py test_android_telegram_access.py test_android_telegram_bridge.py test_android_telegram_performance_privacy.py test_android_telegram_native_privacy.py test_android_telegram_native_integration.py test_android_telegram_chats3.py test_android_offline.py test_workspace_api.py test_telegram_userbot_bridge_patch.py test_android_app_api.py test_android_sessions.py test_android_user_pilot.py
       - run: python scripts/check_android_media_patch.py npcore_telegram_bridge.py
       - run: python scripts/check_android_conversation_ui.py npcore_telegram_bridge.py
       - run: python scripts/check_android_chats_2_0.py .
@@ -47,7 +55,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
-      - run: node --check android_telegram_ui.js && node --check android_native_quick.js && node --test test_android_telegram_ui.cjs test_android_biometrics.cjs test_android_capture.cjs test_android_native_quick.cjs
+      - run: node --check android_telegram_ui.js && node --check android_native_quick.js && node --test test_android_telegram_ui.cjs test_android_biometrics.cjs test_android_capture.cjs test_android_native_quick.cjs test_tab_navigation_search.cjs
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -70,5 +78,5 @@ jobs:
           "$sdk/build-tools/35.0.0/aapt" dump permissions android-app/out/npcore-test.apk | grep -F android.permission.ACCESS_NETWORK_STATE
       - uses: actions/upload-artifact@v4
         with:
-          name: NPCore-0.2.17-test-only
+          name: NPCore-1.0-test-only
           path: android-app/out/npcore-test.apk
