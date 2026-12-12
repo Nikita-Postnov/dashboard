@@ -33,6 +33,9 @@ on:
       - npcore_assistant.py
       - android_assistant_ui.js
       - test_npcore_assistant.py
+      - npcore_automation.py
+      - test_npcore_automation.py
+      - scripts/preflight_npcore_1_0.sh
       - test_android_assistant_ui.cjs
       - .github/workflows/android-telegram-access.yml
 permissions:
@@ -50,16 +53,11 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install -r requirements.txt pytest
-      - run: env -u NPCORE_ANDROID_USER_PILOT NPCORE_BOT_DIR="$RUNNER_TEMP/npcore-isolated-bot" python -m pytest -q test_android_telegram_startup.py test_android_telegram_access.py test_android_telegram_bridge.py test_android_telegram_performance_privacy.py test_android_telegram_native_privacy.py test_android_telegram_native_integration.py test_android_telegram_chats3.py test_android_telegram_live.py test_android_offline.py test_workspace_api.py test_npcore_assistant.py test_telegram_userbot_bridge_patch.py test_android_app_api.py test_android_sessions.py test_android_user_pilot.py
-      - run: python scripts/check_android_media_patch.py npcore_telegram_bridge.py
-      - run: python scripts/check_android_conversation_ui.py npcore_telegram_bridge.py
-      - run: python scripts/check_android_chats_2_0.py .
-      - run: bash -n scripts/deploy_android_0217.sh && bash -n scripts/deploy_android_0216.sh && bash -n scripts/deploy_android_0215.sh && bash -n scripts/deploy_android_media_and_pairing.sh && bash -n scripts/deploy_android_conversation_ui.sh && bash -n scripts/deploy_android_saved_attachments.sh && bash -n scripts/deploy_android_visual_refresh.sh
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm ci
-      - run: node --check android_telegram_ui.js && node --check android_native_quick.js && node --check android_assistant_ui.js && node --test test_android_telegram_ui.cjs test_android_biometrics.cjs test_android_capture.cjs test_android_native_quick.cjs test_tab_navigation_search.cjs test_android_assistant_ui.cjs
+      - run: bash -n scripts/preflight_npcore_1_0.sh
+      - run: bash scripts/preflight_npcore_1_0.sh
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -80,6 +78,7 @@ jobs:
           fi
           ANDROID_SDK_ROOT="$sdk" bash android-app/build-direct-test.sh
           "$sdk/build-tools/35.0.0/aapt" dump permissions android-app/out/npcore-test.apk | grep -F android.permission.ACCESS_NETWORK_STATE
+          "$sdk/build-tools/35.0.0/aapt" dump permissions android-app/out/npcore-test.apk | grep -F android.permission.FOREGROUND_SERVICE_DATA_SYNC
       - uses: actions/upload-artifact@v4
         with:
           name: NPCore-1.0-test-only
