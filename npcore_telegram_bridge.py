@@ -11,6 +11,7 @@ import os
 import sqlite3
 import stat
 import secrets
+import time
 from contextlib import asynccontextmanager, AsyncExitStack
 from pathlib import Path
 
@@ -23,6 +24,10 @@ MAX_RESPONSE = 12 * 1024 * 1024
 
 
 class Denied(Exception):
+    pass
+
+
+class Uncertain(Exception):
     pass
 
 
@@ -63,6 +68,61 @@ def selected_peers(directory, owner):
             conn.close()
     except (OSError, sqlite3.Error):
         return set()
+
+
+def read_locked(directory, owner):
+    path = directory / "selected.sqlite3"
+    try:
+        st = path.lstat()
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
+            raise Denied()
+        conn = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=2)
+        try:
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='privacy'").fetchone():
+                return False
+            row = conn.execute("SELECT read_lock FROM privacy WHERE owner=?", (str(owner),)).fetchone()
+            return bool(row and row[0])
+        finally:
+            conn.close()
+    except (OSError, sqlite3.Error):
+        raise Denied() from None
+
+
+def outgoing_record(directory, owner, token, op, peer, destination, finish=False):
+    private_dir(directory)
+    path = directory / "outgoing.sqlite3"
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
+            raise Denied()
+    finally:
+        os.close(fd)
+    conn = sqlite3.connect(path, timeout=3)
+    try:
+        with conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS operations (owner TEXT NOT NULL, token TEXT NOT NULL, op TEXT NOT NULL, peer TEXT NOT NULL, dest TEXT NOT NULL, done INTEGER NOT NULL, created INTEGER NOT NULL, PRIMARY KEY(owner,token))")
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT op,peer,dest,done FROM operations WHERE owner=? AND token=?", (str(owner),token)).fetchone()
+            if row:
+                if tuple(row[:3]) != (op,peer,destination):
+                    raise ValueError()
+                if finish:
+                    conn.execute("UPDATE operations SET done=1 WHERE owner=? AND token=?", (str(owner),token))
+                    return True
+                if row[3]:
+                    return True
+                raise Uncertain()
+            if finish:
+                raise Uncertain()
+            now = int(time.time())
+            conn.execute("DELETE FROM operations WHERE created < ?", (now - 7*86400,))
+            if conn.execute("SELECT count(*) FROM operations").fetchone()[0] >= 10000:
+                raise Uncertain()
+            conn.execute("INSERT INTO operations VALUES(?,?,?,?,?,0,?)", (str(owner),token,op,peer,destination,now))
+            return False
+    finally:
+        conn.close()
 
 
 def number(value, lower, upper):
@@ -213,6 +273,22 @@ class Bridge:
         if not me or me.id != owner or me.bot:
             raise Denied()
         return {'revision': self.revision}
+
+    async def outgoing(self, req, invoke):
+        token = req.get("request_id")
+        if token is None:
+            return False, await invoke()
+        if type(token) is not str or len(token) != 32 or any(ch not in "0123456789abcdef" for ch in token):
+            raise ValueError()
+        key = (self.directory, req["owner"], token, req["op"], req["peer"], req.get("target_peer", ""))
+        if outgoing_record(*key):
+            return True, None
+        try:
+            result = await invoke()
+            outgoing_record(*key, finish=True)
+        except Exception:
+            raise Uncertain() from None
+        return False, result
 
     async def dispatch(self, req):
         if isinstance(req, dict) and req.get('op') == 'watch':
@@ -377,7 +453,7 @@ class Bridge:
                         break
             if target is None or not selected(self.directory, owner, peer) or not selected(self.directory, owner, dest):
                 raise Denied()
-            await self.client.forward_messages(target, mids if op == "forward_many" else mids[0], from_peer=entity)
+            await self.outgoing(req, lambda: self.client.forward_messages(target, mids if op == "forward_many" else mids[0], from_peer=entity))
             return {"ok": True}
         if op in ("delete", "download", "preview"):
             mid = number(req.get("message_id"), 1, 2147483647)
@@ -460,7 +536,9 @@ class Bridge:
                     raise Denied()
             if not selected(self.directory, owner, peer):
                 raise Denied()
-            result = await self.client.send_file(entity, streams, caption=caption, reply_to=reply, parse_mode=None)
+            replay, result = await self.outgoing(req, lambda: self.client.send_file(entity, streams, caption=caption, reply_to=reply, parse_mode=None))
+            if replay:
+                return {"ok": True, "deduplicated": True}
             return {"messages": [message(m) for m in result]}
         if op == "upload":
             name, encoded = req.get("name"), req.get("base64")
@@ -489,8 +567,10 @@ class Bridge:
             stream = io.BytesIO(raw)
             stream.name = name
             # An attachment is a complete message, even with no caption.
-            result = await self.client.send_file(entity, stream, caption=caption if caption.strip() else "",
-                reply_to=reply, voice_note=voice, parse_mode=None, **({"force_document": True} if force_document else {}))
+            replay, result = await self.outgoing(req, lambda: self.client.send_file(entity, stream, caption=caption if caption.strip() else "",
+                reply_to=reply, voice_note=voice, parse_mode=None, **({"force_document": True} if force_document else {})))
+            if replay:
+                return {"ok": True, "deduplicated": True}
             return {"message": message(result)}
         if op in ("history", "search"):
             limit = number(req.get("limit", 30), 1, 30)
@@ -546,7 +626,7 @@ class Bridge:
                 raise ValueError()
             if not selected(self.directory, owner, peer):
                 raise Denied()
-            await self.client.send_message(entity, body, schedule=datetime.fromtimestamp(at, timezone.utc), parse_mode=None)
+            await self.outgoing(req, lambda: self.client.send_message(entity, body, schedule=datetime.fromtimestamp(at, timezone.utc), parse_mode=None))
             return {"ok": True}
         if op in ("send", "edit"):
             body = req.get("text")
@@ -567,11 +647,15 @@ class Bridge:
             if op == "edit":
                 result = await self.client.edit_message(entity, mid, body, parse_mode=parse_mode)
             else:
-                result = await self.client.send_message(entity, body, reply_to=mid, parse_mode=parse_mode)
+                replay, result = await self.outgoing(req, lambda: self.client.send_message(entity, body, reply_to=mid, parse_mode=parse_mode))
+                if replay:
+                    return {"ok": True, "deduplicated": True}
             return {"message": message(result)}
         mid = number(req.get("message_id"), 1, 2147483647)
         old = await self.client.get_messages(entity, ids=mid)
         if not old or str(old.chat_id) != peer or not selected(self.directory, owner, peer):
+            raise Denied()
+        if read_locked(self.directory, owner):
             raise Denied()
         await self.client.send_read_acknowledge(entity, max_id=mid)
         return {"ok": True}
@@ -585,6 +669,8 @@ class Bridge:
             payload = {"ok": True, "data": result}
         except Denied:
             payload = {"ok": False, "error": "denied"}
+        except Uncertain:
+            payload = {"ok": False, "error": "uncertain"}
         except (ValueError, TypeError):
             payload = {"ok": False, "error": "invalid"}
         except Exception:
