@@ -309,8 +309,8 @@
     };
     const read=toggle(' Не отправлять отметки о прочтении','read_lock'),preview=toggle(' Скрывать текст сообщений в списке чатов','hide_previews');
     panel.append(el('div','Статус «печатает…» не передаётся NPCore.','nt-meta'));
-    const lab=el('label','Уведомления Telegram в NPCore'),select=el('select');select.className='nt-input';
-    for(const [key,label] of [['hidden','Без имени и текста'],['none','Отключить']]){const opt=el('option',label);opt.value=key;select.append(opt);}
+    const lab=el('label','Уведомления Telegram на всех устройствах NPCore'),select=el('select');select.className='nt-input';
+    for(const [key,label] of [['hidden','Разрешить (по умолчанию без текста)'],['none','Отключить']]){const opt=el('option',label);opt.value=key;select.append(opt);}
     select.value=privacy.notifications;select.addEventListener('change',()=>save({...privacy,notifications:select.value}));lab.append(select);panel.append(lab);controls.push(select);
     async function save(next){
       for(const control of controls)control.disabled=true;
@@ -318,6 +318,8 @@
       catch(e){if(active(gen))report(e);}
       finally{if(active(gen)){read.checked=privacy.read_lock;preview.checked=privacy.hide_previews;select.value=privacy.notifications;for(const control of controls)control.disabled=false;}}
     }
+    if(/\bNPCoreAndroidPrivacy\/1\b/.test(navigator.userAgent||''))panel.append(action('Блокировка приложения и защита экрана',()=>{try{if(prompt('NPCore:privacy:v1','settings')!=='ok')status.textContent='Не удалось открыть настройки устройства.';}catch(_){status.textContent='Настройки устройства недоступны.';}}));
+    else panel.append(el('div','Блокировка приложения и настройки превью уведомлений доступны начиная с NPCore 0.2.16.','nt-meta'));
     return panel;
   }
   async function showSettings(){
