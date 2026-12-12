@@ -86,10 +86,10 @@
     const answer=el('pre');const model=el('small');
     let busy=false,revision=0;
     const consent=el('input');consent.type='checkbox';
-    function invalidate(){revision++;context.value='';consent.checked=false;answer.textContent='';model.textContent='';overview.replaceChildren();suggestions.replaceChildren();}
+    function invalidate(){revision++;consent.checked=false;status.textContent='Настройки изменились. Обнови сводку или проверь прежний контекст перед отправкой.';answer.textContent='';model.textContent='';overview.replaceChildren();suggestions.replaceChildren();}
     async function refresh(){
       if(busy||!active(g))return;
-      invalidate();const current=revision;busy=true;const request=new AbortController();controller=request;status.textContent='Получение локальной сводки…';
+      invalidate();context.value='';const current=revision;busy=true;const request=new AbortController();controller=request;status.textContent='Получение локальной сводки…';
       try{
         const result=await rpc('context',{sections:Object.keys(selected).filter(k=>selected[k].checked),
           rules:Object.fromEntries(Object.keys(rules).map(k=>[k,rules[k].checked])),include_text:include.checked},request.signal);
