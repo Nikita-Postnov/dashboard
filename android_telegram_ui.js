@@ -920,6 +920,7 @@
   window.NPCoreTelegramOpenPeer=id=>{
     if(window.NPCoreAndroidUid!==nativeOwner||typeof id!=='string'||!/^-?[1-9][0-9]{0,18}$/.test(id)||document.hidden)return false;
     if(document.querySelector('.modal-overlay.show,.workspace-sheet,#workspace-sheet,#records-sheet,#attach-lightbox'))return false;
+    if(document.getElementById('np-assistant-dialog')?.open)return false;
     if(dialog.open&&(busy||recording||preparingUpload||selectedFile||editing||viewer||menu))return false;
     if(!dialog.open)open();
     const g=epoch;
