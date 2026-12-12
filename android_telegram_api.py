@@ -270,5 +270,7 @@ def register(app, ns):
             raise HTTPException(422, "Некорректный запрос") from None
         except (OSError, access.sqlite3.Error):
             raise HTTPException(503, "Хранилище недоступно") from None
+        if await access.require_owner(request, ns) != owner:
+            raise HTTPException(403, "Только для владельца")
         return JSONResponse(result, headers={"Cache-Control": "no-store",
                                             "Referrer-Policy": "no-referrer"})
