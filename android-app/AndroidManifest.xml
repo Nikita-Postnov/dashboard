@@ -2,6 +2,10 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- NPCORE_OWNER_LIVE_PERMISSIONS_BEGIN -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <!-- NPCORE_OWNER_LIVE_PERMISSIONS_END -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.CAMERA"/>
@@ -11,6 +15,9 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <application android:label="NPCore" android:icon="@mipmap/npcore_launcher" android:roundIcon="@mipmap/npcore_launcher" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.NoActionBar" android:supportsRtl="true">
         <service android:name="ru.npcore.app.TelegramNotifyJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
+        <!-- NPCORE_OWNER_LIVE_SERVICE_BEGIN -->
+        <service android:name=".TelegramLiveService" android:exported="false" android:foregroundServiceType="dataSync"/>
+        <!-- NPCORE_OWNER_LIVE_SERVICE_END -->
         <!-- NPCORE_OWNER_WIDGET_BEGIN -->
         <receiver android:name=".TodayWidget" android:exported="false" android:label="@string/widget_today">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
