@@ -808,7 +808,7 @@
   function clearFile(){releaseLocalPreview();albumFiles=[];forceDocument=false;selectedFile=null;recordedKind=null;if(file)file.value='';if(fileChip){fileChip.replaceChildren();fileChip.hidden=true;}if(input)input.placeholder='Сообщение';resizeComposer();}
   function chooseFile(f){
     if(!f)return;if(!f.size||f.size>MAX_FILE){status.textContent='Размер файла должен быть от 1 байта до 8 МиБ.';clearFile();return;}
-    releaseLocalPreview();albumFiles=[];forceDocument=false;selectedFile=f;fileChip.replaceChildren();
+    releaseLocalPreview();albumFiles=[];forceDocument=false;recordedKind=null;selectedFile=f;fileChip.replaceChildren();
     if(f.size<=MAX_PREVIEW&&['image/jpeg','image/png','image/gif','image/webp'].includes(f.type)){try{localPreviewUrl=URL.createObjectURL(f);const img=el('img');img.src=localPreviewUrl;img.alt='Предпросмотр';img.style.cssText='width:44px;height:44px;border-radius:6px;object-fit:cover';fileChip.append(img);}catch(_){releaseLocalPreview();}}
     fileChip.append(el('span',f.name+' · '+Math.ceil(f.size/1024)+' КиБ'),icon('close','Убрать вложение',clearFile));if(String(f.type).startsWith('image/')){const original=action('Как фото',()=>{forceDocument=!forceDocument;original.textContent=forceDocument?'Как файл':'Как фото';});fileChip.append(original);}fileChip.hidden=false;input.placeholder='Подпись (необязательно)';status.textContent='';resizeComposer();
   }
@@ -842,6 +842,7 @@
     if(busy||preparingUpload){status.textContent='Выполняется другой запрос, попробуй отправить ещё раз.';return;}
     if(mode!=='chat'||!f||f.size===0||f.size>MAX_FILE){status.textContent='Файл недоступен или превышает 8 МиБ.';return;}
     const g=epoch,p=peer,originalText=input.value,caption=originalText.trim()?originalText:'',target=reply,chosenAtStart=selectedFile===f,version=draftVersions.get(p)||0;
+    if(capture==='video'&&caption){status.textContent='Круглое видеосообщение отправляется без подписи. Отправь текст отдельно.';return;}
     if(caption.length>1024){status.textContent='Подпись к файлу — не более 1024 символов.';return;}
     preparingUpload=true;resizeComposer();status.textContent='Подготовка вложения…';let buf;
     try{buf=new Uint8Array(await readFileBytes(f));if(buf.length!==f.size||!buf.length||buf.length>MAX_FILE)throw Error('Не удалось прочитать вложение полностью.');}catch(e){if(active(g))report(e);return;}finally{preparingUpload=false;if(mode==='chat')resizeComposer();}
