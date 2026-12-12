@@ -43,10 +43,12 @@ def normalize_capture(raw, name, kind):
         if len(raw)<12 or raw[4:8]!=b"ftyp":
             raise ValueError()
         demux = "mov"
+    if not 0 < len(raw) <= MAX_FILE:
+        raise ValueError()
     fd = os.memfd_create("npcore-capture", os.MFD_CLOEXEC)
     try:
         args = ["/usr/bin/ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-                "-protocol_whitelist", "pipe,file", "-threads", "1", "-f", demux, "-i", "pipe:0",
+                "-protocol_whitelist", "pipe", "-threads", "1", "-f", demux, "-i", "pipe:0",
                 "-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn", "-filter_threads", "1",
                 "-map", "0:a:0"]
         if kind == "audio":
@@ -742,7 +744,8 @@ class Bridge:
                     name = "video.mp4"
                     extra = {"video_note": True, "supports_streaming": True, "mime_type": "video/mp4",
                              "attributes": [DocumentAttributeVideo(duration=duration, w=384, h=384, round_message=True, supports_streaming=True)]}
-                if not selected(self.directory, owner, peer):
+                me = await self.client.get_me()
+                if not me or me.id != owner or me.bot or not selected(self.directory, owner, peer):
                     raise Denied()
             stream = io.BytesIO(raw)
             stream.name = name
