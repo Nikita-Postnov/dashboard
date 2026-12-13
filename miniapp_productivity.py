@@ -164,6 +164,12 @@ class Store:
                   id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL,
                   kind TEXT NOT NULL, threshold INTEGER NOT NULL,
                   enabled INTEGER NOT NULL DEFAULT 1);
+                CREATE TABLE IF NOT EXISTS np_rule_actions (
+                  uid INTEGER NOT NULL, rule_id INTEGER NOT NULL, action TEXT NOT NULL,
+                  PRIMARY KEY(uid,rule_id));
+                CREATE TABLE IF NOT EXISTS np_rule_reminders (
+                  uid INTEGER NOT NULL, rule_id INTEGER NOT NULL, day TEXT NOT NULL,
+                  PRIMARY KEY(uid,rule_id,day));
                 CREATE TABLE IF NOT EXISTS np_financial_goals (
                   id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL,
                   title TEXT NOT NULL, target_cents INTEGER NOT NULL,
@@ -383,26 +389,58 @@ class Store:
     def rule_list(self, uid):
         with closing(self.connect()) as c:
             rules = [dict(r) for r in c.execute(
-                "SELECT id,kind,threshold,enabled FROM np_rules WHERE uid=? ORDER BY id DESC",
+                "SELECT r.id,r.kind,r.threshold,r.enabled,COALESCE(a.action,'journal') AS action "
+                "FROM np_rules r LEFT JOIN np_rule_actions a ON a.uid=r.uid AND a.rule_id=r.id "
+                "WHERE r.uid=? ORDER BY r.id DESC",
                 (uid,))]
             events = [dict(r) for r in c.execute(
                 "SELECT rule_id,message,created_ts FROM np_rule_events "
                 "WHERE uid=? ORDER BY id DESC LIMIT 30", (uid,))]
         return {"rules": rules, "events": events}
 
-    def add_rule(self, uid, kind, threshold):
-        if kind not in ("budget_percent", "high_overdue"):
+    @staticmethod
+    def validate_rule(kind, threshold):
+        if kind not in ("budget_percent", "high_overdue", "daily_summary", "all_overdue"):
             raise ValueError("Неизвестное правило")
         if type(threshold) is not int or (
-            kind == "budget_percent" and threshold not in (80, 100)
-        ) or (kind == "high_overdue" and threshold != 1):
+            kind == "budget_percent" and not 1 <= threshold <= 200
+        ) or (kind in ("high_overdue", "all_overdue") and threshold != 1) or (
+            kind == "daily_summary" and not 0 <= threshold < 1440):
             raise ValueError("Неверное условие")
-        with closing(self.connect()) as c:
-            with c:
-                cur = c.execute(
-                    "INSERT INTO np_rules(uid,kind,threshold,enabled) VALUES(?,?,?,1)",
-                    (uid, kind, threshold))
+
+    def add_rule(self, uid, kind, threshold, enabled=True, action="journal"):
+        self.validate_rule(kind, threshold)
+        self.validate_action(action)
+        if type(enabled) is not bool:
+            raise ValueError("Неверное состояние правила")
+        with closing(self.connect()) as c, c:
+            c.execute("BEGIN IMMEDIATE")
+            if c.execute("SELECT COUNT(*) FROM np_rules WHERE uid=?", (uid,)).fetchone()[0] >= 50:
+                raise ValueError("Можно создать не более 50 правил")
+            cur = c.execute(
+                "INSERT INTO np_rules(uid,kind,threshold,enabled) VALUES(?,?,?,?)",
+                (uid, kind, threshold, int(enabled)))
+            c.execute("INSERT INTO np_rule_actions(uid,rule_id,action) VALUES(?,?,?)", (uid, cur.lastrowid, action))
         return cur.lastrowid
+
+    @staticmethod
+    def validate_action(action):
+        if action not in ("journal", "private_reminder"):
+            raise ValueError("Неизвестное действие")
+
+    def edit_rule(self, uid, rule_id, kind, threshold, action=None):
+        positive_id(rule_id, "правила")
+        self.validate_rule(kind, threshold)
+        if action is not None:
+            self.validate_action(action)
+        with closing(self.connect()) as c, c:
+            if not c.execute(
+                "UPDATE np_rules SET kind=?,threshold=? WHERE uid=? AND id=?",
+                (kind, threshold, uid, rule_id)).rowcount:
+                raise LookupError("Правило не найдено")
+            if action is not None:
+                c.execute("INSERT INTO np_rule_actions(uid,rule_id,action) VALUES(?,?,?) "
+                          "ON CONFLICT(uid,rule_id) DO UPDATE SET action=excluded.action", (uid, rule_id, action))
 
     def set_rule_enabled(self, uid, rule_id, enabled):
         positive_id(rule_id, "правила")
@@ -416,39 +454,101 @@ class Store:
         if not n:
             raise LookupError("Правило не найдено")
 
-    def evaluate_rules(self, uid, today=None):
-        today = valid_day(today or datetime.now(MSK).date().isoformat()).isoformat()
-        month = today[:7]
-        budgets = self.budgets(uid, month)
-        tasks = self.env["_record_features"].collection(uid, "todo")
-        fired = 0
+    def delete_rule(self, uid, rule_id):
+        positive_id(rule_id, "правила")
+        with closing(self.connect()) as c, c:
+            if not c.execute("DELETE FROM np_rules WHERE uid=? AND id=?",
+                             (uid, rule_id)).rowcount:
+                raise LookupError("Правило не найдено")
+            c.execute("DELETE FROM np_rule_events WHERE uid=? AND rule_id=?",
+                      (uid, rule_id))
+            c.execute("DELETE FROM np_rule_actions WHERE uid=? AND rule_id=?", (uid, rule_id))
+            c.execute("DELETE FROM np_rule_reminders WHERE uid=? AND rule_id=?", (uid, rule_id))
+
+    def scheduled_users(self):
+        with closing(self.connect()) as c:
+            return [r[0] for r in c.execute(
+                "SELECT DISTINCT uid FROM np_rules WHERE enabled=1 ORDER BY uid")]
+
+    @staticmethod
+    def rule_candidates(kind, threshold, today, minute, budgets, tasks):
+        candidates = []
+        if kind == "budget_percent":
+            for budget in budgets:
+                if budget["percent"] >= threshold:
+                    candidates.append((today[:7] + ":" + budget["category"],
+                        "Расходы «%s»: %.0f%% лимита за %s" %
+                        (budget["category"], budget["percent"], today[:7])))
+        elif kind == "daily_summary" and minute >= threshold:
+            count = sum(not task.get("done") for task in tasks)
+            candidates.append((today, f"Сводка на день: незавершённых задач — {count}"))
+        elif kind in ("high_overdue", "all_overdue"):
+            for task in tasks:
+                due, tid = task.get("deadline_at"), task.get("id")
+                if task.get("done") or (kind == "high_overdue" and task.get("priority") != "high"):
+                    continue
+                if type(tid) is not int or tid <= 0:
+                    continue
+                if type(due) is int and 946684800 <= due <= 4102444800 and datetime.fromtimestamp(due, MSK).date().isoformat() < today:
+                    candidates.append((today + ":" + str(tid),
+                        ("Просрочена важная задача №%s" if kind == "high_overdue" else "Просрочена задача №%s") % tid))
+        return candidates
+
+    def preview_rule(self, uid, kind, threshold, now=None):
+        self.validate_rule(kind, threshold)
+        now = (now or datetime.now(MSK)).astimezone(MSK)
+        today = now.date().isoformat()
+        budgets = self.budgets(uid, today[:7]) if kind == "budget_percent" else []
+        tasks = self.env["_record_features"].collection(uid, "todo") if kind != "budget_percent" else []
+        matches = self.rule_candidates(kind, threshold, today, now.hour * 60 + now.minute, budgets, tasks)
+        return {"matched": len(matches), "examples": [msg for _, msg in matches[:5]]}
+
+    def evaluate_rules(self, uid, today=None, now=None):
+        now = (now or datetime.now(MSK)).astimezone(MSK)
+        minute = now.hour * 60 + now.minute
+        today = valid_day(today or now.date().isoformat()).isoformat()
         with closing(self.connect()) as c:
             rules = c.execute(
-                "SELECT id,kind,threshold FROM np_rules WHERE uid=? AND enabled=1",
+                "SELECT r.id,r.kind,r.threshold,COALESCE(a.action,'journal') AS action "
+                "FROM np_rules r LEFT JOIN np_rule_actions a ON a.uid=r.uid AND a.rule_id=r.id "
+                "WHERE r.uid=? AND r.enabled=1",
                 (uid,)).fetchall()
+            if not rules:
+                return 0
+            budgets = self.budgets(uid, today[:7]) if any(r["kind"] == "budget_percent" for r in rules) else []
+            tasks = self.env["_record_features"].collection(uid, "todo") if any(r["kind"] != "budget_percent" for r in rules) else []
+            fired = 0
+            wake = False
             with c:
                 for rule in rules:
-                    candidates = []
-                    if rule["kind"] == "budget_percent":
-                        for budget in budgets:
-                            if budget["percent"] >= rule["threshold"]:
-                                candidates.append((month + ":" + budget["category"],
-                                  "Расходы «%s»: %.0f%% лимита за %s" %
-                                  (budget["category"], budget["percent"], month)))
-                    if rule["kind"] == "high_overdue":
-                        for task in tasks:
-                            due = task.get("deadline_at")
-                            if task.get("done") or task.get("priority") != "high":
-                                continue
-                            if type(due) is int and 946684800 <= due <= 4102444800 and datetime.fromtimestamp(due, MSK).date().isoformat() < today:
-                                candidates.append((today + ":" + str(task.get("id")),
-                                  "Просрочена важная задача №%s" % task.get("id")))
-                    for key, msg in candidates:
-                        fired += c.execute(
+                    fresh = []
+                    for key, msg in self.rule_candidates(rule["kind"], rule["threshold"], today, minute, budgets, tasks):
+                        inserted = c.execute(
                             "INSERT OR IGNORE INTO np_rule_events "
-                            "(uid,rule_id,event_key,message,created_ts) VALUES(?,?,?,?,?)",
-                            (uid, rule["id"], key, msg, int(time.time()))).rowcount
-        return fired
+                            "(uid,rule_id,event_key,message,created_ts) "
+                            "SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM np_rules WHERE uid=? AND id=? AND enabled=1 AND kind=? AND threshold=? "
+                            "AND COALESCE((SELECT action FROM np_rule_actions WHERE uid=? AND rule_id=?),'journal')=?)",
+                            (uid, rule["id"], key, msg, int(now.timestamp()), uid, rule["id"], rule["kind"], rule["threshold"], uid, rule["id"], rule["action"])).rowcount
+                        if inserted:
+                            fresh.append(msg)
+                            fired += 1
+                    if fresh and rule["action"] == "private_reminder":
+                        reserved = c.execute("INSERT OR IGNORE INTO np_rule_reminders(uid,rule_id,day) VALUES(?,?,?)",
+                                             (uid, rule["id"], today)).rowcount
+                        if reserved:
+                            positive_id(uid, "пользователя")
+                            text = "Автоматизация MiniApp: " + "; ".join(fresh[:5])
+                            if len(fresh) > 5:
+                                text += f"; ещё событий: {len(fresh)-5}"
+                            ts = int(now.timestamp())
+                            c.execute("INSERT INTO reminders(chat_id,user_id,thread_id,text,kind,interval_seconds,"
+                                      "weekday_time_hhmm,next_run_utc_ts,enabled,created_at_utc_ts,source) "
+                                      "VALUES(?,?,NULL,?,'once',NULL,NULL,?,1,?,'tg')",
+                                      (uid, uid, text[:1000], ts + 30, ts))
+                            wake = True
+            if wake and callable(self.env.get("_wake_bot")):
+                self.env["_wake_bot"]()
+            return fired
 
     @staticmethod
     def shared_detail(core, list_id, uid):
@@ -643,9 +743,42 @@ def register(app, env):
 
     def uid(request):
         value = getattr(request.state, "uid", None)
-        if type(value) is not int or value <= 0:
+        if type(value) is not int or value <= 0 or not env["_gate_uid_ok"](value):
             raise HTTPException(403, "Нет подтверждённого пользователя")
         return value
+
+    import asyncio
+    import logging
+    worker = None
+
+    def tick():
+        for user in store.scheduled_users():
+            try:
+                if env["_gate_uid_ok"](user):
+                    store.evaluate_rules(user)
+            except Exception:
+                logging.getLogger(__name__).warning("Automation check failed")
+
+    @app.on_event("startup")
+    async def start_automation():
+        nonlocal worker
+        async def loop():
+            while True:
+                await asyncio.sleep(60)
+                try:
+                    await asyncio.to_thread(tick)
+                except Exception:
+                    logging.getLogger(__name__).warning("Automation scheduler failed")
+        if worker is None or worker.done():
+            worker = asyncio.create_task(loop())
+
+    @app.on_event("shutdown")
+    async def stop_automation():
+        nonlocal worker
+        if worker is not None:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+            worker = None
 
     def fail(exc):
         status = (403 if isinstance(exc, PermissionError) else
@@ -750,15 +883,32 @@ def register(app, env):
 
     @app.get("/api/productivity/rules")
     async def rules(request: Request):
-        return {"ok": True, **store.rule_list(uid(request))}
+        return JSONResponse({"ok": True, **store.rule_list(uid(request))}, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/productivity/rules")
     async def rule_create(request: Request, body: dict):
         user = uid(request)
         try:
-            rule_id = store.add_rule(user, body.get("kind"), body.get("threshold"))
+            rule_id = store.add_rule(user, body.get("kind"), body.get("threshold"), body.get("enabled", True), body.get("action", "journal"))
             return {"ok": True, "id": rule_id}
         except ValueError as exc:
+            return fail(exc)
+
+    @app.post("/api/productivity/rules/preview")
+    async def rule_preview(request: Request, body: dict):
+        user = uid(request)
+        try:
+            return JSONResponse({"ok": True, **store.preview_rule(user, body.get("kind"), body.get("threshold"))},
+                                headers={"Cache-Control": "no-store"})
+        except ValueError as exc:
+            return fail(exc)
+
+    @app.put("/api/productivity/rules/{rule_id}")
+    async def rule_edit(rule_id: int, request: Request, body: dict):
+        try:
+            store.edit_rule(uid(request), rule_id, body.get("kind"), body.get("threshold"), body.get("action"))
+            return {"ok": True}
+        except (ValueError, LookupError) as exc:
             return fail(exc)
 
     @app.patch("/api/productivity/rules/{rule_id}")
@@ -766,6 +916,14 @@ def register(app, env):
         user = uid(request)
         try:
             store.set_rule_enabled(user, rule_id, body.get("enabled"))
+            return {"ok": True}
+        except (ValueError, LookupError) as exc:
+            return fail(exc)
+
+    @app.delete("/api/productivity/rules/{rule_id}")
+    async def rule_delete(rule_id: int, request: Request):
+        try:
+            store.delete_rule(uid(request), rule_id)
             return {"ok": True}
         except (ValueError, LookupError) as exc:
             return fail(exc)

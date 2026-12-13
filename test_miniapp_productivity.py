@@ -244,7 +244,7 @@ def test_http_gate_does_not_use_owner_fallback(store):
 
     app = FastAPI()
     register(app, {"DB_PATH": store.path, "_record_features": store.env["_record_features"],
-                   "_shared": SharedCore})
+                   "_shared": SharedCore, "_gate_uid_ok": lambda uid: uid in (10, 20)})
     with TestClient(app) as client:
         for route in ("/api/productivity/projects", "/api/productivity/rules",
                       "/api/productivity/goals", "/api/productivity/plan?day=2026-11-18"):
@@ -266,7 +266,7 @@ def test_http_scoped_api_does_not_leak_another_users_projects(store):
         return await call_next(request)
 
     register(app, {"DB_PATH": store.path, "_record_features": store.env["_record_features"],
-                   "_shared": SharedCore})
+                   "_shared": SharedCore, "_gate_uid_ok": lambda uid: uid in (10, 20)})
     with TestClient(app) as client:
         r = client.get("/api/productivity/projects")
         assert r.status_code == 200
@@ -276,3 +276,103 @@ def test_http_scoped_api_does_not_leak_another_users_projects(store):
         denied = client.post(f"/api/productivity/projects/{pid}/links",
                              json={"type": "todo", "id": 4})
         assert denied.status_code in (404, 422)
+
+
+def test_rule_deletion_and_scheduler_users_are_scoped(store):
+    first = store.add_rule(10, "high_overdue", 1)
+    second = store.add_rule(20, "high_overdue", 1)
+    assert store.scheduled_users() == [10, 20]
+    with pytest.raises(LookupError):
+        store.delete_rule(20, first)
+    store.set_rule_enabled(20, second, False)
+    assert store.scheduled_users() == [10]
+    store.delete_rule(10, first)
+    assert store.scheduled_users() == []
+    assert store.rule_list(10)["rules"] == []
+    assert len(store.rule_list(20)["rules"]) == 1
+
+
+def test_daily_summary_schedule_disabled_and_dedup(store):
+    from miniapp_productivity import MSK
+    rid = store.add_rule(10, "daily_summary", 480, False)
+    now = datetime(2026, 11, 18, 8, 0, tzinfo=MSK)
+    assert store.evaluate_rules(10, now=now) == 0
+    store.set_rule_enabled(10, rid, True)
+    assert store.evaluate_rules(10, now=now.replace(hour=7)) == 0
+    assert store.evaluate_rules(10, now=now) == 1
+    assert store.evaluate_rules(10, now=now) == 0
+    assert store.evaluate_rules(20, now=now) == 0
+    assert "2" in store.rule_list(10)["events"][0]["message"]
+    assert store.evaluate_rules(10, now=now.replace(day=19)) == 1
+
+
+def test_daily_summary_validation(store):
+    for value in (-1, 1440, True, "480"):
+        with pytest.raises(ValueError):
+            store.add_rule(10, "daily_summary", value)
+    with pytest.raises(ValueError):
+        store.add_rule(10, "daily_summary", 480, "false")
+
+
+def test_rule_edit_preview_and_history(store):
+    from miniapp_productivity import MSK
+    now = datetime(2026, 11, 20, 10, 0, tzinfo=MSK)
+    rid = store.add_rule(10, "daily_summary", 480, False)
+    assert store.preview_rule(10, "daily_summary", 480, now)["matched"] == 1
+    assert store.rule_list(10)["events"] == []
+    assert store.preview_rule(20, "all_overdue", 1, now)["matched"] == 0
+    with pytest.raises(LookupError):
+        store.edit_rule(20, rid, "daily_summary", 600)
+    store.edit_rule(10, rid, "daily_summary", 600)
+    assert store.rule_list(10)["rules"][0]["enabled"] == 0
+    store.set_rule_enabled(10, rid, True)
+    assert store.evaluate_rules(10, now=now) == 1
+    store.edit_rule(10, rid, "daily_summary", 540)
+    assert store.evaluate_rules(10, now=now) == 0
+    assert len(store.rule_list(10)["events"]) == 1
+
+
+def test_custom_budget_threshold_and_cap(store):
+    for threshold in (0, 201, True):
+        with pytest.raises(ValueError):
+            store.add_rule(10, "budget_percent", threshold)
+    for _ in range(50):
+        store.add_rule(10, "budget_percent", 95, False)
+    with pytest.raises(ValueError):
+        store.add_rule(10, "budget_percent", 95)
+    assert len(store.rule_list(10)["rules"]) == 50
+    assert store.add_rule(20, "budget_percent", 95) > 0
+
+
+def test_private_reminder_is_transactional_and_never_routed_to_owner_group(store):
+    from miniapp_productivity import MSK
+    now = datetime(2026, 11, 20, 10, 0, tzinfo=MSK)
+    with store.connect() as c:
+        c.execute("CREATE TABLE reminders(id INTEGER PRIMARY KEY,chat_id INTEGER,user_id INTEGER,"
+                  "thread_id INTEGER,text TEXT,kind TEXT,interval_seconds INTEGER,weekday_time_hhmm TEXT,"
+                  "next_run_utc_ts INTEGER,enabled INTEGER,created_at_utc_ts INTEGER,source TEXT)")
+    wakes = []
+    store.env["_wake_bot"] = lambda: wakes.append(True)
+    rid = store.add_rule(10, "all_overdue", 1, False, "private_reminder")
+    assert store.preview_rule(10, "all_overdue", 1, now)["matched"] == 2
+    assert store.evaluate_rules(10, now=now) == 0
+    store.set_rule_enabled(10, rid, True)
+    assert store.evaluate_rules(10, now=now) == 2
+    assert store.evaluate_rules(10, now=now) == 0
+    assert store.evaluate_rules(20, now=now) == 0
+    with store.connect() as c:
+        rows = c.execute("SELECT chat_id,user_id,thread_id,kind FROM reminders").fetchall()
+        assert [tuple(row) for row in rows] == [(10, 10, None, "once")]
+    assert wakes == [True]
+    assert store.rule_list(10)["rules"][0]["action"] == "private_reminder"
+    with pytest.raises(ValueError):
+        store.add_rule(10, "all_overdue", 1, True, "other_user")
+
+
+def test_private_reminder_failure_does_not_consume_event(store):
+    from miniapp_productivity import MSK
+    now = datetime(2026, 11, 20, 10, 0, tzinfo=MSK)
+    store.add_rule(10, "daily_summary", 480, True, "private_reminder")
+    with pytest.raises(sqlite3.OperationalError):
+        store.evaluate_rules(10, now=now)
+    assert store.rule_list(10)["events"] == []

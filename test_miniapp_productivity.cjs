@@ -48,6 +48,7 @@ function fixture(changes={}) {
       url==='/api/productivity/rules'?'rules':
       url==='/api/shared'?'shared':
       url.startsWith('/api/productivity/assignments?')?'assignments':null;
+    if (url==='/api/productivity/rules/preview') return {ok:true,json:async()=>({ok:true,matched:1,examples:['Пример события']})};
     if (api) return {ok:true,json:async()=>values[api]};
     return {ok:true,json:async()=>({ok:true,new_events:0})};
   };
@@ -319,12 +320,12 @@ test('planning date can change when there are no qualifying tasks',async()=>{
   }finally{f.dom.window.close();}
 });
 
-test('rules are clearly manual and do not promise automatic notifications',async()=>{
+test('rules explain background checks without promising external notifications',async()=>{
   const f=fixture();
   try{
     await f.open('rules');
     assert.match(f.root.textContent,/Контроль и уведомления/);
-    assert.match(f.root.textContent,/только после нажатия/);
+    assert.match(f.root.textContent,/автоматически каждую минуту/);
     assert.match(f.root.textContent,/push-уведомления не отправляются/);
     assert.equal(f.sent.filter(x=>x.method!=='GET').length,0);
   }finally{f.dom.window.close();}
@@ -342,5 +343,85 @@ test('plan action confirms a completed empty selection instead of silently refre
     assert.match(f.root.textContent,/Подбор выполнен: новых задач нет/);
     assert.match(f.root.textContent,/свободные интервалы заняты/);
     assert.ok(f.sent.filter(x=>x.url.startsWith('/api/productivity/plan?')).length>n);
+  }finally{f.dom.window.close();}
+});
+
+ test('rule deletion requires confirmation and uses account scoped endpoint',async()=>{
+ const f=fixture({rules:{ok:true,rules:[{id:7,kind:'high_overdue',threshold:1,enabled:1}],events:[]}});
+ try{
+ await f.open('rules');
+ const remove=[...f.root.querySelectorAll('button')].find(e=>e.textContent==='Удалить правило');
+ assert.ok(remove);
+ f.w.confirm=()=>false;remove.click();await tick();
+ assert.equal(f.sent.filter(x=>x.method==='DELETE').length,0);
+ f.w.confirm=()=>true;remove.click();await tick();await tick();
+ assert.ok(f.sent.some(x=>x.method==='DELETE'&&x.url==='/api/productivity/rules/7'));
+ }finally{f.dom.window.close();}
+ });
+
+test('daily summary uses selected time and explicit activation without resetting form',async()=>{
+  const f=fixture();
+  try{
+    await f.open('rules');
+    const select=f.root.querySelector('select');
+    select.value='daily_summary:480';
+    select.dispatchEvent(new f.w.Event('change'));
+    const time=f.root.querySelector('input[type=time]');
+    time.value='09:15';
+    time.dispatchEvent(new f.w.Event('input'));
+    const add=[...f.root.querySelectorAll('button')].find(e=>e.textContent==='Добавить правило');
+    add.click();await tick();await tick();
+    const post=f.sent.find(x=>x.method==='POST'&&x.url==='/api/productivity/rules');
+    assert.deepEqual(post.body,{kind:'daily_summary',threshold:555,action:'journal',enabled:false});
+    assert.equal(f.root.querySelector('input[type=time]'),time);
+    assert.equal(time.value,'09:15');
+  }finally{f.dom.window.close();}
+});
+
+test('direct automation entry opens rules without creating an extra Today button',async()=>{
+  const f=fixture();
+  try{
+    assert.equal(f.w.NPProductivity.openAutomations(),true);
+    await tick();await tick();
+    assert.ok(f.root.open);
+    assert.match(f.root.textContent,/Готовый сценарий/);
+    assert.equal(f.sent.filter(x=>x.method==='POST').length,0);
+    assert.equal(f.w.document.getElementById('today-quick-entry').children.length,2);
+    f.w.document.body.dataset.npView='notes';
+    assert.equal(f.w.NPProductivity.openAutomations(),false);
+  }finally{f.dom.window.close();}
+});
+
+test('rule edit and preview retain form and only save through explicit PUT',async()=>{
+  const f=fixture({rules:{ok:true,rules:[{id:7,kind:'budget_percent',threshold:95,enabled:1}],events:[]}});
+  try{
+    await f.open('rules');
+    const btn=name=>[...f.root.querySelectorAll('button')].find(e=>e.textContent===name);
+    btn('Изменить').click();
+    const threshold=f.root.querySelector('input[type=number]');
+    assert.equal(threshold.value,'95');
+    threshold.value='110';
+    btn('Тест без запуска').click();await tick();await tick();
+    assert.match(f.root.textContent,/События не записаны/);
+    assert.deepEqual(f.sent.filter(x=>x.method==='POST').map(x=>x.url),['/api/productivity/rules/preview']);
+    assert.equal(f.root.querySelector('input[type=number]'),threshold);
+    btn('Сохранить правило').click();await tick();await tick();
+    assert.deepEqual(f.sent.find(x=>x.method==='PUT').body,{kind:'budget_percent',threshold:110,action:'journal'});
+    assert.equal(f.root.querySelector('input[type=number]'),threshold);
+  }finally{f.dom.window.close();}
+});
+
+test('private reminder action requires explicit selection and never triggers on preview',async()=>{
+  const f=fixture();
+  try{
+    await f.open('rules');
+    const a=f.root.querySelector('[aria-label="Действие автоматизации"]');
+    assert.equal(a.value,'journal');
+    a.value='private_reminder';a.dispatchEvent(new f.w.Event('change'));
+    const btn=name=>[...f.root.querySelectorAll('button')].find(e=>e.textContent===name);
+    btn('Тест без запуска').click();await tick();await tick();
+    assert.equal(f.sent.filter(x=>x.method==='POST'&&x.url==='/api/productivity/rules').length,0);
+    btn('Добавить правило').click();await tick();await tick();
+    assert.equal(f.sent.find(x=>x.method==='POST'&&x.url==='/api/productivity/rules').body.action,'private_reminder');
   }finally{f.dom.window.close();}
 });

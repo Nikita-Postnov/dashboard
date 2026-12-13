@@ -376,50 +376,136 @@
   const ruleNames = {
     'budget_percent:80':'Достигнуто 80% бюджета',
     'budget_percent:100':'Достигнут лимит бюджета',
-    'high_overdue:1':'Просрочена важная задача'
+    'high_overdue:1':'Просрочена важная задача',
+    'all_overdue:1':'Просрочена любая задача',
+    'daily_summary:480':'Ежедневная сводка задач'
   };
+  function ruleTime(value) {
+    return String(Math.floor(value/60)).padStart(2,'0')+':'+String(value%60).padStart(2,'0');
+  }
   async function renderRules(host, identity) {
-    host.appendChild($('h4','Контроль и уведомления'));
-    host.appendChild($('p',
-      'Проверка запускается только после нажатия «Проверить условия». '+
-      'События появляются в журнале MiniApp; сообщения в Telegram и push-уведомления не отправляются.',
-      'np-productivity-muted'));
-    const selection=select(Object.entries(ruleNames));
-    host.appendChild(row(
-      field('Какое условие отслеживать',selection,
-        'Например, потрачено 80% бюджета или просрочена важная задача.'),
-      button('Добавить правило',()=>perform(async()=>{
-        const [kind,raw]=selection.value.split(':');
-        await call('/api/productivity/rules','POST',{
-          kind,threshold:Number(raw)
-        });
-      }),true),
-      button('Проверить условия',()=>perform(async()=>{
-        const result=await call('/api/productivity/rules/check','POST');
-        return {note:'Новых событий: '+result.new_events};
-      }))
-    ));
-    host.appendChild($('p',
-      'Правило можно включить или отключить. Открытие этой вкладки само по себе проверку не запускает.',
-      'np-productivity-muted'));
-    const data=await call('/api/productivity/rules');
-    if(identity!==requests)return;
-    if(!data.rules.length)host.appendChild(card('Правил пока нет',
-      'Выбери условие выше и нажми «Добавить правило».'));
-    for(const rule of data.rules){
-      const el=card(ruleNames[rule.kind+':'+rule.threshold]||rule.kind,
-        rule.enabled?'Включено':'Выключено');
-      el.appendChild(button(rule.enabled?'Отключить':'Включить',
-        ()=>perform(async()=>{
-          await call('/api/productivity/rules/'+rule.id,'PATCH',{enabled:!rule.enabled});
-        })));
-      host.appendChild(el);
+    host.appendChild($('h4','Автоматизации'));
+    host.appendChild($('p','Включённые правила проверяются автоматически каждую минуту. Результаты сохраняются в журнале. Личное напоминание создаётся только по твоему выбору; для действия «Только журнал» push-уведомления не отправляются.','np-productivity-muted'));
+    const summary=$('div',null,'np-productivity-muted');
+    const selection=select([...Object.entries(ruleNames),['budget_percent:custom','Свой порог бюджета']]);
+    const time=input('time','08:00');
+    const timeField=field('Время сводки (Москва)',time);
+    const percent=input('number','80');
+    percent.min='1';percent.max='200';percent.step='1';
+    const percentField=field('Процент месячного лимита',percent);
+    const action=select([['journal','Только журнал'],['private_reminder','Журнал и личное напоминание']]);
+    action.setAttribute('aria-label','Действие автоматизации');
+    const enabled=input('checkbox');
+    const enabledLabel=$('label',' Включить сразу');
+    enabledLabel.prepend(enabled);
+    const preview=$('p','','np-productivity-muted');
+    preview.setAttribute('aria-live','polite');
+    const status=$('p','','np-productivity-muted');
+    status.setAttribute('role','status');
+    const list=$('div');
+    let busy=false,editing=null;
+    const owner=currentUser();
+    const valid=()=>identity===requests&&owner===currentUser()&&root?.open;
+    function describe(){
+      timeField.hidden=!selection.value.startsWith('daily_summary:');
+      percentField.hidden=selection.value!=='budget_percent:custom';
+      preview.textContent='Когда: '+(ruleNames[selection.value]||'Достигнуто '+percent.value+'% бюджета')+
+        (timeField.hidden?'':' в '+time.value)+'. Действие: '+(action.value==='private_reminder'?'записать событие и создать личное напоминание (не чаще раза в день на правило).':'записать событие в журнал.');
     }
-    if(data.events.length)host.appendChild($('strong','Последние события правил'));
-    for(const event of data.events){
-      host.appendChild(card(event.message,
-        new Date(event.created_ts*1000).toLocaleString('ru-RU')));
+    selection.addEventListener('change',describe);
+    time.addEventListener('input',describe);
+    percent.addEventListener('input',describe);
+    action.addEventListener('change',describe);
+    function payload(){
+      const [kind,raw]=selection.value.split(':');
+      let threshold=Number(raw);
+      if(kind==='daily_summary'){
+        if(!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time.value))throw Error('Укажи время в формате ЧЧ:ММ.');
+        const [h,m]=time.value.split(':').map(Number);
+        threshold=h*60+m;
+      }else if(raw==='custom'){
+        threshold=Number(percent.value);
+        if(!Number.isInteger(threshold)||threshold<1||threshold>200)throw Error('Укажи целый процент от 1 до 200.');
+      }
+      return {kind,threshold,action:action.value};
     }
+    function ruleName(rule){
+      return rule.kind==='daily_summary'?'Ежедневная сводка в '+ruleTime(rule.threshold):
+        ruleNames[rule.kind+':'+rule.threshold]||(rule.kind==='budget_percent'?'Достигнуто '+rule.threshold+'% бюджета':rule.kind);
+    }
+    function stopEdit(){
+      editing=null;add.textContent='Добавить правило';cancel.hidden=true;enabledLabel.hidden=false;
+    }
+    function startEdit(rule){
+      if(busy||!valid())return;
+      editing=rule.id;
+      const key=rule.kind+':'+rule.threshold;
+      selection.value=rule.kind==='daily_summary'?'daily_summary:480':ruleNames[key]?key:'budget_percent:custom';
+      if(rule.kind==='daily_summary')time.value=ruleTime(rule.threshold);
+      if(rule.kind==='budget_percent')percent.value=String(rule.threshold);
+      action.value=rule.action||'journal';
+      add.textContent='Сохранить правило';cancel.hidden=false;enabledLabel.hidden=true;
+      describe();selection.focus();status.textContent='Редактирование: '+ruleName(rule)+'. История сохраняется.';
+    }
+    async function refresh(){
+      const data=await call('/api/productivity/rules');
+      if(!valid())return;
+      summary.textContent='Активных правил: '+data.rules.filter(r=>r.enabled).length+' из '+data.rules.length;
+      const nodes=[];
+      if(!data.rules.length)nodes.push(card('Правил пока нет','Выбери готовый сценарий выше.'));
+      for(const rule of data.rules){
+        const el=card(ruleName(rule),(rule.enabled?'Включено':'Выключено')+' · '+(rule.action==='private_reminder'?'Личное напоминание и журнал':'Только журнал'));
+        el.appendChild(row(
+          button(rule.enabled?'Отключить':'Включить',()=>change(()=>call('/api/productivity/rules/'+rule.id,'PATCH',{enabled:!rule.enabled}))),
+          button('Изменить',()=>startEdit(rule)),
+          button('Удалить правило',()=>{
+            if(busy||!valid()||!window.confirm('Удалить правило и его историю?'))return;
+            change(async()=>{const result=await call('/api/productivity/rules/'+rule.id,'DELETE');if(valid()&&editing===rule.id)stopEdit();return result;});
+          })
+        ));
+        nodes.push(el);
+      }
+      if(data.events.length)nodes.push($('h4','Последние события правил'));
+      else nodes.push($('p','Журнал пока пуст.','np-productivity-muted'));
+      for(const event of data.events)nodes.push(card(event.message,new Date(event.created_ts*1000).toLocaleString('ru-RU')));
+      list.replaceChildren(...nodes);
+    }
+    async function change(action,reload=true){
+      if(busy||!valid())return;
+      busy=true;status.textContent=reload?'Сохранение…':'Проверяем условия…';
+      try{
+        const result=await action();
+        if(!valid())return;
+        if(!reload)status.textContent=result.matched?'Условие выполнено: '+result.matched+'. '+(result.examples||[]).join(' · ')+' События не записаны.':'Сейчас условие не выполнено. События не записаны.';
+        else{
+          await refresh();
+          if(valid())status.textContent=result.new_events==null?'Изменения сохранены':'Новых событий: '+result.new_events;
+        }
+      }catch(e){if(valid())status.textContent=e.message||'Не удалось выполнить действие. Повтори попытку.';}
+      finally{busy=false;}
+    }
+    const add=button('Добавить правило',()=>{
+      if(busy||!valid())return;
+      let body;try{body=payload();}catch(e){status.textContent=e.message;return;}
+      const id=editing;
+      change(async()=>{
+        const result=id===null?await call('/api/productivity/rules','POST',{...body,enabled:enabled.checked}):
+          await call('/api/productivity/rules/'+id,'PUT',body);
+        if(valid()&&id!==null)stopEdit();
+        return result;
+      });
+    },true);
+    const cancel=button('Отменить редактирование',()=>{if(!busy){stopEdit();status.textContent='Редактирование отменено.';}});
+    cancel.hidden=true;
+    const test=button('Тест без запуска',()=>{
+      if(busy||!valid())return;
+      let body;try{body=payload();}catch(e){status.textContent=e.message;return;}
+      change(()=>call('/api/productivity/rules/preview','POST',body),false);
+    });
+    describe();
+    host.append(summary,field('Готовый сценарий',selection),timeField,percentField,field('Действие',action,'Напоминание направляется только в личный чат своего аккаунта. Для доставки необходимо ранее запустить бота.'),enabledLabel,preview,
+      row(add,cancel,test,button('Проверить условия',()=>change(()=>call('/api/productivity/rules/check','POST')))),status,list);
+    await refresh();
   }
 
   async function renderAssignments(host, identity) {
@@ -484,7 +570,7 @@
     goals:['Финансовые цели',renderGoals,
       'Для чего нужен: вручную отслеживать, сколько накоплено на покупку или событие.'],
     rules:['Контроль и уведомления',renderRules,
-      'Для чего нужен: вручную проверять бюджетные лимиты и просроченные важные задачи; результаты попадают в журнал.'],
+      'Для чего нужен: автоматически проверять бюджетные лимиты, сроки задач и формировать ежедневные сводки; результаты попадают в журнал.'],
     assignments:['Ответственные',renderAssignments,
       'Для чего нужен: назначать участников и сроки пунктам общих списков.']
   };
@@ -500,7 +586,7 @@
         projects:['Создай проект','Найди существующую запись','Добавь её в проект'],
         budgets:['Выбери месяц и категорию','Установи предел расходов','Следи за использованием лимита'],
         goals:['Назови цель и сумму','Учитывай отложенные деньги','Следи за прогрессом'],
-        rules:['Выбери условие контроля','Добавь правило','Нажми «Проверить условия»'],
+        rules:['Выбери условие контроля','Добавь правило','При необходимости проверь прямо сейчас'],
         assignments:['Выбери общий список','Укажи исполнителя и срок','Сохрани назначение']
       };
       const steps = $('div',null,'np-productivity-steps');
@@ -777,7 +863,7 @@
       projects:'Объединить задачи и заметки',
       budgets:'Ограничить расходы за месяц',
       goals:'Следить за накоплениями',
-      rules:'Проверить лимиты и просрочки',
+      rules:'Автоматически следить за лимитами и просрочками',
       assignments:'Назначить исполнителей'
     };
     for (const [name, page] of Object.entries(pages)) {
@@ -800,6 +886,12 @@
     api.open = () => {
       if (document.body.dataset.npView !== 'today') return false;
       show();
+      return true;
+    };
+    api.openAutomations = () => {
+      if (document.body.dataset.npView !== 'today') return false;
+      show();
+      activate('rules');
       return true;
     };
     dialog.addEventListener('toggle',()=>{
