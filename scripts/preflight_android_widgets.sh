@@ -56,8 +56,10 @@ check_upgrade() {
     digest=$(cert "$old")
     test -n "$digest"
     test "$(cert "$new")" = "$digest"
-    "$bt/aapt" dump permissions "$old" | sed -n '/^uses-permission/p' | sort -u > "$work/$tag.old.permissions"
-    "$bt/aapt" dump permissions "$new" | sed -n '/^uses-permission/p' | sort -u > "$work/$tag.new.permissions"
+    "$bt/aapt" dump permissions "$old" | grep -E '^[[:space:]]*uses-permission' | sort -u > "$work/$tag.old.permissions"
+    "$bt/aapt" dump permissions "$new" | grep -E '^[[:space:]]*uses-permission' | sort -u > "$work/$tag.new.permissions"
+    test -s "$work/$tag.old.permissions"
+    test -s "$work/$tag.new.permissions"
     cmp "$work/$tag.old.permissions" "$work/$tag.new.permissions"
     echo "${tag}_UPGRADE_SIGNATURE_AND_PERMISSIONS=PASS"
 }
