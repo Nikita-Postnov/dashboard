@@ -629,7 +629,7 @@ class Bridge:
                 if row["peer_id"] not in still_chosen:
                     for key in ("last_text", "last_date", "last_out", "avatar_key", "last_read", "kind", "presence", "unread_mark"):
                         row.pop(key, None)
-            return {"owner": owner, "dialogs": dialogs}
+            return {"owner": owner, "dialogs": dialogs, "self_presence": user_presence(me, self_peer)}
         if peer == self_peer:
             entity = "me"
         if entity is None or not selected(self.directory, owner, peer):
