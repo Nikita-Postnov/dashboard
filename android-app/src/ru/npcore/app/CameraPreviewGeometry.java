@@ -3,6 +3,14 @@ package ru.npcore.app;
 final class CameraPreviewGeometry {
     private CameraPreviewGeometry() {}
 
+    static int previewRotation(int sensor,int display,boolean front) {
+        return front?Math.floorMod(-sensor-display,360):Math.floorMod(sensor-display,360);
+    }
+
+    static int recordingRotation(int sensor,int display,boolean front) {
+        return front?Math.floorMod(sensor+display,360):Math.floorMod(sensor-display,360);
+    }
+
     static boolean sameRatio(int aWidth,int aHeight,int bWidth,int bHeight) {
         if(aWidth<=0||aHeight<=0||bWidth<=0||bHeight<=0)return false;
         long left=(long)aWidth*bHeight,right=(long)bWidth*aHeight;
