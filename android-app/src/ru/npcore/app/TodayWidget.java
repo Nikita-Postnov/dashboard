@@ -175,13 +175,14 @@ public class TodayWidget extends AppWidgetProvider {
                     }
                     if(installed(this,4)){
                         synchronized(TodayWidget.class){if(!current(params,ticket,saved))return;}
-                        JSONObject result=null;String error="Чаты недоступны";
+                        JSONObject result=null;String error="Чаты недоступны";boolean denied=false;
                         try{result=(JSONObject)Api.request(origin,user(this)?"user-widget-unread":"widget-unread",token,null);}
-                        catch(Api.HttpError e){if(e.status==428)error="Подключи Telegram";}
+                        catch(Api.HttpError e){denied=e.status==401||e.status==403;if(e.status==428)error="Подключи Telegram";}
                         catch(Exception ignored){}
                         synchronized(TodayWidget.class){
                             if(current(params,ticket,saved)){
-                                if(result==null)renderCompact(this,4,"—",error);
+                                if(denied)hidden(this,"Подключи NPCore");
+                                else if(result==null)renderCompact(this,4,"—",error);
                                 else try{renderCompact(this,4,number(result,"unread_chats"),updated(result));}
                                 catch(Exception e){renderCompact(this,4,"—","Данные недоступны");}
                             }
