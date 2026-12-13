@@ -37,6 +37,8 @@ _NATIVE = frozenset({
     ("GET", "/api/android/todos"),
     ("GET", "/api/android/reminders"),
     ("GET", "/api/android/widget-summary"),
+    ("GET", "/api/android/widget-summary-v2"),
+    ("GET", "/api/android/user-widget-summary"),
     ("GET", "/api/android/offline-snapshot"),
     ("POST", "/api/android/offline-create"),
 })
@@ -386,6 +388,49 @@ def register(app, ns):
         finally:
             context.reset(reset)
 
+
+    async def widget_summary_v2(request, user_only):
+        from quick_assistant import owned_tasks
+        credential = token(request)
+        async def authenticate():
+            uid = await asyncio.to_thread(call, "authenticate_full", credential, user_only=user_only)
+            if (not user_android_allowed(ns, uid)
+                    or owner_allowed(ns, uid) == user_only):
+                raise HTTPException(403, "Недоступно для этого аккаунта")
+            return uid
+        uid = await authenticate()
+        request.state.uid = uid
+        context = ns["_REQ_UID"]
+        reset = context.set(uid)
+        try:
+            tasks = owned_tasks(ns["_read_json"](ns["_TODOS_PATH"]), uid, ns["_ADMIN_USER_ID"])
+            raw_notes = ns["_read_json"](ns["_NOTES_PATH"])
+            if not isinstance(raw_notes, list):
+                raise ValueError("Invalid notes snapshot")
+            notes = sum(1 for n in raw_notes if isinstance(n, dict)
+                        and ns["_note_owned"](n, uid) and n.get("collection") != "memes")
+            reminders = await ns["api_reminders_list"](request=request)
+            if not isinstance(reminders.get("items"), list):
+                raise ValueError("Invalid reminder snapshot")
+            result = widget_counts(tasks, reminders["items"], int(time.time()))
+            result["notes"] = notes
+            result["active_reminders"] = sum(1 for n in reminders["items"]
+                                             if isinstance(n, dict) and n.get("status") == "active")
+            if await authenticate() != uid:
+                raise HTTPException(403, "Account mismatch")
+            return reply(result)
+        except (ValueError, KeyError, TypeError, OSError):
+            raise HTTPException(503, "Счётчики недоступны") from None
+        finally:
+            context.reset(reset)
+
+    @app.get("/api/android/widget-summary-v2")
+    async def owner_widget_summary_v2(request: Request):
+        return await widget_summary_v2(request, False)
+
+    @app.get("/api/android/user-widget-summary")
+    async def user_widget_summary(request: Request):
+        return await widget_summary_v2(request, True)
 
     @app.get("/api/android/offline-snapshot")
     async def offline_snapshot_endpoint(request: Request):
