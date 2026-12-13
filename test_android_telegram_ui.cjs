@@ -43,13 +43,13 @@ function setup(owner=true,attachments=[],options={}){
     }
     if(req.op==='drafts')data={drafts:savedDrafts};
     if(req.op==='save_draft'){if(req.text)savedDrafts[req.peer]=req.text;else delete savedDrafts[req.peer];}
-    if(req.op==='catalog')data={dialogs:[{peer_id:'42',title:'Избранное',unread:0,is_saved:true},{peer_id:'11',title:'Test chat',unread:listUnread,...(options.listRead?{last_id:listLastId}:{}),...(selected.some(x=>x.peer_id==='11')?{avatar_key:'123'}:{})},{peer_id:'12',title:'Other chat',unread:0}]};
+    if(req.op==='catalog')data={dialogs:[{peer_id:'42',title:'Избранное',unread:0,is_saved:true},{peer_id:'11',title:'Test chat',unread:listUnread,last_id:options.listRead?listLastId:Math.max(...messages.map(m=>m.id)),...(selected.some(x=>x.peer_id==='11')?{avatar_key:'123'}:{})},{peer_id:'12',title:'Other chat',unread:0}]};
     if(req.op==='add')selected.push({peer_id:req.peer,notifications:true});
     if(req.op==='remove')selected=selected.filter(x=>x.peer_id!==req.peer);
     if(req.op==='notifications'){if(options.failNotification)return {ok:false,status:503};selected.find(x=>x.peer_id===req.peer).notifications=req.enabled;}
     if(req.op==='history'||req.op==='search'){if(options.beforeHistory)await options.beforeHistory(req);data={messages:options.historyWindows?messages.filter(m=>!req.offset||m.id<req.offset).sort((a,b)=>a.id-b.id).slice(-(req.limit||30)):messages,read_outbox_max_id:11,read_inbox_max_id:9};}
-    if(req.op==='read'&&options.listRead){
-      assert.equal(req.peer,'11');assert.equal(req.message_id,listLastId);
+    if(req.op==='read'){
+      assert.equal(req.peer,'11');assert.equal(req.message_id,options.listRead?listLastId:Math.max(...messages.map(m=>m.id)));
       if(options.beforeRead)await options.beforeRead(req);
       if(options.failRead||privacy.read_lock)return {ok:false,status:403};
       listUnread=options.newUnreadAfterRead?1:0;if(options.newUnreadAfterRead)listLastId++;
@@ -146,7 +146,7 @@ test('selected chat lifecycle, plain-text rendering, send/edit/delete/read',asyn
     await press('Отправить');
     assert.ok(calls.some(x=>x.op==='send'&&x.text==='new text'));
     assert.equal(input.value,'');
-    await press('Меню чата');await press('Прочитано');assert.ok(calls.some(x=>x.op==='read'&&x.message_id===11));
+    await press('Меню чата');await press('Пометить как прочитанное');assert.ok(calls.some(x=>x.op==='read'&&x.message_id===11));
     const own=w.document.querySelector('.nt-message.out');assert.equal(own.querySelector('.nt-check').getAttribute('aria-label'),'Прочитано');assert.equal(own.querySelectorAll('.nt-check svg').length,1);own.click();await press('Изменить');
     assert.equal(input.value,'new text');input.value='corrected';input.dispatchEvent(new w.Event('input'));await press('Отправить');
     assert.ok(calls.some(x=>x.op==='edit'&&x.message_id===11&&x.text==='corrected'));
@@ -356,7 +356,7 @@ test('privacy controls hide previews and disable manual read',async()=>{
     await press('Назад');
     assert.equal(w.document.querySelector('.nt-chat-preview').textContent,'Содержимое скрыто');
     await press('Test chat · 1 непрочитанных');await press('Меню чата');
-    assert.equal(find('Прочитано'),undefined);
+    assert.equal(find('Пометить как прочитанное'),undefined);
     assert.ok(find('Отметка прочтения отключена'));
     assert.ok(!calls.some(x=>x.op==='read'));
   }finally{dom.window.close();}
@@ -1349,6 +1349,24 @@ test('navigation unread count reflects only selected chats after list refresh an
       assert.equal(calls.filter(x=>x.op==='read').length,1);
       assert.ok(!calls.some(x=>x.op==='history'));
       assert.ok(updates.every(([uid,count])=>uid===42&&(count===null||Number.isSafeInteger(count))));
+    }finally{dom.window.close();}
+  }
+});
+
+test('open chat marks current catalog boundary even when history is older, in both editions',async()=>{
+  for(const userChats of [false,true]){
+    const ctx=setup(true,[],{listRead:true,userChats,linkState:'connected',newUnreadAfterRead:true});
+    const {dom,w,press,calls}=ctx;
+    try{
+      await chats6List(ctx,false);
+      await press('Test chat · 3 непрочитанных');
+      assert.ok(!calls.some(x=>x.op==='read'));
+      await press('Меню чата');
+      await press('Пометить как прочитанное');
+      assert.deepEqual(calls.filter(x=>x.op==='read'),[{op:'read',peer:'11',message_id:250}]);
+      assert.match(w.document.querySelector('.nt-status').textContent,/Чат отмечен как прочитанный/);
+      await press('Назад');
+      assert.ok(ctx.find('Test chat · 1 непрочитанных'));
     }finally{dom.window.close();}
   }
 });
