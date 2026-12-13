@@ -342,3 +342,37 @@ def test_custom_budget_threshold_and_cap(store):
         store.add_rule(10, "budget_percent", 95)
     assert len(store.rule_list(10)["rules"]) == 50
     assert store.add_rule(20, "budget_percent", 95) > 0
+
+
+def test_private_reminder_is_transactional_and_never_routed_to_owner_group(store):
+    from miniapp_productivity import MSK
+    now = datetime(2026, 11, 20, 10, 0, tzinfo=MSK)
+    with store.connect() as c:
+        c.execute("CREATE TABLE reminders(id INTEGER PRIMARY KEY,chat_id INTEGER,user_id INTEGER,"
+                  "thread_id INTEGER,text TEXT,kind TEXT,interval_seconds INTEGER,weekday_time_hhmm TEXT,"
+                  "next_run_utc_ts INTEGER,enabled INTEGER,created_at_utc_ts INTEGER,source TEXT)")
+    wakes = []
+    store.env["_wake_bot"] = lambda: wakes.append(True)
+    rid = store.add_rule(10, "all_overdue", 1, False, "private_reminder")
+    assert store.preview_rule(10, "all_overdue", 1, now)["matched"] == 2
+    assert store.evaluate_rules(10, now=now) == 0
+    store.set_rule_enabled(10, rid, True)
+    assert store.evaluate_rules(10, now=now) == 2
+    assert store.evaluate_rules(10, now=now) == 0
+    assert store.evaluate_rules(20, now=now) == 0
+    with store.connect() as c:
+        rows = c.execute("SELECT chat_id,user_id,thread_id,kind FROM reminders").fetchall()
+        assert [tuple(row) for row in rows] == [(10, 10, None, "once")]
+    assert wakes == [True]
+    assert store.rule_list(10)["rules"][0]["action"] == "private_reminder"
+    with pytest.raises(ValueError):
+        store.add_rule(10, "all_overdue", 1, True, "other_user")
+
+
+def test_private_reminder_failure_does_not_consume_event(store):
+    from miniapp_productivity import MSK
+    now = datetime(2026, 11, 20, 10, 0, tzinfo=MSK)
+    store.add_rule(10, "daily_summary", 480, True, "private_reminder")
+    with pytest.raises(sqlite3.OperationalError):
+        store.evaluate_rules(10, now=now)
+    assert store.rule_list(10)["events"] == []
