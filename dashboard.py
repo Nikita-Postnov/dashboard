@@ -5417,6 +5417,10 @@ def _ui_personal_clean(value):
     return {"hidden_tabs": hidden, "rest_seconds": seconds}
 
 
+import miniapp_navigation
+miniapp_navigation.register(app, globals())
+
+
 @app.patch("/api/ui_prefs/personal")
 async def api_ui_personal(body: dict, request: Request):
     """Частичное обновление: длительность отдыха не затирает выбор вкладок."""
