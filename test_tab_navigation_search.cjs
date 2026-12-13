@@ -190,3 +190,71 @@ test('Android visit is recorded even if navigation script is not ready',()=>{
     f.open();assert.equal(f.matches()[0],'android-telegram');
   }finally{f.close();}
 });
+
+
+function pinsFixture(saved){
+  const ids=['today','notes','vault','reminders','shared','todos','calendar','checks','expenses','colleagues'];
+  const dom=new JSDOM('<!doctype html><body><div class="tabs">'+ids.map(id=>'<button class="tab" data-tab="'+id+'"><span class="tab-label">'+id+'</span></button>').join('')+'</div></body>',{url:'https://npcore.test',runScripts:'outside-only'});
+  const w=dom.window,doc=w.document,opened=[],messages=[],storage=new Map();
+  const key='ux_pinned_tabs_v1';
+  storage.set('111:'+key,JSON.stringify(saved));
+  w.Telegram={WebApp:{initDataUnsafe:{user:{id:111}}}};
+  w.NPNextPersonalStorage={getItem:k=>storage.get(w.Telegram.WebApp.initDataUnsafe.user.id+':'+k)??null,setItem:(k,v)=>storage.set(w.Telegram.WebApp.initDataUnsafe.user.id+':'+k,v)};
+  w.toast=message=>messages.push(message);
+  w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});
+  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+  w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
+  for(const tab of doc.querySelectorAll('.tab'))tab.addEventListener('click',()=>opened.push(tab.dataset.tab));
+  w.eval(source);
+  if(!doc.getElementById('np-next-pins'))doc.dispatchEvent(new w.Event('DOMContentLoaded'));
+  const api=w.NPMiniappNext;
+  const host=()=>doc.getElementById('np-next-pins');
+  const pinNames=()=>[...host().querySelectorAll('button')].map(b=>b.textContent.trim()).filter(x=>x!=='⚙'&&x!=='🗑 Корзина');
+  const sheet=()=>doc.getElementById('np-ux-sheet');
+  const row=id=>[...sheet().querySelectorAll('.np-ux-row')].find(r=>r.querySelector('label').textContent.trim()===id);
+  const check=id=>row(id).querySelector('input');
+  const save=()=>[...sheet().querySelectorAll('button')].find(b=>b.textContent==='Сохранить').click();
+  return {ids,w,doc,api,opened,messages,storage,key,host,pinNames,sheet,row,check,save,close:()=>w.close()};
+}
+test('eight pinned sections preserve previous five, order, and separate settings and trash controls',()=>{
+  const existing=['today','notes','vault','reminders','shared'];
+  const f=pinsFixture(existing);
+  try{
+    assert.deepEqual(f.pinNames(),existing);
+    f.api.configurePins();
+    assert.equal(f.sheet().querySelector('[role="status"]').textContent,'Закреплено: 5 из 8');
+    for(const id of ['todos','calendar','checks'])f.check(id).click();
+    assert.equal(f.sheet().querySelector('[role="status"]').textContent,'Закреплено: 8 из 8');
+    f.check('expenses').click();
+    assert.equal(f.check('expenses').checked,false);
+    assert.ok(f.messages.includes('Не больше 8 вкладок'));
+    f.row('checks').querySelectorAll('button')[0].click();
+    f.save();
+    const expected=[...existing,'todos','checks','calendar'];
+    assert.deepEqual(f.pinNames(),expected);
+    assert.deepEqual(JSON.parse(f.storage.get('111:'+f.key)),expected);
+    assert.equal(f.host().querySelectorAll('button').length,10);
+    f.host().querySelectorAll('button')[7].click();
+    assert.deepEqual(f.opened,['calendar']);
+    f.api.configurePins();f.check('calendar').click();f.check('expenses').click();f.save();
+    assert.deepEqual(f.pinNames(),[...existing,'todos','checks','expenses']);
+  }finally{f.close();}
+});
+test('eight pins reload, exclude unavailable sections and reject stale account settings',()=>{
+  const expected=['today','notes','vault','reminders','shared','todos','calendar','checks'];
+  const f=pinsFixture([...expected.slice(0,2),'notes',...expected.slice(2),'expenses',false]);
+  try{
+    assert.deepEqual(f.pinNames(),expected);
+    f.doc.querySelector('[data-tab="vault"]').classList.add('np-tab-hidden');
+    f.api.refreshPins();
+    assert.deepEqual(f.pinNames(),expected.filter(id=>id!=='vault'));
+    f.api.configurePins();
+    assert.equal(f.row('vault'),undefined);
+    f.w.Telegram.WebApp.initDataUnsafe.user.id=222;
+    f.save();
+    assert.equal(f.storage.has('222:'+f.key),false);
+    assert.ok(f.messages.includes('Аккаунт изменился'));
+    f.api.refreshPins();
+    assert.deepEqual(f.pinNames(),['today','reminders','todos','calendar']);
+  }finally{f.close();}
+});
