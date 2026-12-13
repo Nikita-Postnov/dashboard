@@ -117,6 +117,11 @@
 #npcore-telegram-dialog .nt-advanced-result{display:flex;flex-direction:column;align-items:stretch;text-align:left;overflow-wrap:anywhere;white-space:normal!important;gap:4px}
 #npcore-telegram-dialog .nt-advanced-result span{white-space:pre-wrap;overflow-wrap:anywhere}
 `;
+  style.textContent+=`
+#npcore-telegram-dialog .nt-connection{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 10px;background:var(--nt-in);color:var(--nt-ink);font-size:12px}
+#npcore-telegram-dialog .nt-connection[hidden]{display:none!important}
+#npcore-telegram-dialog .nt-connection button{min-height:44px!important;white-space:normal!important;flex:none}
+`;
   document.head.append(style);
   const shapes={
     back:'M15 5l-7 7 7 7',close:'M6 6l12 12M18 6L6 18',search:'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0z',
@@ -157,11 +162,15 @@
   const findButton=icon('search','Поиск',()=>toggleSearch()), menuButton=icon('more','Меню чата',()=>chatMenu());
   top.append(back,headerAvatar,heading,findButton,menuButton,settings,close);
   const status=el('div','','nt-status');status.setAttribute('role','status');
+  const connection=el('div',undefined,'nt-connection'),connectionText=el('span','');
+  connection.setAttribute('role','status');connection.hidden=true;
+  const reconnect=action('Повторить подключение',()=>recoverConnection(true));
+  connection.append(connectionText,reconnect);
   const searchBar=el('div',undefined,'nt-search');searchBar.hidden=true;
   const body=el('div',undefined,'nt-list');
   const composer=el('div',undefined,'nt-composer');
   const down=icon('down','К последним сообщениям',()=>{if(mode!=='chat'||busy)return;if(windowed){delete comfort.positions[peer];saveComfort();windowed=false;search='';if(searchBox)searchBox.value='';searchBar.hidden=true;history({replace:true});}else{body.scrollTop=body.scrollHeight;rememberPosition();syncDown();}});down.classList.add('nt-down');down.hidden=true;
-  dialog.append(top,searchBar,status,body,composer,down);document.body.append(dialog);
+  dialog.append(top,searchBar,connection,status,body,composer,down);document.body.append(dialog);
   let mode='',peer=null,epoch=0,busy=false,timer=null,rows=new Map(),oldest=0,reply=null,editing=null,search='',recording=null,stopGlobalSearch=null;
   const drafts=new Map(),draftPending=new Map(),draftVersions=new Map();
   let draftTimer=null,draftChain=Promise.resolve(),draftsLoaded=false;
@@ -446,6 +455,7 @@
     const error=Error(code===409?'Статус отправки не подтверждён. Проверь историю; повтор с тем же идентификатором не отправит сообщение дважды.':code===401?'Подключи NPCore заново':code===403?'Доступ запрещён':code===413?'Файл слишком большой':code===428?'Подключи свой Telegram':code===429?'Сервис занят. Повтори позже.':code===422?'Некорректные данные или неподдерживаемый файл':'Telegram временно недоступен');error.status=code;return error;
   }
   function uploadRpc(op,args,progress){
+    if(window.NPCoreAndroidUid!==nativeOwner||offlineNow)return Promise.reject(Error('Нет соединения или аккаунт изменился.'));
     if(typeof XMLHttpRequest!=='function')return rpc(op,args);
     return new Promise((resolve,reject)=>{
       const xhr=new XMLHttpRequest();
@@ -453,18 +463,75 @@
       xhr.setRequestHeader('Content-Type','application/json');xhr.timeout=120000;
       xhr.upload.onprogress=e=>{if(e.lengthComputable&&e.total>0)progress(Math.max(0,Math.min(100,e.loaded/e.total*100)));};
       xhr.upload.onload=()=>progress(100);
-      xhr.onload=()=>{if(xhr.status<200||xhr.status>=300){reject(rpcError(xhr.status));return;}try{resolve(JSON.parse(xhr.responseText));}catch(_){reject(Error('Ответ сервера не подтверждён'));}};
-      xhr.onerror=xhr.ontimeout=xhr.onabort=()=>reject(Error('Статус отправки не подтверждён'));
+      xhr.onload=()=>{if(xhr.status<200||xhr.status>=300){if(xhr.status>=500||xhr.status===429)networkFailure();reject(rpcError(xhr.status));return;}try{const data=JSON.parse(xhr.responseText);networkSuccess();resolve(data);}catch(_){networkFailure();reject(Error('Ответ сервера не подтверждён'));}};
+      xhr.onerror=xhr.ontimeout=xhr.onabort=()=>{networkFailure();reject(Error('Статус отправки не подтверждён'));};
       xhr.send(JSON.stringify({op,...args}));
     });
   }
-  async function rpc(op,args={},signal=undefined){
-    const res=await fetch(chatEndpoint,{method:'POST',credentials:'same-origin',cache:'no-store',
-      headers:{'Content-Type':'application/json'},body:JSON.stringify({op,...args}),...(signal?{signal}:{})});
-    if(!res.ok){const error=Error(res.status===409?'Статус отправки не подтверждён. Проверь историю; повтор с тем же идентификатором не отправит сообщение дважды.':res.status===401?'Подключи NPCore заново':res.status===403?'Доступ запрещён':res.status===413?'Файл слишком большой':res.status===428?'Подключи свой Telegram':res.status===429?'Сервис занят. Повтори позже.':res.status===422?'Некорректные данные или неподдерживаемый файл':'Telegram временно недоступен');error.status=res.status;throw error;}
-    return await res.json();
+  const scopedReads=new Set(['history','search','catalog','list','first_unread','avatar','preview','download','search_selected','drafts']);
+  const scopedControllers=new Set();
+  let failures=0,retryAfter=0,connectionLost=false,offlineNow=navigator.onLine===false;
+  function showConnection(){
+    connection.hidden=!(offlineNow||connectionLost);
+    connectionText.textContent=offlineNow?'Нет соединения. Черновики сохранены в текущем сеансе.':'Связь с сервером нестабильна. Повтор подключения…';
+    reconnect.disabled=offlineNow||document.hidden||!dialog.open;
   }
-  function report(error){if(userChats&&error?.status===428&&dialog.open&&mode!=='link'){void showUserLink();return;}status.textContent=error?.message||'Ошибка Telegram';}
+  function networkFailure(){
+    if(!dialog.open||window.NPCoreAndroidUid!==nativeOwner)return;
+    connectionLost=true;failures=Math.min(6,failures+1);
+    retryAfter=Date.now()+Math.min(30000,1000*2**(failures-1));dirty=true;showConnection();
+  }
+  function networkSuccess(){
+    if(!dialog.open||window.NPCoreAndroidUid!==nativeOwner||offlineNow)return;
+    const was=connectionLost;connectionLost=false;failures=0;retryAfter=0;showConnection();
+    if(was){dirty=true;if(draftPending.size)void flushDrafts();}
+  }
+  function cancelScopedReads(){for(const c of scopedControllers)c.abort();scopedControllers.clear();}
+  async function rpc(op,args={},signal=undefined){
+    if(window.NPCoreAndroidUid!==nativeOwner)throw Error('Аккаунт изменился.');
+    if(offlineNow&&op!=='link_cancel')throw Error('Нет соединения.');
+    const g=epoch,scoped=scopedReads.has(op),controller=new AbortController();
+    if(scoped)scopedControllers.add(controller);
+    const relay=()=>controller.abort();
+    if(signal?.aborted)controller.abort();else signal?.addEventListener('abort',relay,{once:true});
+    const limit=op==='watch'?45000:op==='transcribe'||op==='upload'||op==='album'?120000:35000;
+    let timedOut=false,timeout,abortListener;
+    try{
+      const interrupted=new Promise((_,reject)=>{
+        abortListener=()=>{const e=Error(timedOut?'Время ожидания ответа истекло.':'Запрос отменён.');e.cancelled=!timedOut;reject(e);};
+        controller.signal.addEventListener('abort',abortListener,{once:true});
+        if(controller.signal.aborted)abortListener();
+        timeout=setTimeout(()=>{timedOut=true;controller.abort();},limit);
+      });
+      const request=async()=>{
+        if(controller.signal.aborted)throw Error('Запрос отменён.');
+        const res=await fetch(chatEndpoint,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,...args}),signal:controller.signal});
+        if(!res.ok)throw rpcError(res.status);
+        return await res.json();
+      };
+      const data=await Promise.race([interrupted,request()]);
+      if(scoped&&!active(g)){const e=Error('Запрос отменён.');e.cancelled=true;throw e;}
+      if(active(g))networkSuccess();return data;
+    }catch(e){
+      if(active(g)&&!e.cancelled&&(!e.status||e.status>=500||e.status===429))networkFailure();
+      throw e;
+    }finally{
+      clearTimeout(timeout);controller.signal.removeEventListener('abort',abortListener);signal?.removeEventListener('abort',relay);scopedControllers.delete(controller);
+    }
+  }
+  function recoverConnection(manual=false){
+    if(!dialog.open||document.hidden||window.NPCoreAndroidUid!==nativeOwner||offlineNow)return;
+    if(manual){retryAfter=0;dirty=true;stopWatch();}
+    if(Date.now()<retryAfter)return;
+    if(draftPending.size)void flushDrafts();
+    if(mode==='chat'&&!busy&&!preparingUpload&&!recording&&!recordRequest&&(search||windowed)){
+      if(manual){status.textContent='История сохранена на экране. Для обновления перейди к последним сообщениям.';void rpc('list').catch(()=>{});}
+    }else refreshLive(true);
+    startWatch();
+  }
+  window.addEventListener('offline',()=>{offlineNow=true;cancelScopedReads();stopWatch();showConnection();});
+  window.addEventListener('online',()=>{offlineNow=false;retryAfter=0;connectionLost=true;showConnection();recoverConnection();});
+  function report(error){if(error?.cancelled)return;if(userChats&&error?.status===428&&dialog.open&&mode!=='link'){void showUserLink();return;}status.textContent=error?.message||'Ошибка Telegram';}
   function renderQR(matrix){
     if(!Array.isArray(matrix)||matrix.length<21||matrix.length>177||!matrix.every(row=>typeof row==='string'&&row.length===matrix.length&&/^[01]+$/.test(row)))throw Error('Некорректный QR');
     const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),bg=document.createElementNS(ns,'rect'),path=document.createElementNS(ns,'path');
@@ -546,7 +613,7 @@
     rememberPosition();clearTimeout(positionTimer);restoringPosition=false;cancelLocalUpload();clearDelivery();
     outgoingFailure=null;
     clearTimeout(linkTimer);linkTimer=null;clearTimeout(linkExpiryTimer);linkExpiryTimer=null;linkVisibility=null;
-    stopGlobalSearch?.();stopGlobalSearch=null;flushDrafts();epoch++;clearMedia();closeMenu();clearTimeout(olderTimer);clearTimeout(highlightTimer);mode=next;dialog.dataset.mode=next;peer=null;currentChat=null;
+    stopGlobalSearch?.();stopGlobalSearch=null;cancelScopedReads();flushDrafts();epoch++;clearMedia();closeMenu();clearTimeout(olderTimer);clearTimeout(highlightTimer);mode=next;dialog.dataset.mode=next;peer=null;currentChat=null;
     body.replaceChildren();headerAvatar.replaceChildren();delete headerAvatar.dataset.avatarKey;delete headerAvatar.dataset.avatarVisible;clearAvatarTargets();body.className='nt-list nt-enter-'+(next==='chat'?'chat':'list');composer.replaceChildren();searchBar.replaceChildren();searchBar.hidden=true;status.textContent='';stopRecording();releaseLocalPreview();selectedFile=null;recordedKind=null;pendingSearch=false;windowed=false;
     back.hidden=next==='list';settings.hidden=next!=='list';findButton.hidden=next==='settings';menuButton.hidden=next!=='chat';close.hidden=next==='chat';
     headerAvatar.hidden=true;subtitle.textContent='';down.hidden=true;filterBar?.remove();filterBar=null;folderBar?.remove();folderBar=null;selection.clear();albumFiles=[];forceDocument=false;readInbox=null;searchIndex=-1;markdown=false;return epoch;
@@ -607,7 +674,7 @@
   }
   let watchAvailable=false,watchController=null,watchRevision=null,watchGeneration=0,watchTimer=null,watchBackoff=1000,dirty=false,lastRefresh=0;
   function refreshLive(force=false){
-    if(!dialog.open||document.hidden||window.NPCoreAndroidUid!==nativeOwner)return;
+    if(!dialog.open||document.hidden||window.NPCoreAndroidUid!==nativeOwner||offlineNow||Date.now()<retryAfter)return;
     if(viewer)return;
     if(force||Date.now()-lastRefresh>=60000)dirty=true;
     if(!dirty)return;
@@ -618,11 +685,12 @@
   }
   function stopWatch(){watchGeneration++;clearTimeout(watchTimer);watchTimer=null;watchController?.abort();watchController=null;watchRevision=null;watchBackoff=1000;}
   function startWatch(){
-    if(!watchAvailable||watchController||watchTimer!==null||!dialog.open||document.hidden||window.NPCoreAndroidUid!==nativeOwner)return;
+    if(!watchAvailable||watchController||watchTimer!==null||!dialog.open||document.hidden||window.NPCoreAndroidUid!==nativeOwner||offlineNow)return;
     const g=watchGeneration;
     const run=async()=>{
       watchTimer=null;
-      if(g!==watchGeneration||!dialog.open||document.hidden||window.NPCoreAndroidUid!==nativeOwner)return;
+      if(g!==watchGeneration||!dialog.open||document.hidden||window.NPCoreAndroidUid!==nativeOwner||offlineNow)return;
+      const remaining=retryAfter-Date.now();if(remaining>0){watchTimer=setTimeout(run,remaining);return;}
       const controller=new AbortController();watchController=controller;
       let delay=750;
       try{
@@ -635,8 +703,8 @@
       }catch(e){
         if(g!==watchGeneration)return;
         if(e.status===401||e.status===403){dialog.close();return;}
-        refreshLive(true);
-        delay=watchBackoff;watchBackoff=Math.min(30000,watchBackoff*2);
+        dirty=true;
+        delay=Math.max(watchBackoff,retryAfter-Date.now());watchBackoff=Math.min(30000,watchBackoff*2);
       }finally{
         if(watchController===controller)watchController=null;
         if(g===watchGeneration&&dialog.open&&!document.hidden)watchTimer=setTimeout(run,delay);
@@ -1497,6 +1565,7 @@
   }
   async function mutate(op,args,onConfirmed=null){
     if(busy||mode!=='chat'||window.NPCoreAndroidUid!==nativeOwner)return false;
+    if(offlineNow){showConnection();status.textContent='Нет соединения. Сообщение не отправлено.';return false;}
     const g=epoch,p=peer;busy=true;outgoingFailure=null;resizeComposer();let ok=false,key=null,pending=null,confirmed=false,keepPending=false;
     try{
       key=await outgoingKey(op,p,args);
@@ -2029,7 +2098,7 @@
     if(dialog.open||window.NPCoreAndroidUid!==nativeOwner)return;
     updateTheme();dialog.showModal();
     recordVisit();
-    watchAvailable=false;outgoingIds=false;dirty=false;lastRefresh=Date.now();if(userChats)void showUserLink();else showList();timer=setInterval(()=>{if(!dialog.open||document.hidden)return;if(!watchAvailable)refreshLive(true);else refreshLive();},8000);}
+    watchAvailable=false;outgoingIds=false;dirty=false;lastRefresh=Date.now();showConnection();if(userChats)void showUserLink();else showList();timer=setInterval(()=>{if(!dialog.open||document.hidden||offlineNow)return;if(connectionLost){recoverConnection();return;}if(!watchAvailable)refreshLive(true);else refreshLive();},8000);}
   window.NPCoreTelegramOpenPeer=id=>{
     if(window.NPCoreAndroidUid!==nativeOwner||typeof id!=='string'||!/^-?[1-9][0-9]{0,18}$/.test(id)||document.hidden)return false;
     if(document.querySelector('.modal-overlay.show,.workspace-sheet,#workspace-sheet,#records-sheet,#attach-lightbox'))return false;
@@ -2050,9 +2119,9 @@
   };
   window.NPCoreTelegramBack=()=>{if(!dialog.open)return false;if(viewer){closeViewer();return true;}if(menu){closeMenu();return true;}if(!searchBar.hidden){toggleSearch();return true;}if(mode==='list'||mode==='link')dialog.close();else showList();return true;};
   dialog.addEventListener('cancel',e=>{if(viewer||menu||!searchBar.hidden||(mode!=='list'&&mode!=='link')){e.preventDefault();window.NPCoreTelegramBack();}});
-  dialog.addEventListener('close',()=>{rememberPosition();clearTimeout(positionTimer);restoringPosition=false;cancelLocalUpload();clearDelivery();clearTimeout(linkTimer);linkTimer=null;clearTimeout(linkExpiryTimer);linkExpiryTimer=null;linkVisibility=null;if(userChats&&linkPending){linkPending=false;void rpc('link_cancel').catch(()=>{});}stopGlobalSearch?.();stopGlobalSearch=null;flushDrafts();draftsLoaded=false;filterBar?.remove();filterBar=null;folderBar?.remove();folderBar=null;epoch++;clearInterval(timer);stopWatch();clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();releaseLocalPreview();clearMedia();closeMenu();rows.clear();drafts.clear();selection.clear();albumFiles=[];selectedFile=null;recordedKind=null;forceDocument=false;body.replaceChildren();composer.replaceChildren();clearAvatars();chatRows.clear();currentChat=null;status.textContent='';mode='';peer=null;notifyNavigation();});
+  dialog.addEventListener('close',()=>{rememberPosition();clearTimeout(positionTimer);restoringPosition=false;cancelLocalUpload();clearDelivery();clearTimeout(linkTimer);linkTimer=null;clearTimeout(linkExpiryTimer);linkExpiryTimer=null;linkVisibility=null;if(userChats&&linkPending){linkPending=false;void rpc('link_cancel').catch(()=>{});}stopGlobalSearch?.();stopGlobalSearch=null;flushDrafts();draftsLoaded=false;filterBar?.remove();filterBar=null;folderBar?.remove();folderBar=null;epoch++;cancelScopedReads();clearInterval(timer);stopWatch();clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();releaseLocalPreview();clearMedia();closeMenu();rows.clear();drafts.clear();selection.clear();albumFiles=[];selectedFile=null;recordedKind=null;forceDocument=false;body.replaceChildren();composer.replaceChildren();clearAvatars();chatRows.clear();currentChat=null;status.textContent='';mode='';peer=null;notifyNavigation();});
   window.NPCoreTelegramSuspendRecording=()=>{stopRecording();if(recordedKind)clearFile();};
-  document.addEventListener('visibilitychange',()=>{linkVisibility?.();if(document.hidden){rememberPosition();cancelLocalUpload();closeViewer();stopGlobalSearch?.();stopWatch();window.NPCoreTelegramSuspendRecording();flushDrafts();}else if(dialog.open){dirty=true;refreshLive();startWatch();for(const [node,chat] of avatarObserved)if(node.dataset.avatarVisible==='1')queueAvatar(node,chat);}});
+  document.addEventListener('visibilitychange',()=>{linkVisibility?.();if(document.hidden){rememberPosition();cancelScopedReads();cancelLocalUpload();closeViewer();stopGlobalSearch?.();stopWatch();window.NPCoreTelegramSuspendRecording();flushDrafts();}else if(dialog.open){dirty=true;showConnection();if(connectionLost)recoverConnection();else{refreshLive();startWatch();}for(const [node,chat] of avatarObserved)if(node.dataset.avatarVisible==='1')queueAvatar(node,chat);}});
   const entry=action('',open);entry.classList.add('nt-entry');entry.id='np-android-telegram-entry';
   entry.dataset.tab='android-telegram';entry.dataset.npAndroidOwner=String(nativeOwner);entry.dataset.searchAliases='Telegram Телеграм чаты чат переписка сообщения мессенджер telegram chats';
   const entryIcon=el('span','💬','tab-icon');entryIcon.setAttribute('aria-hidden','true');
