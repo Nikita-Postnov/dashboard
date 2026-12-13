@@ -28,8 +28,8 @@ case "$variant" in
   user)
     manifest=out/user-manifest.xml
     package=ru.npcore.user
-    version_code=7
-    version_name=1.0.4
+    version_code=8
+    version_name=1.0.5
     /usr/bin/python3 - <<'PY_USER'
 from pathlib import Path
 import re
