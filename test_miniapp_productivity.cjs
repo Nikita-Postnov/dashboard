@@ -319,12 +319,12 @@ test('planning date can change when there are no qualifying tasks',async()=>{
   }finally{f.dom.window.close();}
 });
 
-test('rules are clearly manual and do not promise automatic notifications',async()=>{
+test('rules explain background checks without promising external notifications',async()=>{
   const f=fixture();
   try{
     await f.open('rules');
     assert.match(f.root.textContent,/Контроль и уведомления/);
-    assert.match(f.root.textContent,/только после нажатия/);
+    assert.match(f.root.textContent,/автоматически каждую минуту/);
     assert.match(f.root.textContent,/push-уведомления не отправляются/);
     assert.equal(f.sent.filter(x=>x.method!=='GET').length,0);
   }finally{f.dom.window.close();}
@@ -344,3 +344,16 @@ test('plan action confirms a completed empty selection instead of silently refre
     assert.ok(f.sent.filter(x=>x.url.startsWith('/api/productivity/plan?')).length>n);
   }finally{f.dom.window.close();}
 });
+
+ test('rule deletion requires confirmation and uses account scoped endpoint',async()=>{
+ const f=fixture({rules:{ok:true,rules:[{id:7,kind:'high_overdue',threshold:1,enabled:1}],events:[]}});
+ try{
+ await f.open('rules');
+ const remove=[...f.root.querySelectorAll('button')].find(e=>e.textContent==='Удалить правило');
+ assert.ok(remove);
+ f.w.confirm=()=>false;remove.click();await tick();
+ assert.equal(f.sent.filter(x=>x.method==='DELETE').length,0);
+ f.w.confirm=()=>true;remove.click();await tick();await tick();
+ assert.ok(f.sent.some(x=>x.method==='DELETE'&&x.url==='/api/productivity/rules/7'));
+ }finally{f.dom.window.close();}
+ });
