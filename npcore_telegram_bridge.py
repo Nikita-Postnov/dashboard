@@ -345,6 +345,7 @@ class Bridge:
         self.watchers = 0
         self.transcripts = {}
         self.incoming_activity = {}
+        self.verified_owner = None
         self.searching = False
         self.transcribing = False
 
@@ -357,12 +358,12 @@ class Bridge:
     async def on_update(self, update):
         if type(update).__name__ == "UpdateUserTyping":
             try:
-                me = await self.client.get_me()
+                owner = self.verified_owner
                 uid = getattr(update, "user_id", None)
-                if not me or me.bot or type(uid) is not int or uid <= 0 or uid == me.id:
+                if type(owner) is not int or type(uid) is not int or uid <= 0 or uid == owner:
                     return
-                key = (me.id, str(uid))
-                if not selected(self.directory, me.id, key[1]):
+                key = (owner, str(uid))
+                if not selected(self.directory, owner, key[1]):
                     self.incoming_activity.pop(key, None)
                     return
                 action = type(getattr(update, "action", None)).__name__
@@ -547,6 +548,9 @@ class Bridge:
         me = await self.client.get_me()
         if type(owner) is not int or owner <= 0 or not me or me.id != owner or me.bot:
             raise Denied()
+        if self.verified_owner != owner:
+            self.incoming_activity.clear()
+            self.verified_owner = owner
         op = req.get("op")
         if op == "identity":
             return {"owner": owner}
