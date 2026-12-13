@@ -7,11 +7,13 @@ import android.media.CamcorderProfile;
 import android.media.MediaRecorder;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Gravity;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.util.Base64;
@@ -30,11 +32,22 @@ final class NativeChatRecorder {
     private Dialog dialog;
     private MediaRecorder recorder;
     private Camera camera;
-    private SurfaceView preview;
+    private AspectPreview preview;
     private Button start, stop;
     private TextView label;
     private long began;
     private boolean surfaceReady;
+    private static final class AspectPreview extends SurfaceView {
+        private int frameWidth,frameHeight,rotation;
+        AspectPreview(Activity activity){super(activity);}
+        void frame(int width,int height,int orientation){
+            frameWidth=width;frameHeight=height;rotation=orientation;requestLayout();
+        }
+        @Override protected void onMeasure(int widthSpec,int heightSpec){
+            int[] size=CameraPreviewGeometry.fit(MeasureSpec.getSize(widthSpec),MeasureSpec.getSize(heightSpec),frameWidth,frameHeight,rotation);
+            super.onMeasure(MeasureSpec.makeMeasureSpec(size[0],MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(size[1],MeasureSpec.EXACTLY));
+        }
+    }
     private final Runnable clock=new Runnable(){
         public void run(){
             if(!"recording".equals(state))return;
@@ -93,9 +106,13 @@ final class NativeChatRecorder {
             start=new Button(activity);start.setText("Начать запись");
             stop=new Button(activity);stop.setText("Остановить запись");stop.setEnabled(false);
             if(isVideo()){
-                preview=new SurfaceView(activity);
+                preview=new AspectPreview(activity);
                 preview.setSecure(true);
-                panel.addView(preview,new LinearLayout.LayoutParams(-1,(int)(240*activity.getResources().getDisplayMetrics().density)));
+                FrameLayout previewFrame=new FrameLayout(activity);
+                previewFrame.setBackgroundColor(android.graphics.Color.BLACK);
+                int height=Math.min((int)(320*activity.getResources().getDisplayMetrics().density),activity.getResources().getDisplayMetrics().heightPixels/2);
+                panel.addView(previewFrame,new LinearLayout.LayoutParams(-1,height));
+                previewFrame.addView(preview,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
                 start.setEnabled(false);
                 preview.getHolder().addCallback(new SurfaceHolder.Callback(){
                     public void surfaceCreated(SurfaceHolder holder){if(preview==null||holder!=preview.getHolder())return;surfaceReady=true;if("pending".equals(state))start.setEnabled(true);}
@@ -136,7 +153,8 @@ final class NativeChatRecorder {
                 camera=Camera.open(selected);
                 int rotation=activity.getWindowManager().getDefaultDisplay().getRotation();
                 int degrees=rotation==Surface.ROTATION_90?90:rotation==Surface.ROTATION_180?180:rotation==Surface.ROTATION_270?270:0;
-                camera.setDisplayOrientation((360-(info.orientation+degrees)%360)%360);
+                int previewRotation=(360-(info.orientation+degrees)%360)%360;
+                camera.setDisplayOrientation(previewRotation);
                 CamcorderProfile profile=null;
                 for(int quality:new int[]{CamcorderProfile.QUALITY_480P,CamcorderProfile.QUALITY_720P,CamcorderProfile.QUALITY_LOW}){
                     if(CamcorderProfile.hasProfile(selected,quality)){profile=CamcorderProfile.get(selected,quality);if(profile!=null)break;}
@@ -154,6 +172,8 @@ final class NativeChatRecorder {
                     if(best==null)throw new IllegalStateException("camera resolution unavailable");
                     width=best.width;height=best.height;
                 }
+                Camera.Size previewSize=configurePreview(camera,width,height);
+                preview.frame(previewSize==null?width:previewSize.width,previewSize==null?height:previewSize.height,previewRotation);
                 camera.setPreviewDisplay(preview.getHolder());
                 camera.startPreview();
                 camera.unlock();
@@ -190,6 +210,24 @@ final class NativeChatRecorder {
             start.setEnabled(false);stop.setEnabled(true);handler.post(clock);
         }catch(SecurityException e){fail("error:permission");}
         catch(Exception e){fail("error:"+phase);}
+    }
+    private static Camera.Size configurePreview(Camera camera,int width,int height){
+        Camera.Parameters params=camera.getParameters();
+        Camera.Size current=params.getPreviewSize();
+        if(current!=null&&CameraPreviewGeometry.sameRatio(current.width,current.height,width,height))return current;
+        Camera.Size preferred=params.getPreferredPreviewSizeForVideo(),best=null;
+        long targetArea=preferred!=null?(long)preferred.width*preferred.height:(current!=null?(long)current.width*current.height:(long)width*height);
+        java.util.List<Camera.Size> sizes=params.getSupportedPreviewSizes();
+        if(sizes!=null)for(Camera.Size size:sizes){
+            long area=(long)size.width*size.height;
+            if(!CameraPreviewGeometry.sameRatio(size.width,size.height,width,height)||area>targetArea&&preferred!=null)continue;
+            if(best==null||Math.abs(area-targetArea)<Math.abs((long)best.width*best.height-targetArea))best=size;
+        }
+        if(best!=null){
+            try{params.setPreviewSize(best.width,best.height);camera.setParameters(params);}
+            catch(RuntimeException ignored){}
+        }
+        return camera.getParameters().getPreviewSize();
     }
     private void finish(){
         if(!"recording".equals(state))return;
