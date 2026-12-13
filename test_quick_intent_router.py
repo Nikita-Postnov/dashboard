@@ -20,6 +20,8 @@ class RouterTests(unittest.TestCase):
         self.assertEqual((rem.kind, rem.command["id"]), ("reminder_exact", 8))
         read = self.select("Покажи мои задачи на завтра")
         self.assertEqual((read.kind, read.action), ("read_exact", "tasks_tomorrow"))
+        upcoming = self.select("покажи какие у меня ближайшие напоминания")
+        self.assertEqual((upcoming.kind, upcoming.action), ("read_exact", "reminders_upcoming"))
 
     def test_semantic_routes(self):
         for phrase, kind in (
