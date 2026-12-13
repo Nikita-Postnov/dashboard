@@ -102,7 +102,7 @@ git fetch origin "$branch"
 test "$(git rev-parse FETCH_HEAD)" = "$target"
 git merge-base --is-ancestor "$previous" "$target"
 while IFS= read -r path; do
-    case "$path" in android-app/build-direct-release.sh|android_app_api.py|android_telegram_api.py|android_telegram_ui.js|npcore_telegram_bridge.py|user_telegram_commands.py|test_android_adaptive_icon.py|test_android_telegram_native_privacy.py|test_android_user_manifest.py|test_android_telegram_ui.cjs|test_android_recording.py|scripts/deploy_npcore_recording_trim.sh) ;; *) echo "Unexpected changed path: $path"; exit 1;; esac
+    case "$path" in android-app/build-direct-release.sh|android_app_api.py|android_telegram_api.py|android_telegram_ui.js|npcore_telegram_bridge.py|user_telegram_commands.py|test_android_adaptive_icon.py|test_android_telegram_native_privacy.py|test_android_user_manifest.py|test_android_user_pilot.py|test_android_telegram_ui.cjs|test_android_recording.py|scripts/deploy_npcore_recording_trim.sh) ;; *) echo "Unexpected changed path: $path"; exit 1;; esac
 done < <(git diff --name-only "$previous" "$target")
 owner_hash=$(sha256sum "$owner_apk" | cut -d' ' -f1)
 user_hash=$(sha256sum "$user_apk" | cut -d' ' -f1)
