@@ -344,6 +344,8 @@ class Bridge:
         self.changed = asyncio.Event()
         self.watchers = 0
         self.transcripts = {}
+        self.incoming_activity = {}
+        self.verified_owner = None
         self.searching = False
         self.transcribing = False
 
@@ -354,6 +356,33 @@ class Bridge:
         previous.set()
 
     async def on_update(self, update):
+        if type(update).__name__ == "UpdateUserTyping":
+            try:
+                owner = self.verified_owner
+                uid = getattr(update, "user_id", None)
+                if type(owner) is not int or type(uid) is not int or uid <= 0 or uid == owner:
+                    return
+                key = (owner, str(uid))
+                if not selected(self.directory, owner, key[1]):
+                    self.incoming_activity.pop(key, None)
+                    return
+                action = type(getattr(update, "action", None)).__name__
+                kind = {"SendMessageTypingAction": "typing", "SendMessageRecordAudioAction": "recording_audio",
+                        "SendMessageRecordRoundAction": "recording_video", "SendMessageRecordVideoAction": "recording_video"}.get(action)
+                now = time.monotonic()
+                self.incoming_activity = {k: v for k, v in self.incoming_activity.items() if v[1] > now}
+                if kind:
+                    value = (kind, now + 6)
+                    self.incoming_activity[key] = value
+                    def expire():
+                        if self.incoming_activity.get(key) == value:
+                            self.incoming_activity.pop(key, None)
+                    asyncio.get_running_loop().call_later(6, expire)
+                else:
+                    self.incoming_activity.pop(key, None)
+            except Exception:
+                pass
+            return
         if type(update).__name__ == "UpdateTranscribedAudio":
             try:
                 from telethon.utils import get_peer_id
@@ -377,7 +406,7 @@ class Bridge:
             'UpdateReadChannelOutbox', 'UpdateMessageReactions', 'UpdatePinnedMessages',
             'UpdatePinnedChannelMessages', 'UpdateShortMessage', 'UpdateShortChatMessage',
             'UpdateNewScheduledMessage', 'UpdateDeleteScheduledMessages', 'UpdateUserName',
-            'UpdateUserPhoto', 'UpdateDialogPinned', 'UpdatePinnedDialogs', 'UpdateFolderPeers'
+            'UpdateUserPhoto', 'UpdateDialogPinned', 'UpdatePinnedDialogs', 'UpdateFolderPeers', 'UpdateDialogUnreadMark'
         }:
             self.invalidate()
 
@@ -439,7 +468,7 @@ class Bridge:
                 setattr(self, flag, False)
         async with self.lock:
             result = await self._dispatch(req)
-            if req.get('op') in ('send', 'edit', 'read', 'delete', 'upload', 'album', 'react', 'pin', 'schedule', 'forward', 'forward_many'):
+            if req.get('op') in ('send', 'edit', 'read', 'mark_unread', 'delete', 'upload', 'album', 'react', 'pin', 'schedule', 'forward', 'forward_many'):
                 self.invalidate()
             return result
 
@@ -519,17 +548,26 @@ class Bridge:
         me = await self.client.get_me()
         if type(owner) is not int or owner <= 0 or not me or me.id != owner or me.bot:
             raise Denied()
+        if self.verified_owner != owner:
+            self.incoming_activity.clear()
+            self.verified_owner = owner
         op = req.get("op")
         if op == "identity":
             return {"owner": owner}
         if op == "search_selected":
             return await self.search_selected(owner, req)
-        if op not in ("catalog", "history", "search", "transcribe", "send", "edit", "read", "delete", "upload", "download", "preview", "forward", "avatar", "react", "pin", "first_unread", "schedule", "album", "forward_many"):
+        if op not in ("catalog", "history", "search", "transcribe", "send", "edit", "read", "delete", "upload", "download", "preview", "forward", "avatar", "react", "pin", "first_unread", "schedule", "album", "forward_many", "mark_unread", "pinned_messages", "peer_profile", "activity"):
             raise ValueError()
         peer = req.get("peer")
         if op != "catalog":
             if type(peer) is not str or len(peer) > 20 or not selected(self.directory, owner, peer):
                 raise Denied()
+        if op == "activity":
+            if peer == str(owner) or not peer.isdigit():
+                return {"activity": None}
+            value = self.incoming_activity.get((owner, peer))
+            remaining = value[1] - time.monotonic() if value else 0
+            return {"activity": {"kind": value[0], "ttl_ms": int(remaining * 1000)} if remaining > 0 else None}
         dialogs = []
         chosen = selected_peers(self.directory, owner) if op == "catalog" else set()
         self_peer = str(owner)
@@ -557,6 +595,8 @@ class Bridge:
                                 "last_out": bool(last.out)})
                 if ident in chosen:
                     state = getattr(d, "dialog", None)
+                    if ident != self_peer and getattr(state, "unread_mark", False):
+                        row["unread_mark"] = True
                     outbox = getattr(state, "read_outbox_max_id", None)
                     if last and last.out and type(outbox) is int:
                         row["last_read"] = last.id <= outbox
@@ -587,13 +627,39 @@ class Bridge:
             still_chosen = selected_peers(self.directory, owner)
             for row in dialogs:
                 if row["peer_id"] not in still_chosen:
-                    for key in ("last_text", "last_date", "last_out", "avatar_key", "last_read", "kind", "presence"):
+                    for key in ("last_text", "last_date", "last_out", "avatar_key", "last_read", "kind", "presence", "unread_mark"):
                         row.pop(key, None)
             return {"owner": owner, "dialogs": dialogs}
         if peer == self_peer:
             entity = "me"
         if entity is None or not selected(self.directory, owner, peer):
             raise Denied()
+        if op == "mark_unread":
+            if peer == self_peer or req.get("confirm") is not True:
+                raise ValueError()
+            from telethon import functions, types
+            result = await self.client(functions.messages.MarkDialogUnreadRequest(
+                peer=types.InputDialogPeer(peer=entity), unread=True))
+            if result is not True:
+                raise ValueError()
+            return {"ok": True}
+        if op == "peer_profile":
+            if peer == self_peer:
+                return {"title": "Избранное", "kind": "saved"}
+            ent = profile_entity
+            kind = "channel" if getattr(ent, "broadcast", False) else "group" if peer.startswith("-") else "bot" if getattr(ent, "bot", False) else "private"
+            name = getattr(ent, "title", None) or " ".join(str(getattr(ent, k, "") or "") for k in ("first_name", "last_name")).strip()
+            username = getattr(ent, "username", None)
+            return {"title": name[:256], "kind": kind, "username": username[:64] if isinstance(username, str) else None,
+                    "presence": user_presence(ent, peer), "verified": bool(getattr(ent, "verified", False))}
+        if op == "pinned_messages":
+            from telethon import types
+            offset = number(req.get("offset", 0), 0, 2147483647)
+            rows = await self.client.get_messages(entity, limit=30, offset_id=offset, filter=types.InputMessagesFilterPinned)
+            if not selected(self.directory, owner, peer):
+                raise Denied()
+            return {"messages": [{"id": m.id, "text": short_message(m), "date": m.date.isoformat() if m.date else None}
+                                 for m in rows if m and str(m.chat_id) == peer], "more": len(rows) == 30}
         if op == "transcribe":
             return await self.transcribe_voice(owner, peer, entity, req)
         if op == "avatar":
@@ -858,7 +924,6 @@ class Bridge:
                     "read_inbox_max_id": inbox if type(inbox) is int else None,
                     **({"presence": user_presence(profile_entity, peer)} if peer != self_peer else {})}
         if op == "schedule":
-            import time
             from datetime import datetime, timezone
             body = req.get("text")
             at = req.get("at")
@@ -900,6 +965,14 @@ class Bridge:
         if read_locked(self.directory, owner):
             raise Denied()
         await self.client.send_read_acknowledge(entity, max_id=mid)
+        if getattr(dialog_state, "unread_mark", False):
+            if not selected(self.directory, owner, peer) or read_locked(self.directory, owner):
+                raise Denied()
+            from telethon import functions, types
+            result = await self.client(functions.messages.MarkDialogUnreadRequest(
+                peer=types.InputDialogPeer(peer=entity), unread=False))
+            if result is not True:
+                raise ValueError()
         return {"ok": True}
 
     async def handle(self, reader, writer):

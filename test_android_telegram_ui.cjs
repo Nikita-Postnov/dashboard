@@ -14,7 +14,7 @@ function setup(owner=true,attachments=[],options={}){
   let privacy={read_lock:false,hide_previews:false,notifications:'hidden',...(options.privacy||{})};
   let revision='a'.repeat(32),watchPending=null,failOnce=!!options.failOnce,failUploadOnce=!!options.failUploadOnce;const receipts=new Set();
   function updateRevision(){revision=revision==='a'.repeat(32)?'b'.repeat(32):'a'.repeat(32);if(watchPending){const resolve=watchPending;watchPending=null;resolve({revision});}}
-  let listUnread=options.listRead?3:1,listLastId=options.listRead?250:10;
+  let listUnread=options.initialUnread??(options.listRead?3:1),listLastId=options.listRead?250:10,manualUnread=false;
   const savedDrafts={},archived=new Set();let selected=[], messages=[{id:10,text:'<img src=x onerror=alert(1)>',out:false,date:'2026-12-11T12:00:00Z',sender_id:'11',media:false},...attachments];
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
@@ -33,7 +33,7 @@ function setup(owner=true,attachments=[],options={}){
     if(req.op==='link_begin')linkState='pending';
     if(req.op==='link_cancel'||req.op==='link_disconnect')linkState='disconnected';
     if(req.op.startsWith('link_'))return {ok:true,json:async()=>({state:linkState,...(linkState==='pending'?{qr:Array(25).fill('1'.repeat(25)),ttl_ms:options.qrTTL??30000}:{})})};
-    if(req.op==='list')data={selected,...(options.watch?{watch:true}:{}),...((options.outgoing||options.userChats)?{outgoing_ids:true}:{}),...(options.privacy?{privacy}:{}),...(options.chats3?{chats3:true,archived:[...archived]}:{})};
+    if(req.op==='list')data={selected,...(options.watch?{watch:true}:{}),...((options.outgoing||options.userChats)?{outgoing_ids:true}:{}),...(options.privacy?{privacy}:{}),...(options.chats3?{chats3:true,archived:[...archived]}:{}),...(options.chats8?{chats8:true}:{})};
     if(req.op==='archive'){if(req.enabled)archived.add(req.peer);else archived.delete(req.peer);}
     if(req.op==='search_selected')data={matches:req.peers.map(peer_id=>({peer_id,id:10,text:'synthetic search',date:'2026-12-11T12:00:00Z'})),failed:[],capped:[]};
     if(req.op==='transcribe')data={text:'synthetic voice',pending:false};
@@ -43,16 +43,20 @@ function setup(owner=true,attachments=[],options={}){
     }
     if(req.op==='drafts')data={drafts:savedDrafts};
     if(req.op==='save_draft'){if(req.text)savedDrafts[req.peer]=req.text;else delete savedDrafts[req.peer];}
-    if(req.op==='catalog')data={dialogs:[{peer_id:'42',title:'Избранное',unread:0,is_saved:true},{peer_id:'11',title:'Test chat',unread:listUnread,last_id:options.listRead?listLastId:Math.max(...messages.map(m=>m.id)),...(selected.some(x=>x.peer_id==='11')?{avatar_key:'123',...(options.presence?{presence:options.presence}: {})}:{})},{peer_id:'12',title:'Other chat',unread:0}]};
+    if(req.op==='catalog')data={dialogs:[{peer_id:'42',title:'Избранное',unread:0,is_saved:true},{peer_id:'11',title:'Test chat',unread:listUnread,...(manualUnread?{unread_mark:true}:{}),last_id:options.listRead?listLastId:Math.max(...messages.map(m=>m.id)),...(selected.some(x=>x.peer_id==='11')?{avatar_key:'123',...(options.presence?{presence:options.presence}: {})}:{})},{peer_id:'12',title:'Other chat',unread:0}]};
     if(req.op==='add')selected.push({peer_id:req.peer,notifications:true});
     if(req.op==='remove')selected=selected.filter(x=>x.peer_id!==req.peer);
     if(req.op==='notifications'){if(options.failNotification)return {ok:false,status:503};selected.find(x=>x.peer_id===req.peer).notifications=req.enabled;}
     if(req.op==='history'||req.op==='search'){if(options.beforeHistory)await options.beforeHistory(req);data={messages:options.historyWindows?messages.filter(m=>!req.offset||m.id<req.offset).sort((a,b)=>a.id-b.id).slice(-(req.limit||30)):messages,read_outbox_max_id:11,read_inbox_max_id:9,...(Object.hasOwn(options,'presence')?{presence:options.presence}:{})};}
+    if(req.op==='activity'){assert.ok(selected.some(x=>x.peer_id===req.peer));data={activity:options.activity||null};}
+    if(req.op==='mark_unread'){assert.equal(req.confirm,true);assert.ok(selected.some(x=>x.peer_id===req.peer));manualUnread=true;data={ok:true};}
+    if(req.op==='pinned_messages'){assert.equal(req.peer,'11');data={messages:[{id:10,text:'<img src=x onerror=alert(1)>',date:'2026-12-11T12:00:00Z'}],more:false};}
+    if(req.op==='peer_profile'){assert.equal(req.peer,'11');data={title:'Synthetic profile',kind:'private',username:'test_user',verified:true,presence:{kind:'recently'}};}
     if(req.op==='read'){
       assert.equal(req.peer,'11');assert.equal(req.message_id,options.listRead?listLastId:Math.max(...messages.map(m=>m.id)));
       if(options.beforeRead)await options.beforeRead(req);
       if(options.failRead||privacy.read_lock)return {ok:false,status:403};
-      listUnread=options.newUnreadAfterRead?1:0;if(options.newUnreadAfterRead)listLastId++;
+      manualUnread=false;listUnread=options.newUnreadAfterRead?1:0;if(options.newUnreadAfterRead)listLastId++;
       data={ok:true};updateRevision();
     }
     if(req.op==='first_unread')data={message_id:10};
@@ -1406,6 +1410,52 @@ test('presence appears in selected private chat header and list, both APKs, with
       await press('Test chat · 1 непрочитанных');
       assert.equal(w.document.querySelector('.nt-subtitle').textContent,'Telegram');
       assert.ok(!calls.some(x=>x.op==='read'));
+    }finally{dom.window.close();}
+  }
+});
+
+test('Chats 8 incoming activity, pinned messages and profile are scoped and never implicitly mark read, both editions',async()=>{
+  for(const userChats of [false,true]){
+    const options={userChats,linkState:'connected',chats8:true,initialUnread:0,activity:{kind:'typing',ttl_ms:5000},privacy:{}};
+    const ctx=setup(true,[],options);const {dom,w,press,calls}=ctx;
+    try{
+      await chats6List(ctx,false);
+      await press('Test chat · 0 непрочитанных');
+      assert.equal(w.document.querySelector('.nt-subtitle').textContent,'печатает…');
+      assert.ok(calls.some(x=>x.op==='activity'&&x.peer==='11'));
+      await press('Меню чата');await press('Закреплённые сообщения');
+      let overlay=w.document.querySelector('.nt-media-library');
+      assert.ok(overlay.textContent.includes('<img src=x onerror=alert(1)>'));
+      assert.equal(overlay.querySelector('img'),null);
+      assert.ok(calls.some(x=>x.op==='pinned_messages'&&x.peer==='11'&&x.offset===0));
+      await press('Закрыть',overlay);
+      await press('Меню чата');await press('Информация о чате');
+      overlay=w.document.querySelector('.nt-media-library');
+      assert.ok(overlay.textContent.includes('@test_user'));
+      assert.ok(overlay.textContent.includes('был(а) недавно'));
+      await press('Закрыть',overlay);
+      w.dispatchEvent(new w.Event('offline'));
+      assert.notEqual(w.document.querySelector('.nt-subtitle').textContent,'печатает…');
+      assert.ok(!calls.some(x=>x.op==='read'||x.op==='set_typing'));
+    }finally{dom.window.close();}
+  }
+});
+test('Chats 8 manual unread uses Telegram mark, remains in unread filter and respects explicit read lock',async()=>{
+  for(const userChats of [false,true]){
+    const ctx=setup(true,[],{userChats,linkState:'connected',chats8:true,initialUnread:0,privacy:{read_lock:true}});const {dom,w,press,calls,find}=ctx;
+    try{
+      await chats6List(ctx,false);
+      await press('Test chat · 0 непрочитанных');
+      await press('Меню чата');await press('Пометить как непрочитанное');
+      assert.deepEqual(calls.filter(x=>x.op==='mark_unread'),[{op:'mark_unread',peer:'11',confirm:true}]);
+      const row=find('Test chat · 0 непрочитанных · отмечен непрочитанным');
+      assert.ok(row.querySelector('.nt-unread-manual'));
+      await press('Непрочитанные');assert.equal(row.hidden,false);
+      row.dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+      await press('Пометить как прочитанное');assert.ok(find('Открыть настройки конфиденциальности'));
+      await press('Отмена');
+      assert.ok(!calls.some(x=>x.op==='read'));
+      assert.ok(row.querySelector('.nt-unread-manual'));
     }finally{dom.window.close();}
   }
 });

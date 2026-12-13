@@ -365,3 +365,104 @@ def test_presence_is_private_scoped_and_preserves_telegram_precision(tmp_path):
         assert "presence" not in rows["11"]
         assert not any(x[0] == "read" for x in c.calls)
     asyncio.run(scenario())
+
+
+def test_chats8_incoming_activity_is_ephemeral_and_scoped(tmp_path):
+    directory = tmp_path / "private"
+    store = A.Selection(42, 42, directory)
+    store.add("11", {"11", "12"})
+    c = Client()
+    def update(uid, action):
+        return type("UpdateUserTyping", (), {"user_id": uid, "action": type(action, (), {})()})()
+    async def scenario():
+        b = B.Bridge(c, directory)
+        async def activity(peer="11", owner=42):
+            return await b.dispatch({"owner":owner,"op":"activity","peer":peer})
+        assert await activity() == {"activity":None}
+        await b.on_update(update(12, "SendMessageTypingAction"))
+        await b.on_update(update(42, "SendMessageTypingAction"))
+        assert not b.incoming_activity
+        await b.on_update(update(11, "SendMessageTypingAction"))
+        a = (await activity())["activity"]
+        assert a["kind"] == "typing" and 0 < a["ttl_ms"] <= 6000
+        await b.on_update(update(11, "SendMessageRecordAudioAction"))
+        assert (await activity())["activity"]["kind"] == "recording_audio"
+        await b.on_update(update(11, "SendMessageRecordRoundAction"))
+        assert (await activity())["activity"]["kind"] == "recording_video"
+        await b.on_update(update(11, "SendMessageCancelAction"))
+        assert await activity() == {"activity":None}
+        b.incoming_activity[(42,"11")] = ("typing", B.time.monotonic()-1)
+        assert await activity() == {"activity":None}
+        with pytest.raises(B.Denied):
+            await activity("12")
+        with pytest.raises(B.Denied):
+            await activity(owner=43)
+        store.remove("11")
+        with pytest.raises(B.Denied):
+            await activity()
+        await b.on_update(update(11,"SendMessageTypingAction"))
+        assert not b.incoming_activity
+        assert c.calls == []
+    asyncio.run(scenario())
+
+
+def test_chats8_unread_pins_profile_and_read_lock(tmp_path):
+    from telethon import functions, types
+    directory = tmp_path / "private"
+    store = A.Selection(42, 42, directory)
+    store.add("11", {"11", "12"})
+    class Chats8Client(Client):
+        def __init__(self):
+            super().__init__()
+            self.state = NS(unread_mark=False)
+        async def iter_dialogs(self, **kw):
+            yield NS(id=11, name="Selected", unread_count=0, input_entity=types.InputPeerUser(11,123),
+                     entity=NS(id=11,first_name="Synthetic",last_name="Person",username="test_user",phone="secret",bot=False),
+                     dialog=self.state,message=msg(11))
+            yield NS(id=12,name="Other",unread_count=0,input_entity=12)
+        async def __call__(self, request):
+            assert isinstance(request, functions.messages.MarkDialogUnreadRequest)
+            assert request.peer.peer.user_id == 11
+            self.state.unread_mark = request.unread
+            self.calls.append(("unread_mark",request.unread))
+            return True
+        async def get_messages(self, entity, **kw):
+            if "filter" in kw:
+                assert kw["filter"] is types.InputMessagesFilterPinned
+                assert kw["limit"] == 30
+                return [msg(11,mid=9,text="pinned"),msg(12,mid=8,text="other private")]
+            return self.old
+    c = Chats8Client()
+    async def scenario():
+        b = B.Bridge(c,directory)
+        async def call(op,peer="11",owner=42,**args):
+            return await b.dispatch({"owner":owner,"op":op,"peer":peer,**args})
+        for op,args in [("peer_profile",{}),("pinned_messages",{"offset":0}),("mark_unread",{"confirm":True})]:
+            with pytest.raises(B.Denied):
+                await call(op,peer="12",**args)
+            with pytest.raises(B.Denied):
+                await call(op,owner=43,**args)
+        profile = await call("peer_profile")
+        assert profile["username"] == "test_user"
+        assert profile["title"] == "Synthetic Person"
+        assert "phone" not in profile and "secret" not in str(profile)
+        pins = await call("pinned_messages",offset=0)
+        assert [x["id"] for x in pins["messages"]] == [9]
+        assert not pins["more"]
+        with pytest.raises(ValueError):
+            await call("pinned_messages",offset=-1)
+        with pytest.raises(ValueError):
+            await call("mark_unread")
+        assert c.calls == []
+        store.set_privacy(True,False,"hidden")
+        assert await call("mark_unread",confirm=True) == {"ok":True}
+        rows = (await b.dispatch({"owner":42,"op":"catalog"}))["dialogs"]
+        assert next(x for x in rows if x["peer_id"]=="11")["unread_mark"] is True
+        with pytest.raises(B.Denied):
+            await call("read",message_id=9)
+        assert c.calls == [("unread_mark",True)]
+        store.set_privacy(False,False,"hidden")
+        assert await call("read",message_id=9) == {"ok":True}
+        assert c.calls[-1] == ("unread_mark",False)
+        assert not c.state.unread_mark
+    asyncio.run(scenario())

@@ -181,6 +181,8 @@ def register(app, ns):
                 "send": {"peer", "text", "reply_to", "format", "request_id"},
                 "edit": {"peer", "text", "message_id", "format"},
                 "read": {"peer", "message_id"},
+                "mark_unread": {"peer", "confirm"}, "pinned_messages": {"peer", "offset"},
+                "peer_profile": {"peer"}, "activity": {"peer"},
                 "delete": {"peer", "message_id", "confirm"},
                 "upload": {"peer", "name", "base64", "text", "voice", "reply_to", "force_document", "request_id", "capture", "trim"},
                 "album": {"peer", "files", "text", "reply_to", "request_id"},
@@ -198,10 +200,10 @@ def register(app, ns):
                 raise ValueError()
             if "peer" in permitted[op]:
                 access.peer_id(data.get("peer"))
-            if op == "watch":
-                if set(data) != {"since"}:
+            if op in ("watch", "activity"):
+                if set(data) != ({"since"} if op == "watch" else {"peer"}):
                     raise ValueError()
-                result = await rpc(owner, "watch", **data)
+                result = await rpc(owner, op, **data)
                 if await access.require_owner(request, ns) != owner:
                     raise HTTPException(403, "Только для владельца")
                 return JSONResponse(result, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
@@ -210,7 +212,7 @@ def register(app, ns):
             if op == "list":
                 result = {"selected": await asyncio.to_thread(store.list), "watch": True, "outgoing_ids": True,
                           "privacy": await asyncio.to_thread(store.privacy),
-                          "archived": await asyncio.to_thread(store.archived), "chats3": True}
+                          "archived": await asyncio.to_thread(store.archived), "chats3": True, "chats8": True}
             elif op == "archive":
                 await asyncio.to_thread(store.set_archive, data["peer"], data["enabled"])
                 result = {"ok": True}
