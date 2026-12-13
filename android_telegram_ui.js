@@ -452,6 +452,7 @@
   let watchAvailable=false,watchController=null,watchRevision=null,watchGeneration=0,watchTimer=null,watchBackoff=1000,dirty=false,lastRefresh=0;
   function refreshLive(force=false){
     if(!dialog.open||document.hidden||window.NPCoreAndroidUid!==nativeOwner)return;
+    if(viewer?.classList.contains('nt-photo-editor')||viewer?.classList.contains('nt-media-library'))return;
     if(force||Date.now()-lastRefresh>=60000)dirty=true;
     if(!dirty)return;
     if(mode==='list'&&listRequest===null){dirty=false;lastRefresh=Date.now();void refreshList();}
@@ -888,7 +889,7 @@
     try{
       ctx=new Audio();waveformContexts.add(ctx);
       const decoded=await ctx.decodeAudioData(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
-      if(!live()||!decoded.length||decoded.duration>600)return null;
+      if(!live()||!decoded.length||!Number.isFinite(decoded.duration)||decoded.duration>600)return null;
       const peaks=Array(64).fill(0),stride=Math.max(1,Math.floor(decoded.length/64000));
       for(let c=0;c<Math.min(decoded.numberOfChannels,2);c++){const data=decoded.getChannelData(c);for(let i=0;i<data.length;i+=stride){const b=Math.min(63,Math.floor(i/data.length*64));peaks[b]=Math.max(peaks[b],Math.abs(data[i]));}}
       const max=Math.max(...peaks,0.00001);
@@ -1017,7 +1018,7 @@
     if(mode!=='chat'||busy||preparingUpload||recording||recordRequest||!peer)return;
     const g=epoch,p=peer;closeViewer();
     const overlay=el('div',undefined,'nt-media-library'),head=el('div',undefined,'nt-row'),tabs=el('div',undefined,'nt-media-tabs'),list=el('div',undefined,'nt-library-list'),notice=el('div','','nt-meta');
-    const loaded=new Map(),urls=new Set();let category='photo',offset=0,done=false,loading=false,renderVersion=0,dead=false,bytesUsed=0;
+    const loaded=new Map(),urls=new Set();let category='photo',offset=0,done=false,loading=false,renderVersion=0,dead=false,bytesUsed=0,scanned=0;
     const live=()=>!dead&&active(g)&&peer===p&&viewer===overlay;
     function cleanup(){dead=true;for(const m of overlay.querySelectorAll('audio,video'))try{m.pause();m.removeAttribute('src');}catch(_){}for(const url of urls)URL.revokeObjectURL(url);urls.clear();loaded.clear();}
     function clearPreviews(){for(const m of list.querySelectorAll('audio,video'))try{m.pause();m.removeAttribute('src');}catch(_){}for(const url of urls)URL.revokeObjectURL(url);urls.clear();bytesUsed=0;}
@@ -1045,6 +1046,14 @@
             }catch(e){if(live()&&v===renderVersion){notice.textContent=e.message;preview.disabled=false;}}
           });item.append(preview);
         }
+        if(category==='link'){
+          const links=[...new Set((String(m.text||'').match(/https?:\/\/[^\s<>]+/gi)||[]).slice(0,10))];
+          for(const link of links){
+            let parsed;try{parsed=new URL(link);}catch(_){continue;}
+            if(!['http:','https:'].includes(parsed.protocol))continue;
+            const copy=action('Копировать ссылку',async()=>{if(!live())return;try{await navigator.clipboard.writeText(link);if(live())notice.textContent='Ссылка скопирована';}catch(_){if(live())notice.textContent='Не удалось скопировать ссылку';}});copy.title=link;item.append(el('div',link,'nt-meta'),copy);
+          }
+        }
         item.append(jump);list.append(item);
       }
       if(!list.children.length)list.append(el('div','В загруженной истории ничего нет.','nt-meta'));
@@ -1056,10 +1065,12 @@
         const r=await rpc('history',{peer:p,limit:30,offset});
         if(!live())return;
         const page=Array.isArray(r.messages)?r.messages.filter(m=>Number.isSafeInteger(m.id)&&m.id>0&&(!offset||m.id<offset)):[];
+        if(loaded.size>=300&&page.length)loaded.clear();
         for(const m of page)loaded.set(m.id,m);
         const next=page.length?Math.min(...page.map(m=>m.id)):0;
-        done=page.length<30||!next||loaded.size>=300;offset=next;
-        render();notice.textContent='Просмотрено сообщений: '+loaded.size+(done&&loaded.size>=300?' · достигнут лимит сеанса':'');
+        done=page.length<30||!next;offset=next;scanned+=page.length;
+        render();notice.textContent='Просмотрено сообщений: '+scanned+' · в текущей части: '+loaded.size;
+        more.textContent=loaded.size>=300?'Следующая часть истории':'Загрузить ещё сообщения';
       }catch(e){if(live())notice.textContent=e.message;}
       finally{loading=false;if(live()){more.disabled=false;more.hidden=done;}}
     }
@@ -1276,9 +1287,9 @@
 
   let trimVisualCleanup=null;
   function releaseLocalPreview(){trimVisualCleanup?.();trimVisualCleanup=null;recordedTrim=null;fileChip?.classList.remove('nt-recording-draft');const media=fileChip?.querySelector('audio,video');if(media){try{if(!media.paused)media.pause();media.removeAttribute('src');}catch(_){}}if(localPreviewUrl){URL.revokeObjectURL(localPreviewUrl);localPreviewUrl=null;}}
-  function clearFile(){releaseLocalPreview();albumFiles=[];forceDocument=false;selectedFile=null;recordedKind=null;if(file)file.value='';if(fileChip){fileChip.replaceChildren();fileChip.hidden=true;fileChip.style.flexWrap='';}if(input)input.placeholder='Сообщение';resizeComposer();}
+  function clearFile(){if(viewer?.classList.contains('nt-photo-editor'))closeViewer();releaseLocalPreview();albumFiles=[];forceDocument=false;selectedFile=null;recordedKind=null;if(file)file.value='';if(fileChip){fileChip.replaceChildren();fileChip.hidden=true;fileChip.style.flexWrap='';}if(input)input.placeholder='Сообщение';resizeComposer();}
   function chooseFile(f){
-    if(!f)return;if(!f.size||f.size>MAX_FILE){status.textContent='Размер файла должен быть от 1 байта до 8 МиБ.';clearFile();return;}
+    if(viewer?.classList.contains('nt-photo-editor'))closeViewer();if(!f)return;if(!f.size||f.size>MAX_FILE){status.textContent='Размер файла должен быть от 1 байта до 8 МиБ.';clearFile();return;}
     releaseLocalPreview();albumFiles=[];forceDocument=false;recordedKind=null;selectedFile=f;fileChip.replaceChildren();fileChip.style.flexWrap='';
     if(f.size<=MAX_PREVIEW&&['image/jpeg','image/png','image/gif','image/webp'].includes(f.type)){try{localPreviewUrl=URL.createObjectURL(f);const img=el('img');img.src=localPreviewUrl;img.alt='Предпросмотр';img.style.cssText='width:44px;height:44px;border-radius:6px;object-fit:cover';fileChip.append(img);}catch(_){releaseLocalPreview();}}
     fileChip.append(el('span',f.name+' · '+Math.ceil(f.size/1024)+' КиБ'),icon('close','Убрать вложение',clearFile));if(String(f.type).startsWith('image/')){const original=action('Как фото',()=>{forceDocument=!forceDocument;original.textContent=forceDocument?'Как файл':'Как фото';});fileChip.append(original);if(['image/jpeg','image/png','image/webp'].includes(f.type))fileChip.append(action('Редактировать фото',()=>openPhotoEditor(f)));}fileChip.hidden=false;input.placeholder='Подпись (необязательно)';status.textContent='';resizeComposer();
@@ -1374,7 +1385,7 @@
   function chooseFiles(files){const all=Array.from(files||[]);if(all.length<=1){chooseFile(all[0]);return;}if(all.length>10||all.some(f=>!f.size||!['image/jpeg','image/png'].includes(f.type))||all.reduce((n,f)=>n+f.size,0)>MAX_FILE){status.textContent='Альбом: 2–10 JPEG/PNG, суммарно до 8 МиБ.';clearFile();return;}clearFile();albumFiles=all;selectedFile=all[0];fileChip.append(el('span','Альбом: '+all.length+' фото'),icon('close','Убрать вложение',clearFile));fileChip.hidden=false;input.placeholder='Подпись (необязательно)';status.textContent='';resizeComposer();}
   let localUpload=null;
   function cancelLocalUpload(){
-    const job=localUpload;if(!job)return;job.cancelled=true;job.reader?.abort();job.panel.remove();localUpload=null;preparingUpload=false;
+    const job=localUpload;if(!job)return;job.cancelled=true;try{job.reader?.abort();}catch(_){}job.panel.remove();localUpload=null;preparingUpload=false;
   }
   function beginLocalUpload(g){
     cancelLocalUpload();
@@ -1388,8 +1399,9 @@
   function readUploadBytes(f,job,base=0,total=f.size){
     return new Promise((resolve,reject)=>{
       if(job.cancelled||localUpload!==job){reject(Error('Отменено'));return;}
-      const reader=new FileReader();job.reader=reader;
       const progress=n=>{if(localUpload!==job||job.cancelled)return;const percent=Math.min(100,Math.round((base+n)/Math.max(1,total)*100));job.bar.value=percent;job.label.textContent='Подготовка · '+percent+'%';};
+      if(!(f instanceof Blob)&&typeof f.arrayBuffer==='function'){Promise.resolve().then(()=>f.arrayBuffer()).then(buf=>{progress(f.size);resolve(buf);},reject);return;}
+      const reader=new FileReader();job.reader=reader;
       reader.onprogress=e=>progress(e.loaded);reader.onload=()=>{job.reader=null;progress(f.size);resolve(reader.result);};
       reader.onerror=()=>{job.reader=null;reject(Error('Не удалось прочитать файл.'));};reader.onabort=()=>{job.reader=null;reject(Error('Отменено'));};
       reader.readAsArrayBuffer(f);
