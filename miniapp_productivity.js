@@ -376,54 +376,89 @@
   const ruleNames = {
     'budget_percent:80':'Достигнуто 80% бюджета',
     'budget_percent:100':'Достигнут лимит бюджета',
-    'high_overdue:1':'Просрочена важная задача'
+    'high_overdue:1':'Просрочена важная задача',
+    'all_overdue:1':'Просрочена любая задача',
+    'daily_summary:480':'Ежедневная сводка задач'
   };
+  function ruleTime(value) {
+    return String(Math.floor(value/60)).padStart(2,'0')+':'+String(value%60).padStart(2,'0');
+  }
   async function renderRules(host, identity) {
     host.appendChild($('h4','Контроль и уведомления'));
-    host.appendChild($('p',
-      'Включённые правила проверяются автоматически каждую минуту. '+
+    host.appendChild($('p','Включённые правила проверяются автоматически каждую минуту. '+
       'События появляются в журнале MiniApp; сообщения в Telegram и push-уведомления не отправляются.',
       'np-productivity-muted'));
     const selection=select(Object.entries(ruleNames));
-    host.appendChild(row(
-      field('Какое условие отслеживать',selection,
-        'Например, потрачено 80% бюджета или просрочена важная задача.'),
-      button('Добавить правило',()=>perform(async()=>{
-        const [kind,raw]=selection.value.split(':');
-        await call('/api/productivity/rules','POST',{
-          kind,threshold:Number(raw)
-        });
-      }),true),
-      button('Проверить условия',()=>perform(async()=>{
-        const result=await call('/api/productivity/rules/check','POST');
-        return {note:'Новых событий: '+result.new_events};
-      }))
-    ));
-    host.appendChild($('p',
-      'Можно отключить правило или проверить условия прямо сейчас. Результаты сохраняются в журнале.',
-      'np-productivity-muted'));
-    const data=await call('/api/productivity/rules');
-    if(identity!==requests)return;
-    if(!data.rules.length)host.appendChild(card('Правил пока нет',
-      'Выбери условие выше и нажми «Добавить правило».'));
-    for(const rule of data.rules){
-      const el=card(ruleNames[rule.kind+':'+rule.threshold]||rule.kind,
-        rule.enabled?'Включено':'Выключено');
-      el.appendChild(button(rule.enabled?'Отключить':'Включить',
-        ()=>perform(async()=>{
-          await call('/api/productivity/rules/'+rule.id,'PATCH',{enabled:!rule.enabled});
-        })));
-      el.appendChild(button('Удалить правило',()=>{
-        if(!window.confirm('Удалить правило и его историю?'))return;
-        perform(()=>call('/api/productivity/rules/'+rule.id,'DELETE'));
-      }));
-      host.appendChild(el);
+    const time=input('time','08:00');
+    const timeField=field('Время сводки (Москва)',time);
+    const enabled=input('checkbox');
+    const enabledLabel=$('label',' Включить сразу');
+    enabledLabel.prepend(enabled);
+    const preview=$('p','','np-productivity-muted');
+    preview.setAttribute('aria-live','polite');
+    function describe(){
+      timeField.hidden=!selection.value.startsWith('daily_summary:');
+      preview.textContent='Когда: '+ruleNames[selection.value]+
+        (timeField.hidden?'':' в '+time.value)+'. Действие: записать событие в журнал.';
     }
-    if(data.events.length)host.appendChild($('strong','Последние события правил'));
-    for(const event of data.events){
-      host.appendChild(card(event.message,
-        new Date(event.created_ts*1000).toLocaleString('ru-RU')));
+    selection.addEventListener('change',describe);
+    time.addEventListener('input',describe);
+    describe();
+    const status=$('p','','np-productivity-muted');
+    status.setAttribute('role','status');
+    const list=$('div');
+    let busy=false;
+    const owner=currentUser();
+    const valid=()=>identity===requests&&owner===currentUser()&&root?.open;
+    async function refresh(){
+      const data=await call('/api/productivity/rules');
+      if(!valid())return;
+      const nodes=[];
+      if(!data.rules.length)nodes.push(card('Правил пока нет','Выбери готовый сценарий выше.'));
+      for(const rule of data.rules){
+        const name=rule.kind==='daily_summary'?'Ежедневная сводка в '+ruleTime(rule.threshold):
+          ruleNames[rule.kind+':'+rule.threshold]||rule.kind;
+        const el=card(name,rule.enabled?'Включено':'Выключено');
+        el.appendChild(row(
+          button(rule.enabled?'Отключить':'Включить',()=>change(()=>call('/api/productivity/rules/'+rule.id,'PATCH',{enabled:!rule.enabled}))),
+          button('Удалить правило',()=>{
+            if(!window.confirm('Удалить правило и его историю?'))return;
+            change(()=>call('/api/productivity/rules/'+rule.id,'DELETE'));
+          })
+        ));
+        nodes.push(el);
+      }
+      if(data.events.length)nodes.push($('h4','Последние события правил'));
+      for(const event of data.events)nodes.push(card(event.message,new Date(event.created_ts*1000).toLocaleString('ru-RU')));
+      list.replaceChildren(...nodes);
     }
+    async function change(action){
+      if(busy||!valid())return;
+      busy=true;
+      status.textContent='Сохранение…';
+      try{
+        const result=await action();
+        if(!valid())return;
+        status.textContent=result.new_events==null?'Изменения сохранены':'Новых событий: '+result.new_events;
+        await refresh();
+      }catch(e){if(valid())status.textContent=e.message||'Не удалось выполнить действие. Повтори попытку.';}
+      finally{busy=false;}
+    }
+    const add=button('Добавить правило',()=>{
+      const [kind,raw]=selection.value.split(':');
+      let threshold=Number(raw);
+      if(kind==='daily_summary'){
+        if(!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time.value)){
+          status.textContent='Укажи время в формате ЧЧ:ММ.';return;
+        }
+        const [h,m]=time.value.split(':').map(Number);
+        threshold=h*60+m;
+      }
+      change(()=>call('/api/productivity/rules','POST',{kind,threshold,enabled:enabled.checked}));
+    },true);
+    host.append(field('Готовый сценарий',selection),timeField,enabledLabel,preview,
+      row(add,button('Проверить условия',()=>change(()=>call('/api/productivity/rules/check','POST')))),status,list);
+    await refresh();
   }
 
   async function renderAssignments(host, identity) {
