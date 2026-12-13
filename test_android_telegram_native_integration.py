@@ -20,10 +20,10 @@ def test_owner_native_components_and_shortcut_destinations():
     assert job.get(A+"permission") == "android.permission.BIND_JOB_SERVICE"
     shortcuts = ET.parse(APP / "res/xml/npcore_shortcuts.xml").getroot()
     assert {s.find("intent").get(A+"data") for s in shortcuts} == {
-        "npcore://quick/todo","npcore://quick/note","npcore://quick/reminder","npcore://quick/expense"}
+        "npcore://quick/todo","npcore://quick/note","npcore://quick/reminder","npcore://quick/expense","npcore://quick/chats"}
     assert all(s.find("intent").get(A+"targetPackage") == "ru.npcore.app" for s in shortcuts)
     release = (APP / "build-direct-release.sh").read_text()
-    assert 'for name in ("WIDGET", "ACTIONS", "LIVE_PERMISSIONS", "LIVE_SERVICE")' in release
+    assert 'for name in ("WIDGET", "LIVE_PERMISSIONS", "LIVE_SERVICE")' in release
     assert 'assert count == 1' in release
 
 
@@ -54,3 +54,21 @@ def test_widget_disclosure_opt_in_and_lock_invalidation():
     assert "TodayWidget.clear(activity)" in privacy
     assert 'result.getInt("tasks")' in widget and 'result.getInt("reminders")' in widget
     assert 'result.getString("text")' not in widget
+
+def test_user_shortcuts_never_target_owner_package():
+    shortcuts = ET.parse(APP / "res/xml/npcore_user_shortcuts.xml").getroot()
+    assert len(shortcuts) == 5
+    assert all(s.find("intent").get(A+"targetPackage") == "ru.npcore.user" for s in shortcuts)
+    assert any(s.find("intent").get(A+"data") == "npcore://quick/chats" for s in shortcuts)
+
+def test_notification_actions_require_workspace_and_account_binding():
+    job = (JAVA / "TelegramNotifyJob.java").read_text()
+    intake = (JAVA / "NativeIntake.java").read_text()
+    activity = (JAVA / "MainActivity.java").read_text()
+    assert 'PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_CANCEL_CURRENT' in job
+    assert 'actionIntent(c,selectedPeer,"reply",1,tag)' in job
+    assert 'actionIntent(c,selectedPeer,"read",2,tag)' in job
+    assert 'accountTag(saved).equals(intent.getStringExtra(NOTICE_ACCOUNT))' in intake
+    assert 'token!=null && !vaultVisible' in activity
+    assert 'if(nativeIntake!=null)nativeIntake.discard(); token = null' in activity
+    assert 'Api.request' not in intake
