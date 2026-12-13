@@ -372,7 +372,7 @@ test('daily summary uses selected time and explicit activation without resetting
     const add=[...f.root.querySelectorAll('button')].find(e=>e.textContent==='Добавить правило');
     add.click();await tick();await tick();
     const post=f.sent.find(x=>x.method==='POST'&&x.url==='/api/productivity/rules');
-    assert.deepEqual(post.body,{kind:'daily_summary',threshold:555,enabled:false});
+    assert.deepEqual(post.body,{kind:'daily_summary',threshold:555,action:'journal',enabled:false});
     assert.equal(f.root.querySelector('input[type=time]'),time);
     assert.equal(time.value,'09:15');
   }finally{f.dom.window.close();}
@@ -406,7 +406,22 @@ test('rule edit and preview retain form and only save through explicit PUT',asyn
     assert.deepEqual(f.sent.filter(x=>x.method==='POST').map(x=>x.url),['/api/productivity/rules/preview']);
     assert.equal(f.root.querySelector('input[type=number]'),threshold);
     btn('Сохранить правило').click();await tick();await tick();
-    assert.deepEqual(f.sent.find(x=>x.method==='PUT').body,{kind:'budget_percent',threshold:110});
+    assert.deepEqual(f.sent.find(x=>x.method==='PUT').body,{kind:'budget_percent',threshold:110,action:'journal'});
     assert.equal(f.root.querySelector('input[type=number]'),threshold);
+  }finally{f.dom.window.close();}
+});
+
+test('private reminder action requires explicit selection and never triggers on preview',async()=>{
+  const f=fixture();
+  try{
+    await f.open('rules');
+    const a=f.root.querySelector('[aria-label="Действие автоматизации"]');
+    assert.equal(a.value,'journal');
+    a.value='private_reminder';a.dispatchEvent(new f.w.Event('change'));
+    const btn=name=>[...f.root.querySelectorAll('button')].find(e=>e.textContent===name);
+    btn('Тест без запуска').click();await tick();await tick();
+    assert.equal(f.sent.filter(x=>x.method==='POST'&&x.url==='/api/productivity/rules').length,0);
+    btn('Добавить правило').click();await tick();await tick();
+    assert.equal(f.sent.find(x=>x.method==='POST'&&x.url==='/api/productivity/rules').body.action,'private_reminder');
   }finally{f.dom.window.close();}
 });
