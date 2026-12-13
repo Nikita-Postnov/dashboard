@@ -124,7 +124,7 @@
   const searchBar=el('div',undefined,'nt-search');searchBar.hidden=true;
   const body=el('div',undefined,'nt-list');
   const composer=el('div',undefined,'nt-composer');
-  const down=icon('down','К последним сообщениям',()=>{if(mode!=='chat'||busy)return;if(windowed){windowed=false;search='';if(searchBox)searchBox.value='';searchBar.hidden=true;history({replace:true});}else{body.scrollTop=body.scrollHeight;syncDown();}});down.classList.add('nt-down');down.hidden=true;
+  const down=icon('down','К последним сообщениям',()=>{if(mode!=='chat'||busy)return;if(windowed){delete comfort.positions[peer];saveComfort();windowed=false;search='';if(searchBox)searchBox.value='';searchBar.hidden=true;history({replace:true});}else{body.scrollTop=body.scrollHeight;rememberPosition();syncDown();}});down.classList.add('nt-down');down.hidden=true;
   dialog.append(top,searchBar,status,body,composer,down);document.body.append(dialog);
   let mode='',peer=null,epoch=0,busy=false,timer=null,rows=new Map(),oldest=0,reply=null,editing=null,search='',recording=null,stopGlobalSearch=null;
   const drafts=new Map(),draftPending=new Map(),draftVersions=new Map();
@@ -1057,6 +1057,7 @@
     if(!card||!active(g)||!deliveryPanel)return;
     const uncertain=Boolean(key)&&(!error.status||error.status>=500||error.status===409);
     const retryable=Boolean(key)&&(uncertain||error.status===429);
+    const failedAt=Date.now();
     card.dataset.delivery=uncertain?'uncertain':'failed';
     const meta=card.querySelector('.nt-delivery-state');meta.classList.add('nt-delivery-error');
     meta.textContent=uncertain?'Не подтверждено · проверь историю':'Ошибка отправки';
@@ -1066,6 +1067,7 @@
       const fingerprint=key.key;
       const retry=action('Повторить безопасно',()=>{
         if(!active(g)||peer!==p||busy||preparingUpload||recording||recordRequest||retryKeys.get(fingerprint)!==key.id)return;
+        if(Date.now()-failedAt>=24*3600000){status.textContent='Срок безопасного повтора истёк. Проверь историю.';return;}
         void mutate(op,args,onConfirmed);
       });
       controls.append(retry);
@@ -1176,7 +1178,8 @@
     if(selectedFile&&!editing){await upload(selectedFile,false,recordedKind);return;}
     const value=input.value;if(!value.trim())return;const was=editing,target=reply,g=epoch,p=peer,format=markdown,version=draftVersions.get(p)||0;
     await mutate(was?'edit':'send',{text:value,...(format?{format:'markdown'}:{}),...(was?{message_id:was}:target?{reply_to:target}:{})},()=>{
-      if(!was)clearSentDraft(p,version,value);if(active(g)){if(was)input.value=drafts.get(p)||'';markdown=false;editing=null;if(reply===target)reply=null;refreshContext();resizeComposer();body.scrollTop=body.scrollHeight;syncDown();}
+      const unchanged=(draftVersions.get(p)||0)===version;
+      if(!was)clearSentDraft(p,version,value);if(active(g)){if(was)input.value=drafts.get(p)||'';if(unchanged||was){markdown=false;editing=null;if(reply===target)reply=null;refreshContext();}resizeComposer();body.scrollTop=body.scrollHeight;syncDown();}
     });
   }
   function recordingError(e,kind){
