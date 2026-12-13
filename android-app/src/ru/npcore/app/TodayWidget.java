@@ -156,14 +156,14 @@ public class TodayWidget extends AppWidgetProvider {
                     }
                     String origin=saved.getString("origin"),token=saved.getString("token");
                     if(installed(this,0)||installed(this,1)||installed(this,2)||installed(this,3)){
-                        JSONObject result=null;boolean denied=false;
+                        JSONObject result=null;boolean denied=false;String unavailable="Нет связи";
                         try{result=(JSONObject)Api.request(origin,user(this)?"user-widget-summary":"widget-summary-v2",token,null);}
-                        catch(Api.HttpError e){denied=e.status==401||e.status==403;}
+                        catch(Api.HttpError e){denied=e.status==401||e.status==403;unavailable="Данные недоступны";}
                         catch(Exception ignored){}
                         synchronized(TodayWidget.class){
                             if(!current(params,ticket,saved))return;
                             if(denied){hidden(this,"Подключи NPCore");return;}
-                            if(result==null){renderToday(this,"—","—","Нет связи");for(int i=1;i<=3;i++)renderCompact(this,i,"—","Нет связи");}
+                            if(result==null){renderToday(this,"—","—",unavailable);for(int i=1;i<=3;i++)renderCompact(this,i,"—",unavailable);}
                             else {
                                 try{
                                     String tasks=number(result,"tasks"),reminders=number(result,"reminders"),active=number(result,"active_reminders"),notes=number(result,"notes"),stamp=updated(result);
