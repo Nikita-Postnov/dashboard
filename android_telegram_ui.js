@@ -289,6 +289,22 @@
   const nearBottom=()=>body.scrollHeight-body.scrollTop-body.clientHeight<110;
   function syncDown(){down.hidden=mode!=='chat'||Boolean(recordedKind)||(!windowed&&nearBottom());down.style.bottom=(composer.offsetHeight+12)+'px';}
   body.addEventListener('scroll',()=>{syncDown();queuePosition();if(!restoringPosition&&mode==='chat'&&body.scrollTop<65&&oldest&&more&&!more.hidden&&!busy){clearTimeout(olderTimer);olderTimer=setTimeout(()=>{if(mode==='chat'&&body.scrollTop<65&&!busy)history({older:true});},180);}});
+  function rpcError(code){
+    const error=Error(code===409?'Статус отправки не подтверждён. Проверь историю; повтор с тем же идентификатором не отправит сообщение дважды.':code===401?'Подключи NPCore заново':code===403?'Доступ запрещён':code===413?'Файл слишком большой':code===428?'Подключи свой Telegram':code===429?'Сервис занят. Повтори позже.':code===422?'Некорректные данные или неподдерживаемый файл':'Telegram временно недоступен');error.status=code;return error;
+  }
+  function uploadRpc(op,args,progress){
+    if(typeof XMLHttpRequest!=='function')return rpc(op,args);
+    return new Promise((resolve,reject)=>{
+      const xhr=new XMLHttpRequest();
+      xhr.open('POST',chatEndpoint,true);xhr.withCredentials=true;
+      xhr.setRequestHeader('Content-Type','application/json');xhr.timeout=120000;
+      xhr.upload.onprogress=e=>{if(e.lengthComputable&&e.total>0)progress(Math.max(0,Math.min(100,e.loaded/e.total*100)));};
+      xhr.upload.onload=()=>progress(100);
+      xhr.onload=()=>{if(xhr.status<200||xhr.status>=300){reject(rpcError(xhr.status));return;}try{resolve(JSON.parse(xhr.responseText));}catch(_){reject(Error('Ответ сервера не подтверждён'));}};
+      xhr.onerror=xhr.ontimeout=xhr.onabort=()=>reject(Error('Статус отправки не подтверждён'));
+      xhr.send(JSON.stringify({op,...args}));
+    });
+  }
   async function rpc(op,args={},signal=undefined){
     const res=await fetch(chatEndpoint,{method:'POST',credentials:'same-origin',cache:'no-store',
       headers:{'Content-Type':'application/json'},body:JSON.stringify({op,...args}),...(signal?{signal}:{})});
@@ -374,7 +390,7 @@
     if(mode==='chat')resizeComposer();
   }
   function change(next){
-    rememberPosition();clearTimeout(positionTimer);restoringPosition=false;clearDelivery();
+    rememberPosition();clearTimeout(positionTimer);restoringPosition=false;cancelLocalUpload();clearDelivery();
     outgoingFailure=null;
     clearTimeout(linkTimer);linkTimer=null;clearTimeout(linkExpiryTimer);linkExpiryTimer=null;linkVisibility=null;
     stopGlobalSearch?.();stopGlobalSearch=null;flushDrafts();epoch++;clearMedia();closeMenu();clearTimeout(olderTimer);clearTimeout(highlightTimer);mode=next;dialog.dataset.mode=next;peer=null;currentChat=null;
@@ -1179,6 +1195,7 @@
     const card=el('div',undefined,'nt-message out nt-delivery-card');
     card.append(el('div',deliveryDescription(op,args),'nt-text'),el('div','◷ Отправляется…','nt-delivery-state'));
     card.setAttribute('role','status');card.dataset.delivery='sending';
+    if(['upload','album'].includes(op)){const bar=el('progress',undefined,'nt-upload-progress');bar.max=100;bar.value=0;bar.setAttribute('aria-label','Прогресс передачи файла');card.append(bar);}
     return card;
   }
   function forgetDelivery(key){
@@ -1190,7 +1207,7 @@
     const retryable=Boolean(key)&&(uncertain||error.status===429);
     const failedAt=key?.created||Date.now();
     card.dataset.delivery=uncertain?'uncertain':'failed';
-    const meta=card.querySelector('.nt-delivery-state');meta.classList.add('nt-delivery-error');
+    const meta=card.querySelector('.nt-delivery-state');meta.classList.add('nt-delivery-error');card.querySelector('progress')?.remove();
     meta.textContent=uncertain?'Не подтверждено · проверь историю':'Ошибка отправки';
     const controls=el('div',undefined,'nt-delivery-actions');
     const discard=action('Скрыть',()=>{if(!active(g))return;if(key)forgetDelivery(key.key);else card.remove();});
@@ -1224,7 +1241,13 @@
         if(key)forgetDelivery(key.key);
         const near=nearBottom();pending=deliveryCard(op,args);deliveryPanel.append(pending);if(near)body.scrollTop=body.scrollHeight;
       }
-      const response=await rpc(op,{peer:p,...args,...(key?{request_id:key.id}:{})});
+      const payload={peer:p,...args,...(key?{request_id:key.id}:{})};
+      const response=['upload','album'].includes(op)?await uploadRpc(op,payload,percent=>{
+        if(!active(g)||!pending?.isConnected)return;
+        const bar=pending.querySelector('progress'),meta=pending.querySelector('.nt-delivery-state');
+        if(bar){bar.value=percent;bar.hidden=false;}
+        if(meta)meta.textContent=percent>=100?'Файл загружен · обработка и доставка в Telegram…':'Загрузка · '+Math.floor(percent)+'%';
+      }):await rpc(op,payload);
       ok=true;if(key){retryKeys.delete(key.key);retryCreated.delete(key.key);}
       pending?.remove();pending=null;
       if(active(g)){
@@ -1349,7 +1372,44 @@
     }catch(_){info.textContent='Не удалось открыть фото.';}
   }
   function chooseFiles(files){const all=Array.from(files||[]);if(all.length<=1){chooseFile(all[0]);return;}if(all.length>10||all.some(f=>!f.size||!['image/jpeg','image/png'].includes(f.type))||all.reduce((n,f)=>n+f.size,0)>MAX_FILE){status.textContent='Альбом: 2–10 JPEG/PNG, суммарно до 8 МиБ.';clearFile();return;}clearFile();albumFiles=all;selectedFile=all[0];fileChip.append(el('span','Альбом: '+all.length+' фото'),icon('close','Убрать вложение',clearFile));fileChip.hidden=false;input.placeholder='Подпись (необязательно)';status.textContent='';resizeComposer();}
-  async function uploadAlbum(){if(busy||preparingUpload||mode!=='chat'||albumFiles.length<2)return;const g=epoch,p=peer,files=[...albumFiles],caption=input.value,target=reply,version=draftVersions.get(p)||0;if(caption.length>1024){status.textContent='Подпись — не более 1024 символов.';return;}preparingUpload=true;resizeComposer();const payload=[];try{for(const f of files){if(!active(g)||albumFiles.length===0)return;const bytes=new Uint8Array(await readFileBytes(f));if(bytes.length!==f.size)throw Error('Файл прочитан не полностью.');let raw='';for(let i=0;i<bytes.length;i+=16384)raw+=String.fromCharCode(...bytes.subarray(i,i+16384));payload.push({name:f.name,base64:btoa(raw)});status.textContent='Подготовка альбома: '+Math.round(payload.length/files.length*100)+'%';}}catch(e){if(active(g))report(e);return;}finally{preparingUpload=false;if(mode==='chat')resizeComposer();}if(!active(g)||albumFiles.length!==files.length)return;await mutate('album',{files:payload,text:caption,...(target?{reply_to:target}:{})},()=>{clearSentDraft(p,version,caption);if(active(g)){if(reply===target)reply=null;if(albumFiles.length===files.length&&albumFiles.every((f,i)=>f===files[i]))clearFile();refreshContext();resizeComposer();}});}
+  let localUpload=null;
+  function cancelLocalUpload(){
+    const job=localUpload;if(!job)return;job.cancelled=true;job.reader?.abort();job.panel.remove();localUpload=null;preparingUpload=false;
+  }
+  function beginLocalUpload(g){
+    cancelLocalUpload();
+    const panel=el('div',undefined,'nt-item'),label=el('div','Подготовка вложения…','nt-meta'),bar=el('progress',undefined,'nt-upload-progress');
+    bar.max=100;bar.value=0;bar.setAttribute('aria-label','Подготовка вложения');
+    const job={g,panel,label,bar,cancelled:false,reader:null};
+    const cancel=action('Отменить подготовку',()=>{if(localUpload!==job||!active(g))return;cancelLocalUpload();status.textContent='Подготовка отменена. Вложение сохранено.';resizeComposer();});
+    panel.append(label,bar,cancel);composer.prepend(panel);localUpload=job;preparingUpload=true;resizeComposer();return job;
+  }
+  function finishLocalUpload(job){if(localUpload!==job)return;localUpload=null;job.panel.remove();preparingUpload=false;if(mode==='chat')resizeComposer();}
+  function readUploadBytes(f,job,base=0,total=f.size){
+    return new Promise((resolve,reject)=>{
+      if(job.cancelled||localUpload!==job){reject(Error('Отменено'));return;}
+      const reader=new FileReader();job.reader=reader;
+      const progress=n=>{if(localUpload!==job||job.cancelled)return;const percent=Math.min(100,Math.round((base+n)/Math.max(1,total)*100));job.bar.value=percent;job.label.textContent='Подготовка · '+percent+'%';};
+      reader.onprogress=e=>progress(e.loaded);reader.onload=()=>{job.reader=null;progress(f.size);resolve(reader.result);};
+      reader.onerror=()=>{job.reader=null;reject(Error('Не удалось прочитать файл.'));};reader.onabort=()=>{job.reader=null;reject(Error('Отменено'));};
+      reader.readAsArrayBuffer(f);
+    });
+  }
+  async function uploadAlbum(){
+    if(busy||preparingUpload||mode!=='chat'||albumFiles.length<2)return;
+    const g=epoch,p=peer,files=[...albumFiles],caption=input.value,target=reply,version=draftVersions.get(p)||0;
+    if(caption.length>1024){status.textContent='Подпись — не более 1024 символов.';return;}
+    const job=beginLocalUpload(g),payload=[],total=files.reduce((n,f)=>n+f.size,0);let processed=0;
+    try{for(const f of files){
+      if(!active(g)||job.cancelled||localUpload!==job)return;
+      const bytes=new Uint8Array(await readUploadBytes(f,job,processed,total));if(bytes.length!==f.size)throw Error('Файл прочитан не полностью.');
+      if(job.cancelled||localUpload!==job)return;
+      let raw='';for(let i=0;i<bytes.length;i+=16384)raw+=String.fromCharCode(...bytes.subarray(i,i+16384));
+      payload.push({name:f.name,base64:btoa(raw)});processed+=f.size;
+    }}catch(e){if(active(g)&&!job.cancelled)report(e);return;}finally{finishLocalUpload(job);}
+    if(!active(g)||job.cancelled||albumFiles.length!==files.length||!files.every((f,i)=>f===albumFiles[i]))return;
+    await mutate('album',{files:payload,text:caption,...(target?{reply_to:target}:{})},()=>{clearSentDraft(p,version,caption);if(active(g)){if(reply===target)reply=null;if(albumFiles.length===files.length&&albumFiles.every((f,i)=>f===files[i]))clearFile();refreshContext();resizeComposer();}});
+  }
   function resizeComposer(){
     if(mode!=='chat'||!input||!sendButton||!recordButton)return;
     input.style.height='auto';input.style.height=Math.min(120,Math.max(44,input.scrollHeight))+'px';
@@ -1382,9 +1442,9 @@
     const g=epoch,p=peer,originalText=input.value,caption=originalText.trim()?originalText:'',target=reply,chosenAtStart=selectedFile===f,version=draftVersions.get(p)||0,trim=capture&&recordedTrim?{...recordedTrim}:null;
     if(capture==='video'&&caption){status.textContent='Круглое видеосообщение отправляется без подписи. Отправь текст отдельно.';return;}
     if(caption.length>1024){status.textContent='Подпись к файлу — не более 1024 символов.';return;}
-    preparingUpload=true;resizeComposer();status.textContent='Подготовка вложения…';let buf;
-    try{buf=new Uint8Array(await readFileBytes(f));if(buf.length!==f.size||!buf.length||buf.length>MAX_FILE)throw Error('Не удалось прочитать вложение полностью.');}catch(e){if(active(g))report(e);return;}finally{preparingUpload=false;if(mode==='chat')resizeComposer();}
-    if(!active(g)||(chosenAtStart&&selectedFile!==f))return;
+    const job=beginLocalUpload(g);status.textContent='Подготовка вложения…';let buf;
+    try{buf=new Uint8Array(await readUploadBytes(f,job));if(buf.length!==f.size||!buf.length||buf.length>MAX_FILE)throw Error('Не удалось прочитать вложение полностью.');}catch(e){if(active(g)&&!job.cancelled)report(e);return;}finally{finishLocalUpload(job);}
+    if(!active(g)||job.cancelled||(chosenAtStart&&selectedFile!==f))return;
     if(busy){status.textContent='Выполняется другой запрос, попробуй отправить ещё раз.';return;}
     let binary='';for(let i=0;i<buf.length;i+=16384)binary+=String.fromCharCode(...buf.subarray(i,i+16384));
     status.textContent='Отправка вложения…';
@@ -1725,9 +1785,9 @@
   };
   window.NPCoreTelegramBack=()=>{if(!dialog.open)return false;if(viewer){closeViewer();return true;}if(menu){closeMenu();return true;}if(!searchBar.hidden){toggleSearch();return true;}if(mode==='list'||mode==='link')dialog.close();else showList();return true;};
   dialog.addEventListener('cancel',e=>{if(viewer||menu||!searchBar.hidden||(mode!=='list'&&mode!=='link')){e.preventDefault();window.NPCoreTelegramBack();}});
-  dialog.addEventListener('close',()=>{rememberPosition();clearTimeout(positionTimer);restoringPosition=false;clearDelivery();clearTimeout(linkTimer);linkTimer=null;clearTimeout(linkExpiryTimer);linkExpiryTimer=null;linkVisibility=null;if(userChats&&linkPending){linkPending=false;void rpc('link_cancel').catch(()=>{});}stopGlobalSearch?.();stopGlobalSearch=null;flushDrafts();draftsLoaded=false;filterBar?.remove();filterBar=null;epoch++;clearInterval(timer);stopWatch();clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();releaseLocalPreview();clearMedia();closeMenu();rows.clear();drafts.clear();selection.clear();albumFiles=[];selectedFile=null;recordedKind=null;forceDocument=false;body.replaceChildren();composer.replaceChildren();clearAvatars();chatRows.clear();currentChat=null;status.textContent='';mode='';peer=null;notifyNavigation();});
+  dialog.addEventListener('close',()=>{rememberPosition();clearTimeout(positionTimer);restoringPosition=false;cancelLocalUpload();clearDelivery();clearTimeout(linkTimer);linkTimer=null;clearTimeout(linkExpiryTimer);linkExpiryTimer=null;linkVisibility=null;if(userChats&&linkPending){linkPending=false;void rpc('link_cancel').catch(()=>{});}stopGlobalSearch?.();stopGlobalSearch=null;flushDrafts();draftsLoaded=false;filterBar?.remove();filterBar=null;epoch++;clearInterval(timer);stopWatch();clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();releaseLocalPreview();clearMedia();closeMenu();rows.clear();drafts.clear();selection.clear();albumFiles=[];selectedFile=null;recordedKind=null;forceDocument=false;body.replaceChildren();composer.replaceChildren();clearAvatars();chatRows.clear();currentChat=null;status.textContent='';mode='';peer=null;notifyNavigation();});
   window.NPCoreTelegramSuspendRecording=()=>{stopRecording();if(recordedKind)clearFile();};
-  document.addEventListener('visibilitychange',()=>{linkVisibility?.();if(document.hidden){rememberPosition();closeViewer();stopGlobalSearch?.();stopWatch();window.NPCoreTelegramSuspendRecording();flushDrafts();}else if(dialog.open){dirty=true;refreshLive();startWatch();for(const [node,chat] of avatarObserved)if(node.dataset.avatarVisible==='1')queueAvatar(node,chat);}});
+  document.addEventListener('visibilitychange',()=>{linkVisibility?.();if(document.hidden){rememberPosition();cancelLocalUpload();closeViewer();stopGlobalSearch?.();stopWatch();window.NPCoreTelegramSuspendRecording();flushDrafts();}else if(dialog.open){dirty=true;refreshLive();startWatch();for(const [node,chat] of avatarObserved)if(node.dataset.avatarVisible==='1')queueAvatar(node,chat);}});
   const entry=action('',open);entry.classList.add('nt-entry');entry.id='np-android-telegram-entry';
   entry.dataset.tab='android-telegram';entry.dataset.npAndroidOwner=String(nativeOwner);entry.dataset.searchAliases='Telegram Телеграм чаты чат переписка сообщения мессенджер telegram chats';
   const entryIcon=el('span','💬','tab-icon');entryIcon.setAttribute('aria-hidden','true');
