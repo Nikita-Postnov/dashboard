@@ -200,10 +200,10 @@ def register(app, ns):
                 raise ValueError()
             if "peer" in permitted[op]:
                 access.peer_id(data.get("peer"))
-            if op == "watch":
-                if set(data) != {"since"}:
+            if op in ("watch", "activity"):
+                if set(data) != ({"since"} if op == "watch" else {"peer"}):
                     raise ValueError()
-                result = await rpc(owner, "watch", **data)
+                result = await rpc(owner, op, **data)
                 if await access.require_owner(request, ns) != owner:
                     raise HTTPException(403, "Только для владельца")
                 return JSONResponse(result, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
