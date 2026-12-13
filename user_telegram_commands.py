@@ -54,6 +54,8 @@ async def execute(owner, payload, bridge, directory):
             access.peer_id(data.get("peer"))
         if op == "watch":
             raise ValueError("User live watch not enabled")
+        if op == "activity":
+            return await rpc(owner, op, **data)
         verified = await rpc(owner, "identity")
         store = access.Selection(owner, verified["owner"], directory)
         if op == "list":
