@@ -14,6 +14,7 @@ function setup(owner=true,attachments=[],options={}){
   let privacy={read_lock:false,hide_previews:false,notifications:'hidden',...(options.privacy||{})};
   let revision='a'.repeat(32),watchPending=null,failOnce=!!options.failOnce,failUploadOnce=!!options.failUploadOnce;const receipts=new Set();
   function updateRevision(){revision=revision==='a'.repeat(32)?'b'.repeat(32):'a'.repeat(32);if(watchPending){const resolve=watchPending;watchPending=null;resolve({revision});}}
+  let listUnread=options.listRead?3:1,listLastId=options.listRead?250:10;
   const savedDrafts={},archived=new Set();let selected=[], messages=[{id:10,text:'<img src=x onerror=alert(1)>',out:false,date:'2026-12-11T12:00:00Z',sender_id:'11',media:false},...attachments];
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
@@ -42,11 +43,18 @@ function setup(owner=true,attachments=[],options={}){
     }
     if(req.op==='drafts')data={drafts:savedDrafts};
     if(req.op==='save_draft'){if(req.text)savedDrafts[req.peer]=req.text;else delete savedDrafts[req.peer];}
-    if(req.op==='catalog')data={dialogs:[{peer_id:'42',title:'Избранное',unread:0,is_saved:true},{peer_id:'11',title:'Test chat',unread:1,...(selected.some(x=>x.peer_id==='11')?{avatar_key:'123'}:{})},{peer_id:'12',title:'Other chat',unread:0}]};
+    if(req.op==='catalog')data={dialogs:[{peer_id:'42',title:'Избранное',unread:0,is_saved:true},{peer_id:'11',title:'Test chat',unread:listUnread,...(options.listRead?{last_id:listLastId}:{}),...(selected.some(x=>x.peer_id==='11')?{avatar_key:'123'}:{})},{peer_id:'12',title:'Other chat',unread:0}]};
     if(req.op==='add')selected.push({peer_id:req.peer,notifications:true});
     if(req.op==='remove')selected=selected.filter(x=>x.peer_id!==req.peer);
     if(req.op==='notifications'){if(options.failNotification)return {ok:false,status:503};selected.find(x=>x.peer_id===req.peer).notifications=req.enabled;}
     if(req.op==='history'||req.op==='search'){if(options.beforeHistory)await options.beforeHistory(req);data={messages:options.historyWindows?messages.filter(m=>!req.offset||m.id<req.offset).sort((a,b)=>a.id-b.id).slice(-(req.limit||30)):messages,read_outbox_max_id:11,read_inbox_max_id:9};}
+    if(req.op==='read'&&options.listRead){
+      assert.equal(req.peer,'11');assert.equal(req.message_id,listLastId);
+      if(options.beforeRead)await options.beforeRead(req);
+      if(options.failRead||privacy.read_lock)return {ok:false,status:403};
+      listUnread=options.newUnreadAfterRead?1:0;if(options.newUnreadAfterRead)listLastId++;
+      data={ok:true};updateRevision();
+    }
     if(req.op==='first_unread')data={message_id:10};
     if(req.op==='react'){messages=messages.map(m=>m.id===req.message_id?{...m,reactions:req.emoji?[{emoji:req.emoji,count:1,chosen:true}]:[]}:m);}
     if(req.op==='pin'){messages=messages.map(m=>m.id===req.message_id?{...m,pinned:req.enabled}:m);}
@@ -1250,5 +1258,76 @@ test('Chats 7 lost send response never auto-resends on reconnect and explicit re
     await press('Повторить безопасно',failed);
     const sent=calls.filter(x=>x.op==='send');assert.equal(sent.length,2);assert.equal(sent[0].request_id,sent[1].request_id);
     assert.equal([...w.document.querySelectorAll('.nt-message[data-message-id]')].filter(n=>n.textContent.includes('one message')).length,1);
+  }finally{dom.window.close();}
+});
+
+test('chat list read uses latest catalog message, removes unread badge and never opens history, both APKs',async()=>{
+  for(const userChats of [false,true]){
+    const ctx=setup(true,[],{listRead:true,userChats,linkState:'connected',chats3:true});const {dom,w,press,calls,find}=ctx;
+    try{
+      await chats6List(ctx,true);
+      const other=find('Other chat · 0 непрочитанных');
+      other.dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+      assert.equal(find('Пометить как прочитанное'),undefined);await press('Отмена');
+      const target=find('Test chat · 3 непрочитанных');
+      target.dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+      assert.ok(find('Пометить как прочитанное'));await press('Отмена');
+      assert.ok(!calls.some(x=>x.op==='read'));
+      await press('Непрочитанные');
+      target.dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+      await press('Пометить как прочитанное');
+      assert.deepEqual(calls.filter(x=>x.op==='read'),[{op:'read',peer:'11',message_id:250}]);
+      const updated=find('Test chat · 0 непрочитанных');assert.ok(updated);assert.equal(updated.hidden,true);
+      assert.equal(updated.querySelector('.nt-unread'),null);
+      assert.equal(find('Other chat · 0 непрочитанных'),other);
+      assert.ok(!calls.some(x=>x.op==='history'));
+      await press('Все');assert.equal(updated.hidden,false);
+    }finally{dom.window.close();}
+  }
+});
+test('chat list read honors read lock and failure never clears unread counter',async()=>{
+  for(const readLock of [true,false]){
+    const ctx=setup(true,[],{listRead:true,privacy:{read_lock:readLock},failRead:true});const {dom,w,press,calls,find}=ctx;
+    try{
+      await chats6List(ctx,false);
+      const target=find('Test chat · 3 непрочитанных');
+      target.dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+      if(readLock){
+        assert.equal(find('Пометить как прочитанное'),undefined);await press('Отметка прочтения отключена');assert.ok(!calls.some(x=>x.op==='read'));
+      }else{
+        await press('Пометить как прочитанное');assert.equal(calls.filter(x=>x.op==='read').length,1);
+        assert.match(w.document.querySelector('.nt-status').textContent,/Доступ запрещён/);
+      }
+      assert.equal(find('Test chat · 3 непрочитанных').querySelector('.nt-unread').textContent,'3');
+      assert.ok(!calls.some(x=>x.op==='history'));
+    }finally{dom.window.close();}
+  }
+});
+test('chat list read waits for acknowledgment, prevents repeated request and retains a new incoming unread',async()=>{
+  let release;
+  const ctx=setup(true,[],{listRead:true,newUnreadAfterRead:true,beforeRead:()=>new Promise(r=>{release=r;})});const {dom,w,press,find,calls}=ctx;
+  try{
+    await chats6List(ctx,false);const row=find('Test chat · 3 непрочитанных');
+    const menu=()=>row.dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+    menu();await press('Пометить как прочитанное');assert.ok(release);
+    assert.equal(row.querySelector('.nt-unread').textContent,'3');
+    menu();assert.equal(find('Пометить как прочитанное'),undefined);await press('Отмена');
+    assert.equal(calls.filter(x=>x.op==='read').length,1);
+    release();for(let i=0;i<15;i++)await tick();
+    assert.ok(find('Test chat · 1 непрочитанных'));assert.equal(calls.filter(x=>x.op==='read').length,1);
+    assert.ok(!calls.some(x=>x.op==='history'));
+  }finally{release?.();dom.window.close();}
+});
+test('chat list read does not send offline or under a changed account',async()=>{
+  const ctx=setup(true,[],{listRead:true});const {dom,w,press,find,calls}=ctx;
+  try{
+    await chats6List(ctx,false);const row=find('Test chat · 3 непрочитанных');
+    const menu=()=>row.dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+    menu();w.dispatchEvent(new w.Event('offline'));await press('Пометить как прочитанное');
+    assert.equal(calls.filter(x=>x.op==='read').length,0);assert.equal(row.querySelector('.nt-unread').textContent,'3');
+    w.dispatchEvent(new w.Event('online'));for(let i=0;i<10;i++)await tick();
+    find('Test chat · 3 непрочитанных').dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+    w.NPCoreAndroidUid=99;await press('Пометить как прочитанное');
+    assert.equal(calls.filter(x=>x.op==='read').length,0);
   }finally{dom.window.close();}
 });
