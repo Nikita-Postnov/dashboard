@@ -399,6 +399,7 @@ def register(app, ns):
 
     async def widget_summary_v2(request, user_only):
         from quick_assistant import owned_tasks
+        from json_storage import StorageError
         credential = token(request)
         uid = await widget_authenticate(credential, user_only)
         request.state.uid = uid
@@ -421,8 +422,8 @@ def register(app, ns):
             if await widget_authenticate(credential, user_only) != uid:
                 raise HTTPException(403, "Account mismatch")
             return reply(result)
-        except (ValueError, KeyError, TypeError, OSError):
-            raise HTTPException(503, "Счётчики недоступны") from None
+        except (StorageError, ValueError, KeyError, TypeError, OSError):
+            raise HTTPException(503, "Счётчики недоступны", headers={"Cache-Control": "no-store"}) from None
         finally:
             context.reset(reset)
 
