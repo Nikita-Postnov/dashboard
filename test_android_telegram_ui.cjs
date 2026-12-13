@@ -631,3 +631,50 @@ test('confirmed text clears before delayed history and newer drafts survive for 
     }finally{holdHistory=false;holdSend=false;historyRelease?.();sendRelease?.();dom.window.close();}
   }
 });
+
+test('native recording trim previews and sends only the chosen interval for both accounts',async()=>{
+  for(const userChats of [false,true])for(const kind of ['audio','video']){
+    const ctx=setup(true,[],{nativeRecording:{},userChats,linkState:'connected',chats3:true,outgoing:true});
+    const {dom,w,press,calls}=ctx;
+    try{
+      await openRecordingChat(ctx);
+      await press(kind==='audio'?'Записать голосовое':'Записать видео');
+      const media=w.document.querySelector('.nt-file-chip '+kind);
+      Object.defineProperty(media,'duration',{value:12});
+      let played=0,paused=0;media.play=()=>{played++;return Promise.resolve();};media.pause=()=>{paused++;};
+      media.dispatchEvent(new w.Event('loadedmetadata'));
+      const editor=w.document.querySelector('.nt-trim-editor');
+      assert.equal(editor.hidden,false);
+      const start=editor.querySelector('[aria-label="Начало обрезки"]'),end=editor.querySelector('[aria-label="Конец обрезки"]');
+      const adjust=(field,value)=>{field.value=String(value);field.dispatchEvent(new w.Event('input'));};
+      adjust(start,2100);adjust(end,8300);
+      assert.match(editor.textContent,/0:06\.2/);
+      await press(kind==='audio'?'Прослушать фрагмент':'Просмотреть фрагмент');
+      assert.equal(media.currentTime,2.1);assert.equal(played,1);
+      media.currentTime=8.31;media.dispatchEvent(new w.Event('timeupdate'));
+      assert.equal(paused,1);assert.equal(media.currentTime,2.1);
+      assert.ok(!calls.some(x=>x.op==='upload'));
+      await press('Сбросить обрезку');assert.equal(start.value,'0');assert.equal(end.value,'12000');
+      adjust(start,2500);adjust(end,7500);
+      await press(kind==='audio'?'Отправить голосовое':'Отправить видеосообщение');
+      const uploaded=calls.filter(x=>x.op==='upload');assert.equal(uploaded.length,1);
+      assert.equal(uploaded[0].capture,kind);assert.deepEqual(uploaded[0].trim,{start_ms:2500,end_ms:7500});
+      assert.equal(w.document.querySelector('.nt-trim-editor'),null);
+    }finally{w.NPCoreTelegramSuspendRecording();dom.window.close();}
+  }
+});
+test('recording reset, cancellation and account switch do not upload trimmed drafts',async()=>{
+  const ctx=setup(true,[],{nativeRecording:{}});const {dom,w,press,calls}=ctx;
+  try{
+    await openRecordingChat(ctx);await press('Записать голосовое');
+    const media=w.document.querySelector('.nt-file-chip audio');Object.defineProperty(media,'duration',{value:8});
+    media.dispatchEvent(new w.Event('loadedmetadata'));
+    const start=w.document.querySelector('[aria-label="Начало обрезки"]');
+    start.value='3000';start.dispatchEvent(new w.Event('input'));
+    await press('Сбросить обрезку');assert.equal(start.value,'0');
+    await press('Записать заново');assert.ok(w.document.querySelector('.nt-file-chip audio'));
+    assert.equal(w.document.querySelector('.nt-trim-editor').hidden,true);
+    w.NPCoreAndroidUid=99;w.NPCoreTelegramSuspendRecording();
+    assert.ok(!calls.some(x=>x.op==='upload'));assert.equal(w.document.querySelector('.nt-trim-editor'),null);
+  }finally{dom.window.close();}
+});
