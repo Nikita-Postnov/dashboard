@@ -1251,13 +1251,102 @@
     return ok;
   }
 
-  function releaseLocalPreview(){recordedTrim=null;fileChip?.classList.remove('nt-recording-draft');const media=fileChip?.querySelector('audio,video');if(media){try{if(!media.paused)media.pause();media.removeAttribute('src');}catch(_){}}if(localPreviewUrl){URL.revokeObjectURL(localPreviewUrl);localPreviewUrl=null;}}
+  let trimVisualCleanup=null;
+  function releaseLocalPreview(){trimVisualCleanup?.();trimVisualCleanup=null;recordedTrim=null;fileChip?.classList.remove('nt-recording-draft');const media=fileChip?.querySelector('audio,video');if(media){try{if(!media.paused)media.pause();media.removeAttribute('src');}catch(_){}}if(localPreviewUrl){URL.revokeObjectURL(localPreviewUrl);localPreviewUrl=null;}}
   function clearFile(){releaseLocalPreview();albumFiles=[];forceDocument=false;selectedFile=null;recordedKind=null;if(file)file.value='';if(fileChip){fileChip.replaceChildren();fileChip.hidden=true;fileChip.style.flexWrap='';}if(input)input.placeholder='Сообщение';resizeComposer();}
   function chooseFile(f){
     if(!f)return;if(!f.size||f.size>MAX_FILE){status.textContent='Размер файла должен быть от 1 байта до 8 МиБ.';clearFile();return;}
     releaseLocalPreview();albumFiles=[];forceDocument=false;recordedKind=null;selectedFile=f;fileChip.replaceChildren();fileChip.style.flexWrap='';
     if(f.size<=MAX_PREVIEW&&['image/jpeg','image/png','image/gif','image/webp'].includes(f.type)){try{localPreviewUrl=URL.createObjectURL(f);const img=el('img');img.src=localPreviewUrl;img.alt='Предпросмотр';img.style.cssText='width:44px;height:44px;border-radius:6px;object-fit:cover';fileChip.append(img);}catch(_){releaseLocalPreview();}}
-    fileChip.append(el('span',f.name+' · '+Math.ceil(f.size/1024)+' КиБ'),icon('close','Убрать вложение',clearFile));if(String(f.type).startsWith('image/')){const original=action('Как фото',()=>{forceDocument=!forceDocument;original.textContent=forceDocument?'Как файл':'Как фото';});fileChip.append(original);}fileChip.hidden=false;input.placeholder='Подпись (необязательно)';status.textContent='';resizeComposer();
+    fileChip.append(el('span',f.name+' · '+Math.ceil(f.size/1024)+' КиБ'),icon('close','Убрать вложение',clearFile));if(String(f.type).startsWith('image/')){const original=action('Как фото',()=>{forceDocument=!forceDocument;original.textContent=forceDocument?'Как файл':'Как фото';});fileChip.append(original);if(['image/jpeg','image/png','image/webp'].includes(f.type))fileChip.append(action('Редактировать фото',()=>openPhotoEditor(f)));}fileChip.hidden=false;input.placeholder='Подпись (необязательно)';status.textContent='';resizeComposer();
+  }
+  function openPhotoEditor(source){
+    if(mode!=='chat'||busy||preparingUpload||recording||recordRequest||selectedFile!==source||albumFiles.length>1)return;
+    const g=epoch,p=peer;closeViewer();
+    const overlay=el('div',undefined,'nt-photo-editor'),head=el('div',undefined,'nt-row'),tools=el('div',undefined,'nt-photo-tools'),info=el('div','Загрузка фото…','nt-meta'),canvas=el('canvas');
+    const text=el('input');text.type='text';text.maxLength=120;text.placeholder='Текст на фото';text.className='nt-input';text.hidden=true;
+    const color=el('input');color.type='color';color.value='#ff3333';color.setAttribute('aria-label','Цвет рисования и текста');
+    let ready=false,dead=false,modeTool='draw',drag=null,undo=[],changed=false,sourceUrl=null,applying=false;
+    const live=()=>!dead&&active(g)&&peer===p&&selectedFile===source&&viewer===overlay;
+    function cleanup(){dead=true;undo=[];drag=null;if(sourceUrl)URL.revokeObjectURL(sourceUrl);sourceUrl=null;canvas.width=canvas.height=1;}
+    const cancel=action('Отмена',closeViewer),apply=action('Применить фото',()=>save());apply.disabled=true;
+    head.append(el('strong','Редактор фотографии'),cancel,apply);
+    const buttons=[];
+    function modeSet(value){
+      if(!live()||!ready||applying)return;modeTool=value;text.hidden=value!=='text';
+      for(const b of buttons)b.setAttribute('aria-pressed',String(b.dataset.tool===value));
+      info.textContent=value==='crop'?'Выдели прямоугольник, который нужно оставить.':value==='redact'?'Закрась область прямоугольником. Пиксели будут удалены из отправляемого файла.':value==='text'?'Введи текст и коснись нужного места.':'Рисуй пальцем или мышью.';
+    }
+    const ctx=()=>canvas.getContext('2d');
+    function snapshot(){
+      const c=ctx();if(!c)return false;
+      try{undo.push({w:canvas.width,h:canvas.height,pixels:c.getImageData(0,0,canvas.width,canvas.height),changed});
+        while(undo.length>3||undo.reduce((n,x)=>n+x.pixels.data.byteLength,0)>40*1024*1024)undo.shift();
+        return true;
+      }catch(_){info.textContent='Не удалось сохранить состояние изображения.';return false;}
+    }
+    function restore(value){canvas.width=value.w;canvas.height=value.h;ctx().putImageData(value.pixels,0,0);changed=value.changed;}
+    const undoButton=action('Отменить действие',()=>{if(!live()||!ready||applying||!undo.length)return;restore(undo.pop());drag=null;});
+    for(const [key,label] of [['draw','Рисовать'],['crop','Обрезать'],['redact','Скрыть область'],['text','Текст']]){
+      const b=action(label,()=>modeSet(key));b.dataset.tool=key;buttons.push(b);tools.append(b);
+    }
+    const rotate=action('Повернуть 90°',()=>{
+      if(!live()||!ready||applying||!snapshot())return;
+      const copy=el('canvas');copy.width=canvas.width;copy.height=canvas.height;copy.getContext('2d').drawImage(canvas,0,0);
+      canvas.width=copy.height;canvas.height=copy.width;const c=ctx();c.translate(canvas.width,0);c.rotate(Math.PI/2);c.drawImage(copy,0,0);c.setTransform(1,0,0,1,0,0);copy.width=copy.height=1;changed=true;
+    });
+    tools.append(color,rotate,undoButton);
+    function point(e){const b=canvas.getBoundingClientRect();return b.width&&b.height?{x:Math.max(0,Math.min(canvas.width,(e.clientX-b.left)/b.width*canvas.width)),y:Math.max(0,Math.min(canvas.height,(e.clientY-b.top)/b.height*canvas.height))}:null;}
+    function rectangle(a,b){return {x:Math.floor(Math.min(a.x,b.x)),y:Math.floor(Math.min(a.y,b.y)),w:Math.ceil(Math.abs(a.x-b.x)),h:Math.ceil(Math.abs(a.y-b.y))};}
+    function stroke(a,b){const c=ctx();c.strokeStyle=color.value;c.fillStyle=color.value;c.lineWidth=Math.max(3,Math.max(canvas.width,canvas.height)*.008);c.lineCap='round';c.lineJoin='round';c.beginPath();c.moveTo(a.x,a.y);c.lineTo(b.x,b.y);c.stroke();}
+    canvas.addEventListener('pointerdown',e=>{
+      if(!live()||!ready||applying||drag||e.button!==0)return;const a=point(e);if(!a)return;
+      if(modeTool==='text'&&!text.value.trim())return;
+      if(!snapshot())return;
+      if(modeTool==='text'){const c=ctx();c.font='bold '+Math.max(18,Math.round(canvas.width*.045))+'px sans-serif';c.fillStyle=color.value;c.textBaseline='top';c.fillText(text.value.trim(),a.x,a.y,Math.max(1,canvas.width-a.x));changed=true;return;}
+      drag={id:e.pointerId,a,last:a,tool:modeTool,base:undo[undo.length-1]};try{canvas.setPointerCapture(e.pointerId);}catch(_){}e.preventDefault();
+      if(modeTool==='draw'){stroke(a,{x:a.x+.1,y:a.y+.1});changed=true;}
+    });
+    canvas.addEventListener('pointermove',e=>{
+      if(!live()||!drag||drag.id!==e.pointerId)return;const b=point(e);if(!b)return;
+      if(drag.tool==='draw'){stroke(drag.last,b);drag.last=b;}
+      else if(drag.base){const c=ctx(),r=rectangle(drag.a,b);c.putImageData(drag.base.pixels,0,0);if(drag.tool==='redact'){c.fillStyle='#000';c.fillRect(r.x,r.y,r.w,r.h);}else{c.strokeStyle='#3390ec';c.lineWidth=Math.max(3,canvas.width*.004);c.strokeRect(r.x,r.y,r.w,r.h);}}
+      e.preventDefault();
+    });
+    function endDrag(e,cancelled){
+      if(!drag||drag.id!==e.pointerId)return;const d=drag;drag=null;const b=point(e);
+      if(cancelled||!live()||!b){if(d.base){restore(d.base);undo.pop();}return;}
+      if(d.tool==='draw'){stroke(d.last,b);changed=true;return;}
+      if(!d.base)return;restore(d.base);const r=rectangle(d.a,b);
+      r.w=Math.min(r.w,canvas.width-r.x);r.h=Math.min(r.h,canvas.height-r.y);
+      if(r.w<2||r.h<2){undo.pop();return;}
+      if(d.tool==='redact'){const c=ctx();c.fillStyle='#000';c.fillRect(r.x,r.y,r.w,r.h);}
+      else{const copy=el('canvas');copy.width=r.w;copy.height=r.h;copy.getContext('2d').drawImage(canvas,r.x,r.y,r.w,r.h,0,0,r.w,r.h);canvas.width=r.w;canvas.height=r.h;ctx().drawImage(copy,0,0);copy.width=copy.height=1;}
+      changed=true;
+    }
+    canvas.addEventListener('pointerup',e=>endDrag(e,false));canvas.addEventListener('pointercancel',e=>endDrag(e,true));
+    function save(){
+      if(!live()||!ready||applying||drag)return;if(!changed){closeViewer();return;}
+      applying=true;apply.disabled=true;info.textContent='Подготовка изменённого изображения…';
+      try{canvas.toBlob(blob=>{
+        if(!live())return;applying=false;apply.disabled=false;
+        if(!blob||!blob.size||blob.size>MAX_FILE){info.textContent='Изображение не удалось сохранить или оно превышает 8 МиБ.';return;}
+        const name=source.name.replace(/\.[^.]*$/,'')+'-edited.jpg';
+        const updated=new File([blob],name,{type:'image/jpeg'});const asFile=forceDocument;
+        closeViewer();chooseFile(updated);if(asFile){const original=[...fileChip.querySelectorAll('button')].find(b=>b.textContent==='Как фото');original?.click();}
+        status.textContent='Фото изменено. Отправка только после подтверждения.';
+      },'image/jpeg',.9);}catch(_){applying=false;apply.disabled=false;info.textContent='Не удалось сохранить фото.';}
+    }
+    overlay.append(head,info,canvas,text,tools);viewer=overlay;viewerCleanup=cleanup;dialog.append(overlay);
+    try{
+      sourceUrl=URL.createObjectURL(source);const image=new Image();
+      image.onload=()=>{if(!live())return;try{
+        const w=image.naturalWidth,h=image.naturalHeight;if(!w||!h||w*h>40000000)throw Error('Фото слишком большое.');
+        const scale=Math.min(1,2048/Math.max(w,h));canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+        const c=ctx();if(!c)throw Error('Редактор недоступен.');c.fillStyle='#fff';c.fillRect(0,0,canvas.width,canvas.height);c.drawImage(image,0,0,canvas.width,canvas.height);ready=true;apply.disabled=false;modeSet('draw');
+      }catch(e){info.textContent=e.message;}finally{if(sourceUrl){URL.revokeObjectURL(sourceUrl);sourceUrl=null;}}};
+      image.onerror=()=>{if(live())info.textContent='Не удалось открыть фото.';};image.src=sourceUrl;
+    }catch(_){info.textContent='Не удалось открыть фото.';}
   }
   function chooseFiles(files){const all=Array.from(files||[]);if(all.length<=1){chooseFile(all[0]);return;}if(all.length>10||all.some(f=>!f.size||!['image/jpeg','image/png'].includes(f.type))||all.reduce((n,f)=>n+f.size,0)>MAX_FILE){status.textContent='Альбом: 2–10 JPEG/PNG, суммарно до 8 МиБ.';clearFile();return;}clearFile();albumFiles=all;selectedFile=all[0];fileChip.append(el('span','Альбом: '+all.length+' фото'),icon('close','Убрать вложение',clearFile));fileChip.hidden=false;input.placeholder='Подпись (необязательно)';status.textContent='';resizeComposer();}
   async function uploadAlbum(){if(busy||preparingUpload||mode!=='chat'||albumFiles.length<2)return;const g=epoch,p=peer,files=[...albumFiles],caption=input.value,target=reply,version=draftVersions.get(p)||0;if(caption.length>1024){status.textContent='Подпись — не более 1024 символов.';return;}preparingUpload=true;resizeComposer();const payload=[];try{for(const f of files){if(!active(g)||albumFiles.length===0)return;const bytes=new Uint8Array(await readFileBytes(f));if(bytes.length!==f.size)throw Error('Файл прочитан не полностью.');let raw='';for(let i=0;i<bytes.length;i+=16384)raw+=String.fromCharCode(...bytes.subarray(i,i+16384));payload.push({name:f.name,base64:btoa(raw)});status.textContent='Подготовка альбома: '+Math.round(payload.length/files.length*100)+'%';}}catch(e){if(active(g))report(e);return;}finally{preparingUpload=false;if(mode==='chat')resizeComposer();}if(!active(g)||albumFiles.length!==files.length)return;await mutate('album',{files:payload,text:caption,...(target?{reply_to:target}:{})},()=>{clearSentDraft(p,version,caption);if(active(g)){if(reply===target)reply=null;if(albumFiles.length===files.length&&albumFiles.every((f,i)=>f===files[i]))clearFile();refreshContext();resizeComposer();}});}
@@ -1336,7 +1425,44 @@
     }
     const startLabel=el('span','0:00.0'),endLabel=el('span','0:00.0'),total=el('span','0:00.0');
     const ruler=el('div',undefined,'nt-trim-ruler');ruler.append(el('span','0:00'),total);
-    track.append(selection,playhead,start,end);rail.append(track);
+    const visual=el('div',undefined,'nt-trim-visual');
+    track.append(visual,selection,playhead,start,end);rail.append(track);
+    let visualStarted=false;
+    const visualLive=()=>active(g)&&selectedFile===source&&panel.isConnected;
+    async function buildVisual(){
+      if(visualStarted||!visualLive())return;visualStarted=true;
+      if(kind==='audio'){
+        try{const data=new Uint8Array(await readFileBytes(source)),peaks=await realWaveform(data,visualLive);
+          if(peaks&&visualLive())drawWave(visual,peaks);
+        }catch(_){}
+      }else{
+        const video=el('video');video.muted=true;video.preload='auto';video.playsInline=true;
+        const url=URL.createObjectURL(source);let cancelled=false;
+        const dispose=()=>{if(cancelled)return;cancelled=true;try{video.pause();video.removeAttribute('src');video.load();}catch(_){}URL.revokeObjectURL(url);};
+        trimVisualCleanup=dispose;
+        const wait=(event,apply)=>new Promise((resolve,reject)=>{
+          let timer;
+          const finish=ok=>{clearTimeout(timer);video.removeEventListener(event,on);video.removeEventListener('error',err);ok?resolve():reject(Error('Кадр недоступен'));};
+          const on=()=>finish(true),err=()=>finish(false);
+          video.addEventListener(event,on,{once:true});video.addEventListener('error',err,{once:true});
+          timer=setTimeout(err,1800);try{apply();}catch(_){err();}
+        });
+        try{
+          await wait('loadeddata',()=>{video.src=url;});
+          if(!visualLive()||cancelled||!video.videoWidth||!video.videoHeight)return;
+          for(let i=0;i<6;i++){
+            if(!visualLive()||cancelled)break;
+            const t=video.duration*(i+.5)/6;
+            if(!Number.isFinite(t))break;
+            if(Math.abs(video.currentTime-t)>.015)await wait('seeked',()=>{video.currentTime=t;});
+            if(!visualLive()||cancelled)break;
+            const c=el('canvas');c.width=80;c.height=64;const ctx=c.getContext('2d');if(!ctx)break;
+            const scale=Math.max(c.width/video.videoWidth,c.height/video.videoHeight),w=video.videoWidth*scale,h=video.videoHeight*scale;
+            ctx.drawImage(video,(c.width-w)/2,(c.height-h)/2,w,h);visual.append(c);
+          }
+        }catch(_){}finally{dispose();if(trimVisualCleanup===dispose)trimVisualCleanup=null;}
+      }
+    }
     const preview=action(kind==='video'?'Просмотреть фрагмент':'Прослушать фрагмент',()=>{
       if(!allowed())return;
       if(segment){stopPlayback();return;}
@@ -1425,7 +1551,7 @@
       if(!active(g)||selectedFile!==source||!panel.isConnected||duration)return;
       const ms=Math.floor(media.duration*1000),limit=kind==='audio'?121000:46000;
       if(!Number.isFinite(ms)||ms<500||ms>limit)return;
-      duration=ms;from=0;to=ms;total.textContent=time(ms);panel.hidden=false;update('start');
+      duration=ms;from=0;to=ms;total.textContent=time(ms);panel.hidden=false;update('start');void buildVisual();
     }
     media.addEventListener('timeupdate',()=>{if(!active(g)||selectedFile!==source)return;if(segment&&media.currentTime>=to/1000){stopPlayback();media.currentTime=from/1000;}paintPosition();});
     media.addEventListener('pause',()=>{if(media.paused&&segment){segment=false;restorePreviewLabel();}});
@@ -1601,7 +1727,7 @@
   dialog.addEventListener('cancel',e=>{if(viewer||menu||!searchBar.hidden||(mode!=='list'&&mode!=='link')){e.preventDefault();window.NPCoreTelegramBack();}});
   dialog.addEventListener('close',()=>{rememberPosition();clearTimeout(positionTimer);restoringPosition=false;clearDelivery();clearTimeout(linkTimer);linkTimer=null;clearTimeout(linkExpiryTimer);linkExpiryTimer=null;linkVisibility=null;if(userChats&&linkPending){linkPending=false;void rpc('link_cancel').catch(()=>{});}stopGlobalSearch?.();stopGlobalSearch=null;flushDrafts();draftsLoaded=false;filterBar?.remove();filterBar=null;epoch++;clearInterval(timer);stopWatch();clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();releaseLocalPreview();clearMedia();closeMenu();rows.clear();drafts.clear();selection.clear();albumFiles=[];selectedFile=null;recordedKind=null;forceDocument=false;body.replaceChildren();composer.replaceChildren();clearAvatars();chatRows.clear();currentChat=null;status.textContent='';mode='';peer=null;notifyNavigation();});
   window.NPCoreTelegramSuspendRecording=()=>{stopRecording();if(recordedKind)clearFile();};
-  document.addEventListener('visibilitychange',()=>{linkVisibility?.();if(document.hidden){rememberPosition();stopGlobalSearch?.();stopWatch();window.NPCoreTelegramSuspendRecording();flushDrafts();}else if(dialog.open){dirty=true;refreshLive();startWatch();for(const [node,chat] of avatarObserved)if(node.dataset.avatarVisible==='1')queueAvatar(node,chat);}});
+  document.addEventListener('visibilitychange',()=>{linkVisibility?.();if(document.hidden){rememberPosition();closeViewer();stopGlobalSearch?.();stopWatch();window.NPCoreTelegramSuspendRecording();flushDrafts();}else if(dialog.open){dirty=true;refreshLive();startWatch();for(const [node,chat] of avatarObserved)if(node.dataset.avatarVisible==='1')queueAvatar(node,chat);}});
   const entry=action('',open);entry.classList.add('nt-entry');entry.id='np-android-telegram-entry';
   entry.dataset.tab='android-telegram';entry.dataset.npAndroidOwner=String(nativeOwner);entry.dataset.searchAliases='Telegram Телеграм чаты чат переписка сообщения мессенджер telegram chats';
   const entryIcon=el('span','💬','tab-icon');entryIcon.setAttribute('aria-hidden','true');
