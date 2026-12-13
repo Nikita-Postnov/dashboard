@@ -41,7 +41,7 @@ final class Api {
         boolean notificationWatch = "telegram/notification-watch".equals(action);
         boolean post = pairing || offlineCreate || notificationWatch || "disconnect".equals(action) || webSession || "telegram/notification-status".equals(action) || "user-telegram/notification-status".equals(action);
         if (!post && !("session".equals(action) || "notes".equals(action) ||
-                       "todos".equals(action) || "reminders".equals(action) || "widget-summary".equals(action) || "offline-snapshot".equals(action)))
+                       "todos".equals(action) || "reminders".equals(action) || "widget-summary".equals(action) || "widget-summary-v2".equals(action) || "user-widget-summary".equals(action) || "widget-unread".equals(action) || "user-widget-unread".equals(action) || "offline-snapshot".equals(action)))
             throw new IllegalArgumentException("Unsupported action");
         if (pairing ? token != null || body == null :
             token == null || !token.matches("[A-Za-z0-9_-]{43}") || ((offlineCreate || notificationWatch) ? body == null : body != null))

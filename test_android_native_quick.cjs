@@ -90,3 +90,19 @@ test('native chat shortcut opens current account only, with no writes',()=>{
     assert.deepEqual(calls,[['chats']]);
   }finally{dom.window.close();}
 });
+
+test('widget list destinations open existing tabs without creating or changing records',()=>{
+  for(const [mode,tab] of [['tasks_list','todos'],['reminders_list','reminders'],['notes_list','notes']]){
+    const {dom,w,q,calls}=setup();
+    try{
+      assert.equal(q.begin({mode,text:'unexpected',files:[]}),false);
+      assert.equal(q.begin({mode,text:'',files:[]}),true);
+      assert.equal(q.finish(),true);
+      assert.deepEqual(calls,[['tab',tab]]);
+      assert.equal(q.begin({mode,text:'',files:[]}),true);
+      w.NPCoreAndroidUid=99;
+      assert.equal(q.finish(),false);
+      assert.deepEqual(calls,[['tab',tab]]);
+    }finally{dom.window.close();}
+  }
+});

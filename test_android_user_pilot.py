@@ -121,7 +121,7 @@ def test_public_user_apk_is_separate(pilot, monkeypatch, tmp_path):
     user.write_bytes(b"synthetic user APK")
     result = pilot.get("/api/android/user.apk")
     assert result.status_code == 200 and result.content == b"synthetic user APK"
-    assert "NPCore_User_1.0.7.apk" in result.headers["content-disposition"]
+    assert "NPCore_User_1.0.8.apk" in result.headers["content-disposition"]
     assert pilot.head("/api/android/user.apk").status_code == 200
     assert pilot.get("/api/android/npcore.apk").content == b"synthetic owner APK"
     assert pilot.post("/api/android/user.apk").status_code == 403
@@ -270,3 +270,124 @@ def test_user_quick_script_remains_account_scoped(pilot, monkeypatch):
     assert pilot.get("/api/vault/meta", headers=cookie).status_code == 403
     assert pilot.post("/api/android/revoke", headers=signed(12345), json={"device_id":record["device_id"]}).json()["ok"]
     assert pilot.get(path, headers=cookie).status_code in (401,403)
+
+
+def test_widget_v2_counts_are_account_scoped_and_legacy_safe(pilot, monkeypatch, tmp_path):
+    import time
+    now = int(time.time())
+    one, bearer_one, cookie_one = enroll_full(pilot,12345)
+    two, bearer_two, _ = enroll_full(pilot,67890)
+    owner, bearer_owner, _ = enroll_full(pilot,D._ADMIN_USER_ID)
+    notes = [{"id":1,"user_id":D._ADMIN_USER_ID,"text":"owner only"},
+             {"id":2,"user_id":12345,"text":"user one"},
+             {"id":3,"user_id":12345,"text":"user one extra"},
+             {"id":4,"user_id":12345,"collection":"memes","text":"not a note"},
+             {"id":5,"user_id":67890,"text":"other user"},
+             {"id":6,"text":"legacy owner"}]
+    tasks = {str(D._ADMIN_USER_ID):{"list":[{"text":"owner"}]},
+             "12345":{"list":[{"text":"one"},{"text":"done","done":True}]},
+             "67890":{"list":[{"text":"other"},{"text":"other two"}]},
+             "legacy":[{"text":"legacy owner"}]}
+    note_path=tmp_path/"notes.json"
+    task_path=tmp_path/"todos.json"
+    note_path.write_text(json.dumps(notes))
+    task_path.write_text(json.dumps(tasks))
+    async def reminders(request):
+        uid=request.state.uid
+        assert D._cur_uid()==uid
+        return {"items":[{"text":"private","status":"active","next_run_utc_ts":now-60}]
+                         * (1 if uid==12345 else 3 if uid==67890 else 2)}
+    monkeypatch.setattr(D,"api_reminders_list",reminders)
+    user_path="/api/android/user-widget-summary"
+    owner_path="/api/android/widget-summary-v2"
+    for path,bearer,expected in [(user_path,bearer_one,(1,2,1)),(user_path,bearer_two,(2,1,3)),(owner_path,bearer_owner,(2,2,2))]:
+        response=pilot.get(path,headers=bearer)
+        assert response.status_code==200, response.text
+        assert response.headers["cache-control"]=="no-store"
+        row=response.json()
+        assert set(row)=={"tasks","notes","active_reminders","reminders","updated"}
+        assert (row["tasks"],row["notes"],row["active_reminders"])==expected
+        assert all(type(v) is int for v in row.values())
+    for path,bearer in [(user_path,bearer_owner),(owner_path,bearer_one),(user_path,cookie_one),(user_path,signed(12345)),(user_path,{})]:
+        assert pilot.get(path,headers=bearer).status_code in (401,403)
+    assert json.loads(note_path.read_text())==notes
+    assert json.loads(task_path.read_text())==tasks
+    for malformed in (b'[{"text":"legacy secret"}]', b'{"incomplete":'):
+        task_path.write_bytes(malformed)
+        for path, bearer in ((user_path,bearer_one),(owner_path,bearer_owner)):
+            failed = pilot.get(path,headers=bearer)
+            assert failed.status_code==503
+            assert failed.headers["cache-control"]=="no-store"
+            assert failed.json()=={"detail":"Счётчики недоступны"}
+            assert "legacy secret" not in failed.text
+        assert task_path.read_bytes()==malformed
+    task_path.write_text(json.dumps(tasks))
+    original_notes = note_path.read_bytes()
+    note_path.write_bytes(b'{"invalid":"private note"}')
+    for path,bearer in ((user_path,bearer_one),(owner_path,bearer_owner)):
+        failed = pilot.get(path,headers=bearer)
+        assert failed.status_code==503
+        assert failed.headers["cache-control"]=="no-store"
+        assert failed.json()=={"detail":"Счётчики недоступны"}
+    assert note_path.read_bytes()==b'{"invalid":"private note"}'
+    note_path.write_bytes(original_notes)
+    assert pilot.get(user_path,headers=bearer_one).json()["tasks"]==1
+    assert pilot.get(owner_path,headers=bearer_owner).json()["tasks"]==2
+    assert pilot.post("/api/android/revoke",headers=signed(12345),json={"device_id":one["device_id"]}).json()["ok"]
+    assert pilot.get(user_path,headers=bearer_one).status_code in (401,403)
+
+
+def test_widget_unread_only_selected_chats_and_rechecks_selection(pilot, monkeypatch, tmp_path):
+    import hashlib
+    import android_telegram_api as owner_gateway
+    import android_telegram_access as access
+    import user_telegram_gateway as user_gateway
+    uid=D._ADMIN_USER_ID
+    one,bearer_one,_=enroll_full(pilot,12345)
+    _,bearer_owner,_=enroll_full(pilot,uid)
+    directory=tmp_path/"widget_selection"
+    monkeypatch.setattr(access,"DEFAULT_DIR",directory)
+    store=access.Selection(uid,uid,directory)
+    for p in ("11","12","13","14"):
+        store.add(p,{"11","12","13","14"})
+    def dialogs(owner):
+        return {"owner":owner,"dialogs":[
+            {"peer_id":"11","unread":3,"title":"selected private"},
+            {"peer_id":"12","unread":0,"unread_mark":True},
+            {"peer_id":"13","unread":9},
+            {"peer_id":"14","unread":0},
+            {"peer_id":"99","unread":100,"title":"unselected private"}]}
+    calls=[]
+    async def owner_rpc(owner,op,**kw):
+        assert owner==uid
+        calls.append(("owner",op))
+        if op=="identity":return {"owner":uid}
+        assert op=="catalog"
+        store.remove("13")
+        return dialogs(uid)
+    lists=0
+    async def user_rpc(owner,device,payload):
+        nonlocal lists
+        assert owner==12345
+        assert device==hashlib.sha256(one["token"].encode("ascii")).hexdigest()
+        op=payload["op"]
+        calls.append(("user",op))
+        if op=="list":
+            lists+=1
+            return {"selected":[{"peer_id":p} for p in (("11","12","13","14") if lists==1 else ("11","12","14"))]}
+        assert op=="catalog"
+        return dialogs(owner)
+    monkeypatch.setattr(owner_gateway,"rpc",owner_rpc)
+    monkeypatch.setattr(user_gateway,"rpc",user_rpc)
+    monkeypatch.setenv("NPCORE_USER_TELEGRAM_ENABLED","1")
+    for path,bearer in [("/api/android/widget-unread",bearer_owner),("/api/android/user-widget-unread",bearer_one)]:
+        result=pilot.get(path,headers=bearer)
+        assert result.status_code==200, result.text
+        assert set(result.json())=={"unread_chats","updated"}
+        assert result.json()["unread_chats"]==2
+        assert result.headers["cache-control"]=="no-store"
+    assert calls==[("owner","identity"),("owner","catalog"),("user","list"),("user","catalog"),("user","list")]
+    assert pilot.get("/api/android/widget-unread",headers=bearer_one).status_code in (401,403)
+    assert pilot.get("/api/android/user-widget-unread",headers=bearer_owner).status_code in (401,403)
+    monkeypatch.delenv("NPCORE_USER_TELEGRAM_ENABLED")
+    assert pilot.get("/api/android/user-widget-unread",headers=bearer_one).status_code==503

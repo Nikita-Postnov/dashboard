@@ -49,7 +49,7 @@ final class NativeIntake {
     }
     NativeIntake(Activity activity,Gate gate){this.activity=activity;this.gate=gate;}
     private void notice(String value){if(!closed)Toast.makeText(activity,value,Toast.LENGTH_LONG).show();}
-    static boolean mode(String value){return "today".equals(value)||"todo".equals(value)||"note".equals(value)||"reminder".equals(value)||"expense".equals(value)||"chats".equals(value);}
+    static boolean mode(String value){return "today".equals(value)||"todo".equals(value)||"note".equals(value)||"reminder".equals(value)||"expense".equals(value)||"chats".equals(value)||"tasks_list".equals(value)||"reminders_list".equals(value)||"notes_list".equals(value)||"widget_settings".equals(value);}
     static String accountTag(JSONObject saved) throws Exception {
         byte[] raw=(saved.getString("origin")+"\n"+saved.getString("token")).getBytes(java.nio.charset.StandardCharsets.UTF_8);
         try{return Base64.encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(raw),Base64.NO_WRAP|Base64.URL_SAFE);}
@@ -110,6 +110,7 @@ final class NativeIntake {
     void pump(WebView view){
         if(closed||pending==null||running||choice!=null||view==null||!gate.ready(view))return;
         final Request request=pending;pending=null;
+        if("widget_settings".equals(request.mode)){if(activity instanceof MainActivity)((MainActivity)activity).showWidgetSettings();return;}
         if(request.mode!=null&&request.mode.startsWith("chat_")){
             String operation=request.mode.substring(5);
             view.evaluateJavascript("Boolean(window.NPCoreTelegramOpenPeer&&window.NPCoreTelegramOpenPeer("+JSONObject.quote(request.text)+","+JSONObject.quote(operation)+"))",result->{if(!"true".equals(result)&&gate.ready(view))notice("Открой нужный чат вручную.");});

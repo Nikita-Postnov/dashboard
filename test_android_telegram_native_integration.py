@@ -14,7 +14,7 @@ def test_owner_native_components_and_shortcut_destinations():
     actions = {a.get(A+"name") for a in activity.findall("intent-filter/action")}
     assert {"android.intent.action.SEND","android.intent.action.SEND_MULTIPLE"} <= actions
     receiver = app.find("receiver")
-    assert receiver.get(A+"name") == ".TodayWidget" and receiver.get(A+"exported") == "false"
+    assert receiver.get(A+"name") == "ru.npcore.app.TodayWidget" and receiver.get(A+"exported") == "false"
     job = next(s for s in app.findall("service") if "TodayWidget" in s.get(A+"name"))
     assert job.get(A+"exported") == "false"
     assert job.get(A+"permission") == "android.permission.BIND_JOB_SERVICE"
@@ -23,7 +23,7 @@ def test_owner_native_components_and_shortcut_destinations():
         "npcore://quick/todo","npcore://quick/note","npcore://quick/reminder","npcore://quick/expense","npcore://quick/chats"}
     assert all(s.find("intent").get(A+"targetPackage") == "ru.npcore.app" for s in shortcuts)
     release = (APP / "build-direct-release.sh").read_text()
-    assert 'for name in ("WIDGET", "LIVE_PERMISSIONS", "LIVE_SERVICE")' in release
+    assert 'for name in ("LIVE_PERMISSIONS", "LIVE_SERVICE")' in release
     assert 'assert count == 1' in release
 
 
@@ -49,10 +49,10 @@ def test_widget_disclosure_opt_in_and_lock_invalidation():
     assert 'getBoolean("widget_counts",false)' in widget
     assert 'enabled(c)&&!prefs(c).getBoolean("lock",false)' in widget
     assert "ticket==epoch&&allowed(this)" in widget
-    assert "saved.toString().equals(current.toString())" in widget
+    assert "saved.toString().equals(now.toString())" in widget
     assert "PendingIntent.FLAG_IMMUTABLE" in widget
     assert "TodayWidget.clear(activity)" in privacy
-    assert 'result.getInt("tasks")' in widget and 'result.getInt("reminders")' in widget
+    assert 'number(result,"tasks")' in widget and 'number(result,"reminders")' in widget
     assert 'result.getString("text")' not in widget
 
 def test_user_shortcuts_never_target_owner_package():
@@ -72,3 +72,25 @@ def test_notification_actions_require_workspace_and_account_binding():
     assert 'token!=null && !vaultVisible' in activity
     assert 'if(nativeIntake!=null)nativeIntake.discard(); token = null' in activity
     assert 'Api.request' not in intake
+
+def test_widget_providers_are_shared_and_count_only():
+    app = ET.parse(APP / "AndroidManifest.xml").getroot().find("application")
+    receivers = app.findall("receiver")
+    assert len(receivers) == 5
+    assert all(r.get(A+"exported") == "false" for r in receivers)
+    assert {r.get(A+"name") for r in receivers} == {"ru.npcore.app.TodayWidget", *{"ru.npcore.app.TodayWidget$"+x for x in ("Tasks","Reminders","Notes","Chats")}}
+    widget = (JAVA / "TodayWidget.java").read_text()
+    intake = (JAVA / "NativeIntake.java").read_text()
+    activity = (JAVA / "MainActivity.java").read_text()
+    assert 'user(this)?"user-widget-summary":"widget-summary-v2"' in widget
+    assert 'user(this)?"user-widget-unread":"widget-unread"' in widget
+    assert 'number(result,"unread_chats")' in widget
+    assert 'number(result,"active_reminders")' in widget
+    assert 'number(result,"notes")' in widget
+    assert 'if(!current(params,ticket,saved))return;' in widget
+    assert 'if(!running.containsKey(params)||ticket!=epoch||!allowed(this))return false;' in widget
+    assert 'TodayWidget.setEnabled(MainActivity.this,false);' in activity
+    assert 'if("widget_settings".equals(request.mode))' in intake
+    assert 'if(token==null||privacyBlocked()||!quickResumed||vaultVisible)return;' in activity
+    for secret in ('result.getString("text")','result.getString("title")','result.getJSONArray("dialogs")'):
+        assert secret not in widget

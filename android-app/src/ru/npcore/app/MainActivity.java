@@ -213,6 +213,7 @@ public final class MainActivity extends Activity {
                     try { result.accept(output); } catch (Exception e) { status.setText("Не удалось обработать ответ"); }
                 } else if (error instanceof Api.HttpError) {
                     int http = ((Api.HttpError) error).status;
+                    if(token!=null&&(http==401||http==403))TodayWidget.clear(this);
                     if (!userEdition() && token != null && (http == 401 || http == 403)) new OfflineStore(this).clearData();
                     status.setText(http == 401 ? "Код или подключение недействительны" :
                         http == 409 ? "Достигнут лимит устройств" : "Ошибка сервера: " + http);
@@ -398,11 +399,25 @@ public final class MainActivity extends Activity {
         });
         openWorkspace(status);
     }
+    void showWidgetSettings() {
+        if(token==null||privacyBlocked()||!quickResumed||vaultVisible)return;
+        final boolean enabled=TodayWidget.enabled(this);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Виджеты NPCore")
+            .setMessage("Счётчики задач, напоминаний, заметок и выбранных непрочитанных чатов видны на рабочем столе. Тексты и имена не отображаются. При включённой блокировке NPCore данные скрываются. Обновление зависит от Android и связи с сервером.")
+            .setNegativeButton("Отмена",null)
+            .setPositiveButton(enabled?"Скрыть счётчики":"Показывать счётчики",(d,w)->{
+                if(token==null||privacyBlocked()||!quickResumed||vaultVisible)return;
+                if(!TodayWidget.setEnabled(this,!enabled))Toast.makeText(this,"Не удалось изменить настройку",Toast.LENGTH_SHORT).show();
+            }).create();
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.show();
+    }
     private void home() {
         page("NPCore");
         TextView status = text("Подключение NPCore", 16);
         connectionStatus = status;
         button("Открыть NPCore", () -> openWorkspace(status));
+        button("Виджеты рабочего стола", this::showWidgetSettings);
         text("Если подключение создано в версии 0.1, отключи его и получи код полного доступа.", 14);
         if (!userEdition()) {
             if(nativePrivacy!=null) button("Конфиденциальность NPCore", () -> nativePrivacy.showSettings());
@@ -426,6 +441,7 @@ public final class MainActivity extends Activity {
                     }
                     TelegramNotifyJob.disable(this);
                     if(!userEdition()){new OfflineStore(MainActivity.this).disable();new OfflineQueue(MainActivity.this).discardAll();}
+                    TodayWidget.setEnabled(MainActivity.this,false);
                     credentials.clear();
                     TodayWidget.clear(MainActivity.this);
                     CookieManager.getInstance().removeAllCookies(null);
@@ -442,6 +458,7 @@ public final class MainActivity extends Activity {
                     }
                     TelegramNotifyJob.disable(this);
                     if(!userEdition()){new OfflineStore(MainActivity.this).disable();new OfflineQueue(MainActivity.this).discardAll();}
+                    TodayWidget.setEnabled(MainActivity.this,false);
                     credentials.clear();
                     TodayWidget.clear(MainActivity.this);
                     CookieManager.getInstance().removeAllCookies(null);
@@ -745,6 +762,7 @@ public final class MainActivity extends Activity {
             @Override public void onReceivedHttpError(WebView view, WebResourceRequest req, WebResourceResponse response) {
                 if(view!=web)return;
                 if (req.isForMainFrame() && (response.getStatusCode()==401 || response.getStatusCode()==403)) {
+                    TodayWidget.clear(MainActivity.this);
                     if(!userEdition())new OfflineStore(MainActivity.this).clearData();
                     leaveWorkspace();
                     Toast.makeText(MainActivity.this,"Подключи NPCore заново",Toast.LENGTH_LONG).show();
@@ -1223,7 +1241,7 @@ public final class MainActivity extends Activity {
         completeHardwareIfResumed();
         pumpQuick();
         scheduleOfflineSync();
-        if(!userEdition())TodayWidget.refresh(this);
+        TodayWidget.refresh(this);
     }
     @Override protected void onPause() {
         clearChatRecorder();
@@ -1239,7 +1257,7 @@ public final class MainActivity extends Activity {
     @Override protected void onStop() {
         finishHardwarePermission(false);
         if(nativePrivacy!=null)nativePrivacy.stop();
-        if(!userEdition())TodayWidget.refresh(this);
+        TodayWidget.refresh(this);
         if(vaultBiometrics!=null)vaultBiometrics.cancel();
         super.onStop();
     }

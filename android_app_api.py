@@ -14,8 +14,8 @@ from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
 
 import android_sessions as sessions
 
-APK_PATH = Path("/root/npcore-android-releases/1.0.6/NPCore_1.0.6.apk")
-USER_APK_PATH = Path("/root/npcore-android-releases/user/1.0.7/NPCore_User_1.0.7.apk")
+APK_PATH = Path("/root/npcore-android-releases/1.0.7/NPCore_1.0.7.apk")
+USER_APK_PATH = Path("/root/npcore-android-releases/user/1.0.8/NPCore_User_1.0.8.apk")
 
 _NATIVE = frozenset({
     ("GET", "/api/android/npcore.apk"),
@@ -37,6 +37,10 @@ _NATIVE = frozenset({
     ("GET", "/api/android/todos"),
     ("GET", "/api/android/reminders"),
     ("GET", "/api/android/widget-summary"),
+    ("GET", "/api/android/widget-summary-v2"),
+    ("GET", "/api/android/user-widget-summary"),
+    ("GET", "/api/android/widget-unread"),
+    ("GET", "/api/android/user-widget-unread"),
     ("GET", "/api/android/offline-snapshot"),
     ("POST", "/api/android/offline-create"),
 })
@@ -174,7 +178,7 @@ def register(app, ns):
         if not APK_PATH.is_file():
             raise HTTPException(503, "Установщик пока недоступен")
         return FileResponse(APK_PATH, media_type="application/vnd.android.package-archive",
-                            filename="NPCore_1.0.6.apk",
+                            filename="NPCore_1.0.7.apk",
                             headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
     @app.api_route("/api/android/user.apk", methods=["GET", "HEAD"])
@@ -182,7 +186,7 @@ def register(app, ns):
         if not USER_APK_PATH.is_file():
             raise HTTPException(503, "Пользовательская сборка пока недоступна")
         return FileResponse(USER_APK_PATH, media_type="application/vnd.android.package-archive",
-                            filename="NPCore_User_1.0.7.apk",
+                            filename="NPCore_User_1.0.8.apk",
                             headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
     @app.get("/api/android/availability")
@@ -386,6 +390,105 @@ def register(app, ns):
         finally:
             context.reset(reset)
 
+
+    async def widget_authenticate(credential, user_only):
+        uid = await asyncio.to_thread(call, "authenticate_full", credential, user_only=user_only)
+        if not user_android_allowed(ns, uid) or owner_allowed(ns, uid) == user_only:
+            raise HTTPException(403, "Недоступно для этого аккаунта")
+        return uid
+
+    async def widget_summary_v2(request, user_only):
+        from quick_assistant import owned_tasks
+        from json_storage import StorageError
+        credential = token(request)
+        uid = await widget_authenticate(credential, user_only)
+        request.state.uid = uid
+        context = ns["_REQ_UID"]
+        reset = context.set(uid)
+        try:
+            tasks = owned_tasks(ns["_read_json"](ns["_TODOS_PATH"]), uid, ns["_ADMIN_USER_ID"])
+            raw_notes = ns["_read_json"](ns["_NOTES_PATH"])
+            if not isinstance(raw_notes, list):
+                raise ValueError("Invalid notes snapshot")
+            notes = sum(1 for n in raw_notes if isinstance(n, dict)
+                        and ns["_note_owned"](n, uid) and n.get("collection") != "memes")
+            reminders = await ns["api_reminders_list"](request=request)
+            if not isinstance(reminders.get("items"), list):
+                raise ValueError("Invalid reminder snapshot")
+            result = widget_counts(tasks, reminders["items"], int(time.time()))
+            result["notes"] = notes
+            result["active_reminders"] = sum(1 for n in reminders["items"]
+                                             if isinstance(n, dict) and n.get("status") == "active")
+            if await widget_authenticate(credential, user_only) != uid:
+                raise HTTPException(403, "Account mismatch")
+            return reply(result)
+        except (StorageError, ValueError, KeyError, TypeError, OSError):
+            raise HTTPException(503, "Счётчики недоступны", headers={"Cache-Control": "no-store"}) from None
+        finally:
+            context.reset(reset)
+
+    @app.get("/api/android/widget-summary-v2")
+    async def owner_widget_summary_v2(request: Request):
+        return await widget_summary_v2(request, False)
+
+    @app.get("/api/android/user-widget-summary")
+    async def user_widget_summary(request: Request):
+        return await widget_summary_v2(request, True)
+
+    async def widget_unread(request, user_only):
+        import hashlib
+        import android_telegram_access as access
+        import android_telegram_api as owner_gateway
+        credential = token(request)
+        uid = await widget_authenticate(credential, user_only)
+        async def read_counts():
+            if user_only:
+                if not user_telegram_gateway.enabled():
+                    raise HTTPException(503, "Чаты недоступны")
+                device = hashlib.sha256(credential.encode("ascii")).hexdigest()
+                async def list_peers():
+                    result = await user_telegram_gateway.rpc(uid, device, {"op":"list"})
+                    return {access.peer_id(x["peer_id"]) for x in result["selected"]}
+                async def catalog():
+                    return await user_telegram_gateway.rpc(uid, device, {"op":"catalog"})
+            else:
+                verified = await owner_gateway.rpc(uid, "identity")
+                store = access.Selection(uid, verified["owner"], access.DEFAULT_DIR)
+                async def list_peers():
+                    return {access.peer_id(x["peer_id"]) for x in await asyncio.to_thread(store.list)}
+                async def catalog():
+                    return await owner_gateway.rpc(uid, "catalog")
+            chosen = await list_peers()
+            if not chosen:
+                return 0
+            data = await catalog()
+            access.verify_telegram_account(uid, data["owner"])
+            chosen &= await list_peers()
+            unread = set()
+            for row in data["dialogs"]:
+                if row["peer_id"] not in chosen or row["peer_id"] == str(uid):
+                    continue
+                count = row["unread"]
+                if type(count) is not int or count < 0:
+                    raise ValueError("Invalid unread count")
+                if count or row.get("unread_mark") is True:
+                    unread.add(row["peer_id"])
+            return len(unread)
+        try:
+            count = await asyncio.wait_for(read_counts(), timeout=12)
+            if await widget_authenticate(credential, user_only) != uid:
+                raise HTTPException(403, "Account mismatch")
+            return reply({"unread_chats": count, "updated": int(time.time())})
+        except (ValueError, KeyError, TypeError, OSError, asyncio.TimeoutError):
+            raise HTTPException(503, "Счётчик чатов недоступен") from None
+
+    @app.get("/api/android/widget-unread")
+    async def owner_widget_unread(request: Request):
+        return await widget_unread(request, False)
+
+    @app.get("/api/android/user-widget-unread")
+    async def user_widget_unread(request: Request):
+        return await widget_unread(request, True)
 
     @app.get("/api/android/offline-snapshot")
     async def offline_snapshot_endpoint(request: Request):
