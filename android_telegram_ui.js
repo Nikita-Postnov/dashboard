@@ -202,14 +202,16 @@
   }
   function drawFolders(){
     if(mode!=='list'||!folderBar)return;
-    folderBar.replaceChildren();
+    const sig=JSON.stringify(folderState.items.map(f=>[f.id,f.name,[...chatRows.values()].filter(v=>f.peers.includes(v.chat.peer_id)&&!archived.has(v.chat.peer_id)).length]));
+    if(folderBar.dataset.signature===sig){syncFolderFilters();return;}
+    const scroll=folderBar.scrollLeft;folderBar.dataset.signature=sig;folderBar.replaceChildren();
     for(const f of folderState.items){
       const count=[...chatRows.values()].filter(v=>f.peers.includes(v.chat.peer_id)&&!archived.has(v.chat.peer_id)).length;
       const b=action(f.name+' · '+count,()=>{if(window.NPCoreAndroidUid!==nativeOwner)return;folderState.active=f.id;preferences.filter='all';saveFolders();savePreferences();syncFolderFilters();drawChatRows();});
       b.dataset.folder=f.id;folderBar.append(b);
     }
     folderBar.append(action('Папки чатов',()=>openFolderManager()),action('Расширенный поиск',openAdvancedSearch));
-    syncFolderFilters();
+    folderBar.scrollLeft=scroll;syncFolderFilters();
   }
   function syncFolderFilters(){
     if(folderBar)for(const b of folderBar.children)b.setAttribute('aria-pressed',String(Boolean(b.dataset.folder&&b.dataset.folder===folderState.active)));
@@ -264,7 +266,7 @@
       if(focusPeer){
         for(const f of folderState.items){
           const label=el('label',f.name,'nt-folder-member'),cb=el('input');cb.type='checkbox';cb.checked=f.peers.includes(focusPeer);label.prepend(cb);
-          cb.addEventListener('change',()=>{if(!live()||!available.some(c=>c.peer_id===focusPeer))return;f.peers=cb.checked?[...new Set([...f.peers,focusPeer])].slice(0,500):f.peers.filter(p=>p!==focusPeer);cb.checked=f.peers.includes(focusPeer);changed();});panel.append(label);
+          cb.addEventListener('change',()=>{if(!live()||!available.some(c=>c.peer_id===focusPeer)){cb.checked=f.peers.includes(focusPeer);return;}f.peers=cb.checked?[...new Set([...f.peers,focusPeer])].slice(0,500):f.peers.filter(p=>p!==focusPeer);cb.checked=f.peers.includes(focusPeer);changed();});panel.append(label);
         }
       }else for(const f of folderState.items){
         const row=el('div',undefined,'nt-item'),buttons=el('div',undefined,'nt-row');
@@ -1236,7 +1238,7 @@
             if(!live()||paused)return;
             queue.shift();
             const page=(Array.isArray(r.messages)?r.messages:[]).filter(m=>Number.isSafeInteger(m.id)&&m.id>0&&(!job.offset||m.id<job.offset));
-            const unique=[...new Map(page.map(m=>[m.id,m])).values()];
+            const unique=[...new Map(page.map(m=>[m.id,m])).values()].slice(0,30);
             scanned+=unique.length;
             for(const m of unique)if(matchesAdvanced(m,criteria)){items.push({chat:job.chat,m});found++;}
             const offset=unique.length?Math.min(...unique.map(m=>m.id)):0;
@@ -1249,6 +1251,7 @@
         }
       }finally{running=false;if(live()){start.disabled=false;stop.hidden=true;next.hidden=!queue.length;next.textContent=items.length>=150?'Следующая часть результатов':'Продолжить поиск';for(const c of [scope,type,query,from,to])c.disabled=false;summary();}}
     }
+    for(const c of [scope,type,query,from,to])c.addEventListener('change',()=>{next.hidden=true;notice.textContent='Условия изменены. Нажми «Найти сообщения».';});
     notice.textContent='Загрузка выбранных чатов…';
     void lists().then(([selected,catalog])=>{if(!live())return;const ids=new Set(selected.map(v=>v.peer_id));available=catalog.filter(c=>ids.has(c.peer_id));start.disabled=false;notice.textContent='Укажи условия поиска.';}).catch(e=>{if(live())notice.textContent=e.message;});
   }
