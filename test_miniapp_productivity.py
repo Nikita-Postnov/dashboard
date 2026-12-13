@@ -290,3 +290,25 @@ def test_rule_deletion_and_scheduler_users_are_scoped(store):
     assert store.scheduled_users() == []
     assert store.rule_list(10)["rules"] == []
     assert len(store.rule_list(20)["rules"]) == 1
+
+
+def test_daily_summary_schedule_disabled_and_dedup(store):
+    from miniapp_productivity import MSK
+    rid = store.add_rule(10, "daily_summary", 480, False)
+    now = datetime(2026, 11, 18, 8, 0, tzinfo=MSK)
+    assert store.evaluate_rules(10, now=now) == 0
+    store.set_rule_enabled(10, rid, True)
+    assert store.evaluate_rules(10, now=now.replace(hour=7)) == 0
+    assert store.evaluate_rules(10, now=now) == 1
+    assert store.evaluate_rules(10, now=now) == 0
+    assert store.evaluate_rules(20, now=now) == 0
+    assert "2" in store.rule_list(10)["events"][0]["message"]
+    assert store.evaluate_rules(10, now=now.replace(day=19)) == 1
+
+
+def test_daily_summary_validation(store):
+    for value in (-1, 1440, True, "480"):
+        with pytest.raises(ValueError):
+            store.add_rule(10, "daily_summary", value)
+    with pytest.raises(ValueError):
+        store.add_rule(10, "daily_summary", 480, "false")
