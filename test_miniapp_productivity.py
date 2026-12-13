@@ -244,7 +244,7 @@ def test_http_gate_does_not_use_owner_fallback(store):
 
     app = FastAPI()
     register(app, {"DB_PATH": store.path, "_record_features": store.env["_record_features"],
-                   "_shared": SharedCore})
+                   "_shared": SharedCore, "_gate_uid_ok": lambda uid: uid in (10, 20)})
     with TestClient(app) as client:
         for route in ("/api/productivity/projects", "/api/productivity/rules",
                       "/api/productivity/goals", "/api/productivity/plan?day=2026-11-18"):
@@ -266,7 +266,7 @@ def test_http_scoped_api_does_not_leak_another_users_projects(store):
         return await call_next(request)
 
     register(app, {"DB_PATH": store.path, "_record_features": store.env["_record_features"],
-                   "_shared": SharedCore})
+                   "_shared": SharedCore, "_gate_uid_ok": lambda uid: uid in (10, 20)})
     with TestClient(app) as client:
         r = client.get("/api/productivity/projects")
         assert r.status_code == 200
@@ -276,3 +276,17 @@ def test_http_scoped_api_does_not_leak_another_users_projects(store):
         denied = client.post(f"/api/productivity/projects/{pid}/links",
                              json={"type": "todo", "id": 4})
         assert denied.status_code in (404, 422)
+
+
+def test_rule_deletion_and_scheduler_users_are_scoped(store):
+    first = store.add_rule(10, "high_overdue", 1)
+    second = store.add_rule(20, "high_overdue", 1)
+    assert store.scheduled_users() == [10, 20]
+    with pytest.raises(LookupError):
+        store.delete_rule(20, first)
+    store.set_rule_enabled(20, second, False)
+    assert store.scheduled_users() == [10]
+    store.delete_rule(10, first)
+    assert store.scheduled_users() == []
+    assert store.rule_list(10)["rules"] == []
+    assert len(store.rule_list(20)["rules"]) == 1
