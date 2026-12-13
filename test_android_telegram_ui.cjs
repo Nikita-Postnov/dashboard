@@ -63,6 +63,23 @@ function setup(owner=true,attachments=[],options={}){
     if(req.op==='delete'){messages=messages.filter(x=>x.id!==req.message_id);}
     return {ok:true,json:async()=>JSON.parse(JSON.stringify(data))};
   };
+  w.XMLHttpRequest=class{
+    constructor(){this.upload={};this.status=0;}
+    open(method,url){assert.equal(method,'POST');this.url=url;}
+    setRequestHeader(name,value){assert.equal(name,'Content-Type');assert.equal(value,'application/json');}
+    send(body){
+      assert.equal(this.withCredentials,true);
+      this.upload.onprogress?.({lengthComputable:true,loaded:50,total:100});
+      Promise.resolve().then(async()=>{
+        if(options.beforeUpload)await options.beforeUpload();
+        this.upload.onload?.();
+        const response=await w.fetch(this.url,{method:'POST',credentials:'same-origin',cache:'no-store',body});
+        this.status=response.status||(response.ok?200:500);
+        this.responseText=response.ok?JSON.stringify(await response.json()):'';
+        this.onload?.();
+      }).catch(()=>this.onerror?.());
+    }
+  };
   if(options.recording){
     Object.defineProperty(w.navigator,'userAgent',{value:'NPCoreAndroidMedia/1'});
     w.prompt=(name,value)=>{nativePrompts.push([name,value]);return options.permission||'ok';};
@@ -97,6 +114,7 @@ function setup(owner=true,attachments=[],options={}){
     };
     Object.defineProperty(w.navigator,'mediaDevices',{value:{getUserMedia(){throw Error('WebView capture must not be used');}}});
   }
+  if(options.configureWindow)options.configureWindow(w);
   if(options.seedStorage)for(const [k,v] of Object.entries(options.seedStorage))w.localStorage.setItem(k,JSON.stringify(v));
   w.eval(code);
   const find=(text,scope=w.document)=>[...scope.querySelectorAll('button')].find(x=>x.textContent===text||x.getAttribute('aria-label')===text);
@@ -853,5 +871,118 @@ test('Chats 4 does not restore another account or variant history position',asyn
     await openRecordingChat(ctx);await press('Меню чата');
     assert.ok([...w.document.querySelectorAll('button')].some(b=>b.textContent==='Любимая реакция: 👍'));
     assert.ok(!calls.some(x=>x.op==='history'&&x.offset>0));
+  }finally{dom.window.close();}
+});
+
+test('Chats 5 gallery categories, explicit scoped fetch and pagination do not mark read',async()=>{
+  for(const userChats of [false,true]){
+    const items=[
+      {id:11,text:'',media:true,attachment:{name:'pic.jpg',mime:'image/jpeg',size:4},base64:'/9j/2Q=='},
+      {id:12,text:'',media:true,attachment:{name:'movie.mp4',mime:'video/mp4',size:8},base64:'AAAACGZ0eXA='},
+      {id:13,text:'',media:true,voice:true,attachment:{name:'voice.ogg',mime:'audio/ogg',size:4},base64:'T2dnUw=='},
+      {id:14,text:'',media:true,attachment:{name:'manual.pdf',mime:'application/pdf',size:3},base64:'YWJj'},
+      {id:15,text:'example https://example.org/a',media:false},
+      ...Array.from({length:35},(_,i)=>({id:16+i,text:'ordinary '+i,media:false}))
+    ];
+    const ctx=setup(true,items,{userChats,linkState:'connected',historyWindows:true});const {dom,w,press,calls,clipboard,revoked}=ctx;
+    try{
+      await openRecordingChat(ctx);await press('Меню чата');await press('Медиа, файлы и ссылки');
+      const gallery=w.document.querySelector('.nt-media-library');assert.ok(gallery);
+      await press('Загрузить ещё сообщения',gallery);
+      assert.ok(gallery.textContent.includes('pic.jpg'));assert.ok(!gallery.textContent.includes('movie.mp4'));
+      await press('Открыть',gallery);assert.ok(gallery.querySelector('.nt-library-item img'));
+      await press('Видео',gallery);assert.ok(gallery.textContent.includes('movie.mp4'));assert.ok(revoked.length>=1);
+      await press('Файлы',gallery);assert.ok(gallery.textContent.includes('manual.pdf'));
+      await press('Голосовые и аудио',gallery);assert.ok(gallery.textContent.includes('voice.ogg'));
+      await press('Ссылки',gallery);assert.ok(gallery.textContent.includes('https://example.org/a'));
+      await press('Копировать ссылку',gallery);assert.deepEqual(clipboard,['https://example.org/a']);
+      assert.ok(calls.filter(x=>['history','download'].includes(x.op)).every(x=>x.peer==='11'));
+      assert.ok(!calls.some(x=>x.op==='read'));
+      await press('К сообщению',gallery);assert.equal(w.document.querySelector('.nt-media-library'),null);
+    }finally{dom.window.close();}
+  }
+});
+test('Chats 5 waveform reads decoded samples rather than fabricated bars; seeking and speed work',async()=>{
+  let closed=0,decoded=0;
+  const ctx=setup(true,[{id:11,text:'',media:true,voice:true,attachment:{name:'voice.ogg',mime:'audio/ogg',size:4},base64:'T2dnUw=='}],{
+    configureWindow(w){
+      w.AudioContext=class{
+        async decodeAudioData(buffer){assert.equal(buffer.byteLength,4);decoded++;return {length:640,duration:12,numberOfChannels:1,getChannelData:()=>Float32Array.from({length:640},(_,i)=>i<320?.1:.8)};}
+        async close(){closed++;}
+      };
+    }
+  });const {dom,w,press}=ctx;
+  try{
+    await openRecordingChat(ctx);
+    const card=w.document.querySelector('[data-message-id="11"]');await press('Воспроизвести',card);
+    const bars=card.querySelector('.nt-wave-bars'),audio=card.querySelector('audio');assert.ok(bars);assert.equal(bars.children.length,64);
+    assert.ok(parseFloat(bars.children[0].style.height)<parseFloat(bars.children[63].style.height));
+    assert.equal(decoded,1);assert.equal(closed,1);
+    Object.defineProperty(audio,'duration',{value:12});audio.dispatchEvent(new w.Event('loadedmetadata'));
+    const seek=card.querySelector('[aria-label="Перемотка голосового"]');seek.value='500';seek.dispatchEvent(new w.Event('input'));
+    assert.equal(audio.currentTime,6);assert.ok(card.querySelector('.nt-wave-time').textContent.includes('0:06'));
+    await press('1×',card);assert.equal(audio.playbackRate,1.5);
+  }finally{dom.window.close();}
+});
+test('Chats 5 audio trim visual is computed from recording without uploading it',async()=>{
+  const ctx=setup(true,[],{nativeRecording:{},configureWindow(w){
+    w.AudioContext=class{async decodeAudioData(){return {length:64,duration:8,numberOfChannels:1,getChannelData:()=>Float32Array.from({length:64},(_,i)=>i/64)};}async close(){}};
+  }});const {dom,w,press,calls}=ctx;
+  try{
+    await openRecordingChat(ctx);await press('Записать голосовое');const audio=w.document.querySelector('.nt-file-chip audio');
+    Object.defineProperty(audio,'duration',{value:8});audio.dispatchEvent(new w.Event('loadedmetadata'));
+    for(let i=0;i<15&&!w.document.querySelector('.nt-trim-visual i');i++)await tick();
+    const bars=w.document.querySelectorAll('.nt-trim-visual i');assert.equal(bars.length,64);assert.ok(parseFloat(bars[0].style.height)<parseFloat(bars[63].style.height));
+    assert.ok(!calls.some(x=>x.op==='upload'));
+  }finally{dom.window.close();}
+});
+test('Chats 5 upload shows byte progress and processing; local preparation can be cancelled',async()=>{
+  let release;
+  const ctx=setup(true,[],{outgoing:true,beforeUpload:()=>new Promise(r=>{release=r;})});const {dom,w,press,calls}=ctx;
+  try{
+    await openRecordingChat(ctx);
+    const file=w.document.querySelector('input[type=file]');Object.defineProperty(file,'files',{value:[new w.File(['abc'],'file.txt',{type:'text/plain'})],configurable:true});file.dispatchEvent(new w.Event('change'));
+    await press('Отправить файл');
+    for(let i=0;i<20&&!release;i++)await tick();
+    const card=w.document.querySelector('.nt-delivery-card');assert.ok(card);assert.equal(card.querySelector('progress').value,50);assert.match(card.textContent,/50%/);
+    release();for(let i=0;i<15;i++)await tick();
+    assert.equal(calls.filter(x=>x.op==='upload').length,1);assert.equal(w.document.querySelector('.nt-delivery-card'),null);
+    let resolveRead;const mock={name:'slow.txt',size:3,type:'text/plain',arrayBuffer:()=>new Promise(r=>{resolveRead=r;})};
+    Object.defineProperty(file,'files',{value:[mock],configurable:true});file.dispatchEvent(new w.Event('change'));
+    await press('Отправить файл');await press('Отменить подготовку');resolveRead(new Uint8Array([97,98,99]).buffer);
+    for(let i=0;i<10;i++)await tick();
+    assert.equal(calls.filter(x=>x.op==='upload').length,1);assert.equal(w.document.querySelector('.nt-file-chip').hidden,false);
+  }finally{dom.window.close();}
+});
+test('Chats 5 photo editor applies a flattened derivative only after confirmation and preserves caption',async()=>{
+  const operations=[];const ctx=setup(true,[],{outgoing:true,configureWindow(w){
+    w.Image=class{constructor(){this.naturalWidth=400;this.naturalHeight=300;}set src(v){Promise.resolve().then(()=>this.onload?.());}};
+    w.HTMLCanvasElement.prototype.getContext=function(){return {
+      fillStyle:'',strokeStyle:'',fillRect:(...args)=>operations.push(['fill',...args]),strokeRect(){},drawImage(){},translate(){},rotate(){operations.push(['rotate']);},setTransform(){},
+      getImageData:(x,y,width,height)=>({data:new Uint8ClampedArray(width*height*4)}),putImageData(){},
+      beginPath(){},moveTo(){},lineTo(){},stroke(){operations.push(['stroke']);},fillText(){operations.push(['text']);}
+    };};
+    w.HTMLCanvasElement.prototype.toBlob=function(cb,type){operations.push(['export',this.width,this.height,type]);cb(new w.Blob(['edited'],{type}));};
+  }});const {dom,w,press,calls}=ctx;
+  try{
+    await openRecordingChat(ctx);
+    const file=w.document.querySelector('input[type=file]');Object.defineProperty(file,'files',{value:[new w.File(['original'],'original.jpg',{type:'image/jpeg'})],configurable:true});file.dispatchEvent(new w.Event('change'));
+    const input=w.document.querySelector('textarea');input.value='my caption';input.dispatchEvent(new w.Event('input'));
+    await press('Редактировать фото');let editor=w.document.querySelector('.nt-photo-editor');assert.ok(editor);
+    const canvas=editor.querySelector('canvas');canvas.getBoundingClientRect=()=>({left:0,top:0,width:400,height:300});
+    const gesture=(type,x,y)=>{const e=new w.MouseEvent(type,{bubbles:true,cancelable:true,button:0,clientX:x,clientY:y});Object.defineProperty(e,'pointerId',{value:1});canvas.dispatchEvent(e);};
+    await press('Скрыть область',editor);gesture('pointerdown',10,10);gesture('pointermove',100,80);gesture('pointerup',100,80);
+    assert.ok(operations.some(x=>x[0]==='fill'&&x[1]===10&&x[2]===10));
+    await press('Повернуть 90°',editor);assert.equal(canvas.width,300);assert.equal(canvas.height,400);
+    await press('Обрезать',editor);gesture('pointerdown',0,0);gesture('pointerup',200,150);
+    assert.equal(canvas.width,150);assert.equal(canvas.height,200);
+    await press('Рисовать',editor);gesture('pointerdown',20,20);gesture('pointerup',50,50);
+    await press('Текст',editor);editor.querySelector('input[type=text]').value='note';gesture('pointerdown',20,20);
+    assert.ok(operations.some(x=>x[0]==='stroke'));assert.ok(operations.some(x=>x[0]==='text'));
+    assert.ok(!calls.some(x=>x.op==='upload'));await press('Применить фото',editor);
+    assert.equal(w.document.querySelector('.nt-photo-editor'),null);assert.ok(w.document.querySelector('.nt-file-chip').textContent.includes('original-edited.jpg'));
+    assert.equal(input.value,'my caption');assert.ok(!calls.some(x=>x.op==='upload'));
+    await press('Отправить файл');for(let i=0;i<15&&!calls.some(x=>x.op==='upload');i++)await tick();
+    const sent=calls.find(x=>x.op==='upload');assert.equal(sent.name,'original-edited.jpg');assert.equal(sent.base64,w.btoa('edited'));assert.equal(sent.text,'my caption');
   }finally{dom.window.close();}
 });
