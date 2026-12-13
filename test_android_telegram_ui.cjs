@@ -45,7 +45,7 @@ function setup(owner=true,attachments=[],options={}){
     if(req.op==='catalog')data={dialogs:[{peer_id:'42',title:'Избранное',unread:0,is_saved:true},{peer_id:'11',title:'Test chat',unread:1,...(selected.some(x=>x.peer_id==='11')?{avatar_key:'123'}:{})},{peer_id:'12',title:'Other chat',unread:0}]};
     if(req.op==='add')selected.push({peer_id:req.peer,notifications:true});
     if(req.op==='remove')selected=selected.filter(x=>x.peer_id!==req.peer);
-    if(req.op==='notifications')selected.find(x=>x.peer_id===req.peer).notifications=req.enabled;
+    if(req.op==='notifications'){if(options.failNotification)return {ok:false,status:503};selected.find(x=>x.peer_id===req.peer).notifications=req.enabled;}
     if(req.op==='history'||req.op==='search'){if(options.beforeHistory)await options.beforeHistory(req);data={messages:options.historyWindows?messages.filter(m=>!req.offset||m.id<req.offset).sort((a,b)=>a.id-b.id).slice(-(req.limit||30)):messages,read_outbox_max_id:11,read_inbox_max_id:9};}
     if(req.op==='first_unread')data={message_id:10};
     if(req.op==='react'){messages=messages.map(m=>m.id===req.message_id?{...m,reactions:req.emoji?[{emoji:req.emoji,count:1,chosen:true}]:[]}:m);}
@@ -1011,5 +1011,121 @@ test('Chats 5 video trim uses six source frames and releases its separate previe
     assert.deepEqual(frames,[1,3,5,7,9,11]);assert.equal(w.document.querySelectorAll('.nt-trim-visual canvas').length,6);
     assert.ok(revoked.includes('blob:https://test.invalid/2'));assert.ok(!calls.some(x=>x.op==='upload'));
     await press('Убрать вложение');assert.equal(w.document.querySelector('.nt-trim-visual'),null);
+  }finally{dom.window.close();}
+});
+
+async function chats6List(ctx,both=true){
+  const {w,press}=ctx;await press('💬 Чаты');await press('Настройки');
+  for(const name of both?['Test chat','Other chat']:['Test chat']){
+    await press('Добавить',[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes(name)));
+  }
+  await press('Назад');
+}
+test('Chats 6 folders create rename membership switch archive and delete without touching Telegram',async()=>{
+  for(const userChats of [false,true]){
+    const ctx=setup(true,[],{userChats,linkState:'connected',chats3:true});const {dom,w,press,calls}=ctx;
+    const key='personal_v2:42:android-chat-folders-v1:'+(userChats?'user':'owner');
+    try{
+      await chats6List(ctx);const before=calls.length;
+      await press('Папки чатов');await press('Создать папку');
+      let manager=w.document.querySelector('.nt-folder-manager');
+      manager.querySelector('[aria-label="Название папки"]').value='Работа';
+      const pick=name=>[...manager.querySelectorAll('.nt-folder-member')].find(n=>n.textContent===name).querySelector('input');
+      pick('Test chat').click();await press('Сохранить папку');await press('Закрыть папки');
+      await press('Работа · 1');
+      const row=name=>[...w.document.querySelectorAll('.nt-chat-row')].find(n=>n.getAttribute('aria-label').startsWith(name));
+      assert.equal(row('Test chat').hidden,false);assert.equal(row('Other chat').hidden,true);
+      assert.equal(w.document.querySelector('.nt-folder-filters [aria-pressed=true]').textContent,'Работа · 1');
+      await press('Папки чатов');await press('Изменить папку Работа');manager=w.document.querySelector('.nt-folder-manager');
+      manager.querySelector('[aria-label="Название папки"]').value='Проекты';
+      pick('Other chat').click();await press('Сохранить папку');await press('Закрыть папки');
+      assert.equal(row('Other chat').hidden,false);
+      await press('Папки чатов');await press('Создать папку');manager=w.document.querySelector('.nt-folder-manager');
+      manager.querySelector('[aria-label="Название папки"]').value='проекты';await press('Сохранить папку');
+      assert.match(manager.textContent,/уже существует/);await press('Отмена изменений');await press('Создать папку');
+      manager.querySelector('[aria-label="Название папки"]').value='Личное';pick('Test chat').click();await press('Сохранить папку');await press('Закрыть папки');
+      const stored=JSON.parse(w.localStorage.getItem(key));assert.equal(stored.items.length,2);
+      assert.deepEqual(stored.items.map(f=>f.peers),[['11','12'],['11']]);
+      assert.ok(!JSON.stringify(stored).includes('Test chat'));
+      assert.ok(!calls.slice(before).some(x=>['add','remove','archive','delete','read'].includes(x.op)));
+      row('Test chat').dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));await press('В архив NPCore');
+      assert.equal(row('Test chat').hidden,true);await press('Архив');assert.equal(row('Test chat').hidden,false);
+      await press('Папки чатов');await press('Удалить папку Проекты');await press('Закрыть папки');
+      assert.equal(JSON.parse(w.localStorage.getItem(key)).items.length,1);
+      assert.ok(!calls.some(x=>x.op==='delete'||x.op==='remove'));
+      assert.ok(w.document.querySelector('.nt-chat-row'));
+    }finally{dom.window.close();}
+  }
+});
+test('Chats 6 folder restore is scoped by owner and edition; unselected chats cannot be added',async()=>{
+  const item={id:'f'+'a'.repeat(24),name:'Чужая папка',peers:['11','12','999']};
+  const key='personal_v2:42:android-chat-folders-v1:owner';
+  const ctx=setup(true,[],{seedStorage:{'personal_v2:99:android-chat-folders-v1:owner':{items:[item],active:item.id},'personal_v2:42:android-chat-folders-v1:user':{items:[item],active:item.id}}});
+  const {dom,w,press}=ctx;
+  try{
+    await chats6List(ctx,false);
+    assert.ok(!w.document.querySelector('.nt-folder-filters').textContent.includes('Чужая папка'));
+    await press('Папки чатов');await press('Создать папку');
+    const manager=w.document.querySelector('.nt-folder-manager');
+    assert.equal(manager.querySelectorAll('.nt-folder-member').length,1);
+    manager.querySelector('[aria-label="Название папки"]').value='Локальная';
+    manager.querySelector('.nt-folder-member input').click();
+    w.NPCoreAndroidUid=99;await press('Сохранить папку');
+    assert.equal(w.localStorage.getItem(key),null);
+    assert.equal(JSON.parse(w.localStorage.getItem('personal_v2:99:android-chat-folders-v1:owner')).items[0].name,'Чужая папка');
+  }finally{dom.window.close();}
+});
+test('Chats 6 per-chat notifications persist via account endpoint and failure restores control',async()=>{
+  for(const userChats of [false,true])for(const failNotification of [false,true]){
+    const ctx=setup(true,[],{userChats,linkState:'connected',failNotification,privacy:{notifications:'none'}});const {dom,w,press,calls}=ctx;
+    try{
+      await openRecordingChat(ctx);await press('Меню чата');await press('Уведомления чата');
+      const panel=w.document.querySelector('.nt-chat-notifications'),cb=panel.querySelector('input[type=checkbox]');
+      assert.equal(cb.checked,true);assert.match(panel.textContent,/Общие уведомления NPCore отключены/);
+      cb.click();for(let i=0;i<8;i++)await tick();
+      assert.equal(cb.checked,failNotification);
+      const writes=calls.filter(x=>x.op==='notifications');assert.equal(writes.length,1);assert.deepEqual(writes[0],{op:'notifications',peer:'11',enabled:false});
+      assert.ok(!calls.some(x=>x.op==='set_privacy'||x.op==='read'));
+      await press('Закрыть уведомления');await press('Назад');
+      const row=w.document.querySelector('.nt-chat-row');assert.equal(row.textContent.includes('🔕'),!failNotification);
+    }finally{dom.window.close();}
+  }
+});
+test('Chats 6 advanced date type search paginates only selected chats and uses Moscow day boundary',async()=>{
+  const photo=(id,date)=>({id,date,text:'photo '+id,media:true,attachment:{name:'pic'+id+'.jpg',mime:'image/jpeg',size:4},base64:'/9j/2Q=='});
+  const entries=[photo(11,'2026-12-10T20:59:59Z'),photo(12,'2026-12-10T21:00:00Z'),photo(13,'2026-12-11T20:59:59Z'),photo(14,'2026-12-11T21:00:00Z'),{id:15,date:'2026-12-11T15:00:00Z',text:'voice',media:true,voice:true,attachment:{name:'voice.ogg',mime:'audio/ogg',size:3}},...Array.from({length:155},(_,i)=>({id:16+i,text:'ordinary '+i,date:'2026-12-12T12:00:00Z',media:false}))];
+  const ctx=setup(true,entries,{historyWindows:true,userChats:true,linkState:'connected'});const {dom,w,press,calls}=ctx;
+  try{
+    await chats6List(ctx,false);await press('Расширенный поиск');
+    const panel=w.document.querySelector('.nt-advanced-search');
+    panel.querySelector('[aria-label="Тип сообщения"]').value='photo';
+    panel.querySelector('[aria-label="Дата с"]').value='2026-12-11';panel.querySelector('[aria-label="Дата по"]').value='2026-12-11';
+    await press('Найти сообщения',panel);for(let i=0;i<20;i++)await tick();
+    assert.match(panel.textContent,/поиск не завершён/);
+    await press('Продолжить поиск',panel);for(let i=0;i<20;i++)await tick();
+    const results=[...panel.querySelectorAll('.nt-advanced-result')].map(n=>n.textContent);
+    assert.equal(results.length,2);assert.ok(results.some(t=>t.includes('photo 12')));assert.ok(results.some(t=>t.includes('photo 13')));
+    assert.ok(!results.some(t=>t.includes('photo 11')||t.includes('photo 14')));
+    assert.ok(calls.filter(x=>x.op==='history').every(x=>x.peer==='11'));
+    assert.ok(!calls.some(x=>x.op==='read'||x.op==='download'));
+    panel.querySelector('.nt-advanced-result').click();for(let i=0;i<20;i++)await tick();
+    assert.equal(w.document.querySelector('.nt-advanced-search'),null);assert.ok(w.document.querySelector('[data-message-id="13"]'));
+  }finally{dom.window.close();}
+});
+test('Chats 6 advanced search validates dates, restricts folder scope and ignores stale account',async()=>{
+  const folder={id:'f'+'b'.repeat(24),name:'Проекты',peers:['11','999']};
+  const ctx=setup(true,[],{historyWindows:true,seedStorage:{'personal_v2:42:android-chat-folders-v1:owner':{items:[folder],active:folder.id}}});const {dom,w,press,calls}=ctx;
+  try{
+    await chats6List(ctx,true);await press('Расширенный поиск');const panel=w.document.querySelector('.nt-advanced-search');
+    assert.equal(panel.querySelector('[aria-label="Область поиска"]').value,folder.id);
+    const from=panel.querySelector('[aria-label="Дата с"]'),to=panel.querySelector('[aria-label="Дата по"]');
+    from.value='2026-12-12';to.value='2026-12-11';
+    const before=calls.length;await press('Найти сообщения',panel);assert.match(panel.textContent,/Дата начала позже/);assert.equal(calls.length,before);
+    from.value='';to.value='';panel.querySelector('[aria-label="Тип сообщения"]').value='text';
+    await press('Найти сообщения',panel);
+    assert.ok(calls.filter(x=>x.op==='history').every(x=>x.peer==='11'));
+    w.NPCoreAndroidUid=99;await press('Найти сообщения',panel);
+    assert.equal(calls.filter(x=>x.op==='history').length,1);
+    assert.ok(!calls.some(x=>x.op==='read'));
   }finally{dom.window.close();}
 });
