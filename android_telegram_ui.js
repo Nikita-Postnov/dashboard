@@ -1036,16 +1036,61 @@
       mergeMessages(r.messages,replace,older);status.textContent=outgoingFailure||'';
     }catch(e){if(active(g))report(e);}finally{busy=false;if(mode==='chat'){resizeComposer();if(pendingSearch){pendingSearch=false;history({replace:true});}else if(epoch!==g&&!rows.size)history({replace:true});}}
   }
+  const failedDelivery=new Map();
+  function clearDelivery(){failedDelivery.clear();deliveryPanel?.replaceChildren();deliveryPanel=null;}
+  function deliveryDescription(op,args){
+    if(op==='send'||op==='schedule')return String(args.text||'Сообщение');
+    if(op==='upload')return (args.capture==='audio'?'Голосовое сообщение':args.capture==='video'?'Видеосообщение':String(args.name||'Вложение'))+(args.text?' · '+args.text:'');
+    if(op==='album')return 'Альбом · '+(args.files?.length||0)+' фото'+(args.text?' · '+args.text:'');
+    return 'Пересылка сообщения'+(op==='forward_many'?' ('+(args.message_ids?.length||0)+')':'');
+  }
+  function deliveryCard(op,args){
+    const card=el('div',undefined,'nt-message out nt-delivery-card');
+    card.append(el('div',deliveryDescription(op,args),'nt-text'),el('div','◷ Отправляется…','nt-delivery-state'));
+    card.setAttribute('role','status');card.dataset.delivery='sending';
+    return card;
+  }
+  function forgetDelivery(key){
+    const old=failedDelivery.get(key);if(old){old.card.remove();failedDelivery.delete(key);}
+  }
+  function markDeliveryFailure(card,op,args,key,onConfirmed,error,g,p){
+    if(!card||!active(g)||!deliveryPanel)return;
+    const uncertain=Boolean(key)&&(!error.status||error.status>=500||error.status===409);
+    const retryable=Boolean(key)&&(uncertain||error.status===429);
+    card.dataset.delivery=uncertain?'uncertain':'failed';
+    const meta=card.querySelector('.nt-delivery-state');meta.classList.add('nt-delivery-error');
+    meta.textContent=uncertain?'Не подтверждено · проверь историю':'Ошибка отправки';
+    const controls=el('div',undefined,'nt-delivery-actions');
+    const discard=action('Скрыть',()=>{if(!active(g))return;if(key)forgetDelivery(key.key);else card.remove();});
+    if(retryable){
+      const fingerprint=key.key;
+      const retry=action('Повторить безопасно',()=>{
+        if(!active(g)||peer!==p||busy||preparingUpload||recording||recordRequest||retryKeys.get(fingerprint)!==key.id)return;
+        void mutate(op,args,onConfirmed);
+      });
+      controls.append(retry);
+    }
+    controls.append(discard);card.append(controls);
+    if(key){
+      const old=failedDelivery.get(key.key);if(old&&old.card!==card)old.card.remove();
+      const weight=op==='upload'?String(args.base64||'').length:op==='album'?(args.files||[]).reduce((n,f)=>n+String(f.base64||'').length,0):String(args.text||'').length;
+      failedDelivery.set(key.key,{card,weight});
+      while(failedDelivery.size>6||[...failedDelivery.values()].reduce((n,v)=>n+v.weight,0)>16*1024*1024)forgetDelivery(failedDelivery.keys().next().value);
+    }else{
+      const noKey=[...deliveryPanel.querySelectorAll('[data-delivery=failed]')];
+      if(noKey.length>6)noKey[0].remove();
+    }
+  }
   async function mutate(op,args,onConfirmed=null){
-    if(busy||mode!=='chat')return false;
-    const g=epoch,p=peer;busy=true;outgoingFailure=null;resizeComposer();let ok=false,key=null,pending=null,confirmed=false;
+    if(busy||mode!=='chat'||window.NPCoreAndroidUid!==nativeOwner)return false;
+    const g=epoch,p=peer;busy=true;outgoingFailure=null;resizeComposer();let ok=false,key=null,pending=null,confirmed=false,keepPending=false;
     try{
-      if(op==='send'&&!windowed&&!search){
-        pending=el('div',undefined,'nt-message out nt-pending');pending.append(el('div',args.text,'nt-text'),el('div','Отправляется…','nt-meta'));
-        const near=nearBottom();messages.append(pending);if(near)body.scrollTop=body.scrollHeight;
-      }
       key=await outgoingKey(op,p,args);
       if(!active(g))return false;
+      if(outgoingOps.has(op)&&deliveryPanel){
+        if(key)forgetDelivery(key.key);
+        const near=nearBottom();pending=deliveryCard(op,args);deliveryPanel.append(pending);if(near)body.scrollTop=body.scrollHeight;
+      }
       const response=await rpc(op,{peer:p,...args,...(key?{request_id:key.id}:{})});
       ok=true;if(key)retryKeys.delete(key.key);
       pending?.remove();pending=null;
@@ -1055,8 +1100,15 @@
         if(!windowed&&!search&&Array.isArray(response?.messages)){mergeMessages(response.messages);confirmed=true;}
         if(op==='delete'){const v=rows.get(args.message_id);if(v){dropMedia(v.node);v.node.remove();}rows.delete(args.message_id);labelAlbums();labelDates();}
       }
-    }catch(e){if(active(g)){if(key&&(!e.status||e.status>=500))status.textContent='Не удалось подтвердить отправку. Проверь историю; повтор той же операции использует прежний идентификатор.';else report(e);if(outgoingOps.has(op))outgoingFailure=status.textContent;}}
-    finally{pending?.remove();busy=false;if(mode==='chat')resizeComposer();}
+    }catch(e){if(active(g)){
+      if(key&&(!e.status||e.status>=500||e.status===409))status.textContent='Не удалось подтвердить отправку. Проверь историю; повтор той же операции использует прежний идентификатор.';else report(e);
+      if(active(g)&&outgoingOps.has(op)){
+        outgoingFailure=status.textContent;
+        if(!pending&&deliveryPanel){pending=deliveryCard(op,args);deliveryPanel.append(pending);}
+        markDeliveryFailure(pending,op,args,key,onConfirmed,e,g,p);keepPending=true;
+      }
+    }}
+    finally{if(!keepPending)pending?.remove();busy=false;if(mode==='chat')resizeComposer();}
     // Apply acknowledged composer changes before any history fetch. A refresh
     // must not delay clearing a successfully sent draft or clear newer input.
     if(ok&&window.NPCoreAndroidUid===nativeOwner&&onConfirmed)onConfirmed();
@@ -1095,6 +1147,7 @@
     sendButton.disabled=busy||preparingUpload||!has||capturing;
     if(attachButton)attachButton.disabled=Boolean(editing||capturing)||busy||preparingUpload;
     if(fileChip)for(const button of fileChip.querySelectorAll('button,input'))button.disabled=busy||preparingUpload;
+    if(deliveryPanel)for(const button of deliveryPanel.querySelectorAll('button'))button.disabled=busy||preparingUpload||capturing;
     syncDown();
   }
   function readFileBytes(f){
