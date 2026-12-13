@@ -176,14 +176,25 @@
   let draftTimer=null,draftChain=Promise.resolve(),draftsLoaded=false;
   function flushDrafts(){
     clearTimeout(draftTimer);draftTimer=null;
-    const batch=[...draftPending];draftPending.clear();
+    if(offlineNow||window.NPCoreAndroidUid!==nativeOwner)return draftChain;
+    const batch=[...draftPending].map(([id,value])=>[id,value,draftVersions.get(id)||0]);draftPending.clear();
     if(!batch.length)return draftChain;
-    draftChain=draftChain.catch(()=>{}).then(async()=>{for(const [id,value] of batch){if(window.NPCoreAndroidUid!==nativeOwner)return;try{await rpc('save_draft',{peer:id,text:value});}catch(e){if(!draftPending.has(id)&&(drafts.get(id)||'')===value)draftPending.set(id,value);if(dialog.open)status.textContent='Не удалось сохранить черновик.';}}});
+    draftChain=draftChain.catch(()=>{}).then(async()=>{
+      for(const [id,value,version] of batch){
+        if(window.NPCoreAndroidUid!==nativeOwner)return;
+        if((draftVersions.get(id)||0)!==version)continue;
+        try{await rpc('save_draft',{peer:id,text:value});}
+        catch(e){
+          if(!draftPending.has(id)&&(draftVersions.get(id)||0)===version)draftPending.set(id,value);
+          if(dialog.open&&window.NPCoreAndroidUid===nativeOwner)status.textContent='Черновик ожидает сохранения.';
+        }
+      }
+    });
     return draftChain;
   }
   function rememberDraft(id,value,immediate=false){if(!id)return;draftVersions.set(id,(draftVersions.get(id)||0)+1);if(value)drafts.set(id,value);else drafts.delete(id);draftPending.set(id,value);clearTimeout(draftTimer);if(immediate)flushDrafts();else draftTimer=setTimeout(flushDrafts,600);}
   function clearSentDraft(id,version,value){if((draftVersions.get(id)||0)!==version)return;if(mode==='chat'&&peer===id&&input&&input.value===value&&!editing)input.value='';rememberDraft(id,'',true);}
-  async function restoreDrafts(g){if(draftsLoaded)return;await flushDrafts();try{const r=await rpc('drafts');if(!active(g))return;if(r.drafts&&typeof r.drafts==='object')for(const [id,v] of Object.entries(r.drafts))if(typeof v==='string'&&!drafts.has(id)&&!draftPending.has(id))drafts.set(id,v);draftsLoaded=true;}catch(e){if(active(g))status.textContent='Черновики временно недоступны.';}}
+  async function restoreDrafts(g){if(draftsLoaded)return;await flushDrafts();try{const r=await rpc('drafts');if(!active(g))return;if(r.drafts&&typeof r.drafts==='object')for(const [id,v] of Object.entries(r.drafts))if(typeof v==='string'&&!drafts.has(id)&&!draftPending.has(id))drafts.set(id,v);for(const [id,v] of draftPending){if(v)drafts.set(id,v);else drafts.delete(id);}draftsLoaded=true;}catch(e){if(active(g))status.textContent='Черновики временно недоступны.';}}
 
   const preferenceKey='personal_v2:'+window.NPCoreAndroidUid+':android-chat-layout-v2';
   let preferences={pins:[],filter:'all'},archived=new Set(),chats3=false;
@@ -511,7 +522,7 @@
       };
       const data=await Promise.race([interrupted,request()]);
       if(scoped&&!active(g)){const e=Error('Запрос отменён.');e.cancelled=true;throw e;}
-      if(active(g))networkSuccess();return data;
+      if(active(g)&&op!=='save_draft')networkSuccess();return data;
     }catch(e){
       if(active(g)&&!e.cancelled&&(!e.status||e.status>=500||e.status===429))networkFailure();
       throw e;
@@ -526,10 +537,12 @@
     if(draftPending.size)void flushDrafts();
     if(mode==='chat'&&!busy&&!preparingUpload&&!recording&&!recordRequest&&(search||windowed)){
       if(manual){status.textContent='История сохранена на экране. Для обновления перейди к последним сообщениям.';void rpc('list').catch(()=>{});}
-    }else refreshLive(true);
+    }else if(mode==='link'){if(manual)void showUserLink();}
+    else if(mode==='settings'){if(manual)void showSettings();}
+    else refreshLive(true);
     startWatch();
   }
-  window.addEventListener('offline',()=>{offlineNow=true;cancelScopedReads();stopWatch();showConnection();});
+  window.addEventListener('offline',()=>{offlineNow=true;dirty=true;cancelScopedReads();stopWatch();showConnection();});
   window.addEventListener('online',()=>{offlineNow=false;retryAfter=0;connectionLost=true;showConnection();recoverConnection();});
   function report(error){if(error?.cancelled)return;if(userChats&&error?.status===428&&dialog.open&&mode!=='link'){void showUserLink();return;}status.textContent=error?.message||'Ошибка Telegram';}
   function renderQR(matrix){
@@ -1440,16 +1453,30 @@
     }
   }
   function labelDates(){
-    for(const node of messages.querySelectorAll('.nt-date'))node.remove();
+    const labels=new Map();
+    for(const node of messages.querySelectorAll('.nt-date')){
+      const key=node.dataset.day;
+      if(key&&!labels.has(key))labels.set(key,node);else node.remove();
+    }
+    const used=new Set(),now=new Date(),yesterday=new Date();yesterday.setDate(now.getDate()-1);
     let previous='';
     for(const node of [...messages.children]){
       if(!node.classList.contains('nt-message'))continue;
       const d=new Date(node.dataset.date),day=Number.isFinite(d.getTime())?d.toDateString():'';
-      if(day&&day!==previous){const now=new Date(),yesterday=new Date();yesterday.setDate(now.getDate()-1);
+      if(day&&day!==previous){
         const text=day===now.toDateString()?'Сегодня':day===yesterday.toDateString()?'Вчера':d.toLocaleDateString('ru-RU',{day:'numeric',month:'long',...(d.getFullYear()===now.getFullYear()?{}:{year:'numeric'})});
-        messages.insertBefore(el('div',text,'nt-date'),node);}
+        const key=day+':'+node.dataset.messageId;
+        let label=labels.get(key);
+        if(label&&used.has(label))label=null;
+        if(!label)label=[...labels.values()].find(n=>n.dataset.day?.startsWith(day+':')&&!used.has(n));
+        if(!label)label=el('div',text,'nt-date');
+        if(label.textContent!==text)label.textContent=text;
+        label.dataset.day=key;used.add(label);
+        if(label.nextSibling!==node)messages.insertBefore(label,node);
+      }
       previous=day;
     }
+    for(const label of labels.values())if(!used.has(label))label.remove();
   }
   function labelUnread(){
     const previous=messages.querySelector('.nt-unread-line');
@@ -1474,19 +1501,25 @@
   function mergeMessages(items,replace=false,prepend=false){
     const before=body.scrollHeight,scroll=body.scrollTop,near=before-scroll-body.clientHeight<100;
     const top=body.getBoundingClientRect().top;
-    const anchor=prepend?[...messages.querySelectorAll('.nt-message')].find(n=>n.getBoundingClientRect().bottom>top):null;
-    const anchorTop=anchor?.getBoundingClientRect().top;
+    const first=!replace&&(prepend||!near)?[...messages.querySelectorAll('.nt-message')].find(n=>n.getBoundingClientRect().bottom>top):null;
+    const anchorId=first?Number(first.dataset.messageId):null,anchorTop=first?.getBoundingClientRect().top;
     let changed=replace;
     if(replace){clearMedia();rows.clear();messages.replaceChildren();}
-    if(!replace&&items.some(m=>Number.isSafeInteger(m.id)&&m.id>0&&rows.get(m.id)?.signature!==JSON.stringify(m))){changed=true;}
-    if(changed)for(const n of messages.querySelectorAll('.nt-date'))n.remove();
-    for(const m of items){
-      if(!Number.isSafeInteger(m.id)||m.id<=0)continue;
+    const unique=new Map();
+    for(const m of items)if(Number.isSafeInteger(m.id)&&m.id>0)unique.set(m.id,m);
+    const existing=[...rows.keys()].sort((a,b)=>a-b);
+    let cursor=0;
+    for(const m of [...unique.values()].sort((a,b)=>a.id-b.id)){
       const prior=rows.get(m.id),signature=JSON.stringify(m);
       if(prior?.signature===signature)continue;
+      changed=true;
       const node=makeMessage(m);
       if(prior){dropMedia(prior.node);prior.node.replaceWith(node);}
-      else{const following=[...rows.keys()].filter(id=>id>m.id).sort((a,b)=>a-b)[0];messages.insertBefore(node,following?rows.get(following).node:null);}
+      else{
+        while(cursor<existing.length&&existing[cursor]<m.id)cursor++;
+        const following=existing[cursor];
+        messages.insertBefore(node,following?rows.get(following).node:null);
+      }
       rows.set(m.id,{node,signature,message:m});
     }
     if(rows.size>300){
@@ -1496,7 +1529,9 @@
       oldest=Math.min(...rows.keys());if(!keepOld)more.hidden=false;changed=true;
     }
     if(changed){labelAlbums();labelDates();}syncReadChecks();labelUnread();
-    if(prepend)body.scrollTop=anchor?.isConnected?scroll+anchor.getBoundingClientRect().top-anchorTop:scroll+body.scrollHeight-before;
+    const anchor=rows.get(anchorId)?.node;
+    if(anchor&&Number.isFinite(anchorTop))body.scrollTop=scroll+anchor.getBoundingClientRect().top-anchorTop;
+    else if(prepend)body.scrollTop=scroll+body.scrollHeight-before;
     else if(replace||near)body.scrollTop=body.scrollHeight;
     syncDown();
   }
@@ -1506,10 +1541,11 @@
     const g=epoch,p=peer,q=search;busy=true;resizeComposer();
     try{const r=await rpc(q?'search':'history',{peer:p,limit:30,offset:older?oldest:0,...(q?{query:q}:{})});
       if(!active(g)||q!==search||pendingSearch)return;
+      if(!Array.isArray(r.messages))throw Error('Некорректная история.');
       if(replace)oldest=0;
       if(older||!oldest){const ids=r.messages.map(m=>m.id);if(ids.length)oldest=Math.min(...ids);more.hidden=ids.length<30;}
       if(!older&&!replace&&!search&&!windowed&&!r.messages.length){clearMedia();rows.clear();messages.replaceChildren();oldest=0;more.hidden=true;}
-      if(!older&&!replace&&!search&&!windowed&&r.messages.length){const min=Math.min(...r.messages.map(m=>m.id));const fresh=new Set(r.messages.map(m=>m.id));for(const [id,v] of rows){if(id>=min&&!fresh.has(id)){dropMedia(v.node);v.node.remove();rows.delete(id);labelAlbums();labelDates();}}}
+      if(!older&&!replace&&!search&&!windowed&&r.messages.length){const min=Math.min(...r.messages.map(m=>m.id));const fresh=new Set(r.messages.map(m=>m.id));let removed=false;for(const [id,v] of rows){if(id>=min&&!fresh.has(id)){dropMedia(v.node);v.node.remove();rows.delete(id);selection.delete(id);removed=true;}}if(removed){labelAlbums();labelDates();}}
       if(Number.isSafeInteger(r.read_outbox_max_id))readOutbox=r.read_outbox_max_id;
       if(Number.isSafeInteger(r.read_inbox_max_id))readInbox=r.read_inbox_max_id;
       mergeMessages(r.messages,replace,older);status.textContent=outgoingFailure||'';
@@ -2062,7 +2098,7 @@
     messages=el('div',undefined,'nt-chat');deliveryPanel=el('div',undefined,'nt-delivery-panel');body.append(more,messages,deliveryPanel);
     context=el('div',undefined,'nt-compose-context');context.hidden=true;
     fileChip=el('div',undefined,'nt-file-chip');fileChip.hidden=true;
-    input=el('textarea');input.className='nt-input';input.rows=1;input.maxLength=4096;input.placeholder='Сообщение';input.value=drafts.get(peer)||'';
+    input=el('textarea');input.className='nt-input';input.rows=1;input.maxLength=4096;input.placeholder='Сообщение';input.value=draftPending.has(peer)?draftPending.get(peer):drafts.get(peer)||'';
     input.setAttribute('aria-label','Сообщение');
     input.addEventListener('input',()=>{if(!editing)rememberDraft(peer,input.value);resizeComposer();});
     input.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();send();}});
