@@ -646,15 +646,17 @@ test('native recording trim previews and sends only the chosen interval for both
       const editor=w.document.querySelector('.nt-trim-editor');
       assert.equal(editor.hidden,false);
       const start=editor.querySelector('[aria-label="Начало обрезки"]'),end=editor.querySelector('[aria-label="Конец обрезки"]');
-      const adjust=(field,value)=>{field.value=String(value);field.dispatchEvent(new w.Event('input'));};
+      const track=editor.querySelector('.nt-trim-track'),rail=editor.querySelector('.nt-trim-rail');track.getBoundingClientRect=()=>({left:20,width:120});
+      const pointer=(target,type,x)=>{const event=new w.MouseEvent(type,{bubbles:true,cancelable:true,button:0,clientX:x});Object.defineProperty(event,'pointerId',{value:1});target.dispatchEvent(event);};
+      const adjust=(field,value)=>{pointer(field,'pointerdown',20+Number(field.getAttribute('aria-valuenow'))/100);pointer(rail,'pointermove',20+value/100);pointer(rail,'pointerup',20+value/100);};
       adjust(start,2100);adjust(end,8300);
-      assert.match(editor.textContent,/0:06\.2/);
+      assert.match(editor.textContent,/0:06\.2/);assert.equal(start.getAttribute('aria-valuenow'),'2100');assert.equal(end.getAttribute('aria-valuenow'),'8300');
       await press(kind==='audio'?'Прослушать фрагмент':'Просмотреть фрагмент');
       assert.equal(media.currentTime,2.1);assert.equal(played,1);
       media.currentTime=8.31;media.dispatchEvent(new w.Event('timeupdate'));
       assert.equal(paused,1);assert.equal(media.currentTime,2.1);
       assert.ok(!calls.some(x=>x.op==='upload'));
-      await press('Сбросить обрезку');assert.equal(start.value,'0');assert.equal(end.value,'12000');
+      await press('Сбросить обрезку');assert.equal(start.getAttribute('aria-valuenow'),'0');assert.equal(end.getAttribute('aria-valuenow'),'12000');
       adjust(start,2500);adjust(end,7500);
       await press(kind==='audio'?'Отправить голосовое':'Отправить видеосообщение');
       const uploaded=calls.filter(x=>x.op==='upload');assert.equal(uploaded.length,1);
@@ -670,11 +672,32 @@ test('recording reset, cancellation and account switch do not upload trimmed dra
     const media=w.document.querySelector('.nt-file-chip audio');Object.defineProperty(media,'duration',{value:8});
     media.dispatchEvent(new w.Event('loadedmetadata'));
     const start=w.document.querySelector('[aria-label="Начало обрезки"]');
-    start.value='3000';start.dispatchEvent(new w.Event('input'));
-    await press('Сбросить обрезку');assert.equal(start.value,'0');
+    start.dispatchEvent(new w.KeyboardEvent('keydown',{key:'ArrowRight',shiftKey:true,bubbles:true}));
+    assert.equal(start.getAttribute('aria-valuenow'),'1000');
+    await press('Сбросить обрезку');assert.equal(start.getAttribute('aria-valuenow'),'0');
     await press('Записать заново');assert.ok(w.document.querySelector('.nt-file-chip audio'));
     assert.equal(w.document.querySelector('.nt-trim-editor').hidden,true);
     w.NPCoreAndroidUid=99;w.NPCoreTelegramSuspendRecording();
     assert.ok(!calls.some(x=>x.op==='upload'));assert.equal(w.document.querySelector('.nt-trim-editor'),null);
   }finally{dom.window.close();}
+});
+
+test('single trim rail has accessible limits and fine adjustment without crossing handles',async()=>{
+  const ctx=setup(true,[],{nativeRecording:{}});const {dom,w,press,calls}=ctx;
+  try{
+    await openRecordingChat(ctx);await press('Записать голосовое');
+    const media=w.document.querySelector('.nt-file-chip audio');Object.defineProperty(media,'duration',{value:3});
+    media.dispatchEvent(new w.Event('loadedmetadata'));
+    const editor=w.document.querySelector('.nt-trim-editor'),start=editor.querySelector('.nt-trim-start'),end=editor.querySelector('.nt-trim-end');
+    const get=handle=>Number(handle.getAttribute('aria-valuenow'));
+    assert.equal(editor.querySelectorAll('.nt-trim-track').length,1);
+    assert.equal(editor.querySelectorAll('[role=slider]').length,2);
+    await press('Начало +0,1 с');assert.equal(get(start),100);
+    await press('Конец −0,1 с');assert.equal(get(end),2900);
+    start.dispatchEvent(new w.KeyboardEvent('keydown',{key:'End',bubbles:true}));assert.equal(get(start),2400);
+    await press('Начало +0,1 с');await press('Конец −0,1 с');assert.equal(get(end)-get(start),500);
+    assert.equal(start.getAttribute('aria-valuemax'),'2400');assert.equal(end.getAttribute('aria-valuemin'),'2900');
+    await press('Сбросить обрезку');assert.equal(get(start),0);assert.equal(get(end),3000);
+    assert.ok(!calls.some(x=>x.op==='upload'));
+  }finally{w.NPCoreTelegramSuspendRecording();dom.window.close();}
 });
