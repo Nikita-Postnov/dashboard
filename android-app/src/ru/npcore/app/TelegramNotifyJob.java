@@ -151,12 +151,20 @@ public final class TelegramNotifyJob extends JobService {
                 throw e;
             }
             synchronized(TelegramNotifyJob.class){
-                if(valid.getAsBoolean()&&ticket==settingsEpoch&&enabled(c)&&allowed(c)&&preview.equals(previewMode(c))&&saved.toString().equals(String.valueOf(new Credentials(c).load())))process(c,result,preview);
+                if(valid.getAsBoolean()&&ticket==settingsEpoch&&enabled(c)&&allowed(c)&&preview.equals(previewMode(c))&&saved.toString().equals(String.valueOf(new Credentials(c).load())))process(c,result,preview,saved);
             }
             return true;
         }finally{FETCHING.set(false);}
     }
-    private static void process(Context c,JSONObject result, String preview) throws Exception {
+    private static PendingIntent actionIntent(Context c,String peer,String operation,int code,String tag){
+        Intent intent=new Intent(c,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        if(peer!=null)intent.setAction(NativeIntake.QUICK)
+            .setData(android.net.Uri.parse("npcore://quick/chat/"+peer+"/"+operation))
+            .putExtra(NativeIntake.NOTICE_ACCOUNT,tag);
+        else intent.setAction(NativeIntake.QUICK).setData(android.net.Uri.parse("npcore://quick/chats"));
+        return PendingIntent.getActivity(c,code,intent,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_CANCEL_CURRENT);
+    }
+    private static void process(Context c,JSONObject result, String preview, JSONObject saved) throws Exception {
         JSONArray chats = result.getJSONArray("chats");
         SharedPreferences p = prefs(c);
         JSONObject previous = new JSONObject(p.getString("seen", "{}"));
@@ -191,19 +199,23 @@ public final class TelegramNotifyJob extends JobService {
         }
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Telegram — выбранные чаты",
             NotificationManager.IMPORTANCE_DEFAULT));
-        Intent launch = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        if("ru.npcore.app".equals(c.getPackageName())&&changed==1&&latest!=null){
-            String selectedPeer=latest.optString("peer_id","");
-            if(selectedPeer.matches("-?[1-9][0-9]{0,18}"))launch.setAction(NativeIntake.QUICK).setData(android.net.Uri.parse("npcore://quick/chat/"+selectedPeer));
-        }
-        PendingIntent open = PendingIntent.getActivity(c, 0, launch, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        Notification note = new Notification.Builder(c, CHANNEL)
+        String selectedPeer=changed==1&&latest!=null?latest.optString("peer_id",""):"";
+        boolean specific=selectedPeer.matches("-?[1-9][0-9]{0,18}");
+        String tag=NativeIntake.accountTag(saved);
+        PendingIntent open = actionIntent(c,specific?selectedPeer:null,"open",0,tag);
+        Notification.Builder builder = new Notification.Builder(c, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle(title).setContentText(text)
             .setLocalOnly(true)
             .setVisibility(Notification.VISIBILITY_SECRET).setContentIntent(open)
             .setNumber(Math.min(unread,9999))
-            .setAutoCancel(true).setOnlyAlertOnce(false).build();
+            .setAutoCancel(true).setOnlyAlertOnce(false);
+        if(specific){
+            builder.addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"Ответить",actionIntent(c,selectedPeer,"reply",1,tag)).build());
+            builder.addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"Прочитано",actionIntent(c,selectedPeer,"read",2,tag)).build());
+            builder.addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"Без звука",actionIntent(c,selectedPeer,"mute",3,tag)).build());
+        }
+        Notification note=builder.build();
         nm.notify(NOTICE, note);
     }
 }

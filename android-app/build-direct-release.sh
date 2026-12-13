@@ -21,15 +21,15 @@ mkdir -p out/classes out/dex out/generated/ru/npcore/app
 variant="${NPCORE_APP_VARIANT:-owner}"
 manifest=AndroidManifest.xml
 package=ru.npcore.app
-version_code=25
-version_name=1.0.5
+version_code=26
+version_name=1.0.6
 case "$variant" in
   owner) ;;
   user)
     manifest=out/user-manifest.xml
     package=ru.npcore.user
-    version_code=9
-    version_name=1.0.6
+    version_code=10
+    version_name=1.0.7
     /usr/bin/python3 - <<'PY_USER'
 from pathlib import Path
 import re
@@ -38,10 +38,10 @@ assert src.count('package="ru.npcore.app"') == 1
 assert src.count('android:name=".MainActivity"') == 1
 src = src.replace('package="ru.npcore.app"', 'package="ru.npcore.user"')
 src = src.replace('android:name=".MainActivity"', 'android:name="ru.npcore.app.MainActivity"')
-for name in ("WIDGET", "ACTIONS", "LIVE_PERMISSIONS", "LIVE_SERVICE"):
+for name in ("WIDGET", "LIVE_PERMISSIONS", "LIVE_SERVICE"):
     src, count = re.subn(r"<!-- NPCORE_OWNER_"+name+r"_BEGIN -->.*?<!-- NPCORE_OWNER_"+name+r"_END -->", "", src, flags=re.S)
     assert count == 1
-src = src.replace(' android:launchMode="singleTop"', "")
+src = src.replace("@xml/npcore_shortcuts", "@xml/npcore_user_shortcuts")
 assert src.count('android:name="ru.npcore.app.TelegramNotifyJob"') == 1
 # Distinguish the two independently installed packages on the launcher.
 src = src.replace('android:label="NPCore"', 'android:label="NPCore User"')

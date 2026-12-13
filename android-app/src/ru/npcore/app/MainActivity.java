@@ -92,9 +92,9 @@ public final class MainActivity extends Activity {
         try{android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);if(cm!=null)cm.unregisterNetworkCallback(offlineNetwork);}catch(RuntimeException ignored){}
         offlineNetwork=null;
     }
-    private boolean quickReady(WebView view) { return quickResumed && view!=null && view==web && !privacyBlocked() && workspaceReady && trustedWorkspace(view,view.getUrl()); }
+    private boolean quickReady(WebView view) { return quickResumed && view!=null && view==web && !privacyBlocked() && workspaceReady && trustedWorkspace(view,view.getUrl()) && token!=null && !vaultVisible; }
     private void pumpQuick() { if(nativeIntake!=null && web!=null)nativeIntake.pump(web); }
-    private void acceptQuick(Intent intent) { if(nativeIntake!=null)nativeIntake.receive(intent); setIntent(new Intent(this,MainActivity.class)); }
+    private void acceptQuick(Intent intent) { if(nativeIntake!=null&&token!=null)nativeIntake.receive(intent); setIntent(new Intent(this,MainActivity.class)); }
     private boolean privacyBlocked() { return nativePrivacy != null && nativePrivacy.blocked(); }
     private boolean privacyCaptureAllowed() { return nativePrivacy == null || nativePrivacy.permitsCapture(); }
     private void refreshPrivacyCapture() {
@@ -128,9 +128,8 @@ public final class MainActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         if (!userEdition()) {
             nativePrivacy = new NativePrivacy(this, this::refreshPrivacyCapture);
-            nativeIntake = new NativeIntake(this,this::quickReady);
-            if(state==null)acceptQuick(getIntent());
         }
+        nativeIntake = new NativeIntake(this,this::quickReady);
         credentials = new Credentials(this);
         if(android.os.Build.VERSION.SDK_INT>=30) vaultBiometrics=new VaultBiometrics(this);
         try {
@@ -144,6 +143,7 @@ public final class MainActivity extends Activity {
             server = null; token = null;
             Toast.makeText(this, "Не удалось открыть сохранённое подключение", Toast.LENGTH_LONG).show();
         }
+        if(state==null)acceptQuick(getIntent());
         Runnable launch = () -> { if (token == null) pairing(); else { startup(); TelegramNotifyJob.restore(this); } };
         if (nativePrivacy != null && nativePrivacy.lockEnabled()) {
             privateContent(new FrameLayout(this));
@@ -431,7 +431,7 @@ public final class MainActivity extends Activity {
                     CookieManager.getInstance().removeAllCookies(null);
                     CookieManager.getInstance().flush();
                     return null;
-                }, value -> { token = null; server = null; if(userEdition()) WebStorage.getInstance().deleteAllData(); pairing(); }, status)).show();
+                }, value -> { if(nativeIntake!=null)nativeIntake.discard(); token = null; server = null; if(userEdition()) WebStorage.getInstance().deleteAllData(); pairing(); }, status)).show();
         });
         button("Забыть локальное подключение", () -> {
             if (busy || opening) return;
@@ -446,7 +446,7 @@ public final class MainActivity extends Activity {
                     TodayWidget.clear(MainActivity.this);
                     CookieManager.getInstance().removeAllCookies(null);
                     CookieManager.getInstance().flush(); return null;
-                }, value -> { token = null; server = null; if(userEdition()) WebStorage.getInstance().deleteAllData(); pairing(); }, status)).show();
+                }, value -> { if(nativeIntake!=null)nativeIntake.discard(); token = null; server = null; if(userEdition()) WebStorage.getInstance().deleteAllData(); pairing(); }, status)).show();
         });
     }
     private void openWorkspace(TextView status) {
@@ -692,7 +692,7 @@ public final class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setGeolocationEnabled(true);
         settings.setTextZoom(90);
-        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1 NPCoreAndroidFiles/1 NPCoreAndroidCompact/1 NPCoreAndroidBio/1 NPCoreAndroidCapture/2"+(userEdition()?" NPCoreAndroidUserTelegram/1 NPCoreAndroidMedia/1 NPCoreAndroidNativeRecord/1":" NPCoreAndroidTelegram/1 NPCoreAndroidPrivacy/1 NPCoreAndroidQuick/1 NPCoreAndroidMedia/1 NPCoreAndroidNativeRecord/1"));
+        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1 NPCoreAndroidFiles/1 NPCoreAndroidCompact/1 NPCoreAndroidBio/1 NPCoreAndroidCapture/2"+(userEdition()?" NPCoreAndroidUserTelegram/1 NPCoreAndroidQuick/1 NPCoreAndroidMedia/1 NPCoreAndroidNativeRecord/1":" NPCoreAndroidTelegram/1 NPCoreAndroidPrivacy/1 NPCoreAndroidQuick/1 NPCoreAndroidMedia/1 NPCoreAndroidNativeRecord/1"));
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);
@@ -1212,7 +1212,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if(nativeIntake!=null){acceptQuick(intent);pumpQuick();}
+        if(nativeIntake!=null){acceptQuick(intent);if(nativeIntake.hasPending()&&web==null&&!busy&&!opening&&token!=null&&!privacyBlocked())startup();else pumpQuick();}
     }
     @Override protected void onResume() {
         super.onResume();

@@ -28,9 +28,9 @@ def test_generated_user_manifest(tmp_path):
     assert job.get(A+"exported") == "false" and job.get(A+"permission") == "android.permission.BIND_JOB_SERVICE"
     activity, = app.findall("activity")
     assert activity.get(A+"name") == "ru.npcore.app.MainActivity"
-    assert activity.get(A+"launchMode") is None
-    assert activity.findall("meta-data") == []
-    assert {a.get(A+"name") for a in activity.findall("intent-filter/action")} == {"android.intent.action.MAIN"}
+    assert activity.get(A+"launchMode") == "singleTop"
+    assert [x.get(A+"resource") for x in activity.findall("meta-data")] == ["@xml/npcore_user_shortcuts"]
+    assert {a.get(A+"name") for a in activity.findall("intent-filter/action")} == {"android.intent.action.MAIN", "android.intent.action.SEND", "android.intent.action.SEND_MULTIPLE"}
     permissions = {p.get(A+"name") for p in root.findall("uses-permission")}
     assert not any(p.startswith("android.permission.FOREGROUND_SERVICE") for p in permissions)
     assert "android.permission.INTERNET" in permissions
@@ -53,4 +53,4 @@ def test_user_first_launch_uses_telegram_without_manual_code():
     assert 'button("Вход по коду (резервный способ)"' in source
     assert 'full/user-link/redeem' in source
     assert 'credentials.savePending(loginProof,loginUntil)' in source
-    assert "version_code=9\n    version_name=1.0.6" in (APP / "build-direct-release.sh").read_text()
+    assert "version_code=10\n    version_name=1.0.7" in (APP / "build-direct-release.sh").read_text()

@@ -121,7 +121,7 @@ def test_public_user_apk_is_separate(pilot, monkeypatch, tmp_path):
     user.write_bytes(b"synthetic user APK")
     result = pilot.get("/api/android/user.apk")
     assert result.status_code == 200 and result.content == b"synthetic user APK"
-    assert "NPCore_User_1.0.6.apk" in result.headers["content-disposition"]
+    assert "NPCore_User_1.0.7.apk" in result.headers["content-disposition"]
     assert pilot.head("/api/android/user.apk").status_code == 200
     assert pilot.get("/api/android/npcore.apk").content == b"synthetic owner APK"
     assert pilot.post("/api/android/user.apk").status_code == 403
@@ -165,6 +165,9 @@ def test_user_cannot_access_owner_android_extensions(pilot):
     for script in ("telegram/ui.js", "quick.js"):
         assert "/api/android/" + script not in page.text
         assert pilot.get("/api/android/" + script, headers=cookie).status_code == 403
+    assert "/api/android/user-quick.js" in page.text
+    assert pilot.get("/api/android/user-quick.js", headers=cookie).status_code == 200
+    assert pilot.get("/api/android/user-quick.js", headers=bearer).status_code in (401, 403)
     assert "/api/android/assistant/" not in page.text
     assert pilot.get("/api/android/assistant/ui.js", headers=cookie).status_code == 404
     for path in ("widget-summary", "offline-snapshot"):
@@ -253,3 +256,17 @@ def test_new_registered_account_without_pilot_enrolls_via_telegram(pilot, monkey
     assert pilot.get("/api/android/notes", headers=bearer).status_code == 403
     monkeypatch.setattr(D, "_gate_uid_ok", lambda uid: uid in (D._ADMIN_USER_ID, 12345, 67890))
     assert pilot.post("/api/android/full/user-web-session", headers=bearer).status_code == 401
+
+
+def test_user_quick_script_remains_account_scoped(pilot, monkeypatch):
+    record, bearer, cookie = enroll_full(pilot, 12345)
+    _, _, owner_cookie = enroll_full(pilot, D._ADMIN_USER_ID)
+    path = "/api/android/user-quick.js"
+    assert pilot.get(path, headers=cookie).status_code == 200
+    assert pilot.get(path, headers=owner_cookie).status_code == 403
+    assert pilot.get(path, headers=bearer).status_code in (401,403)
+    assert pilot.get(path, headers=signed(12345)).status_code in (401,403)
+    assert pilot.get("/api/android/quick.js", headers=cookie).status_code == 403
+    assert pilot.get("/api/vault/meta", headers=cookie).status_code == 403
+    assert pilot.post("/api/android/revoke", headers=signed(12345), json={"device_id":record["device_id"]}).json()["ok"]
+    assert pilot.get(path, headers=cookie).status_code in (401,403)

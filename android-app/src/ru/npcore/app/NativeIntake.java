@@ -21,6 +21,7 @@ import org.json.JSONObject;
 
 final class NativeIntake {
     static final String QUICK = "ru.npcore.app.QUICK";
+    static final String NOTICE_ACCOUNT = "npcore.notice.account";
     private static final int MAX_FILE = 8*1024*1024, MAX_TOTAL = 16*1024*1024, CHUNK = 192*1024;
     interface Gate { boolean ready(WebView view); }
     private final Activity activity;
@@ -48,7 +49,12 @@ final class NativeIntake {
     }
     NativeIntake(Activity activity,Gate gate){this.activity=activity;this.gate=gate;}
     private void notice(String value){if(!closed)Toast.makeText(activity,value,Toast.LENGTH_LONG).show();}
-    static boolean mode(String value){return "today".equals(value)||"todo".equals(value)||"note".equals(value)||"reminder".equals(value)||"expense".equals(value);}
+    static boolean mode(String value){return "today".equals(value)||"todo".equals(value)||"note".equals(value)||"reminder".equals(value)||"expense".equals(value)||"chats".equals(value);}
+    static String accountTag(JSONObject saved) throws Exception {
+        byte[] raw=(saved.getString("origin")+"\n"+saved.getString("token")).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        try{return Base64.encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(raw),Base64.NO_WRAP|Base64.URL_SAFE);}
+        finally{Arrays.fill(raw,(byte)0);}
+    }
     void receive(Intent intent){
         if(closed||intent==null)return;
         String action=intent.getAction();
@@ -58,11 +64,19 @@ final class NativeIntake {
             if(QUICK.equals(action)){
                 Uri uri=intent.getData();
                 if(uri==null||!"npcore".equals(uri.getScheme())||!"quick".equals(uri.getAuthority())||uri.getQuery()!=null||uri.getFragment()!=null)return;
-                if(uri.getPathSegments().size()==2&&"chat".equals(uri.getPathSegments().get(0))){
-                    String peer=uri.getLastPathSegment();
+                if((uri.getPathSegments().size()==2||uri.getPathSegments().size()==3)&&"chat".equals(uri.getPathSegments().get(0))){
+                    String operation=uri.getPathSegments().size()==3?uri.getLastPathSegment():"open";
+                    if(!Arrays.asList("open","reply","read","mute").contains(operation))return;
+                    if(uri.getPathSegments().size()==3){
+                        JSONObject saved;
+                        try{saved=new Credentials(activity).load();
+                            if(saved==null||!accountTag(saved).equals(intent.getStringExtra(NOTICE_ACCOUNT)))return;
+                        }catch(Exception e){return;}
+                    }
+                    String peer=uri.getPathSegments().get(1);
                     if(peer!=null&&peer.matches("-?[1-9][0-9]{0,18}")){
                         Long.parseLong(peer);
-                        pending=new Request("chat",peer,new ArrayList<>());
+                        pending=new Request("chat_"+operation,peer,new ArrayList<>());
                     }
                     return;
                 }
@@ -96,8 +110,9 @@ final class NativeIntake {
     void pump(WebView view){
         if(closed||pending==null||running||choice!=null||view==null||!gate.ready(view))return;
         final Request request=pending;pending=null;
-        if("chat".equals(request.mode)){
-            view.evaluateJavascript("Boolean(window.NPCoreTelegramOpenPeer&&window.NPCoreTelegramOpenPeer("+JSONObject.quote(request.text)+"))",result->{if(!"true".equals(result)&&gate.ready(view))notice("Открой нужный чат вручную.");});
+        if(request.mode!=null&&request.mode.startsWith("chat_")){
+            String operation=request.mode.substring(5);
+            view.evaluateJavascript("Boolean(window.NPCoreTelegramOpenPeer&&window.NPCoreTelegramOpenPeer("+JSONObject.quote(request.text)+","+JSONObject.quote(operation)+"))",result->{if(!"true".equals(result)&&gate.ready(view))notice("Открой нужный чат вручную.");});
             return;
         }
         if(request.mode!=null){start(view,request,request.mode);return;}
@@ -201,5 +216,7 @@ final class NativeIntake {
         WebView view=target;target=null;
         if(view!=null&&gate.ready(view))view.evaluateJavascript("if(window.NPCoreNativeQuick)window.NPCoreNativeQuick.reset()",null);
     }
+    void discard(){pending=null;if(choice!=null){choice.dismiss();choice=null;}cancel();}
+    boolean hasPending(){return pending!=null;}
     void destroy(){closed=true;pending=null;pause();worker.shutdownNow();}
 }
