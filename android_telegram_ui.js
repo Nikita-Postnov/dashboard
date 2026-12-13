@@ -739,6 +739,31 @@
   function drawChatRows(){
     for(const {node,chat} of chatRows.values())node.hidden=!visibleChat(chat);
   }
+  const listReadPending=new Set();
+  let listReadRefresh=null;
+  function canMarkListRead(chat){
+    return Boolean(chat&&!chat.unavailable&&!chat.is_saved&&validPeer(chat.peer_id)&&Number.isSafeInteger(chat.last_id)&&chat.last_id>0&&chat.last_id<=2147483647&&Number.isSafeInteger(chat.unread)&&chat.unread>0);
+  }
+  async function markListRead(g,p){
+    if(!active(g)||mode!=='list'||document.hidden||listReadPending.has(p))return;
+    if(privacy.read_lock){status.textContent='Отметка прочтения отключена в настройках конфиденциальности.';return;}
+    if(offlineNow){showConnection();status.textContent='Нет соединения. Чат не отмечен как прочитанный.';return;}
+    const chat=chatRows.get(p)?.chat;
+    if(!canMarkListRead(chat))return;
+    const id=chat.last_id;
+    listReadPending.add(p);status.textContent='Отмечаем чат как прочитанный…';
+    try{
+      const r=await rpc('read',{peer:p,message_id:id});
+      if(r?.ok!==true)throw Error('Не удалось подтвердить отметку прочтения.');
+      if(window.NPCoreAndroidUid!==nativeOwner)return;
+      dirty=true;
+      if(active(g)&&mode==='list'){
+        if(listRequest===g)listReadRefresh=g;
+        else await refreshList(g);
+      }else if(dialog.open&&mode==='list')refreshLive(true);
+    }catch(e){if(active(g)&&mode==='list')report(e);}
+    finally{listReadPending.delete(p);}
+  }
   async function refreshList(gen=epoch){
     if(listRequest===gen||mode!=='list')return;listRequest=gen;
     try{
@@ -762,7 +787,7 @@
           else{if(chat.last_out){const check=el('span',undefined,'nt-check');drawReceipt(check,chat.last_read===true);check.style.verticalAlign='middle';preview.append(check,document.createTextNode(' Вы: '));}preview.append(document.createTextNode(chat.last_text||'Открыть переписку'));}
           const side=el('div',undefined,'nt-chat-side');side.append(el('div',timeLabel(chat.last_date,true),'nt-chat-time'));if(chat.unread>0)side.append(el('div',String(Math.min(chat.unread,999))+(chat.unread>999?'+':''),'nt-unread'));
           const face=avatar(chat.title,chat.peer_id);button.append(face,main,side);let hold=null,suppress=false;
-          const showActions=()=>{suppress=true;openMenu(chat.title,[{label:pinned?'Открепить чат':'Закрепить чат',run:()=>setPin(chat.peer_id)},{label:'Открыть чат',run:()=>showChat(chat)},{label:'К непрочитанным',run:()=>showChat(chat,true)},{label:'Добавить в папки',run:()=>openFolderManager(chat.peer_id)},{label:'Уведомления чата',run:()=>openChatNotifications(chat)},...(chats3?[{label:archived.has(chat.peer_id)?'Вернуть из архива':'В архив NPCore',run:async()=>{try{await rpc('archive',{peer:chat.peer_id,enabled:!archived.has(chat.peer_id)});if(active(gen))await refreshList(gen);}catch(e){if(active(gen))report(e);}}}]:[])]);};
+          const showActions=()=>{if(!active(gen)||mode!=='list'||!button.isConnected||chatRows.get(chat.peer_id)?.node!==button)return;suppress=true;openMenu(chat.title,[{label:pinned?'Открепить чат':'Закрепить чат',run:()=>setPin(chat.peer_id)},{label:'Открыть чат',run:()=>showChat(chat)},{label:'К непрочитанным',run:()=>showChat(chat,true)},...(canMarkListRead(chat)&&!listReadPending.has(chat.peer_id)?[privacy.read_lock?{label:'Отметка прочтения отключена',run:()=>{if(active(gen))status.textContent='Измени режим конфиденциальности в настройках.';}}:{label:'Пометить как прочитанное',run:()=>markListRead(gen,chat.peer_id)}]:[]),{label:'Добавить в папки',run:()=>openFolderManager(chat.peer_id)},{label:'Уведомления чата',run:()=>openChatNotifications(chat)},...(chats3?[{label:archived.has(chat.peer_id)?'Вернуть из архива':'В архив NPCore',run:async()=>{try{await rpc('archive',{peer:chat.peer_id,enabled:!archived.has(chat.peer_id)});if(active(gen))await refreshList(gen);}catch(e){if(active(gen))report(e);}}}]:[])]);};
           button.oncontextmenu=e=>{e.preventDefault();clearTimeout(hold);showActions();};
           button.addEventListener('pointerdown',e=>{if(e.button===0){suppress=false;hold=setTimeout(showActions,500);}});
           for(const event of ['pointerup','pointercancel','pointerleave','pointermove'])button.addEventListener(event,()=>clearTimeout(hold));
@@ -777,7 +802,10 @@
       if(!ordered.length)body.append(el('p','Добавь нужные диалоги через настройки.','nt-empty nt-item'));
       for(const node of avatarObserved.keys())if(!node.isConnected){avatarObserver?.unobserve(node);avatarObserved.delete(node);}
       drawFolders();drawChatRows();status.textContent='';
-    }catch(e){if(active(gen))report(e);}finally{if(listRequest===gen)listRequest=null;}
+    }catch(e){if(active(gen))report(e);}finally{
+      if(listRequest===gen)listRequest=null;
+      if(listReadRefresh===gen){listReadRefresh=null;if(active(gen)&&mode==='list')void refreshList(gen);}
+    }
   }
   async function showList(){
     const gen=change('list');title.textContent='Чаты';subtitle.textContent='Telegram';listQuery='';chatRows=new Map();status.textContent='Загрузка…';
