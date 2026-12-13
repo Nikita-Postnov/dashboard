@@ -701,3 +701,31 @@ test('single trim rail has accessible limits and fine adjustment without crossin
     assert.ok(!calls.some(x=>x.op==='upload'));
   }finally{w.NPCoreTelegramSuspendRecording();dom.window.close();}
 });
+
+test('recorded media uses an isolated vertical draft layout and ordinary attachments restore normal layout',async()=>{
+  for(const kind of ['audio','video']){
+    const ctx=setup(true,[],{nativeRecording:{}});const {dom,w,press,calls}=ctx;
+    try{
+      await openRecordingChat(ctx);await press(kind==='audio'?'Записать голосовое':'Записать видео');
+      const chip=w.document.querySelector('.nt-file-chip');
+      const media=chip.querySelector(kind);Object.defineProperty(media,'duration',{value:12});
+      media.dispatchEvent(new w.Event('loadedmetadata'));
+      assert.ok(chip.classList.contains('nt-recording-draft'));
+      assert.deepEqual([...chip.children].map(node=>node.className),['nt-recording-header','nt-recording-media','nt-trim-editor']);
+      assert.equal(media.parentElement.className,'nt-recording-media');
+      assert.ok(chip.querySelector('.nt-recording-header button[aria-label="Убрать вложение"]'));
+      assert.equal(w.document.querySelector('.nt-down').hidden,true);
+      assert.equal(chip.querySelector('.nt-trim-editor').hidden,false);
+      await press('Убрать вложение');
+      assert.equal(chip.classList.contains('nt-recording-draft'),false);
+      assert.equal(chip.hidden,true);
+      const file=w.document.querySelector('input[type=file]');
+      Object.defineProperty(file,'files',{value:[new w.File(['ordinary'],'ordinary.txt',{type:'text/plain'})],configurable:true});
+      file.dispatchEvent(new w.Event('change'));
+      assert.equal(chip.classList.contains('nt-recording-draft'),false);
+      assert.equal(chip.querySelector('.nt-recording-header'),null);
+      assert.ok(chip.textContent.includes('ordinary.txt'));
+      assert.ok(!calls.some(x=>x.op==='upload'));
+    }finally{w.NPCoreTelegramSuspendRecording();dom.window.close();}
+  }
+});
