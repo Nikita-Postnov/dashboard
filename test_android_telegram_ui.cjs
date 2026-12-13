@@ -43,11 +43,11 @@ function setup(owner=true,attachments=[],options={}){
     }
     if(req.op==='drafts')data={drafts:savedDrafts};
     if(req.op==='save_draft'){if(req.text)savedDrafts[req.peer]=req.text;else delete savedDrafts[req.peer];}
-    if(req.op==='catalog')data={dialogs:[{peer_id:'42',title:'Избранное',unread:0,is_saved:true},{peer_id:'11',title:'Test chat',unread:listUnread,last_id:options.listRead?listLastId:Math.max(...messages.map(m=>m.id)),...(selected.some(x=>x.peer_id==='11')?{avatar_key:'123'}:{})},{peer_id:'12',title:'Other chat',unread:0}]};
+    if(req.op==='catalog')data={dialogs:[{peer_id:'42',title:'Избранное',unread:0,is_saved:true},{peer_id:'11',title:'Test chat',unread:listUnread,last_id:options.listRead?listLastId:Math.max(...messages.map(m=>m.id)),...(selected.some(x=>x.peer_id==='11')?{avatar_key:'123',...(options.presence?{presence:options.presence}: {})}:{})},{peer_id:'12',title:'Other chat',unread:0}]};
     if(req.op==='add')selected.push({peer_id:req.peer,notifications:true});
     if(req.op==='remove')selected=selected.filter(x=>x.peer_id!==req.peer);
     if(req.op==='notifications'){if(options.failNotification)return {ok:false,status:503};selected.find(x=>x.peer_id===req.peer).notifications=req.enabled;}
-    if(req.op==='history'||req.op==='search'){if(options.beforeHistory)await options.beforeHistory(req);data={messages:options.historyWindows?messages.filter(m=>!req.offset||m.id<req.offset).sort((a,b)=>a.id-b.id).slice(-(req.limit||30)):messages,read_outbox_max_id:11,read_inbox_max_id:9};}
+    if(req.op==='history'||req.op==='search'){if(options.beforeHistory)await options.beforeHistory(req);data={messages:options.historyWindows?messages.filter(m=>!req.offset||m.id<req.offset).sort((a,b)=>a.id-b.id).slice(-(req.limit||30)):messages,read_outbox_max_id:11,read_inbox_max_id:9,...(Object.hasOwn(options,'presence')?{presence:options.presence}:{})};}
     if(req.op==='read'){
       assert.equal(req.peer,'11');assert.equal(req.message_id,options.listRead?listLastId:Math.max(...messages.map(m=>m.id)));
       if(options.beforeRead)await options.beforeRead(req);
@@ -1372,6 +1372,40 @@ test('open chat marks current catalog boundary even when history is older, in bo
       assert.match(w.document.querySelector('.nt-status').textContent,/Чат отмечен как прочитанный/);
       await press('Назад');
       assert.ok(ctx.find('Test chat · 1 непрочитанных'));
+    }finally{dom.window.close();}
+  }
+});
+
+test('presence appears in selected private chat header and list, both APKs, without read acknowledgment',async()=>{
+  for(const userChats of [false,true]){
+    const options={userChats,linkState:'connected',presence:{kind:'online',expires_at:Math.floor(Date.now()/1000)+120}};
+    const ctx=setup(true,[],options);const {dom,w,press,calls}=ctx;
+    try{
+      await chats6List(ctx,false);
+      const row=w.document.querySelector('.nt-chat-row[aria-label^="Test chat"]');
+      assert.equal(row.querySelector('.nt-presence').textContent,'в сети');
+      assert.equal(row.querySelector('.nt-presence').dataset.online,'true');
+      await press('Test chat · 1 непрочитанных');
+      assert.equal(w.document.querySelector('.nt-subtitle').textContent,'в сети');
+      assert.ok(!calls.some(x=>x.op==='read'));
+      await press('Назад');
+      options.presence={kind:'offline',last_seen:Math.floor(Date.now()/1000)-3600};
+      await press('Test chat · 1 непрочитанных');
+      assert.match(w.document.querySelector('.nt-subtitle').textContent,/был\(а\) .+ в \d\d:\d\d/);
+      assert.equal(w.document.querySelector('.nt-subtitle').dataset.online,'false');
+      await press('Назад');
+      options.presence={kind:'recently'};
+      await press('Test chat · 1 непрочитанных');
+      assert.equal(w.document.querySelector('.nt-subtitle').textContent,'был(а) недавно');
+      await press('Назад');
+      options.presence={kind:'online',expires_at:Math.floor(Date.now()/1000)-1};
+      await press('Test chat · 1 непрочитанных');
+      assert.equal(w.document.querySelector('.nt-subtitle').textContent,'Статус обновляется');
+      await press('Назад');
+      options.presence=null;
+      await press('Test chat · 1 непрочитанных');
+      assert.equal(w.document.querySelector('.nt-subtitle').textContent,'Telegram');
+      assert.ok(!calls.some(x=>x.op==='read'));
     }finally{dom.window.close();}
   }
 });

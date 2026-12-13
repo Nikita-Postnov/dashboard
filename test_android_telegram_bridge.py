@@ -316,3 +316,52 @@ def test_saved_messages_absent_from_catalog_and_captionless_upload(tmp_path):
         with pytest.raises(B.Denied):
             await call("upload", peer="42", name="a.txt", base64="YWJj", text="")
     asyncio.run(scenario())
+
+
+def test_presence_is_private_scoped_and_preserves_telegram_precision(tmp_path):
+    from datetime import timedelta
+    directory = tmp_path / "private"
+    store = A.Selection(42, 42, directory)
+    store.add("11", {"11", "12"})
+    c = Client()
+    now = datetime.now(timezone.utc)
+    def status(name, **kwargs):
+        return type(name, (), kwargs)()
+    online = status("UserStatusOnline", expires=now + timedelta(minutes=2))
+    offline = status("UserStatusOffline", was_online=now - timedelta(hours=1))
+    recent = status("UserStatusRecently")
+    ent = NS(id=11, bot=False, status=online)
+    async def dialogs(**kwargs):
+        yield NS(id=11, name="Selected", unread_count=1, input_entity=11, entity=ent)
+        yield NS(id=12, name="Unselected", unread_count=1, input_entity=12,
+                 entity=NS(id=12, bot=False, status=online))
+    c.iter_dialogs = dialogs
+    async def scenario():
+        b = B.Bridge(c, directory)
+        async def call(op, **args):
+            return await b.dispatch({"owner": 42, "op": op, **args})
+        rows = {r["peer_id"]: r for r in (await call("catalog"))["dialogs"]}
+        assert rows["11"]["presence"] == {"kind": "online", "expires_at": int(online.expires.timestamp())}
+        assert "presence" not in rows["12"]
+        assert "presence" not in rows["42"]
+        ent.status = offline
+        assert (await call("history", peer="11"))["presence"] == {"kind": "offline", "last_seen": int(offline.was_online.timestamp())}
+        ent.status = recent
+        assert (await call("history", peer="11"))["presence"] == {"kind": "recently"}
+        ent.status = status("UserStatusOnline", expires=now-timedelta(seconds=2))
+        assert (await call("history", peer="11"))["presence"] == {"kind": "unknown"}
+        assert B.user_presence(NS(id=11, bot=True, status=online), "11") is None
+        assert B.user_presence(ent, "-11") is None
+        assert B.user_presence(ent, "12") is None
+        assert B.user_presence(NS(id=11, status=status("UserStatusLastWeek")), "11") == {"kind":"last_week"}
+        assert B.user_presence(NS(id=11, status=status("UserStatusLastMonth")), "11") == {"kind":"last_month"}
+        assert B.user_presence(NS(id=11, status=status("UserStatusEmpty")), "11") == {"kind":"unknown"}
+        with pytest.raises(B.Denied):
+            await call("history", peer="12")
+        with pytest.raises(B.Denied):
+            await b.dispatch({"owner": 43, "op": "catalog"})
+        store.remove("11")
+        rows = {r["peer_id"]: r for r in (await call("catalog"))["dialogs"]}
+        assert "presence" not in rows["11"]
+        assert not any(x[0] == "read" for x in c.calls)
+    asyncio.run(scenario())
