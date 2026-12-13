@@ -350,3 +350,19 @@ test('assistant is a full-width standalone entry before all collapsible categori
     assertPlacement();
   } finally {f.dom.window.close();}
 });
+
+test('automations open from existing all-actions menu and respect hidden Today',()=>{
+  const f=fixture(null,navigationMarkup());
+  try{
+    let opened=0;
+    f.window.NPProductivity={openAutomations:()=>{opened++;return true;}};
+    const menu=openCenter(f.window);
+    const action=menu.querySelector('[data-action-id="automations"]');
+    assert.ok(action);
+    action.click();
+    assert.equal(opened,1);
+    assert.equal(f.navigation.at(-1)[0],'today');
+    f.window.document.querySelector('[data-tab="today"]').classList.add('np-tab-hidden');
+    assert.equal(f.window.NPMiniappOverview.listActions().some(a=>a.id==='automations'),false);
+  }finally{f.dom.window.close();}
+});
