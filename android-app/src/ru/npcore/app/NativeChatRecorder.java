@@ -33,10 +33,12 @@ final class NativeChatRecorder {
     private MediaRecorder recorder;
     private Camera camera;
     private AspectPreview preview;
-    private Button start, stop;
+    private Button start, stop, switchCamera;
     private TextView label;
     private long began;
-    private boolean surfaceReady;
+    private boolean surfaceReady, previewLive;
+    private int selectedCamera=-1, frontCamera=-1, backCamera=-1;
+    private int videoWidth,videoHeight,videoFps,videoOrientation;
     private static final class AspectPreview extends SurfaceView {
         private int frameWidth,frameHeight,rotation;
         AspectPreview(Activity activity){super(activity);}
@@ -102,10 +104,18 @@ final class NativeChatRecorder {
             label=new TextView(activity);
             label.setText("Нажми «Начать запись»");
             panel.addView(label);
-            surfaceReady=false;
+            surfaceReady=false;previewLive=false;selectedCamera=-1;frontCamera=-1;backCamera=-1;
             start=new Button(activity);start.setText("Начать запись");
             stop=new Button(activity);stop.setText("Остановить запись");stop.setEnabled(false);
             if(isVideo()){
+                for(int i=0;i<Camera.getNumberOfCameras();i++){
+                    Camera.CameraInfo info=new Camera.CameraInfo();Camera.getCameraInfo(i,info);
+                    if(info.facing==Camera.CameraInfo.CAMERA_FACING_FRONT&&frontCamera<0)frontCamera=i;
+                    if(info.facing==Camera.CameraInfo.CAMERA_FACING_BACK&&backCamera<0)backCamera=i;
+                }
+                selectedCamera=frontCamera>=0?frontCamera:backCamera;
+                if(selectedCamera<0)throw new IllegalStateException("camera unavailable");
+                label.setText("Подготовка камеры…");
                 preview=new AspectPreview(activity);
                 preview.setSecure(true);
                 FrameLayout previewFrame=new FrameLayout(activity);
@@ -115,10 +125,25 @@ final class NativeChatRecorder {
                 previewFrame.addView(preview,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
                 start.setEnabled(false);
                 preview.getHolder().addCallback(new SurfaceHolder.Callback(){
-                    public void surfaceCreated(SurfaceHolder holder){if(preview==null||holder!=preview.getHolder())return;surfaceReady=true;if("pending".equals(state))start.setEnabled(true);}
+                    public void surfaceCreated(SurfaceHolder holder){
+                        if(preview==null||holder!=preview.getHolder())return;
+                        surfaceReady=true;
+                        if("pending".equals(state))openPreview(selectedCamera);
+                    }
                     public void surfaceChanged(SurfaceHolder holder,int format,int width,int height){}
-                    public void surfaceDestroyed(SurfaceHolder holder){if(preview==null||holder!=preview.getHolder())return;surfaceReady=false;if("recording".equals(state))fail("error:surface");}
+                    public void surfaceDestroyed(SurfaceHolder holder){
+                        if(preview==null||holder!=preview.getHolder())return;
+                        surfaceReady=false;previewLive=false;
+                        if("pending".equals(state)||"recording".equals(state))fail("error:surface");
+                    }
                 });
+                switchCamera=new Button(activity);switchCamera.setText("Переключить камеру");switchCamera.setEnabled(false);
+                switchCamera.setVisibility(frontCamera>=0&&backCamera>=0?android.view.View.VISIBLE:android.view.View.GONE);
+                switchCamera.setOnClickListener(v->{
+                    if(!"pending".equals(state)||!surfaceReady||!previewLive||frontCamera<0||backCamera<0)return;
+                    openPreview(selectedCamera==frontCamera?backCamera:frontCamera);
+                });
+                panel.addView(switchCamera);
             }
             Button cancel=new Button(activity);cancel.setText("Отмена");
             start.setOnClickListener(v->startCapture());
@@ -135,47 +160,14 @@ final class NativeChatRecorder {
         }catch(Exception e){fail("error:dialog");}
     }
     private void startCapture(){
-        if(!"pending".equals(state)||isVideo()&&!surfaceReady)return;
+        if(!"pending".equals(state)||isVideo()&&(!surfaceReady||!previewLive||camera==null))return;
+        start.setEnabled(false);if(switchCamera!=null)switchCamera.setEnabled(false);
         String phase="output";
         try{
             file=File.createTempFile("npcore-chat-recording-",isVideo()?".mp4":".m4a",activity.getCacheDir());
             recorder=new MediaRecorder();
             if(isVideo()){
                 phase="camera";
-                int selected=-1;
-                Camera.CameraInfo info=new Camera.CameraInfo();
-                for(int i=0;i<Camera.getNumberOfCameras();i++){
-                    Camera.getCameraInfo(i,info);
-                    if(info.facing==Camera.CameraInfo.CAMERA_FACING_FRONT){selected=i;break;}
-                }
-                if(selected<0)throw new IllegalStateException("front camera unavailable");
-                Camera.getCameraInfo(selected,info);
-                camera=Camera.open(selected);
-                int rotation=activity.getWindowManager().getDefaultDisplay().getRotation();
-                int degrees=rotation==Surface.ROTATION_90?90:rotation==Surface.ROTATION_180?180:rotation==Surface.ROTATION_270?270:0;
-                int previewRotation=(360-(info.orientation+degrees)%360)%360;
-                camera.setDisplayOrientation(previewRotation);
-                CamcorderProfile profile=null;
-                for(int quality:new int[]{CamcorderProfile.QUALITY_480P,CamcorderProfile.QUALITY_720P,CamcorderProfile.QUALITY_LOW}){
-                    if(CamcorderProfile.hasProfile(selected,quality)){profile=CamcorderProfile.get(selected,quality);if(profile!=null)break;}
-                }
-                int width=640,height=480,fps=30;
-                if(profile!=null){width=profile.videoFrameWidth;height=profile.videoFrameHeight;fps=profile.videoFrameRate;}
-                else{
-                    Camera.Parameters params=camera.getParameters();
-                    java.util.List<Camera.Size> sizes=params.getSupportedVideoSizes();
-                    if(sizes==null||sizes.isEmpty())sizes=params.getSupportedPreviewSizes();
-                    Camera.Size best=null;
-                    if(sizes!=null)for(Camera.Size size:sizes){
-                        if(best==null||Math.abs((long)size.width*size.height-307200)<Math.abs((long)best.width*best.height-307200))best=size;
-                    }
-                    if(best==null)throw new IllegalStateException("camera resolution unavailable");
-                    width=best.width;height=best.height;
-                }
-                Camera.Size previewSize=configurePreview(camera,width,height);
-                preview.frame(previewSize==null?width:previewSize.width,previewSize==null?height:previewSize.height,previewRotation);
-                camera.setPreviewDisplay(preview.getHolder());
-                camera.startPreview();
                 camera.unlock();
                 recorder.setCamera(camera);
                 phase="microphone";
@@ -183,11 +175,11 @@ final class NativeChatRecorder {
                 phase="video-config";
                 recorder.setVideoSource(MediaRecorder.VideoSource.CAMERA);
                 recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
-                recorder.setVideoSize(width,height);
-                recorder.setVideoFrameRate(fps);
+                recorder.setVideoSize(videoWidth,videoHeight);
+                recorder.setVideoFrameRate(videoFps);
                 recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264);
                 recorder.setVideoEncodingBitRate(650000);
-                recorder.setOrientationHint((info.orientation+degrees)%360);
+                recorder.setOrientationHint(videoOrientation);
                 recorder.setPreviewDisplay(preview.getHolder().getSurface());
             }else{
                 phase="microphone";
@@ -210,6 +202,55 @@ final class NativeChatRecorder {
             start.setEnabled(false);stop.setEnabled(true);handler.post(clock);
         }catch(SecurityException e){fail("error:permission");}
         catch(Exception e){fail("error:"+phase);}
+    }
+    private void openPreview(int selected){
+        if(!"pending".equals(state)||!surfaceReady||preview==null)return;
+        previewLive=false;start.setEnabled(false);if(switchCamera!=null)switchCamera.setEnabled(false);
+        label.setText("Подготовка камеры…");releaseCamera();
+        selectedCamera=selected;
+        try{
+                Camera.CameraInfo info=new Camera.CameraInfo();
+                Camera.getCameraInfo(selected,info);
+                camera=Camera.open(selected);
+                int rotation=activity.getWindowManager().getDefaultDisplay().getRotation();
+                int degrees=rotation==Surface.ROTATION_90?90:rotation==Surface.ROTATION_180?180:rotation==Surface.ROTATION_270?270:0;
+                boolean front=info.facing==Camera.CameraInfo.CAMERA_FACING_FRONT;
+                int previewRotation=CameraPreviewGeometry.previewRotation(info.orientation,degrees,front);
+                camera.setDisplayOrientation(previewRotation);
+                CamcorderProfile profile=null;
+                for(int quality:new int[]{CamcorderProfile.QUALITY_480P,CamcorderProfile.QUALITY_720P,CamcorderProfile.QUALITY_LOW}){
+                    if(CamcorderProfile.hasProfile(selected,quality)){profile=CamcorderProfile.get(selected,quality);if(profile!=null)break;}
+                }
+                int width=640,height=480,fps=30;
+                if(profile!=null){width=profile.videoFrameWidth;height=profile.videoFrameHeight;fps=profile.videoFrameRate;}
+                else{
+                    Camera.Parameters params=camera.getParameters();
+                    java.util.List<Camera.Size> sizes=params.getSupportedVideoSizes();
+                    if(sizes==null||sizes.isEmpty())sizes=params.getSupportedPreviewSizes();
+                    Camera.Size best=null;
+                    if(sizes!=null)for(Camera.Size size:sizes){
+                        if(best==null||Math.abs((long)size.width*size.height-307200)<Math.abs((long)best.width*best.height-307200))best=size;
+                    }
+                    if(best==null)throw new IllegalStateException("camera resolution unavailable");
+                    width=best.width;height=best.height;
+                }
+                Camera.Size previewSize=configurePreview(camera,width,height);
+                preview.frame(previewSize==null?width:previewSize.width,previewSize==null?height:previewSize.height,previewRotation);
+                camera.setPreviewDisplay(preview.getHolder());
+                videoWidth=width;videoHeight=height;videoFps=fps;
+                videoOrientation=CameraPreviewGeometry.recordingRotation(info.orientation,degrees,front);
+                final Camera opened=camera;
+                camera.setErrorCallback((error,source)->{if(source==camera&&"pending".equals(state))fail("error:camera");});
+                camera.setOneShotPreviewCallback((data,source)->{
+                    if(source!=camera||!"pending".equals(state)||!surfaceReady)return;
+                    previewLive=true;start.setEnabled(true);
+                    if(switchCamera!=null)switchCamera.setEnabled(frontCamera>=0&&backCamera>=0);
+                    label.setText((front?"Фронтальная камера":"Основная камера")+" · Нажми «Начать запись»");
+                });
+                camera.startPreview();
+                handler.postDelayed(()->{if(opened==camera&&"pending".equals(state)&&!previewLive)fail("error:camera");},5000);
+        }catch(SecurityException e){fail("error:permission");}
+        catch(Exception e){fail("error:camera");}
     }
     private static Camera.Size configurePreview(Camera camera,int width,int height){
         Camera.Parameters params=camera.getParameters();
@@ -243,13 +284,16 @@ final class NativeChatRecorder {
         handler.removeCallbacks(clock);
         MediaRecorder r=recorder;recorder=null;
         if(r!=null){try{r.reset();}catch(RuntimeException ignored){}try{r.release();}catch(RuntimeException ignored){}}
-        Camera c=camera;camera=null;
-        if(c!=null){try{c.lock();}catch(RuntimeException ignored){}try{c.stopPreview();}catch(RuntimeException ignored){}try{c.release();}catch(RuntimeException ignored){}}
+        releaseCamera();
+    }
+    private void releaseCamera(){
+        previewLive=false;Camera c=camera;camera=null;
+        if(c!=null){try{c.lock();}catch(RuntimeException ignored){}try{c.setPreviewCallback(null);c.setErrorCallback(null);}catch(RuntimeException ignored){}try{c.stopPreview();}catch(RuntimeException ignored){}try{c.release();}catch(RuntimeException ignored){}}
     }
     private void closeDialog(){
         Dialog d=dialog;dialog=null;
         if(d!=null){d.setOnDismissListener(null);try{d.dismiss();}catch(RuntimeException ignored){}}
-        preview=null;start=null;stop=null;label=null;
+        preview=null;start=null;stop=null;switchCamera=null;label=null;surfaceReady=false;previewLive=false;
     }
     private void deleteFile(){if(file!=null){file.delete();file=null;}}
     private void fail(String error){state=error;release();deleteFile();closeDialog();}
