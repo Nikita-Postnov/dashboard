@@ -376,3 +376,17 @@ test('daily summary uses selected time and explicit activation without resetting
     assert.equal(time.value,'09:15');
   }finally{f.dom.window.close();}
 });
+
+test('direct automation entry opens rules without creating an extra Today button',async()=>{
+  const f=fixture();
+  try{
+    assert.equal(f.w.NPProductivity.openAutomations(),true);
+    await tick();await tick();
+    assert.ok(f.root.open);
+    assert.match(f.root.textContent,/Готовый сценарий/);
+    assert.equal(f.sent.filter(x=>x.method==='POST').length,0);
+    assert.equal(f.w.document.getElementById('today-quick-entry').children.length,2);
+    f.w.document.body.dataset.npView='notes';
+    assert.equal(f.w.NPProductivity.openAutomations(),false);
+  }finally{f.dom.window.close();}
+});
