@@ -212,7 +212,8 @@ public final class TelegramNotifyJob extends JobService {
             .setAutoCancel(true).setOnlyAlertOnce(false);
         if(specific){
             builder.addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"Ответить",actionIntent(c,selectedPeer,"reply",1,tag)).build());
-            builder.addAction(new Notification.Action.Builder(null,"Прочитано",actionIntent(c,selectedPeer,"read",2,tag)).build());
+            builder.addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"Прочитано",actionIntent(c,selectedPeer,"read",2,tag)).build());
+            builder.addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"Без звука",actionIntent(c,selectedPeer,"mute",3,tag)).build());
         }
         Notification note=builder.build();
         nm.notify(NOTICE, note);
