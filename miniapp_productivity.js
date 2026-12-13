@@ -385,7 +385,7 @@
   }
   async function renderRules(host, identity) {
     host.appendChild($('h4','Автоматизации'));
-    host.appendChild($('p','Включённые правила проверяются автоматически каждую минуту. Результаты сохраняются в журнале MiniApp. Сообщения в Telegram и push-уведомления не отправляются.','np-productivity-muted'));
+    host.appendChild($('p','Включённые правила проверяются автоматически каждую минуту. Результаты сохраняются в журнале. Личное напоминание создаётся только по твоему выбору; для действия «Только журнал» push-уведомления не отправляются.','np-productivity-muted'));
     const summary=$('div',null,'np-productivity-muted');
     const selection=select([...Object.entries(ruleNames),['budget_percent:custom','Свой порог бюджета']]);
     const time=input('time','08:00');
@@ -393,6 +393,8 @@
     const percent=input('number','80');
     percent.min='1';percent.max='200';percent.step='1';
     const percentField=field('Процент месячного лимита',percent);
+    const action=select([['journal','Только журнал'],['private_reminder','Журнал и личное напоминание']]);
+    action.setAttribute('aria-label','Действие автоматизации');
     const enabled=input('checkbox');
     const enabledLabel=$('label',' Включить сразу');
     enabledLabel.prepend(enabled);
@@ -408,11 +410,12 @@
       timeField.hidden=!selection.value.startsWith('daily_summary:');
       percentField.hidden=selection.value!=='budget_percent:custom';
       preview.textContent='Когда: '+(ruleNames[selection.value]||'Достигнуто '+percent.value+'% бюджета')+
-        (timeField.hidden?'':' в '+time.value)+'. Действие: записать событие в журнал.';
+        (timeField.hidden?'':' в '+time.value)+'. Действие: '+(action.value==='private_reminder'?'записать событие и создать личное напоминание (не чаще раза в день на правило).':'записать событие в журнал.');
     }
     selection.addEventListener('change',describe);
     time.addEventListener('input',describe);
     percent.addEventListener('input',describe);
+    action.addEventListener('change',describe);
     function payload(){
       const [kind,raw]=selection.value.split(':');
       let threshold=Number(raw);
@@ -424,7 +427,7 @@
         threshold=Number(percent.value);
         if(!Number.isInteger(threshold)||threshold<1||threshold>200)throw Error('Укажи целый процент от 1 до 200.');
       }
-      return {kind,threshold};
+      return {kind,threshold,action:action.value};
     }
     function ruleName(rule){
       return rule.kind==='daily_summary'?'Ежедневная сводка в '+ruleTime(rule.threshold):
@@ -440,6 +443,7 @@
       selection.value=rule.kind==='daily_summary'?'daily_summary:480':ruleNames[key]?key:'budget_percent:custom';
       if(rule.kind==='daily_summary')time.value=ruleTime(rule.threshold);
       if(rule.kind==='budget_percent')percent.value=String(rule.threshold);
+      action.value=rule.action||'journal';
       add.textContent='Сохранить правило';cancel.hidden=false;enabledLabel.hidden=true;
       describe();selection.focus();status.textContent='Редактирование: '+ruleName(rule)+'. История сохраняется.';
     }
@@ -450,7 +454,7 @@
       const nodes=[];
       if(!data.rules.length)nodes.push(card('Правил пока нет','Выбери готовый сценарий выше.'));
       for(const rule of data.rules){
-        const el=card(ruleName(rule),rule.enabled?'Включено':'Выключено');
+        const el=card(ruleName(rule),(rule.enabled?'Включено':'Выключено')+' · '+(rule.action==='private_reminder'?'Личное напоминание и журнал':'Только журнал'));
         el.appendChild(row(
           button(rule.enabled?'Отключить':'Включить',()=>change(()=>call('/api/productivity/rules/'+rule.id,'PATCH',{enabled:!rule.enabled}))),
           button('Изменить',()=>startEdit(rule)),
@@ -499,7 +503,7 @@
       change(()=>call('/api/productivity/rules/preview','POST',body),false);
     });
     describe();
-    host.append(summary,field('Готовый сценарий',selection),timeField,percentField,enabledLabel,preview,
+    host.append(summary,field('Готовый сценарий',selection),timeField,percentField,field('Действие',action,'Напоминание направляется только в личный чат своего аккаунта. Для доставки необходимо ранее запустить бота.'),enabledLabel,preview,
       row(add,cancel,test,button('Проверить условия',()=>change(()=>call('/api/productivity/rules/check','POST')))),status,list);
     await refresh();
   }
