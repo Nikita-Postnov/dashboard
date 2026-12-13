@@ -49,6 +49,25 @@
 #npcore-miniapp body #npcore-telegram-dialog.nt-dialog .nt-trim-actions button,#npcore-telegram-dialog .nt-trim-actions button{min-height:44px!important;white-space:normal!important;text-align:center;padding:6px!important}
 #npcore-telegram-dialog .nt-trim-preview{grid-column:1/-1}
 `;
+  style.textContent+=`
+#npcore-telegram-dialog.nt-dialog .nt-file-chip.nt-recording-draft{
+  display:flex!important;flex-direction:column!important;flex-wrap:nowrap!important;align-items:stretch!important;
+  width:100%;max-width:100%;min-width:0;gap:4px!important;padding:4px 8px;max-height:58dvh;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
+}
+#npcore-telegram-dialog.nt-dialog .nt-recording-draft>*{min-width:0;max-width:100%;flex:0 0 auto!important}
+#npcore-telegram-dialog .nt-recording-draft .nt-recording-header{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
+#npcore-telegram-dialog .nt-recording-draft .nt-recording-header>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+#npcore-telegram-dialog .nt-recording-draft .nt-recording-media{display:flex;justify-content:center;align-items:center;min-width:0;width:100%}
+#npcore-telegram-dialog .nt-recording-draft .nt-recording-media video{display:block;width:min(144px,20dvh);height:min(144px,20dvh);max-width:100%;object-fit:cover;border-radius:50%}
+#npcore-telegram-dialog .nt-recording-draft .nt-recording-media audio{display:block;width:100%;min-width:0;max-width:100%}
+#npcore-telegram-dialog .nt-recording-draft .nt-trim-editor{width:100%;min-width:0;max-width:100%;max-height:none;overflow:visible;padding:4px 0}
+#npcore-telegram-dialog .nt-recording-draft .nt-trim-editor span{flex-basis:auto;overflow:visible;text-overflow:clip}
+#npcore-telegram-dialog .nt-recording-draft .nt-trim-fine-row span{flex:1 1 0;min-width:0}
+#npcore-telegram-dialog .nt-recording-draft .nt-trim-header{flex-wrap:wrap}
+#npcore-telegram-dialog .nt-recording-draft .nt-trim-header span,#npcore-telegram-dialog .nt-recording-draft .nt-trim-ruler span{flex:0 0 auto}
+#npcore-telegram-dialog .nt-recording-draft .nt-trim-actions button{min-width:0;overflow-wrap:anywhere}
+@media(max-width:340px){#npcore-telegram-dialog .nt-recording-draft .nt-trim-fine-grid{grid-template-columns:minmax(0,1fr)}}
+`;
   document.head.append(style);
   const shapes={
     back:'M15 5l-7 7 7 7',close:'M6 6l12 12M18 6L6 18',search:'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0z',
@@ -180,7 +199,7 @@
     avatarSession++;avatarObserver?.disconnect();avatarObserved.clear();avatarJobs.clear();avatarCache.clear();headerAvatar.replaceChildren();delete headerAvatar.dataset.avatarKey;
   }
   const nearBottom=()=>body.scrollHeight-body.scrollTop-body.clientHeight<110;
-  function syncDown(){down.hidden=mode!=='chat'||(!windowed&&nearBottom());down.style.bottom=(composer.offsetHeight+12)+'px';}
+  function syncDown(){down.hidden=mode!=='chat'||Boolean(recordedKind)||(!windowed&&nearBottom());down.style.bottom=(composer.offsetHeight+12)+'px';}
   body.addEventListener('scroll',()=>{syncDown();if(mode==='chat'&&body.scrollTop<65&&oldest&&more&&!more.hidden&&!busy){clearTimeout(olderTimer);olderTimer=setTimeout(()=>{if(mode==='chat'&&body.scrollTop<65&&!busy)history({older:true});},180);}});
   async function rpc(op,args={},signal=undefined){
     const res=await fetch(chatEndpoint,{method:'POST',credentials:'same-origin',cache:'no-store',
@@ -934,7 +953,7 @@
     return ok;
   }
 
-  function releaseLocalPreview(){recordedTrim=null;const media=fileChip?.querySelector('audio,video');if(media){try{if(!media.paused)media.pause();media.removeAttribute('src');}catch(_){}}if(localPreviewUrl){URL.revokeObjectURL(localPreviewUrl);localPreviewUrl=null;}}
+  function releaseLocalPreview(){recordedTrim=null;fileChip?.classList.remove('nt-recording-draft');const media=fileChip?.querySelector('audio,video');if(media){try{if(!media.paused)media.pause();media.removeAttribute('src');}catch(_){}}if(localPreviewUrl){URL.revokeObjectURL(localPreviewUrl);localPreviewUrl=null;}}
   function clearFile(){releaseLocalPreview();albumFiles=[];forceDocument=false;selectedFile=null;recordedKind=null;if(file)file.value='';if(fileChip){fileChip.replaceChildren();fileChip.hidden=true;fileChip.style.flexWrap='';}if(input)input.placeholder='Сообщение';resizeComposer();}
   function chooseFile(f){
     if(!f)return;if(!f.size||f.size>MAX_FILE){status.textContent='Размер файла должен быть от 1 байта до 8 МиБ.';clearFile();return;}
@@ -1123,12 +1142,14 @@
     try{
       localPreviewUrl=URL.createObjectURL(selectedFile);
       const media=el(kind==='audio'?'audio':'video');media.src=localPreviewUrl;media.controls=true;media.preload='metadata';media.playsInline=true;
-      media.style.cssText=kind==='audio'?'flex:0 0 100%;max-width:100%;min-width:0;width:100%':'flex:0 0 auto;width:144px;height:144px;max-width:100%;object-fit:cover;border-radius:50%';
-      fileChip.style.flexWrap='wrap';
-      fileChip.prepend(media);
+      const header=el('div',undefined,'nt-recording-header');
+      header.append(...fileChip.childNodes);
+      const mediaRow=el('div',undefined,'nt-recording-media');mediaRow.append(media);
+      fileChip.classList.add('nt-recording-draft');
+      fileChip.append(header,mediaRow);
       installTrimEditor(media,selectedFile,kind);
     }catch(_){releaseLocalPreview();}
-    status.textContent='Запись готова. Проверь её и нажми «Отправить».'+(kind==='video'?' Видео будет обрезано до квадратного кадра и отправлено кружком.':'');
+    status.textContent='Запись готова. Выбери фрагмент и отправь.';
     resizeComposer();
   }
   async function recordNative(g,kind){
