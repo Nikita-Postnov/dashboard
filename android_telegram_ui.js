@@ -663,7 +663,7 @@
       ...(selection.size?[{label:'Переслать выбранные ('+selection.size+')',run:()=>forwardMessage(null,[...selection])},{label:'Снять выделение',run:()=>{selection.clear();syncSelection();}}]:[]),
       {label:'Отложить отправку текста',run:scheduleText},
       {label:'Форматирование текста',run:formatMenu},
-      ...(!privacy.read_lock?[{label:'Пометить как прочитанное',run:markOpenChatRead}]:[{label:'Отметка прочтения отключена',run:()=>{status.textContent='Измени режим конфиденциальности в настройках.';}}]),
+      {label:'Пометить как прочитанное',run:markOpenChatRead},
       {label:'Настройки Telegram',run:showSettings},
       {label:'Закрыть Telegram',run:()=>{rememberPosition();dialog.close();}}
     ]);
@@ -740,10 +740,15 @@
   function drawChatRows(){
     for(const {node,chat} of chatRows.values())node.hidden=!visibleChat(chat);
   }
+  function explainReadLock(){
+    openMenu('Отметка прочтения отключена',[
+      {label:'Открыть настройки конфиденциальности',run:()=>showSettings(true)}
+    ]);
+  }
   async function markOpenChatRead(){
     const g=epoch,p=peer;
     if(!active(g)||mode!=='chat'||listReadPending.has(p))return;
-    if(privacy.read_lock){status.textContent='Отметка прочтения отключена в настройках конфиденциальности.';return;}
+    if(privacy.read_lock){explainReadLock();return;}
     if(offlineNow){showConnection();status.textContent='Нет соединения. Чат не отмечен как прочитанный.';return;}
     listReadPending.add(p);
     status.textContent='Отмечаем чат как прочитанный…';
@@ -774,7 +779,7 @@
   }
   async function markListRead(g,p){
     if(!active(g)||mode!=='list'||document.hidden||listReadPending.has(p))return;
-    if(privacy.read_lock){status.textContent='Отметка прочтения отключена в настройках конфиденциальности.';return;}
+    if(privacy.read_lock){explainReadLock();return;}
     if(offlineNow){showConnection();status.textContent='Нет соединения. Чат не отмечен как прочитанный.';return;}
     const chat=chatRows.get(p)?.chat;
     if(!canMarkListRead(chat))return;
@@ -818,7 +823,7 @@
           else{if(chat.last_out){const check=el('span',undefined,'nt-check');drawReceipt(check,chat.last_read===true);check.style.verticalAlign='middle';preview.append(check,document.createTextNode(' Вы: '));}preview.append(document.createTextNode(chat.last_text||'Открыть переписку'));}
           const side=el('div',undefined,'nt-chat-side');side.append(el('div',timeLabel(chat.last_date,true),'nt-chat-time'));if(chat.unread>0)side.append(el('div',String(Math.min(chat.unread,999))+(chat.unread>999?'+':''),'nt-unread'));
           const face=avatar(chat.title,chat.peer_id);button.append(face,main,side);let hold=null,suppress=false;
-          const showActions=()=>{if(!active(gen)||mode!=='list'||!button.isConnected||chatRows.get(chat.peer_id)?.node!==button)return;suppress=true;openMenu(chat.title,[{label:pinned?'Открепить чат':'Закрепить чат',run:()=>setPin(chat.peer_id)},{label:'Открыть чат',run:()=>showChat(chat)},{label:'К непрочитанным',run:()=>showChat(chat,true)},...(canMarkListRead(chat)&&!listReadPending.has(chat.peer_id)?[privacy.read_lock?{label:'Отметка прочтения отключена',run:()=>{if(active(gen))status.textContent='Измени режим конфиденциальности в настройках.';}}:{label:'Пометить как прочитанное',run:()=>markListRead(gen,chat.peer_id)}]:[]),{label:'Добавить в папки',run:()=>openFolderManager(chat.peer_id)},{label:'Уведомления чата',run:()=>openChatNotifications(chat)},...(chats3?[{label:archived.has(chat.peer_id)?'Вернуть из архива':'В архив NPCore',run:async()=>{try{await rpc('archive',{peer:chat.peer_id,enabled:!archived.has(chat.peer_id)});if(active(gen))await refreshList(gen);}catch(e){if(active(gen))report(e);}}}]:[])]);};
+          const showActions=()=>{if(!active(gen)||mode!=='list'||!button.isConnected||chatRows.get(chat.peer_id)?.node!==button)return;suppress=true;openMenu(chat.title,[{label:pinned?'Открепить чат':'Закрепить чат',run:()=>setPin(chat.peer_id)},{label:'Открыть чат',run:()=>showChat(chat)},{label:'К непрочитанным',run:()=>showChat(chat,true)},...(canMarkListRead(chat)&&!listReadPending.has(chat.peer_id)?[{label:'Пометить как прочитанное',run:()=>markListRead(gen,chat.peer_id)}]:[]),{label:'Добавить в папки',run:()=>openFolderManager(chat.peer_id)},{label:'Уведомления чата',run:()=>openChatNotifications(chat)},...(chats3?[{label:archived.has(chat.peer_id)?'Вернуть из архива':'В архив NPCore',run:async()=>{try{await rpc('archive',{peer:chat.peer_id,enabled:!archived.has(chat.peer_id)});if(active(gen))await refreshList(gen);}catch(e){if(active(gen))report(e);}}}]:[])]);};
           button.oncontextmenu=e=>{e.preventDefault();clearTimeout(hold);showActions();};
           let holdX=0,holdY=0;
           button.addEventListener('pointerdown',e=>{if(e.button===0){suppress=false;holdX=e.clientX;holdY=e.clientY;clearTimeout(hold);hold=setTimeout(showActions,500);}});
@@ -916,7 +921,8 @@
       return cb;
     };
     const read=toggle(' Не отправлять отметки о прочтении','read_lock'),preview=toggle(' Скрывать текст сообщений в списке чатов','hide_previews');
-    panel.append(el('div','Статус «печатает…» не передаётся NPCore.','nt-meta'));
+    panel.append(el('div','Открытие переписки не отправляет отметок. Этот переключатель дополнительно запрещает ручное прочтение.','nt-meta'),el('div','Статус «печатает…» не передаётся NPCore.','nt-meta'));
+    read.dataset.readLock='true';
     const lab=el('label','Уведомления Telegram на всех устройствах NPCore'),select=el('select');select.className='nt-input';
     for(const [key,label] of [['hidden','Разрешить (по умолчанию без текста)'],['none','Отключить']]){const opt=el('option',label);opt.value=key;select.append(opt);}
     select.value=privacy.notifications;select.addEventListener('change',()=>save({...privacy,notifications:select.value}));lab.append(select);if(!userChats||userNotify){panel.append(lab);controls.push(select);}
@@ -930,7 +936,7 @@
     else if(!userChats)panel.append(el('div','Блокировка приложения и настройки превью уведомлений доступны начиная с NPCore 0.2.16.','nt-meta'));
     return panel;
   }
-  async function showSettings(){
+  async function showSettings(focusReadLock=false){
     const gen=change('settings');title.textContent='Настройки Telegram';status.textContent='Загрузка…';
     try{const [selected,catalog]=await lists();if(!active(gen))return;
       const map=new Map(selected.map(x=>[x.peer_id,x]));
@@ -962,6 +968,7 @@
       }else if(!userChats)native.append(el('p','Для фоновых уведомлений требуется новая версия APK.'));
       if(userChats)native.append(el('p',userNotify?'Фоновые уведомления не содержат имён или текста; Android проверяет их периодически.':'Для фоновых уведомлений требуется NPCore User 1.0.4.'),action('Отключить Telegram',async()=>{if(!confirm('Отозвать серверную Telegram-сессию NPCore на всех своих устройствах?'))return;try{await rpc('link_disconnect',{confirm:true});if(active(gen)){if(userNotify)try{prompt('NPCore:telegram-notify:v1','off');}catch(_){}drafts.clear();draftPending.clear();retryKeys.clear();retryCreated.clear();comfort.positions={};saveComfort();folderState={items:[],active:null};saveFolders();void showUserLink();}}catch(e){if(active(gen))report(e);}}));
       if(privacyAvailable)body.append(privacyPanel(gen));body.append(native,find,list);draw();status.textContent='Убрать чат из NPCore — не значит удалить его в Telegram.';
+      if(focusReadLock===true){const read=body.querySelector('[data-read-lock]');if(read){read.focus();read.scrollIntoView?.({block:'center'});status.textContent='Чтобы разрешить ручное прочтение, отключи запрет отметок.';}else{status.textContent='Настройки отметок недоступны. Проверь подключение Telegram.';}}
     }catch(e){if(active(gen))report(e);}
   }
   let input, context, messages, more, file;
