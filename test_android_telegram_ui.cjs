@@ -1129,3 +1129,26 @@ test('Chats 6 advanced search validates dates, restricts folder scope and ignore
     assert.ok(!calls.some(x=>x.op==='read'));
   }finally{dom.window.close();}
 });
+
+test('Chats 6 advanced text search pauses and resumes the same page in the current chat',async()=>{
+  let hold=false,release;
+  const ctx=setup(true,[],{historyWindows:true,beforeHistory:()=>hold?new Promise(r=>{release=r;}):undefined});
+  const {dom,w,press,calls}=ctx;
+  try{
+    await openRecordingChat(ctx);await press('Меню чата');await press('Расширенный поиск');
+    const panel=w.document.querySelector('.nt-advanced-search');
+    assert.equal(panel.querySelector('[aria-label="Область поиска"]').value,'current');
+    panel.querySelector('[aria-label="Текст расширенного поиска"]').value='img';
+    hold=true;await press('Найти сообщения',panel);
+    assert.ok(release);await press('Остановить поиск',panel);
+    hold=false;release();for(let i=0;i<10;i++)await tick();
+    assert.equal(panel.querySelectorAll('.nt-advanced-result').length,0);
+    await press('Продолжить поиск',panel);
+    const requests=calls.filter(x=>x.op==='search');
+    assert.equal(requests.length,2);assert.deepEqual(requests[0],requests[1]);
+    assert.deepEqual(requests[0],{op:'search',peer:'11',limit:30,offset:0,query:'img'});
+    assert.equal(panel.querySelectorAll('.nt-advanced-result').length,1);
+    assert.ok(!calls.some(x=>x.op==='read'));
+    await press('Закрыть расширенный поиск');assert.equal(w.document.querySelector('.nt-advanced-search'),null);
+  }finally{dom.window.close();}
+});
