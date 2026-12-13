@@ -2,6 +2,8 @@
 import asyncio
 import sqlite3
 import time
+from contextlib import closing
+from pathlib import Path
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
@@ -73,12 +75,15 @@ def register(app, env):
                                       for item in rows if isinstance(item, dict) and not item.get("done"))
         except Exception:
             pass
-        try:
-            with sqlite3.connect(env["DB_PATH"], timeout=3) as db:
-                counts["reminders"] = db.execute(
+        def overdue():
+            uri = Path(env["DB_PATH"]).resolve().as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True, timeout=3)) as db:
+                return db.execute(
                     "SELECT count(*) FROM reminders WHERE user_id=? AND enabled=? AND next_run_utc_ts>0 AND next_run_utc_ts<?",
                     (uid, env["ENABLED_ACTIVE"], int(time.time()))).fetchone()[0]
-        except sqlite3.Error:
+        try:
+            counts["reminders"] = await asyncio.to_thread(overdue)
+        except (sqlite3.Error, OSError):
             pass
         try:
             ok, data = await env["_shared_call"](env["_shared"]().lists_for, uid)
