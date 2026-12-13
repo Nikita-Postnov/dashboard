@@ -117,6 +117,7 @@ cleanup(){
         write_sha "$previous" || bad=1
         systemctl start dashboard || bad=1
         health || bad=1
+        test "$(curl -fsS --max-time 20 http://127.0.0.1:8081/api/android/npcore.apk | sha256sum | cut -d' ' -f1)" = "$owner_hash" || bad=1
         systemctl is-active --quiet "$worker_service" || bad=1
         if [ "$bad" -eq 0 ]; then echo NPCORE_CAMERA_PREVIEW_1_0_4_ROLLBACK=PASS; else echo NPCORE_CAMERA_PREVIEW_1_0_4_ROLLBACK=FAIL; rc=2; fi
     fi
@@ -167,6 +168,7 @@ apk="$stage/android-app/out/npcore.apk"
 old_cert=$("$bt/apksigner" verify --print-certs "$owner_apk" | awk -F ': ' '/Signer #1 certificate SHA-256 digest:/ {print $2}')
 new_cert=$("$bt/apksigner" verify --print-certs "$apk" | awk -F ': ' '/Signer #1 certificate SHA-256 digest:/ {print $2}')
 test -n "$old_cert"
+test -n "$new_cert"
 test "$old_cert" = "$new_cert"
 "$bt/aapt" dump badging "$apk" > "$stage/new-apk.badging"
 grep -Fq "package: name='ru.npcore.app' versionCode='24' versionName='1.0.4'" "$stage/new-apk.badging"
