@@ -140,3 +140,62 @@ def test_new_api_owner_and_selection_gates(tmp_path, monkeypatch):
     assert post("transcribe",peer="11",message_id=9,confirm=False).status_code == 422
     assert post("transcribe",peer="99",message_id=9,confirm=True).status_code == 404
     assert post("transcribe",peer="11",message_id=9,confirm=True).json()["text"] == "synthetic"
+
+
+def test_chats8_gateway_scopes_new_actions(tmp_path, monkeypatch):
+    from user_telegram_commands import execute
+    directory = tmp_path / "private"
+    store = A.Selection(42,42,directory)
+    store.add("11",{"11"})
+    monkeypatch.setattr(A,"DEFAULT_DIR",directory)
+    calls = []
+    async def auth(request, ns):
+        if request.headers.get("x-test") != "owner":
+            raise HTTPException(403)
+        return 42
+    async def rpc(owner,op,**args):
+        calls.append((owner,op,args))
+        assert owner==42
+        if op=="identity":
+            return {"owner":42}
+        if op=="activity" and args.get("peer")!="11":
+            raise HTTPException(403)
+        if op=="activity":
+            return {"activity":None}
+        if op=="peer_profile":
+            return {"title":"Synthetic"}
+        if op=="pinned_messages":
+            return {"messages":[],"more":False}
+        if op=="mark_unread":
+            return {"ok":True}
+        raise AssertionError(op)
+    monkeypatch.setattr(A,"require_owner",auth)
+    monkeypatch.setattr(API,"rpc",rpc)
+    app = FastAPI()
+    API.register(app,{})
+    client = TestClient(app)
+    path="/api/android/telegram/command"
+    def post(op,peer="11",**args):
+        return client.post(path,headers={"x-test":"owner"},json={"op":op,"peer":peer,**args})
+    for op,args in [("activity",{}),("peer_profile",{}),("pinned_messages",{"offset":0}),("mark_unread",{"confirm":True})]:
+        assert client.post(path,json={"op":op,"peer":"11",**args}).status_code==403
+        assert post(op,"99",**args).status_code in (403,404)
+        assert post(op,**args).status_code==200
+        assert post(op,owner=43,**args).status_code==422
+    assert post("activity","invalid").status_code==422
+    class FakeBridge:
+        async def dispatch(self,req):
+            if req["owner"]!=42 or (req["op"]!="identity" and req.get("peer")!="11"):
+                raise B.Denied()
+            return await rpc(req["owner"],req["op"],**{k:v for k,v in req.items() if k not in ("owner","op")})
+    async def scenario():
+        bridge=FakeBridge()
+        for op,args in [("activity",{}),("peer_profile",{}),("pinned_messages",{"offset":0}),("mark_unread",{"confirm":True})]:
+            assert isinstance(await execute(42,{"op":op,"peer":"11",**args},bridge,directory),dict)
+            with pytest.raises(HTTPException):
+                await execute(42,{"op":op,"peer":"99",**args},bridge,directory)
+            with pytest.raises(HTTPException):
+                await execute(43,{"op":op,"peer":"11",**args},bridge,directory)
+            with pytest.raises(HTTPException):
+                await execute(42,{"op":op,"peer":"11","owner":43,**args},bridge,directory)
+    asyncio.run(scenario())
