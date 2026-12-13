@@ -208,12 +208,43 @@
       const b=action(f.name+' · '+count,()=>{if(window.NPCoreAndroidUid!==nativeOwner)return;folderState.active=f.id;preferences.filter='all';saveFolders();savePreferences();syncFolderFilters();drawChatRows();});
       b.dataset.folder=f.id;folderBar.append(b);
     }
-    folderBar.append(action('Папки чатов',()=>openFolderManager()));
+    folderBar.append(action('Папки чатов',()=>openFolderManager()),action('Расширенный поиск',openAdvancedSearch));
     syncFolderFilters();
   }
   function syncFolderFilters(){
     if(folderBar)for(const b of folderBar.children)b.setAttribute('aria-pressed',String(Boolean(b.dataset.folder&&b.dataset.folder===folderState.active)));
     if(filterBar)for(const b of filterBar.children)if(b.dataset.filter)b.setAttribute('aria-pressed',String(!folderState.active&&b.dataset.filter===preferences.filter));
+  }
+  function openChatNotifications(chat){
+    if(!chat||!validPeer(chat.peer_id)||!['chat','list'].includes(mode)||busy||preparingUpload||recording||recordRequest||window.NPCoreAndroidUid!==nativeOwner)return;
+    const g=epoch,p=chat.peer_id;closeViewer();
+    const overlay=el('div',undefined,'nt-media-library nt-chat-notifications'),head=el('div',undefined,'nt-row'),notice=el('div','Загрузка настроек…','nt-meta'),panel=el('div',undefined,'nt-item');
+    const live=()=>active(g)&&viewer===overlay;
+    head.append(el('strong','Уведомления чата'),action('Закрыть уведомления',closeViewer));
+    overlay.append(head,el('div',chat.title),notice,panel);viewer=overlay;dialog.append(overlay);
+    async function read(){
+      const r=await rpc('list');if(!live())return;
+      const chosen=r.selected?.find(v=>v.peer_id===p);
+      if(!chosen||typeof chosen.notifications!=='boolean'){notice.textContent='Чат больше не выбран.';return;}
+      const label=el('label','Уведомления NPCore','nt-folder-member'),cb=el('input');cb.type='checkbox';cb.checked=chosen.notifications;label.prepend(cb);
+      let value=chosen.notifications;
+      panel.replaceChildren(label,el('div','Настройка действует на уведомления этого чата в NPCore. Настройки официального Telegram не меняются.','nt-meta'));
+      if(r.privacy?.notifications==='none')panel.append(el('div','Общие уведомления NPCore отключены. Настройка чата начнёт действовать после их включения.','nt-meta'));
+      notice.textContent=value?'Уведомления разрешены':'Уведомления отключены';
+      cb.addEventListener('change',async()=>{
+        if(!live()||cb.disabled)return;
+        const wanted=cb.checked;cb.disabled=true;
+        try{
+          await rpc('notifications',{peer:p,enabled:wanted});
+          if(!live())return;
+          value=wanted;notice.textContent=wanted?'Уведомления разрешены':'Уведомления отключены';
+          if(mode==='list')dirty=true;
+          if(mode==='chat'&&currentChat?.peer_id===p)currentChat.notifications=wanted;
+        }catch(e){if(live())notice.textContent=e.message;}
+        finally{if(live()){cb.checked=value;cb.disabled=false;}}
+      });
+    }
+    void read().catch(e=>{if(live())notice.textContent=e.message;});
   }
   function openFolderManager(focusPeer=null){
     if(!['list','chat'].includes(mode)||busy||preparingUpload||recording||recordRequest||window.NPCoreAndroidUid!==nativeOwner)return;
@@ -534,6 +565,7 @@
     if(mode!=='chat')return;
     openMenu(currentChat?.title||'Чат',[
       {label:'Поиск в переписке',run:()=>{searchBar.hidden=true;toggleSearch();}},
+      {label:'Расширенный поиск',run:openAdvancedSearch},
       {label:'К первому непрочитанному',run:firstUnread},
       {label:'Медиа, файлы и ссылки',run:openMediaLibrary},
       {label:'Добавить в папки',run:()=>openFolderManager(peer)},
@@ -624,7 +656,8 @@
     try{
       const [selected,catalog]=await lists();if(!active(gen)||mode!=='list')return;
       const chosen=new Set(selected.map(x=>x.peer_id));
-      const ordered=[...catalog.filter(c=>chosen.has(c.peer_id)),...selected.filter(x=>!catalog.some(c=>c.peer_id===x.peer_id)).map(x=>({peer_id:x.peer_id,title:'Чат недоступен',unavailable:true}))].sort(orderChats);
+      const notify=new Map(selected.map(x=>[x.peer_id,x.notifications]));
+      const ordered=[...catalog.filter(c=>chosen.has(c.peer_id)),...selected.filter(x=>!catalog.some(c=>c.peer_id===x.peer_id)).map(x=>({peer_id:x.peer_id,title:'Чат недоступен',unavailable:true}))].map(c=>({...c,notifications:notify.get(c.peer_id)})).sort(orderChats);
       const ids=new Set(ordered.map(c=>c.peer_id));
       for(const [id,v] of chatRows)if(!ids.has(id)){v.node.remove();chatRows.delete(id);for(const key of avatarCache.keys())if(key.startsWith(id+':'))avatarCache.delete(key);}
       let cursor=body.firstChild;
@@ -633,7 +666,7 @@
         if(!row||row.signature!==sig){
           const button=el('button',undefined,'nt-chat-row');button.type='button';button.disabled=Boolean(chat.unavailable);
           button.setAttribute('aria-label',chat.title+' · '+(chat.unread||0)+' непрочитанных');
-          const main=el('div',undefined,'nt-chat-main'),preview=el('div',undefined,'nt-chat-preview');main.append(el('div',(pinned?'📌 ':'')+chat.title,'nt-chat-name'),preview);
+          const main=el('div',undefined,'nt-chat-main'),preview=el('div',undefined,'nt-chat-preview');main.append(el('div',(pinned?'📌 ':'')+chat.title+(chat.notifications===false?' 🔕':''),'nt-chat-name'),preview);
           if(privacy.hide_previews)preview.textContent='Содержимое скрыто';
           else if(drafts.get(chat.peer_id)?.trim())preview.textContent='Черновик: '+drafts.get(chat.peer_id);
           else{if(chat.last_out){const check=el('span',undefined,'nt-check');drawReceipt(check,chat.last_read===true);check.style.verticalAlign='middle';preview.append(check,document.createTextNode(' Вы: '));}preview.append(document.createTextNode(chat.last_text||'Открыть переписку'));}
@@ -667,6 +700,7 @@
     folderBar=el('div',undefined,'nt-folder-filters');body.before(filterBar,folderBar);drawFolders();
     await restoreDrafts(gen);if(active(gen))await refreshList(gen);
     if(active(gen)&&chats3)filterBar.append(action('Поиск сообщений',showGlobalSearch));
+
   }
   async function showGlobalSearch(){
     if(!chats3)return;
@@ -971,7 +1005,7 @@
   const mediaEntries=new Map();
   let mediaQueue=Promise.resolve(),viewer=null,mediaBytes=0;
   let viewerCleanup=null;
-  function closeViewer(){if(!viewer)return;const cleanup=viewerCleanup;viewerCleanup=null;const old=viewer;viewer=null;cleanup?.();old.remove();}
+  function closeViewer(){if(!viewer)return;const cleanup=viewerCleanup;viewerCleanup=null;const old=viewer;viewer=null;cleanup?.();old.remove();if(old.classList.contains('nt-chat-notifications')&&mode==='list'&&dialog.open&&window.NPCoreAndroidUid===nativeOwner){dirty=true;queueMicrotask(()=>refreshLive());}}
   function openViewer(url,name,state){closeViewer();if(state.dead)return;const overlay=el('div',undefined,'nt-viewer');overlay.setAttribute('role','dialog');overlay.setAttribute('aria-label','Просмотр изображения');const img=el('img');img.src=url;img.alt=name;const nav=el('div',undefined,'nt-row');const gallery=[...rows.values()].sort((a,b)=>a.message.id-b.message.id).map(v=>({node:v.node,state:mediaEntries.get(v.node)})).filter(({node,state:x})=>x&&!x.dead&&(x.url||x.thumb)&&node.querySelector('.nt-attachment img')).map(x=>x.state);const index=gallery.indexOf(state);const step=d=>{const v=gallery[index+d];if(v)openViewer(v.url||v.thumb,v.name,v);};if(index>0)nav.append(action('←',()=>step(-1)));nav.append(action('Закрыть фото',closeViewer));if(index>=0&&index<gallery.length-1)nav.append(action('→',()=>step(1)));overlay.append(nav,img);viewer=overlay;dialog.append(overlay);}
   function releaseSlot(state,key){if(state[key]){URL.revokeObjectURL(state[key]);mediaBytes-=state[key+'Bytes']||0;state[key]=null;state[key+'Bytes']=0;}}
   function allocate(state,key,data,type){if(mediaBytes+data.byteLength>MEDIA_BUDGET)throw Error('Закрой чат и открой снова для просмотра других вложений.');const url=URL.createObjectURL(new Blob([data],{type}));state[key]=url;state[key+'Bytes']=data.byteLength;mediaBytes+=data.byteLength;return url;}
@@ -1123,6 +1157,100 @@
       state.observer.observe(panel);
     }
     return panel;
+  }
+  function advancedDate(value,end=false){
+    if(!value)return null;
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(value))throw Error('Неверная дата.');
+    const iso=value+'T00:00:00+03:00',ms=Date.parse(iso);
+    if(!Number.isFinite(ms)||new Date(ms+3*3600000).toISOString().slice(0,10)!==value)throw Error('Неверная дата.');
+    return ms+(end?86400000:0);
+  }
+  function matchesAdvanced(m,criteria){
+    if(criteria.from!==null||criteria.to!==null){
+      const d=Date.parse(m.date||'');
+      if(!Number.isFinite(d)||(criteria.from!==null&&d<criteria.from)||(criteria.to!==null&&d>=criteria.to))return false;
+    }
+    if(criteria.type==='all')return true;
+    const kinds=mediaKinds(m);
+    if(criteria.type==='text')return Boolean(String(m.text||'').trim())&&!m.media;
+    if(criteria.type==='voice')return Boolean(m.voice||m.attachment?.voice);
+    return kinds.includes(criteria.type);
+  }
+  function openAdvancedSearch(){
+    if(!['list','chat'].includes(mode)||busy||preparingUpload||recording||recordRequest||window.NPCoreAndroidUid!==nativeOwner)return;
+    const g=epoch,chatAtStart=mode==='chat'?currentChat:null;closeViewer();
+    const overlay=el('div',undefined,'nt-media-library nt-advanced-search'),head=el('div',undefined,'nt-row'),form=el('div',undefined,'nt-advanced-form'),notice=el('div','','nt-meta'),result=el('div');
+    let dead=false,controller=null,running=false,paused=false,criteria=null,queue=[],scanned=0,found=0,errors=0,items=[],available=[];
+    const live=()=>!dead&&active(g)&&viewer===overlay&&!document.hidden;
+    function cleanup(){dead=true;controller?.abort();queue=[];items=[];available=[];}
+    head.append(el('strong','Расширенный поиск'),action('Закрыть расширенный поиск',closeViewer));
+    const query=el('input');query.type='search';query.maxLength=256;query.className='nt-input';query.placeholder='Текст (необязательно)';query.setAttribute('aria-label','Текст расширенного поиска');
+    const scope=el('select');scope.setAttribute('aria-label','Область поиска');
+    const type=el('select');type.setAttribute('aria-label','Тип сообщения');
+    const from=el('input'),to=el('input');from.type=to.type='date';from.setAttribute('aria-label','Дата с');to.setAttribute('aria-label','Дата по');
+    const option=(select,value,label)=>{const o=el('option',label);o.value=value;select.append(o);};
+    if(chatAtStart)option(scope,'current','Текущая переписка');
+    option(scope,'all','Все выбранные чаты');
+    for(const f of folderState.items)option(scope,f.id,'Папка: '+f.name);
+    if(!chatAtStart&&folderState.active)scope.value=folderState.active;
+    for(const [k,v] of [['all','Все сообщения'],['text','Текст'],['photo','Фото'],['video','Видео'],['file','Файлы'],['audio','Аудио'],['voice','Голосовые'],['link','Ссылки']])option(type,k,v);
+    function field(label,control,wide=false){const l=el('label',label,wide?'nt-advanced-wide':undefined);l.append(control);form.append(l);}
+    field('Область поиска',scope,true);field('Текст',query,true);field('Тип сообщения',type,true);field('Дата с',from);field('Дата по',to);
+    const start=action('Найти сообщения',()=>run(true)),next=action('Продолжить поиск',()=>run(false)),stop=action('Остановить поиск',()=>{paused=true;controller?.abort();});
+    start.disabled=true;next.hidden=true;stop.hidden=true;
+    const controls=el('div',undefined,'nt-row');controls.append(start,next,stop);
+    overlay.append(head,form,el('div','Даты — по московскому времени. История проверяется порциями, без отметки прочтения.','nt-meta'),controls,notice,result);
+    viewer=overlay;viewerCleanup=cleanup;dialog.append(overlay);
+    function summary(){notice.textContent='Проверено сообщений: '+scanned+' · найдено: '+found+(errors?' · недоступно чатов: '+errors:'')+(queue.length?' · поиск не завершён':' · поиск завершён');}
+    function draw(){
+      result.replaceChildren();
+      for(const row of items){
+        const b=action('',()=>{if(!live())return;closeViewer();if(mode==='chat'&&peer===row.chat.peer_id)void jumpTo(row.m.id);else showChat(row.chat,false,row.m.id);});
+        b.classList.add('nt-item','nt-advanced-result');
+        b.append(el('strong',row.chat.title),el('span',snippet(row.m)),el('span',row.m.date?new Date(row.m.date).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'}):'','nt-meta'));result.append(b);
+      }
+      if(!items.length)result.append(el('div','В проверенной части истории совпадений нет.','nt-meta'));
+    }
+    function makeCriteria(){
+      const text=query.value.trim(),startDate=advancedDate(from.value),endDate=advancedDate(to.value,true);
+      if(startDate!==null&&endDate!==null&&startDate>=endDate)throw Error('Дата начала позже даты окончания.');
+      if(!text&&type.value==='all'&&startDate===null&&endDate===null)throw Error('Укажи текст, тип сообщения или даты.');
+      return {query:text,type:type.value,from:startDate,to:endDate,scope:scope.value};
+    }
+    async function run(reset){
+      if(running||!live())return;
+      if(reset){
+        try{criteria=makeCriteria();}catch(e){notice.textContent=e.message;return;}
+        const filter=folderState.items.find(f=>f.id===criteria.scope);
+        queue=available.filter(c=>criteria.scope==='all'||(criteria.scope==='current'?c.peer_id===chatAtStart?.peer_id:filter?.peers.includes(c.peer_id))).map(chat=>({chat,offset:0}));
+        items=[];scanned=found=errors=0;result.replaceChildren();
+      }else if(!criteria||!queue.length)return;
+      if(items.length>=150){items=[];draw();}
+      running=true;paused=false;start.disabled=true;next.hidden=true;stop.hidden=false;for(const c of [scope,type,query,from,to])c.disabled=true;
+      try{
+        for(let i=0;i<5&&queue.length&&!paused&&live();i++){
+          const job=queue[0],args={peer:job.chat.peer_id,limit:30,offset:job.offset,...(criteria.query?{query:criteria.query}:{})};
+          controller=new AbortController();notice.textContent='Проверка: '+job.chat.title+'…';
+          try{
+            const r=await rpc(criteria.query?'search':'history',args,controller.signal);
+            if(!live()||paused)return;
+            queue.shift();
+            const page=(Array.isArray(r.messages)?r.messages:[]).filter(m=>Number.isSafeInteger(m.id)&&m.id>0&&(!job.offset||m.id<job.offset));
+            const unique=[...new Map(page.map(m=>[m.id,m])).values()];
+            scanned+=unique.length;
+            for(const m of unique)if(matchesAdvanced(m,criteria)){items.push({chat:job.chat,m});found++;}
+            const offset=unique.length?Math.min(...unique.map(m=>m.id)):0;
+            if(unique.length===30&&offset>0)queue.push({chat:job.chat,offset});
+            items.sort((a,b)=>(Date.parse(b.m.date)||0)-(Date.parse(a.m.date)||0)||b.m.id-a.m.id);
+            draw();summary();
+            if(items.length>=150)break;
+          }catch(e){if(!live()||paused)return;queue.shift();errors++;summary();}
+          finally{controller=null;}
+        }
+      }finally{running=false;if(live()){start.disabled=false;stop.hidden=true;next.hidden=!queue.length;next.textContent=items.length>=150?'Следующая часть результатов':'Продолжить поиск';for(const c of [scope,type,query,from,to])c.disabled=false;summary();}}
+    }
+    notice.textContent='Загрузка выбранных чатов…';
+    void lists().then(([selected,catalog])=>{if(!live())return;const ids=new Set(selected.map(v=>v.peer_id));available=catalog.filter(c=>ids.has(c.peer_id));start.disabled=false;notice.textContent='Укажи условия поиска.';}).catch(e=>{if(live())notice.textContent=e.message;});
   }
   function mediaKinds(m){
     const a=m.attachment||{},mime=String(a.mime||'').toLowerCase();
@@ -1919,7 +2047,7 @@
   };
   window.NPCoreTelegramBack=()=>{if(!dialog.open)return false;if(viewer){closeViewer();return true;}if(menu){closeMenu();return true;}if(!searchBar.hidden){toggleSearch();return true;}if(mode==='list'||mode==='link')dialog.close();else showList();return true;};
   dialog.addEventListener('cancel',e=>{if(viewer||menu||!searchBar.hidden||(mode!=='list'&&mode!=='link')){e.preventDefault();window.NPCoreTelegramBack();}});
-  dialog.addEventListener('close',()=>{rememberPosition();clearTimeout(positionTimer);restoringPosition=false;cancelLocalUpload();clearDelivery();clearTimeout(linkTimer);linkTimer=null;clearTimeout(linkExpiryTimer);linkExpiryTimer=null;linkVisibility=null;if(userChats&&linkPending){linkPending=false;void rpc('link_cancel').catch(()=>{});}stopGlobalSearch?.();stopGlobalSearch=null;flushDrafts();draftsLoaded=false;filterBar?.remove();filterBar=null;epoch++;clearInterval(timer);stopWatch();clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();releaseLocalPreview();clearMedia();closeMenu();rows.clear();drafts.clear();selection.clear();albumFiles=[];selectedFile=null;recordedKind=null;forceDocument=false;body.replaceChildren();composer.replaceChildren();clearAvatars();chatRows.clear();currentChat=null;status.textContent='';mode='';peer=null;notifyNavigation();});
+  dialog.addEventListener('close',()=>{rememberPosition();clearTimeout(positionTimer);restoringPosition=false;cancelLocalUpload();clearDelivery();clearTimeout(linkTimer);linkTimer=null;clearTimeout(linkExpiryTimer);linkExpiryTimer=null;linkVisibility=null;if(userChats&&linkPending){linkPending=false;void rpc('link_cancel').catch(()=>{});}stopGlobalSearch?.();stopGlobalSearch=null;flushDrafts();draftsLoaded=false;filterBar?.remove();filterBar=null;folderBar?.remove();folderBar=null;epoch++;clearInterval(timer);stopWatch();clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();releaseLocalPreview();clearMedia();closeMenu();rows.clear();drafts.clear();selection.clear();albumFiles=[];selectedFile=null;recordedKind=null;forceDocument=false;body.replaceChildren();composer.replaceChildren();clearAvatars();chatRows.clear();currentChat=null;status.textContent='';mode='';peer=null;notifyNavigation();});
   window.NPCoreTelegramSuspendRecording=()=>{stopRecording();if(recordedKind)clearFile();};
   document.addEventListener('visibilitychange',()=>{linkVisibility?.();if(document.hidden){rememberPosition();cancelLocalUpload();closeViewer();stopGlobalSearch?.();stopWatch();window.NPCoreTelegramSuspendRecording();flushDrafts();}else if(dialog.open){dirty=true;refreshLive();startWatch();for(const [node,chat] of avatarObserved)if(node.dataset.avatarVisible==='1')queueAvatar(node,chat);}});
   const entry=action('',open);entry.classList.add('nt-entry');entry.id='np-android-telegram-entry';
