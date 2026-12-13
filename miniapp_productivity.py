@@ -416,6 +416,20 @@ class Store:
         if not n:
             raise LookupError("Правило не найдено")
 
+    def delete_rule(self, uid, rule_id):
+        positive_id(rule_id, "правила")
+        with closing(self.connect()) as c, c:
+            if not c.execute("DELETE FROM np_rules WHERE uid=? AND id=?",
+                             (uid, rule_id)).rowcount:
+                raise LookupError("Правило не найдено")
+            c.execute("DELETE FROM np_rule_events WHERE uid=? AND rule_id=?",
+                      (uid, rule_id))
+
+    def scheduled_users(self):
+        with closing(self.connect()) as c:
+            return [r[0] for r in c.execute(
+                "SELECT DISTINCT uid FROM np_rules WHERE enabled=1 ORDER BY uid")]
+
     def evaluate_rules(self, uid, today=None):
         today = valid_day(today or datetime.now(MSK).date().isoformat()).isoformat()
         month = today[:7]
@@ -643,9 +657,42 @@ def register(app, env):
 
     def uid(request):
         value = getattr(request.state, "uid", None)
-        if type(value) is not int or value <= 0:
+        if type(value) is not int or value <= 0 or not env["_gate_uid_ok"](value):
             raise HTTPException(403, "Нет подтверждённого пользователя")
         return value
+
+    import asyncio
+    import logging
+    worker = None
+
+    def tick():
+        for user in store.scheduled_users():
+            try:
+                if env["_gate_uid_ok"](user):
+                    store.evaluate_rules(user)
+            except Exception:
+                logging.getLogger(__name__).warning("Automation check failed")
+
+    @app.on_event("startup")
+    async def start_automation():
+        nonlocal worker
+        async def loop():
+            while True:
+                await asyncio.sleep(60)
+                try:
+                    await asyncio.to_thread(tick)
+                except Exception:
+                    logging.getLogger(__name__).warning("Automation scheduler failed")
+        if worker is None or worker.done():
+            worker = asyncio.create_task(loop())
+
+    @app.on_event("shutdown")
+    async def stop_automation():
+        nonlocal worker
+        if worker is not None:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+            worker = None
 
     def fail(exc):
         status = (403 if isinstance(exc, PermissionError) else
@@ -766,6 +813,14 @@ def register(app, env):
         user = uid(request)
         try:
             store.set_rule_enabled(user, rule_id, body.get("enabled"))
+            return {"ok": True}
+        except (ValueError, LookupError) as exc:
+            return fail(exc)
+
+    @app.delete("/api/productivity/rules/{rule_id}")
+    async def rule_delete(rule_id: int, request: Request):
+        try:
+            store.delete_rule(uid(request), rule_id)
             return {"ok": True}
         except (ValueError, LookupError) as exc:
             return fail(exc)
