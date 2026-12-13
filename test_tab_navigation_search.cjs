@@ -192,15 +192,17 @@ test('Android visit is recorded even if navigation script is not ready',()=>{
 });
 
 
-function pinsFixture(saved){
+function pinsFixture(saved,options={}){
   const ids=['today','notes','vault','reminders','shared','todos','calendar','checks','expenses','colleagues'];
-  const dom=new JSDOM('<!doctype html><body><div class="tabs">'+ids.map(id=>'<button class="tab" data-tab="'+id+'"><span class="tab-label">'+id+'</span></button>').join('')+'</div></body>',{url:'https://npcore.test',runScripts:'outside-only'});
-  const w=dom.window,doc=w.document,opened=[],messages=[],storage=new Map();
+  const dom=new JSDOM('<!doctype html><html id="npcore-miniapp"><body><div class="tabs">'+ids.map(id=>'<button class="tab" data-tab="'+id+'"><span class="tab-label">'+id+'</span></button>').join('')+'</div><div id="today-quick-entry"></div></body></html>',{url:'https://npcore.test',runScripts:'outside-only',pretendToBeVisual:true});
+  const w=dom.window,doc=w.document,opened=[],messages=[],storage=options.storage||new Map();
   const key='ux_pinned_tabs_v1';
-  storage.set('111:'+key,JSON.stringify(saved));
+  if(saved!==undefined)storage.set('111:'+key,JSON.stringify(saved));
   w.Telegram={WebApp:{initDataUnsafe:{user:{id:111}}}};
   w.NPNextPersonalStorage={getItem:k=>storage.get(w.Telegram.WebApp.initDataUnsafe.user.id+':'+k)??null,setItem:(k,v)=>storage.set(w.Telegram.WebApp.initDataUnsafe.user.id+':'+k,v)};
   w.toast=message=>messages.push(message);
+  if(options.fetch)w.fetch=options.fetch;
+  if(options.android)w.NPCoreAndroidUid=111;
   w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
@@ -209,7 +211,7 @@ function pinsFixture(saved){
   if(!doc.getElementById('np-next-pins'))doc.dispatchEvent(new w.Event('DOMContentLoaded'));
   const api=w.NPMiniappNext;
   const host=()=>doc.getElementById('np-next-pins');
-  const pinNames=()=>[...host().querySelectorAll('button')].map(b=>b.textContent.trim()).filter(x=>x!=='⚙'&&x!=='🗑 Корзина');
+  const pinNames=()=>[...host().querySelectorAll('[data-pin-id]')].map(b=>b.dataset.pinId);
   const sheet=()=>doc.getElementById('np-ux-sheet');
   const row=id=>[...sheet().querySelectorAll('.np-ux-row')].find(r=>r.querySelector('label').textContent.trim()===id);
   const check=id=>row(id).querySelector('input');
@@ -256,5 +258,100 @@ test('eight pins reload, exclude unavailable sections and reject stale account s
     assert.ok(f.messages.includes('Аккаунт изменился'));
     f.api.refreshPins();
     assert.deepEqual(f.pinNames(),['today','reminders','todos','calendar']);
+  }finally{f.close();}
+});
+
+const flushNav=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setTimeout(r,0));};
+const jsonResponse=(data,status=200)=>({ok:status>=200&&status<300,status,json:async()=>data});
+function syncToggle(f){return f.sheet().querySelector('[aria-label="Общий набор на всех устройствах"]');}
+function dialogButton(f,name){return [...f.sheet().querySelectorAll('button')].find(b=>b.textContent===name);}
+test('UX2 compact and large controls, text and accent survive reopen; counters can be disabled',async()=>{
+  const f=pinsFixture(['today','todos','reminders','shared'],{fetch:async()=>jsonResponse({ok:true,counts:{todos:4,reminders:2,shared:7}})});
+  try{
+    await flushNav();assert.equal(f.doc.body.dataset.npUx,'compact');
+    assert.equal(f.doc.body.style.getPropertyValue('--np-nav-height'),'44px');
+    assert.equal(f.host().querySelector('[data-pin-id="todos"] .np-nav-count').textContent,'4');
+    const before=f.host().querySelector('[data-pin-id="todos"]');
+    f.api.refreshPins();assert.equal(f.host().querySelector('[data-pin-id="todos"]'),before);
+    f.api.configureAppearance();
+    function set(label,value){const e=f.sheet().querySelector('[aria-label="'+label+'"]');e.value=value;e.dispatchEvent(new f.w.Event('change'));}
+    set('Плотность','normal');set('Размер кнопок','large');set('Размер текста','xlarge');set('Акцент навигации','green');
+    const checks=f.sheet().querySelectorAll('input[type=checkbox]');checks[0].click();checks[1].click();
+    dialogButton(f,'Сохранить оформление').click();
+    assert.equal(f.doc.body.dataset.npUx,'normal');
+    assert.equal(f.doc.body.style.getPropertyValue('--np-nav-height'),'54px');
+    assert.equal(f.doc.body.style.getPropertyValue('--np-nav-font'),'18px');
+    assert.equal(f.doc.body.style.getPropertyValue('--np-nav-accent'),'#246e58');
+    assert.equal(before.querySelector('.np-nav-count').hidden,true);
+    assert.equal(before.querySelector('.np-nav-count').textContent,'');
+    assert.equal(f.doc.getElementById('np-next-continue').hidden,true);
+    const saved=JSON.parse(f.storage.get('111:ux_navigation_appearance_v1'));
+    assert.equal(saved.counts,false);assert.equal(saved.continue,false);
+    const second=pinsFixture(undefined,{storage:f.storage});try{
+      assert.equal(second.doc.body.dataset.npUx,'normal');
+      assert.equal(second.doc.body.style.getPropertyValue('--np-nav-font'),'18px');
+    }finally{second.close();}
+    f.api.configureAppearance();dialogButton(f,'По умолчанию').click();assert.equal(f.doc.body.dataset.npUx,'compact');
+  }finally{f.close();}
+});
+test('UX2 publishes an explicit shared pin set without overwriting independent device pins',async()=>{
+  let server={ok:true,pins:['calendar'],revision:1};const writes=[];
+  const fetch=async(url,opt)=>{
+    if(url.endsWith('navigation-counts'))return jsonResponse({ok:true,counts:{}});
+    if(opt.method==='PUT'){const body=JSON.parse(opt.body);writes.push(body);assert.equal(body.revision,server.revision);server={ok:true,pins:body.pins,revision:server.revision+1};}
+    return jsonResponse(server);
+  };
+  const f=pinsFixture(['today','notes','shared'],{fetch});
+  try{
+    f.api.configurePins();syncToggle(f).click();await flushNav();
+    assert.equal(dialogButton(f,'Сохранить').disabled,false);
+    f.check('todos').click();f.save();await flushNav();
+    assert.equal(writes.length,1);assert.deepEqual(writes[0],{pins:['today','notes','shared','todos'],revision:1});
+    assert.deepEqual(f.pinNames(),server.pins);
+    assert.deepEqual(JSON.parse(f.storage.get('111:'+f.key)),['today','notes','shared']);
+    f.api.configurePins();await flushNav();syncToggle(f).click();f.save();
+    assert.deepEqual(f.pinNames(),['today','notes','shared']);
+    assert.equal(JSON.parse(f.storage.get('111:ux_pin_sync_v1')),false);
+    assert.equal(writes.length,1);
+    const other=pinsFixture(['reminders'],{fetch});
+    try{
+      other.api.configurePins();syncToggle(other).click();await flushNav();
+      dialogButton(other,'Загрузить общий набор').click();other.save();await flushNav();
+      assert.deepEqual(other.pinNames(),server.pins);assert.deepEqual(JSON.parse(other.storage.get('111:'+other.key)),['reminders']);
+    }finally{other.close();}
+  }finally{f.close();}
+});
+test('UX2 concurrent shared-pin edit must load server revision before any second write',async()=>{
+  let server={ok:true,pins:['notes'],revision:1},writes=0;
+  const f=pinsFixture(['today'],{fetch:async(url,opt)=>{
+    if(url.endsWith('navigation-counts'))return jsonResponse({ok:true,counts:{}});
+    if(opt.method==='PUT'){writes++;server={ok:true,pins:['calendar'],revision:2};return jsonResponse({ok:false,current:server},409);}
+    return jsonResponse(server);
+  }});
+  try{
+    f.api.configurePins();syncToggle(f).click();await flushNav();
+    f.save();await flushNav();assert.equal(writes,1);
+    assert.equal(dialogButton(f,'Сохранить').disabled,true);
+    f.save();assert.equal(writes,1);
+    dialogButton(f,'Загрузить общий набор').click();
+    assert.equal(f.check('calendar').checked,true);
+    assert.equal(dialogButton(f,'Сохранить').disabled,false);
+    assert.deepEqual(JSON.parse(f.storage.get('111:'+f.key)),['today']);
+  }finally{f.close();}
+});
+test('UX2 aggregates use own account and stale in-flight counts cannot surface after identity change',async()=>{
+  let resolve;
+  const f=pinsFixture(['todos','reminders','shared'],{android:true,fetch:()=>new Promise(r=>{resolve=r;})});
+  try{
+    await flushNav();assert.ok(resolve);
+    const chat=f.doc.createElement('button');chat.id='np-android-telegram-entry';chat.textContent='Чаты';f.doc.body.append(chat);
+    f.api.updateChatUnread(111,8);assert.equal(chat.querySelector('.np-nav-count').textContent,'8');
+    f.w.NPCoreAndroidUid=222;f.w.Telegram.WebApp.initDataUnsafe.user.id=222;
+    f.api.refreshPins();assert.equal(chat.querySelector('.np-nav-count').textContent,'');
+    resolve(jsonResponse({ok:true,counts:{todos:99,reminders:12,shared:3}}));await flushNav();
+    f.api.updateChatUnread(111,99);
+    assert.equal(chat.querySelector('.np-nav-count').hidden,true);
+    assert.equal(chat.querySelector('.np-nav-count').textContent,'');
+    assert.ok([...f.host().querySelectorAll('.np-nav-count')].every(b=>b.hidden&&!b.textContent));
   }finally{f.close();}
 });
