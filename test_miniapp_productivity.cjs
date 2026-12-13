@@ -357,3 +357,22 @@ test('plan action confirms a completed empty selection instead of silently refre
  assert.ok(f.sent.some(x=>x.method==='DELETE'&&x.url==='/api/productivity/rules/7'));
  }finally{f.dom.window.close();}
  });
+
+test('daily summary uses selected time and explicit activation without resetting form',async()=>{
+  const f=fixture();
+  try{
+    await f.open('rules');
+    const select=f.root.querySelector('select');
+    select.value='daily_summary:480';
+    select.dispatchEvent(new f.w.Event('change'));
+    const time=f.root.querySelector('input[type=time]');
+    time.value='09:15';
+    time.dispatchEvent(new f.w.Event('input'));
+    const add=[...f.root.querySelectorAll('button')].find(e=>e.textContent==='Добавить правило');
+    add.click();await tick();await tick();
+    const post=f.sent.find(x=>x.method==='POST'&&x.url==='/api/productivity/rules');
+    assert.deepEqual(post.body,{kind:'daily_summary',threshold:555,enabled:false});
+    assert.equal(f.root.querySelector('input[type=time]'),time);
+    assert.equal(time.value,'09:15');
+  }finally{f.dom.window.close();}
+});
