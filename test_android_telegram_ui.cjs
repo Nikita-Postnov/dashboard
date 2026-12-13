@@ -356,8 +356,12 @@ test('privacy controls hide previews and disable manual read',async()=>{
     await press('Назад');
     assert.equal(w.document.querySelector('.nt-chat-preview').textContent,'Содержимое скрыто');
     await press('Test chat · 1 непрочитанных');await press('Меню чата');
-    assert.equal(find('Пометить как прочитанное'),undefined);
-    assert.ok(find('Отметка прочтения отключена'));
+    assert.ok(find('Пометить как прочитанное'));
+    await press('Пометить как прочитанное');
+    assert.ok(find('Открыть настройки конфиденциальности'));
+    await press('Открыть настройки конфиденциальности');
+    assert.equal(w.document.querySelector('[data-read-lock]').checked,true);
+    assert.match(w.document.querySelector('.nt-status').textContent,/отключи запрет/);
     assert.ok(!calls.some(x=>x.op==='read'));
   }finally{dom.window.close();}
 });
@@ -1293,7 +1297,8 @@ test('chat list read honors read lock and failure never clears unread counter',a
       const target=find('Test chat · 3 непрочитанных');
       target.dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
       if(readLock){
-        assert.equal(find('Пометить как прочитанное'),undefined);await press('Отметка прочтения отключена');assert.ok(!calls.some(x=>x.op==='read'));
+        assert.ok(find('Пометить как прочитанное'));await press('Пометить как прочитанное');
+        assert.ok(find('Открыть настройки конфиденциальности'));await press('Отмена');assert.ok(!calls.some(x=>x.op==='read'));
       }else{
         await press('Пометить как прочитанное');assert.equal(calls.filter(x=>x.op==='read').length,1);
         assert.match(w.document.querySelector('.nt-status').textContent,/Доступ запрещён/);
