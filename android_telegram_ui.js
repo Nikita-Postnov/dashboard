@@ -788,13 +788,13 @@
   async function pollActivity(){
     paintChatHeader();
     if(!chats8||mode!=='chat'||!active(epoch)||document.hidden||offlineNow||connectionLost||currentChat?.is_saved||!/^\d+$/.test(peer||'')||activityRequest!==null)return;
-    const g=epoch,p=peer,request={};activityRequest=request;
+    const g=epoch,p=peer,request={},started=Date.now();activityRequest=request;
     try{
       const r=await rpc('activity',{peer:p});
       if(!active(g)||mode!=='chat'||peer!==p||document.hidden)return;
       const a=r.activity;
       chatActivity=a&&['typing','recording_audio','recording_video'].includes(a.kind)?a.kind:null;
-      activityUntil=chatActivity&&Number.isFinite(a.ttl_ms)?Date.now()+Math.max(0,Math.min(6000,a.ttl_ms)):0;
+      activityUntil=chatActivity&&Number.isFinite(a.ttl_ms)?Date.now()+Math.max(0,Math.min(6000,a.ttl_ms)-(Date.now()-started)):0;
       paintChatHeader();
     }catch(_){if(active(g)&&peer===p){chatActivity=null;activityUntil=0;paintChatHeader();}}
     finally{if(activityRequest===request)activityRequest=null;}
