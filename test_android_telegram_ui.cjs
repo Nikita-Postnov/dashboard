@@ -46,7 +46,7 @@ function setup(owner=true,attachments=[],options={}){
     if(req.op==='catalog')data={dialogs:[{peer_id:'42',title:'Избранное',unread:0,is_saved:true},{peer_id:'11',title:'Test chat',unread:listUnread,...(manualUnread?{unread_mark:true}:{}),last_id:options.listRead?listLastId:Math.max(...messages.map(m=>m.id)),...(selected.some(x=>x.peer_id==='11')?{avatar_key:'123',...(options.presence?{presence:options.presence}: {})}:{})},{peer_id:'12',title:'Other chat',unread:0}]};
     if(req.op==='add')selected.push({peer_id:req.peer,notifications:true});
     if(req.op==='remove')selected=selected.filter(x=>x.peer_id!==req.peer);
-    if(req.op==='notifications'){if(options.failNotification)return {ok:false,status:503};selected.find(x=>x.peer_id===req.peer).notifications=req.enabled;}
+    if(req.op==='notifications'){if(options.failNotification)return {ok:false,status:503};selected.find(x=>x.peer_id===req.peer).notifications=req.enabled;data={ok:true};}
     if(req.op==='history'||req.op==='search'){if(options.beforeHistory)await options.beforeHistory(req);data={messages:options.historyWindows?messages.filter(m=>!req.offset||m.id<req.offset).sort((a,b)=>a.id-b.id).slice(-(req.limit||30)):messages,read_outbox_max_id:11,read_inbox_max_id:9,...(Object.hasOwn(options,'presence')?{presence:options.presence}:{})};}
     if(req.op==='activity'){assert.ok(selected.some(x=>x.peer_id===req.peer));data={activity:options.activity||null};}
     if(req.op==='mark_unread'){assert.equal(req.confirm,true);assert.ok(selected.some(x=>x.peer_id===req.peer));manualUnread=true;data={ok:true};}
@@ -1484,6 +1484,7 @@ test('notification opens selected chat, reply focuses composer and read requires
       assert.ok(!calls.some(x=>x.op==='notifications'));
       await press('Отключить уведомления');
       assert.deepEqual(calls.filter(x=>x.op==='notifications'),[{op:'notifications',peer:'11',enabled:false}]);
+      assert.match(w.document.querySelector('.nt-status').textContent,/Уведомления NPCore для чата отключены/);
       assert.equal(w.NPCoreTelegramOpenPeer('11','invalid'),false);
       w.NPCoreAndroidUid=99;
       assert.equal(w.NPCoreTelegramOpenPeer('11','read'),false);
