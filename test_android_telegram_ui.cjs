@@ -116,7 +116,7 @@ function setup(owner=true,attachments=[],options={}){
   }
   if(options.configureWindow)options.configureWindow(w);
   if(options.seedStorage)for(const [k,v] of Object.entries(options.seedStorage))w.localStorage.setItem(k,JSON.stringify(v));
-  w.eval(code);
+  w.eval(options.testMediaBudget?code.replace('MEDIA_BUDGET=32*1024*1024','MEDIA_BUDGET='+options.testMediaBudget):code);
   const find=(text,scope=w.document)=>[...scope.querySelectorAll('button')].find(x=>x.textContent===text||x.getAttribute('aria-label')===text);
   const press=async(text,scope)=>{const b=find(text,scope);assert.ok(b,'missing '+text);b.click();for(let i=0;i<5;i++)await tick();};
   return {dom,w,calls,find,press,urls,revoked,clipboard,savedDrafts,updateRevision,nativePrompts};
@@ -1150,5 +1150,105 @@ test('Chats 6 advanced text search pauses and resumes the same page in the curre
     assert.equal(panel.querySelectorAll('.nt-advanced-result').length,1);
     assert.ok(!calls.some(x=>x.op==='read'));
     await press('Закрыть расширенный поиск');assert.equal(w.document.querySelector('.nt-advanced-search'),null);
+  }finally{dom.window.close();}
+});
+
+test('Chats 7 offline draft stays editable, no send is replayed, and reconnect synchronizes it',async()=>{
+  for(const userChats of [false,true]){
+    const ctx=setup(true,[],{userChats,linkState:'connected',outgoing:true});const {dom,w,press,calls,savedDrafts}=ctx;
+    try{
+      await openRecordingChat(ctx);
+      w.dispatchEvent(new w.Event('offline'));
+      const input=w.document.querySelector('textarea');input.value='offline draft';input.dispatchEvent(new w.Event('input'));
+      const banner=w.document.querySelector('.nt-connection');
+      assert.equal(banner.hidden,false);assert.match(banner.textContent,/Нет соединения/);
+      assert.equal(input.readOnly,false);
+      await press('Отправить');assert.ok(!calls.some(x=>x.op==='send'));
+      assert.equal(input.value,'offline draft');
+      w.dispatchEvent(new w.Event('online'));for(let i=0;i<20;i++)await tick();
+      assert.equal(banner.hidden,true);assert.equal(savedDrafts['11'],'offline draft');
+      assert.ok(!calls.some(x=>x.op==='send'));
+      assert.equal(input.value,'offline draft');await press('Отправить');
+      assert.equal(calls.filter(x=>x.op==='send').length,1);assert.equal(input.value,'');
+    }finally{dom.window.close();}
+  }
+});
+test('Chats 7 timed-out history recovers without discarding composer or duplicating mutations',async()=>{
+  let hold=false,release,shortTimeout=false;
+  const ctx=setup(true,[],{outgoing:true,beforeHistory:()=>hold?new Promise(r=>{release=r;}):undefined,configureWindow(w){
+    const original=w.setTimeout.bind(w);w.setTimeout=(fn,ms,...args)=>original(fn,shortTimeout&&ms===35000?20:ms,...args);
+  }});const {dom,w,press,calls}=ctx;
+  try{
+    await chats6List(ctx,false);hold=true;shortTimeout=true;
+    await press('Test chat · 1 непрочитанных');
+    const input=w.document.querySelector('textarea');input.value='retained';input.dispatchEvent(new w.Event('input'));
+    await new Promise(r=>setTimeout(r,45));
+    assert.equal(w.document.querySelector('.nt-connection').hidden,false);
+    assert.ok(release);hold=false;shortTimeout=false;
+    await press('Повторить подключение');for(let i=0;i<15;i++)await tick();
+    assert.equal(w.document.querySelector('.nt-connection').hidden,true);
+    assert.ok(w.document.querySelector('[data-message-id="10"]'));assert.equal(input.value,'retained');
+    release();for(let i=0;i<5;i++)await tick();
+    assert.equal(input.value,'retained');assert.ok(!calls.some(x=>x.op==='send'||x.op==='read'));
+  }finally{release?.();dom.window.close();}
+});
+test('Chats 7 switching chats cancels stale history even if old transport responds late',async()=>{
+  let hold=true,release;
+  const ctx=setup(true,[],{beforeHistory:req=>hold&&req.peer==='11'?new Promise(r=>{release=r;}):undefined});
+  const {dom,w,press,calls}=ctx;
+  try{
+    await chats6List(ctx,true);await press('Test chat · 1 непрочитанных');assert.ok(release);
+    await press('Назад');await press('Other chat · 0 непрочитанных');
+    for(let i=0;i<10;i++)await tick();
+    assert.ok(calls.some(x=>x.op==='history'&&x.peer==='12'));
+    const current=w.document.querySelector('textarea');current.value='second chat';current.dispatchEvent(new w.Event('input'));
+    const row=w.document.querySelector('[data-message-id="10"]');assert.ok(row);
+    hold=false;release();for(let i=0;i<10;i++)await tick();
+    assert.equal(w.document.querySelector('[data-message-id="10"]'),row);
+    assert.equal(current.value,'second chat');assert.equal(w.document.querySelector('.nt-connection').hidden,true);
+  }finally{release?.();dom.window.close();}
+});
+test('Chats 7 history merge retains untouched rows and day separators through send acknowledgment',async()=>{
+  const ctx=setup(true,[{id:11,text:'same day',date:'2026-12-11T13:00:00Z',out:false,media:false}],{outgoing:true,sendAck:true});
+  const {dom,w,press}=ctx;
+  try{
+    await openRecordingChat(ctx);const row=w.document.querySelector('[data-message-id="10"]'),label=w.document.querySelector('.nt-date');
+    assert.ok(row&&label);const input=w.document.querySelector('textarea');input.value='new message';input.dispatchEvent(new w.Event('input'));
+    await press('Отправить');
+    assert.equal(w.document.querySelector('[data-message-id="10"]'),row);
+    assert.equal(w.document.querySelector('.nt-date'),label);
+    assert.deepEqual([...w.document.querySelectorAll('.nt-message[data-message-id]')].map(n=>Number(n.dataset.messageId)),[10,11,12]);
+  }finally{dom.window.close();}
+});
+test('Chats 7 media pressure evicts an offscreen inactive preview but not a visible one',async()=>{
+  const photos=[20,21,22].map(id=>({id,text:'',media:true,attachment:{name:id+'.jpg',mime:'image/jpeg',size:4},base64:'/9j/2Q=='}));
+  const ctx=setup(true,photos,{testMediaBudget:8});const {dom,w,press,revoked,calls}=ctx;
+  try{
+    await openRecordingChat(ctx);
+    const body=w.document.querySelector('.nt-list');body.getBoundingClientRect=()=>({top:100,bottom:400,height:300});
+    const row=id=>w.document.querySelector('[data-message-id="'+id+'"]');
+    const visible=()=>({top:150,bottom:250,height:100}),outside=()=>({top:-400,bottom:-200,height:200});
+    row(20).getBoundingClientRect=outside;row(21).getBoundingClientRect=visible;row(22).getBoundingClientRect=visible;
+    for(const id of [20,21,22])await press('Показать фото',row(id));
+    assert.equal(row(20).querySelector('img'),null);assert.ok(row(21).querySelector('img'));assert.ok(row(22).querySelector('img'));
+    assert.equal(revoked.length,1);
+    row(21).getBoundingClientRect=outside;row(20).getBoundingClientRect=visible;
+    await press('Показать фото',row(20));
+    assert.ok(row(20).querySelector('img'));assert.equal(row(21).querySelector('img'),null);
+    assert.equal(calls.filter(x=>x.op==='download'&&x.message_id===20).length,2);
+  }finally{dom.window.close();}
+});
+test('Chats 7 lost send response never auto-resends on reconnect and explicit retry reuses request ID',async()=>{
+  const ctx=setup(true,[],{outgoing:true,failOnce:true});const {dom,w,press,calls}=ctx;
+  try{
+    await openRecordingChat(ctx);const input=w.document.querySelector('textarea');
+    input.value='one message';input.dispatchEvent(new w.Event('input'));await press('Отправить');
+    assert.equal(calls.filter(x=>x.op==='send').length,1);
+    w.dispatchEvent(new w.Event('offline'));w.dispatchEvent(new w.Event('online'));
+    for(let i=0;i<20;i++)await tick();assert.equal(calls.filter(x=>x.op==='send').length,1);
+    const failed=w.document.querySelector('.nt-delivery-card[data-delivery="uncertain"]');assert.ok(failed);
+    await press('Повторить безопасно',failed);
+    const sent=calls.filter(x=>x.op==='send');assert.equal(sent.length,2);assert.equal(sent[0].request_id,sent[1].request_id);
+    assert.equal([...w.document.querySelectorAll('.nt-message[data-message-id]')].filter(n=>n.textContent.includes('one message')).length,1);
   }finally{dom.window.close();}
 });
