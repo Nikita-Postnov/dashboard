@@ -553,8 +553,8 @@
     else refreshLive(true);
     startWatch();
   }
-  window.addEventListener('offline',()=>{offlineNow=true;dirty=true;cancelScopedReads();stopWatch();showConnection();if(mode==='chat')resizeComposer();});
-  window.addEventListener('online',()=>{offlineNow=false;retryAfter=0;connectionLost=true;showConnection();if(mode==='chat')resizeComposer();recoverConnection();});
+  window.addEventListener('offline',()=>{offlineNow=true;dirty=true;cancelScopedReads();stopWatch();showConnection();repaintPresence();if(mode==='chat')resizeComposer();});
+  window.addEventListener('online',()=>{offlineNow=false;retryAfter=0;connectionLost=true;showConnection();repaintPresence();if(mode==='chat')resizeComposer();recoverConnection();});
   function report(error){if(error?.cancelled)return;if(userChats&&error?.status===428&&dialog.open&&mode!=='link'){void showUserLink();return;}status.textContent=error?.message||'Ошибка Telegram';}
   function renderQR(matrix){
     if(!Array.isArray(matrix)||matrix.length<21||matrix.length>177||!matrix.every(row=>typeof row==='string'&&row.length===matrix.length&&/^[01]+$/.test(row)))throw Error('Некорректный QR');
@@ -861,13 +861,13 @@
           else{if(chat.last_out){const check=el('span',undefined,'nt-check');drawReceipt(check,chat.last_read===true);check.style.verticalAlign='middle';preview.append(check,document.createTextNode(' Вы: '));}preview.append(document.createTextNode(chat.last_text||'Открыть переписку'));}
           const side=el('div',undefined,'nt-chat-side');side.append(el('div',timeLabel(chat.last_date,true),'nt-chat-time'));if(chat.unread>0)side.append(el('div',String(Math.min(chat.unread,999))+(chat.unread>999?'+':''),'nt-unread'));
           const face=avatar(chat.title,chat.peer_id);button.append(face,main,side);let hold=null,suppress=false;
-          const showActions=()=>{if(!active(gen)||mode!=='list'||!button.isConnected||chatRows.get(chat.peer_id)?.node!==button)return;suppress=true;openMenu(chat.title,[{label:pinned?'Открепить чат':'Закрепить чат',run:()=>setPin(chat.peer_id)},{label:'Открыть чат',run:()=>showChat(chat)},{label:'К непрочитанным',run:()=>showChat(chat,true)},...(canMarkListRead(chat)&&!listReadPending.has(chat.peer_id)?[{label:'Пометить как прочитанное',run:()=>markListRead(gen,chat.peer_id)}]:[]),{label:'Добавить в папки',run:()=>openFolderManager(chat.peer_id)},{label:'Уведомления чата',run:()=>openChatNotifications(chat)},...(chats3?[{label:archived.has(chat.peer_id)?'Вернуть из архива':'В архив NPCore',run:async()=>{try{await rpc('archive',{peer:chat.peer_id,enabled:!archived.has(chat.peer_id)});if(active(gen))await refreshList(gen);}catch(e){if(active(gen))report(e);}}}]:[])]);};
+          const showActions=()=>{if(!active(gen)||mode!=='list'||!button.isConnected||chatRows.get(chat.peer_id)?.node!==button)return;suppress=true;openMenu(chat.title,[{label:pinned?'Открепить чат':'Закрепить чат',run:()=>setPin(chat.peer_id)},{label:'Открыть чат',run:()=>showChat(chatRows.get(chat.peer_id)?.chat||chat)},{label:'К непрочитанным',run:()=>showChat(chatRows.get(chat.peer_id)?.chat||chat,true)},...(canMarkListRead(chat)&&!listReadPending.has(chat.peer_id)?[{label:'Пометить как прочитанное',run:()=>markListRead(gen,chat.peer_id)}]:[]),{label:'Добавить в папки',run:()=>openFolderManager(chat.peer_id)},{label:'Уведомления чата',run:()=>openChatNotifications(chat)},...(chats3?[{label:archived.has(chat.peer_id)?'Вернуть из архива':'В архив NPCore',run:async()=>{try{await rpc('archive',{peer:chat.peer_id,enabled:!archived.has(chat.peer_id)});if(active(gen))await refreshList(gen);}catch(e){if(active(gen))report(e);}}}]:[])]);};
           button.oncontextmenu=e=>{e.preventDefault();clearTimeout(hold);showActions();};
           let holdX=0,holdY=0;
           button.addEventListener('pointerdown',e=>{if(e.button===0){suppress=false;holdX=e.clientX;holdY=e.clientY;clearTimeout(hold);hold=setTimeout(showActions,500);}});
           button.addEventListener('pointermove',e=>{if(Math.hypot(e.clientX-holdX,e.clientY-holdY)>12)clearTimeout(hold);});
           for(const event of ['pointerup','pointercancel','pointerleave'])button.addEventListener(event,()=>clearTimeout(hold));
-          button.onclick=()=>{if(suppress){suppress=false;return;}showChat(chat);};
+          button.onclick=()=>{if(suppress){suppress=false;return;}showChat(chatRows.get(chat.peer_id)?.chat||chat);};
           if(row){if(cursor===row.node)cursor=button;row.node.replaceWith(button);}
           row={node:button,signature:sig,chat};chatRows.set(chat.peer_id,row);
           loadAvatar(face,chat);
