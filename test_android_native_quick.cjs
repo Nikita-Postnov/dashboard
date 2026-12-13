@@ -75,3 +75,18 @@ test('visible form cannot be overwritten and hidden app clears staged payload',(
     assert.deepEqual(calls,[]);
   }finally{dom.window.close();}
 });
+
+test('native chat shortcut opens current account only, with no writes',()=>{
+  const {dom,w,q,calls}=setup();
+  try{
+    const b=w.document.createElement('button');b.id='np-android-telegram-entry';b.dataset.npAndroidOwner='42';
+    b.onclick=()=>calls.push(['chats']);w.document.body.append(b);
+    assert.equal(q.begin({mode:'chats',text:'',files:[]}),true);
+    assert.equal(q.finish(),true);
+    assert.deepEqual(calls,[['chats']]);
+    assert.equal(q.begin({mode:'chats',text:'',files:[]}),true);
+    w.NPCoreAndroidUid=99;
+    assert.equal(q.finish(),false);
+    assert.deepEqual(calls,[['chats']]);
+  }finally{dom.window.close();}
+});
