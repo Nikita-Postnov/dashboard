@@ -312,9 +312,27 @@ def test_widget_v2_counts_are_account_scoped_and_legacy_safe(pilot, monkeypatch,
         assert pilot.get(path,headers=bearer).status_code in (401,403)
     assert json.loads(note_path.read_text())==notes
     assert json.loads(task_path.read_text())==tasks
-    task_path.write_text(json.dumps([{"text":"legacy secret"}]))
-    assert pilot.get(user_path,headers=bearer_one).json()["tasks"]==0
-    assert pilot.get(owner_path,headers=bearer_owner).json()["tasks"]==1
+    for malformed in (b'[{"text":"legacy secret"}]', b'{"incomplete":'):
+        task_path.write_bytes(malformed)
+        for path, bearer in ((user_path,bearer_one),(owner_path,bearer_owner)):
+            failed = pilot.get(path,headers=bearer)
+            assert failed.status_code==503
+            assert failed.headers["cache-control"]=="no-store"
+            assert failed.json()=={"detail":"Счётчики недоступны"}
+            assert "legacy secret" not in failed.text
+        assert task_path.read_bytes()==malformed
+    task_path.write_text(json.dumps(tasks))
+    original_notes = note_path.read_bytes()
+    note_path.write_bytes(b'{"invalid":"private note"}')
+    for path,bearer in ((user_path,bearer_one),(owner_path,bearer_owner)):
+        failed = pilot.get(path,headers=bearer)
+        assert failed.status_code==503
+        assert failed.headers["cache-control"]=="no-store"
+        assert failed.json()=={"detail":"Счётчики недоступны"}
+    assert note_path.read_bytes()==b'{"invalid":"private note"}'
+    note_path.write_bytes(original_notes)
+    assert pilot.get(user_path,headers=bearer_one).json()["tasks"]==1
+    assert pilot.get(owner_path,headers=bearer_owner).json()["tasks"]==2
     assert pilot.post("/api/android/revoke",headers=signed(12345),json={"device_id":one["device_id"]}).json()["ok"]
     assert pilot.get(user_path,headers=bearer_one).status_code in (401,403)
 
