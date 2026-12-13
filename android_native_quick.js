@@ -2,7 +2,7 @@
   'use strict';
   if (!window.NPCoreAndroidUid || !/\bNPCoreAndroidQuick\/1\b/.test(navigator.userAgent || '')) return;
   const nativeOwner=window.NPCoreAndroidUid;
-  const modes = new Set(['today','todo','note','reminder','expense','chats']);
+  const modes = new Set(['today','todo','note','reminder','expense','chats','tasks_list','reminders_list','notes_list']);
   const maxFile = 8*1024*1024, maxTotal = 16*1024*1024;
   let staged = null;
   const safe = () => window.NPCoreAndroidUid===nativeOwner && !document.hidden && !document.querySelector('.modal-overlay.show, .workspace-sheet, #workspace-sheet, #records-sheet, dialog[open], #attach-lightbox') && typeof showTab === 'function';
@@ -11,7 +11,7 @@
   function begin(data){
     reset();
     if(!safe() || !data || !modes.has(data.mode) || typeof data.text!=='string' || data.text.length>16000 || !Array.isArray(data.files) || data.files.length>3)return false;
-    if((data.mode==='today'||data.mode==='expense'||data.mode==='chats')&&(data.text||data.files.length))return false;
+    if((['today','expense','chats','tasks_list','reminders_list','notes_list'].includes(data.mode))&&(data.text||data.files.length))return false;
     let total=0;
     for(const f of data.files){
       if(!f || typeof f.name!=='string' || !f.name || f.name.length>180 || /[\x00-\x1f\x7f/\\]/.test(f.name) || typeof f.mime!=='string' || f.mime.length>100 || !Number.isSafeInteger(f.size)||f.size<=0||f.size>maxFile)return false;
@@ -42,7 +42,7 @@
       entry.click();return true;
     }
     const files=value.files.map(f=>new File(f.parts,f.name,{type:f.mime}));
-    const tabs={today:'today',todo:'todos',note:'notes',reminder:'reminders',expense:'expenses'};
+    const tabs={today:'today',todo:'todos',note:'notes',reminder:'reminders',expense:'expenses',tasks_list:'todos',reminders_list:'reminders',notes_list:'notes'};
     try{
       if(mode==='todo'||mode==='note'){
         if(typeof window.qcOpen!=='function'||typeof window._qcQueueFiles!=='function')return false;
@@ -55,7 +55,7 @@
       else if(mode==='expense' && typeof window.expEdit!=='function')return false;
       showTab(tabs[mode]);
       if(document.body.dataset.npView!==tabs[mode])return false;
-      if(mode==='today')return true;
+      if(['today','tasks_list','reminders_list','notes_list'].includes(mode))return true;
       if(mode==='expense'){window.expEdit(null);return true;}
       if(mode==='reminder'){
         openCreateModal();
