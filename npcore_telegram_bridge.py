@@ -309,6 +309,32 @@ def message(m):
             "attachment": a, "group_id": str(group) if type(group) is int else None}
 
 
+def user_presence(entity, peer):
+    """Expose only Telegram's account-visible status for the selected private peer."""
+    if not isinstance(peer, str) or not peer.isdigit() or entity is None:
+        return None
+    if str(getattr(entity, "id", "")) != peer or getattr(entity, "bot", False) or getattr(entity, "deleted", False):
+        return None
+    status = getattr(entity, "status", None)
+    kind = type(status).__name__
+    if kind in ("UserStatusOnline", "UserStatusOffline"):
+        value = getattr(status, "expires" if kind == "UserStatusOnline" else "was_online", None)
+        try:
+            if value.tzinfo is None:
+                return None
+            stamp = int(value.timestamp())
+        except (AttributeError, ValueError, OverflowError, OSError):
+            return None
+        if not 0 < stamp <= 4102444800:
+            return None
+        if kind == "UserStatusOnline":
+            return {"kind": "online", "expires_at": stamp} if stamp > time.time() else {"kind": "unknown"}
+        return {"kind": "offline", "last_seen": stamp} if stamp <= time.time() else {"kind": "unknown"}
+    approx = {"UserStatusRecently": "recently", "UserStatusLastWeek": "last_week",
+              "UserStatusLastMonth": "last_month", "UserStatusEmpty": "unknown"}
+    return {"kind": approx.get(kind, "unknown")} if status is not None else None
+
+
 class Bridge:
     def __init__(self, client, directory=DIRECTORY):
         self.client = client
@@ -535,6 +561,10 @@ class Bridge:
                     if last and last.out and type(outbox) is int:
                         row["last_read"] = last.id <= outbox
                     ent = getattr(d, "entity", None)
+                    if ident != self_peer:
+                        presence = user_presence(ent, ident)
+                        if presence is not None:
+                            row["presence"] = presence
                     row["kind"] = ("saved" if ident == self_peer else "channel" if getattr(ent, "broadcast", False)
                                    else "group" if ident.startswith("-") else "private")
                 dialogs.append(row)
@@ -557,7 +587,7 @@ class Bridge:
             still_chosen = selected_peers(self.directory, owner)
             for row in dialogs:
                 if row["peer_id"] not in still_chosen:
-                    for key in ("last_text", "last_date", "last_out", "avatar_key", "last_read", "kind"):
+                    for key in ("last_text", "last_date", "last_out", "avatar_key", "last_read", "kind", "presence"):
                         row.pop(key, None)
             return {"owner": owner, "dialogs": dialogs}
         if peer == self_peer:
@@ -825,7 +855,8 @@ class Bridge:
             inbox = getattr(dialog_state, "read_inbox_max_id", None)
             return {"messages": result,
                     "read_outbox_max_id": outbox if type(outbox) is int else None,
-                    "read_inbox_max_id": inbox if type(inbox) is int else None}
+                    "read_inbox_max_id": inbox if type(inbox) is int else None,
+                    **({"presence": user_presence(profile_entity, peer)} if peer != self_peer else {})}
         if op == "schedule":
             import time
             from datetime import datetime, timezone
