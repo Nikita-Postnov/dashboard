@@ -384,80 +384,123 @@
     return String(Math.floor(value/60)).padStart(2,'0')+':'+String(value%60).padStart(2,'0');
   }
   async function renderRules(host, identity) {
-    host.appendChild($('h4','Контроль и уведомления'));
-    host.appendChild($('p','Включённые правила проверяются автоматически каждую минуту. '+
-      'События появляются в журнале MiniApp; сообщения в Telegram и push-уведомления не отправляются.',
-      'np-productivity-muted'));
-    const selection=select(Object.entries(ruleNames));
+    host.appendChild($('h4','Автоматизации'));
+    host.appendChild($('p','Включённые правила проверяются автоматически каждую минуту. Результаты сохраняются в журнале MiniApp. Telegram и push не отправляются.','np-productivity-muted'));
+    const summary=$('div',null,'np-productivity-muted');
+    const selection=select([...Object.entries(ruleNames),['budget_percent:custom','Свой порог бюджета']]);
     const time=input('time','08:00');
     const timeField=field('Время сводки (Москва)',time);
+    const percent=input('number','80');
+    percent.min='1';percent.max='200';percent.step='1';
+    const percentField=field('Процент месячного лимита',percent);
     const enabled=input('checkbox');
     const enabledLabel=$('label',' Включить сразу');
     enabledLabel.prepend(enabled);
     const preview=$('p','','np-productivity-muted');
     preview.setAttribute('aria-live','polite');
+    const status=$('p','','np-productivity-muted');
+    status.setAttribute('role','status');
+    const list=$('div');
+    let busy=false,editing=null;
+    const owner=currentUser();
+    const valid=()=>identity===requests&&owner===currentUser()&&root?.open;
     function describe(){
       timeField.hidden=!selection.value.startsWith('daily_summary:');
-      preview.textContent='Когда: '+ruleNames[selection.value]+
+      percentField.hidden=selection.value!=='budget_percent:custom';
+      preview.textContent='Когда: '+(ruleNames[selection.value]||'Достигнуто '+percent.value+'% бюджета')+
         (timeField.hidden?'':' в '+time.value)+'. Действие: записать событие в журнал.';
     }
     selection.addEventListener('change',describe);
     time.addEventListener('input',describe);
-    describe();
-    const status=$('p','','np-productivity-muted');
-    status.setAttribute('role','status');
-    const list=$('div');
-    let busy=false;
-    const owner=currentUser();
-    const valid=()=>identity===requests&&owner===currentUser()&&root?.open;
+    percent.addEventListener('input',describe);
+    function payload(){
+      const [kind,raw]=selection.value.split(':');
+      let threshold=Number(raw);
+      if(kind==='daily_summary'){
+        if(!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time.value))throw Error('Укажи время в формате ЧЧ:ММ.');
+        const [h,m]=time.value.split(':').map(Number);
+        threshold=h*60+m;
+      }else if(raw==='custom'){
+        threshold=Number(percent.value);
+        if(!Number.isInteger(threshold)||threshold<1||threshold>200)throw Error('Укажи целый процент от 1 до 200.');
+      }
+      return {kind,threshold};
+    }
+    function ruleName(rule){
+      return rule.kind==='daily_summary'?'Ежедневная сводка в '+ruleTime(rule.threshold):
+        ruleNames[rule.kind+':'+rule.threshold]||(rule.kind==='budget_percent'?'Достигнуто '+rule.threshold+'% бюджета':rule.kind);
+    }
+    function stopEdit(){
+      editing=null;add.textContent='Добавить правило';cancel.hidden=true;enabledLabel.hidden=false;
+    }
+    function startEdit(rule){
+      if(busy||!valid())return;
+      editing=rule.id;
+      const key=rule.kind+':'+rule.threshold;
+      selection.value=rule.kind==='daily_summary'?'daily_summary:480':ruleNames[key]?key:'budget_percent:custom';
+      if(rule.kind==='daily_summary')time.value=ruleTime(rule.threshold);
+      if(rule.kind==='budget_percent')percent.value=String(rule.threshold);
+      add.textContent='Сохранить правило';cancel.hidden=false;enabledLabel.hidden=true;
+      describe();selection.focus();status.textContent='Редактирование: '+ruleName(rule)+'. История сохраняется.';
+    }
     async function refresh(){
       const data=await call('/api/productivity/rules');
       if(!valid())return;
+      summary.textContent='Активных правил: '+data.rules.filter(r=>r.enabled).length+' из '+data.rules.length;
       const nodes=[];
       if(!data.rules.length)nodes.push(card('Правил пока нет','Выбери готовый сценарий выше.'));
       for(const rule of data.rules){
-        const name=rule.kind==='daily_summary'?'Ежедневная сводка в '+ruleTime(rule.threshold):
-          ruleNames[rule.kind+':'+rule.threshold]||rule.kind;
-        const el=card(name,rule.enabled?'Включено':'Выключено');
+        const el=card(ruleName(rule),rule.enabled?'Включено':'Выключено');
         el.appendChild(row(
           button(rule.enabled?'Отключить':'Включить',()=>change(()=>call('/api/productivity/rules/'+rule.id,'PATCH',{enabled:!rule.enabled}))),
+          button('Изменить',()=>startEdit(rule)),
           button('Удалить правило',()=>{
-            if(!window.confirm('Удалить правило и его историю?'))return;
-            change(()=>call('/api/productivity/rules/'+rule.id,'DELETE'));
+            if(busy||!valid()||!window.confirm('Удалить правило и его историю?'))return;
+            change(async()=>{const result=await call('/api/productivity/rules/'+rule.id,'DELETE');if(valid()&&editing===rule.id)stopEdit();return result;});
           })
         ));
         nodes.push(el);
       }
       if(data.events.length)nodes.push($('h4','Последние события правил'));
+      else nodes.push($('p','Журнал пока пуст.','np-productivity-muted'));
       for(const event of data.events)nodes.push(card(event.message,new Date(event.created_ts*1000).toLocaleString('ru-RU')));
       list.replaceChildren(...nodes);
     }
-    async function change(action){
+    async function change(action,reload=true){
       if(busy||!valid())return;
-      busy=true;
-      status.textContent='Сохранение…';
+      busy=true;status.textContent=reload?'Сохранение…':'Проверяем условия…';
       try{
         const result=await action();
         if(!valid())return;
-        status.textContent=result.new_events==null?'Изменения сохранены':'Новых событий: '+result.new_events;
-        await refresh();
+        if(!reload)status.textContent=result.matched?'Условие выполнено: '+result.matched+'. '+(result.examples||[]).join(' · ')+' События не записаны.':'Сейчас условие не выполнено. События не записаны.';
+        else{
+          await refresh();
+          if(valid())status.textContent=result.new_events==null?'Изменения сохранены':'Новых событий: '+result.new_events;
+        }
       }catch(e){if(valid())status.textContent=e.message||'Не удалось выполнить действие. Повтори попытку.';}
       finally{busy=false;}
     }
     const add=button('Добавить правило',()=>{
-      const [kind,raw]=selection.value.split(':');
-      let threshold=Number(raw);
-      if(kind==='daily_summary'){
-        if(!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time.value)){
-          status.textContent='Укажи время в формате ЧЧ:ММ.';return;
-        }
-        const [h,m]=time.value.split(':').map(Number);
-        threshold=h*60+m;
-      }
-      change(()=>call('/api/productivity/rules','POST',{kind,threshold,enabled:enabled.checked}));
+      if(busy||!valid())return;
+      let body;try{body=payload();}catch(e){status.textContent=e.message;return;}
+      const id=editing;
+      change(async()=>{
+        const result=id===null?await call('/api/productivity/rules','POST',{...body,enabled:enabled.checked}):
+          await call('/api/productivity/rules/'+id,'PUT',body);
+        if(valid()&&id!==null)stopEdit();
+        return result;
+      });
     },true);
-    host.append(field('Готовый сценарий',selection),timeField,enabledLabel,preview,
-      row(add,button('Проверить условия',()=>change(()=>call('/api/productivity/rules/check','POST')))),status,list);
+    const cancel=button('Отменить редактирование',()=>{if(!busy){stopEdit();status.textContent='Редактирование отменено.';}});
+    cancel.hidden=true;
+    const test=button('Тест без запуска',()=>{
+      if(busy||!valid())return;
+      let body;try{body=payload();}catch(e){status.textContent=e.message;return;}
+      change(()=>call('/api/productivity/rules/preview','POST',body),false);
+    });
+    describe();
+    host.append(summary,field('Готовый сценарий',selection),timeField,percentField,enabledLabel,preview,
+      row(add,cancel,test,button('Проверить условия',()=>change(()=>call('/api/productivity/rules/check','POST')))),status,list);
     await refresh();
   }
 
