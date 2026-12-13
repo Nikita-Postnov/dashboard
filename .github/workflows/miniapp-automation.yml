@@ -1,0 +1,23 @@
+name: MiniApp automation verification
+on:
+  push:
+    branches: ['feature/miniapp-automation-20261213']
+  pull_request:
+    paths: ['miniapp_productivity.py','miniapp_productivity.js','test_miniapp_productivity.py','test_miniapp_productivity.cjs']
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install fastapi pytest httpx
+      - run: python -m py_compile miniapp_productivity.py
+      - run: python -m pytest --noconftest -q test_miniapp_productivity.py
+      - run: npm ci
+      - run: node --check miniapp_productivity.js
+      - run: node --test test_miniapp_productivity.cjs
