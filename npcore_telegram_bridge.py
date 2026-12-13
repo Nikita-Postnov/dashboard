@@ -371,7 +371,12 @@ class Bridge:
                 now = time.monotonic()
                 self.incoming_activity = {k: v for k, v in self.incoming_activity.items() if v[1] > now}
                 if kind:
-                    self.incoming_activity[key] = (kind, now + 6)
+                    value = (kind, now + 6)
+                    self.incoming_activity[key] = value
+                    def expire():
+                        if self.incoming_activity.get(key) == value:
+                            self.incoming_activity.pop(key, None)
+                    asyncio.get_running_loop().call_later(6, expire)
                 else:
                     self.incoming_activity.pop(key, None)
             except Exception:
@@ -915,7 +920,6 @@ class Bridge:
                     "read_inbox_max_id": inbox if type(inbox) is int else None,
                     **({"presence": user_presence(profile_entity, peer)} if peer != self_peer else {})}
         if op == "schedule":
-            import time
             from datetime import datetime, timezone
             body = req.get("text")
             at = req.get("at")
