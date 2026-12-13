@@ -1459,3 +1459,40 @@ test('Chats 8 manual unread uses Telegram mark, remains in unread filter and res
     }finally{dom.window.close();}
   }
 });
+
+test('notification opens selected chat, reply focuses composer and read requires explicit confirmation in both APKs',async()=>{
+  for(const userChats of [false,true]){
+    const ctx=setup(true,[],{userChats,linkState:'connected',privacy:{},chats8:true});const {dom,w,press,calls}=ctx;
+    try{
+      await chats6List(ctx,false);
+      await press('Закрыть');
+      assert.equal(w.NPCoreTelegramOpenPeer('11','reply'),true);
+      for(let i=0;i<20;i++)await tick();
+      assert.ok(w.document.querySelector('.nt-message'));
+      assert.equal(w.document.activeElement,w.document.querySelector('.nt-composer textarea'));
+      assert.ok(!calls.some(x=>x.op==='read'||x.op==='send'));
+      assert.equal(w.NPCoreTelegramOpenPeer('11','read'),true);
+      assert.ok(ctx.find('Подтвердить прочтение'));
+      assert.ok(!calls.some(x=>x.op==='read'));
+      await press('Отмена');
+      assert.equal(w.NPCoreTelegramOpenPeer('11','read'),true);
+      await press('Подтвердить прочтение');
+      assert.equal(calls.filter(x=>x.op==='read').length,1);
+      assert.ok(!calls.some(x=>x.op==='send'));
+      assert.equal(w.NPCoreTelegramOpenPeer('11','invalid'),false);
+      w.NPCoreAndroidUid=99;
+      assert.equal(w.NPCoreTelegramOpenPeer('11','read'),false);
+    }finally{dom.window.close();}
+  }
+});
+test('notification read preserves the account privacy lock and never sends an acknowledgment implicitly',async()=>{
+  const ctx=setup(true,[],{privacy:{read_lock:true}});const {dom,w,press,calls,find}=ctx;
+  try{
+    await chats6List(ctx,false);
+    assert.equal(w.NPCoreTelegramOpenPeer('11','read'),true);
+    for(let i=0;i<20;i++)await tick();
+    assert.ok(find('Открыть настройки конфиденциальности'));
+    assert.equal(find('Подтвердить прочтение'),undefined);
+    assert.ok(!calls.some(x=>x.op==='read'));
+  }finally{dom.window.close();}
+});
