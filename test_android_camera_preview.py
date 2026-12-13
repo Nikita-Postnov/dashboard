@@ -26,6 +26,14 @@ public class PreviewGeometryTest {
         if(!CameraPreviewGeometry.sameRatio(640,480,1440,1080))throw new AssertionError("4:3");
         if(CameraPreviewGeometry.sameRatio(640,480,1280,720))throw new AssertionError("ratio mismatch");
         if(CameraPreviewGeometry.sameRatio(0,480,1280,720))throw new AssertionError("invalid");
+        int[] frontPreview={90,0,270,180},frontRecord={270,0,90,180},back={90,0,270,180};
+        for(int i=0;i<4;i++){
+            int display=i*90;
+            if(CameraPreviewGeometry.previewRotation(270,display,true)!=frontPreview[i])throw new AssertionError("front preview");
+            if(CameraPreviewGeometry.recordingRotation(270,display,true)!=frontRecord[i])throw new AssertionError("front record");
+            if(CameraPreviewGeometry.previewRotation(90,display,false)!=back[i])throw new AssertionError("back preview");
+            if(CameraPreviewGeometry.recordingRotation(90,display,false)!=back[i])throw new AssertionError("back record");
+        }
     }
 }
 """,encoding="utf-8")
@@ -41,7 +49,31 @@ def test_preview_layout_preserves_secure_surface_and_encoder():
     assert "CameraPreviewGeometry.fit(" in source
     assert "camera.setDisplayOrientation(previewRotation)" in source
     assert "preview.frame(previewSize==null?width:previewSize.width" in source
-    assert "recorder.setVideoSize(width,height)" in source
-    assert "recorder.setVideoFrameRate(fps)" in source
+    assert "recorder.setVideoSize(videoWidth,videoHeight)" in source
+    assert "recorder.setVideoFrameRate(videoFps)" in source
     assert "recorder.setVideoEncodingBitRate(650000)" in source
-    assert "recorder.setOrientationHint((info.orientation+degrees)%360)" in source
+    assert "recorder.setOrientationHint(videoOrientation)" in source
+
+
+def test_camera_preview_starts_before_recorder_and_switch_releases_old_camera():
+    source=(JAVA/"NativeChatRecorder.java").read_text(encoding="utf-8")
+    show=source.split("private void show()",1)[1].split("private void startCapture()",1)[0]
+    prepare=source.split("private void openPreview(int selected)",1)[1].split("private static Camera.Size configurePreview",1)[0]
+    record=source.split("private void startCapture()",1)[1].split("private void openPreview",1)[0]
+    assert 'if("pending".equals(state))openPreview(selectedCamera)' in show
+    assert "openPreview(selectedCamera==frontCamera?backCamera:frontCamera)" in show
+    assert "frontCamera>=0?frontCamera:backCamera" in show
+    assert "releaseCamera()" in prepare and prepare.index("releaseCamera()")<prepare.index("Camera.open(selected)")
+    assert "camera.setOneShotPreviewCallback" in prepare and "camera.startPreview()" in prepare
+    assert "source!=camera" in prepare and "previewLive=true;start.setEnabled(true)" in prepare
+    assert "new MediaRecorder()" not in prepare and "createTempFile" not in prepare
+    assert "!previewLive||camera==null" in record
+    assert "switchCamera.setEnabled(false)" in record
+    assert "Camera.open(" not in record and "camera.unlock()" in record
+    assert "recorder.setCamera(camera)" in record
+    assert "CameraPreviewGeometry.recordingRotation" in prepare
+    assert "CameraPreviewGeometry.previewRotation" in prepare
+    assert 'if("pending".equals(state)||"recording".equals(state))fail("error:surface")' in show
+    release=source.split("private void releaseCamera()",1)[1].split("private void closeDialog()",1)[0]
+    assert "camera=null" in release and "c.stopPreview()" in release and "c.release()" in release
+    assert "setPreviewCallback(null)" in release
