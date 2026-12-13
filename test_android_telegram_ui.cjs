@@ -46,7 +46,7 @@ function setup(owner=true,attachments=[],options={}){
     if(req.op==='add')selected.push({peer_id:req.peer,notifications:true});
     if(req.op==='remove')selected=selected.filter(x=>x.peer_id!==req.peer);
     if(req.op==='notifications')selected.find(x=>x.peer_id===req.peer).notifications=req.enabled;
-    if(req.op==='history'||req.op==='search'){if(options.beforeHistory)await options.beforeHistory(req);data={messages,read_outbox_max_id:11,read_inbox_max_id:9};}
+    if(req.op==='history'||req.op==='search'){if(options.beforeHistory)await options.beforeHistory(req);data={messages:options.historyWindows?messages.filter(m=>!req.offset||m.id<req.offset).sort((a,b)=>a.id-b.id).slice(-(req.limit||30)):messages,read_outbox_max_id:11,read_inbox_max_id:9};}
     if(req.op==='first_unread')data={message_id:10};
     if(req.op==='react'){messages=messages.map(m=>m.id===req.message_id?{...m,reactions:req.emoji?[{emoji:req.emoji,count:1,chosen:true}]:[]}:m);}
     if(req.op==='pin'){messages=messages.map(m=>m.id===req.message_id?{...m,pinned:req.enabled}:m);}
@@ -96,6 +96,7 @@ function setup(owner=true,attachments=[],options={}){
     };
     Object.defineProperty(w.navigator,'mediaDevices',{value:{getUserMedia(){throw Error('WebView capture must not be used');}}});
   }
+  if(options.seedStorage)for(const [k,v] of Object.entries(options.seedStorage))w.localStorage.setItem(k,JSON.stringify(v));
   w.eval(code);
   const find=(text,scope=w.document)=>[...scope.querySelectorAll('button')].find(x=>x.textContent===text||x.getAttribute('aria-label')===text);
   const press=async(text,scope)=>{const b=find(text,scope);assert.ok(b,'missing '+text);b.click();for(let i=0;i<5;i++)await tick();};
@@ -728,4 +729,96 @@ test('recorded media uses an isolated vertical draft layout and ordinary attachm
       assert.ok(!calls.some(x=>x.op==='upload'));
     }finally{w.NPCoreTelegramSuspendRecording();dom.window.close();}
   }
+});
+
+test('Chats 4 right swipe replies, vertical and left gestures do not; double tap uses favorite and recent reaction',async()=>{
+  for(const userChats of [false,true]){
+    const ctx=setup(true,[],{userChats,linkState:'connected',outgoing:true,chats3:true});const {dom,w,press,calls}=ctx;
+    try{
+      await openRecordingChat(ctx);
+      const current=()=>w.document.querySelector('.nt-message[data-message-id="10"]');
+      const gesture=(node,type,x,y)=>{const event=new w.MouseEvent(type,{bubbles:true,cancelable:true,button:0,clientX:x,clientY:y});Object.defineProperty(event,'pointerId',{value:1});Object.defineProperty(event,'pointerType',{value:'touch'});node.dispatchEvent(event);};
+      const swipe=(dx,dy)=>{const n=current();gesture(n,'pointerdown',100,100);gesture(n,'pointermove',100+dx,100+dy);gesture(n,'pointerup',100+dx,100+dy);};
+      swipe(18,85);assert.equal(w.document.querySelector('.nt-compose-context').hidden,true);
+      swipe(-85,0);assert.equal(w.document.querySelector('.nt-compose-context').hidden,true);
+      const n=current();gesture(n,'pointerdown',100,100);gesture(n,'pointermove',180,102);
+      assert.ok(n.classList.contains('nt-swiping'));assert.ok(n.querySelector('.nt-swipe-hint'));
+      gesture(n,'pointerup',180,102);assert.equal(w.document.querySelector('.nt-compose-context').hidden,false);assert.equal(n.style.transform,'');
+      await press('Отменить ответ или правку');
+      await press('Меню чата');await press('Любимая реакция: 👍');await press('🔥');
+      const tap=()=>{const n=current();gesture(n,'pointerdown',110,110);gesture(n,'pointerup',110,110);};
+      tap();tap();for(let i=0;i<15;i++)await tick();
+      assert.equal(calls.filter(x=>x.op==='react'&&x.emoji==='🔥').length,1);
+      const key='personal_v2:42:android-chat-comfort-v1:'+(userChats?'user':'owner');
+      let saved=JSON.parse(w.localStorage.getItem(key));assert.equal(saved.favorite,'🔥');assert.deepEqual(saved.recent,['🔥']);
+      current().click();await press('Реакция');assert.equal(w.document.querySelectorAll('.nt-reaction-grid button').length,24);
+      await press('🤝');saved=JSON.parse(w.localStorage.getItem(key));assert.deepEqual(saved.recent.slice(0,2),['🤝','🔥']);
+      assert.ok(calls.some(x=>x.op==='react'&&x.emoji==='🤝'));
+      assert.ok(!calls.some(x=>x.op==='read'));
+    }finally{dom.window.close();}
+  }
+});
+test('Chats 4 position is saved as an account scoped anchor and older history is restored without marking read',async()=>{
+  const attachments=Array.from({length:40},(_,i)=>({id:i+11,text:'history '+(i+11),out:false,date:'2026-12-11T12:00:00Z',media:false}));
+  const ctx=setup(true,attachments,{historyWindows:true});const {dom,w,press,calls}=ctx;
+  try{
+    await openRecordingChat(ctx);await press('Загрузить предыдущие');
+    const body=w.document.querySelector('.nt-list'),key='personal_v2:42:android-chat-comfort-v1:owner';
+    Object.defineProperties(body,{clientHeight:{value:300,configurable:true},scrollHeight:{value:2000,configurable:true}});
+    body.getBoundingClientRect=()=>({top:100,bottom:400,height:300});
+    for(const n of body.querySelectorAll('[data-message-id]')){
+      const id=Number(n.dataset.messageId),top=id===10?85:id===11?230:800+id*20;
+      n.getBoundingClientRect=()=>({top,bottom:top+120,height:120});
+    }
+    body.scrollTop=500;
+    await press('Назад');
+    const saved=JSON.parse(w.localStorage.getItem(key));
+    assert.deepEqual({id:saved.positions['11'].id,last:saved.positions['11'].last,offset:saved.positions['11'].offset},{id:10,last:11,offset:-15});
+    assert.ok(!JSON.stringify(saved).includes('history '));
+    await press('Test chat · 1 непрочитанных');
+    assert.ok(calls.some(x=>x.op==='history'&&x.peer==='11'&&x.offset===12));
+    assert.ok(w.document.querySelector('[data-message-id="10"]'));
+    assert.ok(!calls.some(x=>x.op==='read'));
+    w.NPCoreAndroidUid=99;body.dispatchEvent(new w.Event('scroll'));await new Promise(r=>setTimeout(r,300));
+    assert.equal(w.localStorage.getItem('personal_v2:99:android-chat-comfort-v1:owner'),null);
+  }finally{dom.window.close();}
+});
+test('Chats 4 retry card uses the same ID and never clears newer input, for both variants',async()=>{
+  for(const userChats of [false,true]){
+    const ctx=setup(true,[],{userChats,linkState:'connected',outgoing:true,failOnce:true});const {dom,w,press,calls}=ctx;
+    try{
+      await openRecordingChat(ctx);
+      const input=w.document.querySelector('textarea');input.value='original failed message';input.dispatchEvent(new w.Event('input'));
+      await press('Отправить');
+      const card=w.document.querySelector('.nt-delivery-card[data-delivery="uncertain"]');assert.ok(card);
+      assert.ok(card.textContent.includes('original failed message'));assert.equal(input.value,'original failed message');
+      input.value='new draft';input.dispatchEvent(new w.Event('input'));
+      await press('Повторить безопасно',card);
+      const sends=calls.filter(x=>x.op==='send');assert.equal(sends.length,2);assert.equal(sends[0].request_id,sends[1].request_id);
+      assert.equal(sends[1].text,'original failed message');assert.equal(input.value,'new draft');
+      assert.equal(w.document.querySelector('.nt-delivery-card'),null);
+      assert.equal([...w.document.querySelectorAll('.nt-message[data-message-id]')].filter(n=>n.textContent.includes('original failed message')).length,1);
+    }finally{dom.window.close();}
+  }
+});
+test('Chats 4 pending state is visible until acknowledgment and stale account cannot retry',async()=>{
+  let release;const ctx=setup(true,[],{outgoing:true,beforeSendAck:()=>new Promise(r=>{release=r;}),sendAck:true});
+  const {dom,w,press,calls}=ctx;
+  try{
+    await openRecordingChat(ctx);
+    const input=w.document.querySelector('textarea');input.value='pending text';input.dispatchEvent(new w.Event('input'));
+    await press('Отправить');
+    assert.ok(w.document.querySelector('.nt-delivery-card[data-delivery="sending"]'));
+    assert.equal(input.value,'pending text');release();for(let i=0;i<15;i++)await tick();
+    assert.equal(w.document.querySelector('.nt-delivery-card'),null);
+    assert.ok(w.document.querySelector('.nt-message.out .nt-check'));assert.equal(input.value,'');
+  }finally{dom.window.close();}
+  const other=setup(true,[],{outgoing:true,failOnce:true});
+  try{
+    await openRecordingChat(other);
+    const input=other.w.document.querySelector('textarea');input.value='private';input.dispatchEvent(new other.w.Event('input'));
+    await other.press('Отправить');const card=other.w.document.querySelector('.nt-delivery-card');
+    other.w.NPCoreAndroidUid=99;await other.press('Повторить безопасно',card);
+    assert.equal(other.calls.filter(x=>x.op==='send').length,1);
+  }finally{other.dom.window.close();}
 });
