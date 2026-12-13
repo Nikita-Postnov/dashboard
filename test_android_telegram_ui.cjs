@@ -43,7 +43,7 @@ function setup(owner=true,attachments=[],options={}){
     }
     if(req.op==='drafts')data={drafts:savedDrafts};
     if(req.op==='save_draft'){if(req.text)savedDrafts[req.peer]=req.text;else delete savedDrafts[req.peer];}
-    if(req.op==='catalog')data={dialogs:[{peer_id:'42',title:'Избранное',unread:0,is_saved:true},{peer_id:'11',title:'Test chat',unread:listUnread,...(manualUnread?{unread_mark:true}:{}),last_id:options.listRead?listLastId:Math.max(...messages.map(m=>m.id)),...(selected.some(x=>x.peer_id==='11')?{avatar_key:'123',...(options.presence?{presence:options.presence}: {})}:{})},{peer_id:'12',title:'Other chat',unread:0}]};
+    if(req.op==='catalog')data={...(Object.hasOwn(options,'selfPresence')?{owner:options.selfOwner??42,self_presence:options.selfPresence}:{}),dialogs:[{peer_id:'42',title:'Избранное',unread:0,is_saved:true},{peer_id:'11',title:'Test chat',unread:listUnread,...(manualUnread?{unread_mark:true}:{}),last_id:options.listRead?listLastId:Math.max(...messages.map(m=>m.id)),...(selected.some(x=>x.peer_id==='11')?{avatar_key:'123',...(options.presence?{presence:options.presence}: {})}:{})},{peer_id:'12',title:'Other chat',unread:0}]};
     if(req.op==='add')selected.push({peer_id:req.peer,notifications:true});
     if(req.op==='remove')selected=selected.filter(x=>x.peer_id!==req.peer);
     if(req.op==='notifications'){if(options.failNotification)return {ok:false,status:503};selected.find(x=>x.peer_id===req.peer).notifications=req.enabled;data={ok:true};}
@@ -1501,4 +1501,48 @@ test('notification read preserves the account privacy lock and never sends an ac
     assert.equal(find('Подтвердить прочтение'),undefined);
     assert.ok(!calls.some(x=>x.op==='read'));
   }finally{dom.window.close();}
+});
+
+test('own Telegram presence is separate from peer status in Chats list, both APKs',async()=>{
+  for(const userChats of [false,true]){
+    const options={userChats,linkState:'connected',selfPresence:{kind:'offline',last_seen:Math.floor(Date.now()/1000)-3600},presence:{kind:'online',expires_at:Math.floor(Date.now()/1000)+120}};
+    const ctx=setup(true,[],options);const {dom,w,press,calls}=ctx;
+    try{
+      await chats6List(ctx,false);
+      const subtitle=w.document.querySelector('.nt-subtitle');
+      assert.match(subtitle.textContent,/Вы были .+ в \d\d:\d\d/);
+      assert.equal(subtitle.dataset.online,'false');
+      assert.equal(w.document.querySelector('.nt-chat-row[aria-label^="Test chat"] .nt-presence').textContent,'в сети');
+      await press('Test chat · 1 непрочитанных');
+      assert.equal(subtitle.textContent,'в сети');
+      options.selfPresence={kind:'online',expires_at:Math.floor(Date.now()/1000)+120};
+      await press('Назад');
+      assert.equal(subtitle.textContent,'Вы в сети');
+      assert.equal(subtitle.dataset.online,'true');
+      await press('Test chat · 1 непрочитанных');
+      options.selfPresence={kind:'recently'};
+      await press('Назад');
+      assert.equal(subtitle.textContent,'Вы были недавно');
+      await press('Test chat · 1 непрочитанных');
+      options.selfPresence={kind:'online',expires_at:Math.floor(Date.now()/1000)-1};
+      await press('Назад');
+      assert.equal(subtitle.textContent,'Ваш статус обновляется');
+      await press('Test chat · 1 непрочитанных');
+      options.selfPresence=null;
+      await press('Назад');
+      assert.equal(subtitle.textContent,'Ваш статус недоступен');
+      await press('Test chat · 1 непрочитанных');
+      options.selfOwner=99;
+      options.selfPresence={kind:'online',expires_at:Math.floor(Date.now()/1000)+120};
+      await press('Назад');
+      assert.equal(subtitle.textContent,'Telegram');
+      await press('Test chat · 1 непрочитанных');
+      options.selfOwner=42;
+      await press('Назад');
+      assert.equal(subtitle.textContent,'Вы в сети');
+      w.dispatchEvent(new w.Event('offline'));
+      assert.equal(subtitle.textContent,'Ваш статус недоступен');
+      assert.ok(!calls.some(x=>x.op==='read'||x.op==='set_typing'||x.op==='set_status'));
+    }finally{dom.window.close();}
+  }
 });
