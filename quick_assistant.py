@@ -14,6 +14,7 @@ from decimal import Decimal, InvalidOperation
 READ_ACTIONS = {
     "tasks_tomorrow": r"(?:какие (?:у меня )?задачи(?: у меня)? на завтра|покажи (?:мои )?задачи на завтра)",
     "tasks_high": r"(?:покажи (?:мои )?задачи высокой важности|какие (?:у меня )?задачи высокой важности)",
+    "reminders_upcoming": r"(?:(?:покажи(?:те)?|выведи(?:те)?|перечисли(?:те)?|назови(?:те)?) (?:какие )?(?:у меня |мои )?(?:ближайшие|предстоящие) напоминания(?: у меня)?|какие (?:у меня )?(?:ближайшие|предстоящие) напоминания(?: у меня)?|(?:ближайшие|предстоящие) напоминания(?: у меня)?)",
     "reminders_tomorrow": r"(?:какие (?:у меня )?напоминания(?: у меня)? на завтра|покажи (?:мои )?напоминания на завтра)",
     "tasks_today": r"(?:какие (?:у меня )?задачи(?: у меня)? на сегодня|что (?:мне )?нужно сделать сегодня|покажи (?:мои )?задачи на сегодня)",
     "tasks_overdue": r"(?:покажи (?:все )?(?:мои )?просроченные задачи|какие (?:у меня )?задачи просрочены|какие (?:у меня )?просроченные задачи)",
@@ -145,7 +146,7 @@ def answer(action, now, *, tasks=None, reminders=None, expenses=None):
         rows = [(_label(item) + (" — " + due.strftime("%d.%m %H:%M") if due else "")) for due, item in selected]
         title = {"tasks_today": "Задачи со сроком сегодня", "tasks_tomorrow": "Задачи со сроком завтра", "tasks_overdue": "Просроченные задачи", "tasks_open": "Невыполненные задачи", "tasks_high": "Задачи высокой важности"}[action]
         return _result(title, rows, "todos")
-    if action in ("reminders_today", "reminders_tomorrow"):
+    if action in ("reminders_today", "reminders_tomorrow", "reminders_upcoming"):
         day = now.date() + timedelta(days=action == "reminders_tomorrow")
         if not isinstance(reminders, list):
             raise ValueError("Не удалось прочитать напоминания")
@@ -154,9 +155,11 @@ def answer(action, now, *, tasks=None, reminders=None, expenses=None):
             if not isinstance(item, dict) or item.get("status") != "active":
                 continue
             due = _timestamp(item.get("next_run_utc_ts"), now.tzinfo)
-            if due is not None and due.date() == day:
+            if due is not None and (due >= now if action == "reminders_upcoming" else due.date() == day):
                 selected.append((due, item))
         selected.sort(key=lambda pair: pair[0])
+        if action == "reminders_upcoming":
+            return _result("Ближайшие активные напоминания", [due.strftime("%d.%m.%Y %H:%M") + " — " + _label(item) for due, item in selected], "reminders")
         title = "Активные напоминания на завтра" if action == "reminders_tomorrow" else "Активные напоминания на сегодня"
         return _result(title, [due.strftime("%H:%M") + " — " + _label(item) for due, item in selected], "reminders")
     if not isinstance(expenses, dict) or expenses.get("ok") is not True:

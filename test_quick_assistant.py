@@ -14,6 +14,9 @@ class QuickAssistantTests(unittest.TestCase):
             ("Какие задачи у меня на завтра?", "tasks_tomorrow"),
             ("Покажи задачи высокой важности", "tasks_high"),
             ("Какие напоминания на завтра?", "reminders_tomorrow"),
+            ("покажи какие у меня ближайшие напоминания", "reminders_upcoming"),
+            ("Какие у меня предстоящие напоминания?", "reminders_upcoming"),
+            ("Покажи мои ближайшие напоминания", "reminders_upcoming"),
             ("Что мне нужно сделать сегодня?", "tasks_today"),
             ("Покажи просроченные задачи", "tasks_overdue"),
             ("Сколько у меня невыполненных задач?", "tasks_open"),
@@ -53,6 +56,26 @@ class QuickAssistantTests(unittest.TestCase):
                 {"text": "Нет", "status": "paused", "next_run_utc_ts": stamp},
                 {"text": "Завтра", "status": "active", "next_run_utc_ts": stamp + 86400}]
         self.assertEqual(qa.answer("reminders_today", self.now, reminders=rows)["lines"], ["12:00 — Да"])
+
+    def test_upcoming_reminders_future_sorted_read_only(self):
+        import copy
+        stamp = int(self.now.timestamp())
+        rows = [{"text":"Завтра","status":"active","next_run_utc_ts":stamp+86400},
+                {"text":"Просрочено","status":"active","next_run_utc_ts":stamp-1},
+                {"text":"Позже","status":"active","next_run_utc_ts":stamp+3600},
+                {"text":"Пауза","status":"paused","next_run_utc_ts":stamp+1},
+                {"text":"Без срока","status":"active","next_run_utc_ts":None},
+                {"text":"Сейчас","status":"active","next_run_utc_ts":stamp}]
+        before = copy.deepcopy(rows)
+        result = qa.answer("reminders_upcoming",self.now,reminders=rows)
+        self.assertEqual(result["lines"],["27.11.2026 12:00 — Сейчас","27.11.2026 13:00 — Позже","28.11.2026 12:00 — Завтра"])
+        self.assertEqual(result["count"],3)
+        self.assertEqual(result["section"],"reminders")
+        self.assertEqual(rows,before)
+        self.assertEqual(qa.semantic_action('{"action":"reminders_upcoming"}'),"reminders_upcoming")
+        self.assertIsNone(qa.classify("Покажи ближайшие напоминания и удали их"))
+        self.assertIsNone(qa.classify("Покажи ближайшие напоминания про воду"))
+        self.assertEqual(qa.answer("reminders_upcoming",self.now,reminders=[])["count"],0)
 
     def test_expenses_use_stored_total_and_validate_month(self):
         data = {"ok": True, "month": "2026-11", "total": 1234.56,
