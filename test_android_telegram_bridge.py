@@ -466,3 +466,44 @@ def test_chats8_unread_pins_profile_and_read_lock(tmp_path):
         assert c.calls[-1] == ("unread_mark",False)
         assert not c.state.unread_mark
     asyncio.run(scenario())
+
+
+def test_catalog_self_presence_is_verified_and_never_uses_another_peer(tmp_path):
+    from datetime import timedelta
+    directory = tmp_path / "private"
+    c = Client()
+    now = datetime.now(timezone.utc)
+    def status(name, **kwargs):
+        return type(name, (), kwargs)()
+    own = NS(id=42, bot=False, status=status("UserStatusOffline", was_online=now-timedelta(hours=3)))
+    async def get_me():
+        return own
+    c.get_me = get_me
+    async def dialogs(**kwargs):
+        yield NS(id=11, name="Other", unread_count=1, input_entity=11,
+                 entity=NS(id=11, bot=False, status=status("UserStatusOnline", expires=now+timedelta(minutes=2))))
+        yield NS(id=42, name="Saved", unread_count=0, input_entity=42,
+                 entity=NS(id=42, bot=False, status=status("UserStatusOnline", expires=now+timedelta(minutes=2))))
+    c.iter_dialogs = dialogs
+    async def scenario():
+        b = B.Bridge(c,directory)
+        async def catalog(owner=42):
+            return await b.dispatch({"owner":owner,"op":"catalog"})
+        result = await catalog()
+        assert result["self_presence"] == {"kind":"offline","last_seen":int(own.status.was_online.timestamp())}
+        assert all("presence" not in row for row in result["dialogs"])
+        own.status = status("UserStatusOnline", expires=now+timedelta(minutes=2))
+        assert (await catalog())["self_presence"] == {"kind":"online","expires_at":int(own.status.expires.timestamp())}
+        own.status = status("UserStatusRecently")
+        assert (await catalog())["self_presence"] == {"kind":"recently"}
+        own.status = status("UserStatusOnline", expires=now-timedelta(seconds=1))
+        assert (await catalog())["self_presence"] == {"kind":"unknown"}
+        own.status = None
+        assert (await catalog())["self_presence"] is None
+        with pytest.raises(B.Denied):
+            await catalog(43)
+        own.id = 43
+        with pytest.raises(B.Denied):
+            await catalog()
+        assert c.calls == []
+    asyncio.run(scenario())
