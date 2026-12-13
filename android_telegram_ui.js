@@ -104,6 +104,19 @@
 #npcore-telegram-dialog .nt-photo-tools button[aria-pressed=true]{color:var(--nt-blue);border:1px solid var(--nt-blue)}
 #npcore-telegram-dialog .nt-upload-progress{width:100%;height:8px;accent-color:var(--nt-blue)}
 `;
+  style.textContent+=`
+#npcore-telegram-dialog .nt-folder-filters{display:flex;flex:none;gap:6px;overflow-x:auto;padding:5px 8px;overscroll-behavior-x:contain;scrollbar-width:thin}
+#npcore-telegram-dialog .nt-folder-filters button{flex:none;min-height:44px!important;white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis}
+#npcore-telegram-dialog .nt-folder-filters button[aria-pressed=true]{color:var(--nt-blue);border:1px solid var(--nt-blue)}
+#npcore-telegram-dialog .nt-folder-member{display:flex;align-items:center;gap:10px;min-height:44px;overflow-wrap:anywhere}
+#npcore-telegram-dialog .nt-folder-member input{flex:none;width:20px;height:20px}
+#npcore-telegram-dialog .nt-advanced-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0}
+#npcore-telegram-dialog .nt-advanced-form label{display:flex;flex-direction:column;gap:4px;min-width:0}
+#npcore-telegram-dialog .nt-advanced-form input,#npcore-telegram-dialog .nt-advanced-form select{min-width:0;width:100%;max-width:100%;min-height:44px}
+#npcore-telegram-dialog .nt-advanced-wide{grid-column:1/-1}
+#npcore-telegram-dialog .nt-advanced-result{display:flex;flex-direction:column;align-items:stretch;text-align:left;overflow-wrap:anywhere;white-space:normal!important;gap:4px}
+#npcore-telegram-dialog .nt-advanced-result span{white-space:pre-wrap;overflow-wrap:anywhere}
+`;
   document.head.append(style);
   const shapes={
     back:'M15 5l-7 7 7 7',close:'M6 6l12 12M18 6L6 18',search:'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0z',
@@ -166,6 +179,111 @@
   const preferenceKey='personal_v2:'+window.NPCoreAndroidUid+':android-chat-layout-v2';
   let preferences={pins:[],filter:'all'},archived=new Set(),chats3=false;
   try{const x=JSON.parse(localStorage.getItem(preferenceKey)||'{}');if(Array.isArray(x.pins))preferences.pins=x.pins.filter(v=>typeof v==='string'&&/^-?[1-9][0-9]{0,18}$/.test(v)).slice(0,500);if(['all','unread','private','group','channel','saved','archive'].includes(x.filter))preferences.filter=x.filter;}catch(_){}
+  const folderKey='personal_v2:'+window.NPCoreAndroidUid+':android-chat-folders-v1:'+(userChats?'user':'owner');
+  let folderState={items:[],active:null},folderBar=null;
+  const validPeer=id=>typeof id==='string'&&/^-?[1-9][0-9]{0,18}$/.test(id);
+  function cleanFolderName(v){return typeof v==='string'?v.trim().replace(/\s+/g,' ').slice(0,40):'';}
+  try{
+    const x=JSON.parse(localStorage.getItem(folderKey)||'{}'),ids=new Set(),names=new Set();
+    if(Array.isArray(x.items))for(const item of x.items.slice(0,20)){
+      const name=cleanFolderName(item?.name);
+      if(!name||typeof item.id!=='string'||!/^f[0-9a-f]{24}$/.test(item.id)||ids.has(item.id)||names.has(name.toLocaleLowerCase('ru'))||!Array.isArray(item.peers))continue;
+      ids.add(item.id);names.add(name.toLocaleLowerCase('ru'));folderState.items.push({id:item.id,name,peers:[...new Set(item.peers.filter(validPeer))].slice(0,500)});
+    }
+    if(ids.has(x.active))folderState.active=x.active;
+  }catch(_){}
+  function saveFolders(){
+    if(window.NPCoreAndroidUid!==nativeOwner)return false;
+    try{localStorage.setItem(folderKey,JSON.stringify(folderState));return true;}catch(_){return false;}
+  }
+  function forgetFolderPeer(id){
+    if(window.NPCoreAndroidUid!==nativeOwner)return;
+    for(const f of folderState.items)f.peers=f.peers.filter(p=>p!==id);saveFolders();
+  }
+  function drawFolders(){
+    if(mode!=='list'||!folderBar)return;
+    folderBar.replaceChildren();
+    for(const f of folderState.items){
+      const count=[...chatRows.values()].filter(v=>f.peers.includes(v.chat.peer_id)&&!archived.has(v.chat.peer_id)).length;
+      const b=action(f.name+' · '+count,()=>{if(window.NPCoreAndroidUid!==nativeOwner)return;folderState.active=f.id;preferences.filter='all';saveFolders();savePreferences();syncFolderFilters();drawChatRows();});
+      b.dataset.folder=f.id;folderBar.append(b);
+    }
+    folderBar.append(action('Папки чатов',()=>openFolderManager()));
+    syncFolderFilters();
+  }
+  function syncFolderFilters(){
+    if(folderBar)for(const b of folderBar.children)b.setAttribute('aria-pressed',String(Boolean(b.dataset.folder&&b.dataset.folder===folderState.active)));
+    if(filterBar)for(const b of filterBar.children)if(b.dataset.filter)b.setAttribute('aria-pressed',String(!folderState.active&&b.dataset.filter===preferences.filter));
+  }
+  function openFolderManager(focusPeer=null){
+    if(!['list','chat'].includes(mode)||busy||preparingUpload||recording||recordRequest||window.NPCoreAndroidUid!==nativeOwner)return;
+    const g=epoch;closeViewer();
+    const overlay=el('div',undefined,'nt-media-library nt-folder-manager'),head=el('div',undefined,'nt-row'),panel=el('div'),notice=el('div','','nt-meta');
+    const live=()=>active(g)&&viewer===overlay;
+    let available=[],draft=null;
+    head.append(el('strong','Папки чатов'),action('Закрыть папки',closeViewer));
+    overlay.append(head,el('div','Локальные папки NPCore. Один чат может входить в несколько папок. Архив остаётся отдельным.','nt-meta'),notice,panel);
+    viewer=overlay;dialog.append(overlay);
+    function changed(){
+      if(!saveFolders())notice.textContent='Не удалось сохранить папки в памяти устройства.';
+      if(mode==='list'){drawFolders();drawChatRows();}
+    }
+    function listing(){
+      if(!live())return;draft=null;panel.replaceChildren();
+      if(focusPeer){
+        for(const f of folderState.items){
+          const label=el('label',f.name,'nt-folder-member'),cb=el('input');cb.type='checkbox';cb.checked=f.peers.includes(focusPeer);label.prepend(cb);
+          cb.addEventListener('change',()=>{if(!live()||!available.some(c=>c.peer_id===focusPeer))return;f.peers=cb.checked?[...new Set([...f.peers,focusPeer])].slice(0,500):f.peers.filter(p=>p!==focusPeer);cb.checked=f.peers.includes(focusPeer);changed();});panel.append(label);
+        }
+      }else for(const f of folderState.items){
+        const row=el('div',undefined,'nt-item'),buttons=el('div',undefined,'nt-row');
+        row.append(el('strong',f.name),el('div','Чатов: '+f.peers.filter(id=>available.some(c=>c.peer_id===id)).length,'nt-meta'));
+        buttons.append(action('Изменить папку '+f.name,()=>edit(f)),action('Удалить папку '+f.name,()=>{
+          if(!live()||!confirm('Удалить папку «'+f.name+'»? Переписки сохранятся.'))return;
+          folderState.items=folderState.items.filter(v=>v.id!==f.id);
+          if(folderState.active===f.id)folderState.active=null;changed();listing();
+        }));row.append(buttons);panel.append(row);
+      }
+      const add=action('Создать папку',()=>edit(null));add.disabled=folderState.items.length>=20;panel.append(add);
+    }
+    function edit(existing){
+      if(!live())return;
+      draft={existing,peers:new Set(existing?.peers.filter(id=>available.some(c=>c.peer_id===id))||(focusPeer?[focusPeer]:[]))};
+      panel.replaceChildren();
+      const name=el('input');name.className='nt-input';name.maxLength=40;name.placeholder='Название папки';name.value=existing?.name||'';name.setAttribute('aria-label','Название папки');
+      const find=el('input');find.type='search';find.className='nt-input';find.placeholder='Найти чат для папки';
+      const list=el('div'),count=el('div','','nt-meta');
+      function draw(){
+        list.replaceChildren();const q=find.value.trim().toLocaleLowerCase('ru');
+        for(const c of available.filter(c=>String(c.title).toLocaleLowerCase('ru').includes(q))){
+          const label=el('label',c.title,'nt-folder-member'),cb=el('input');cb.type='checkbox';cb.checked=draft.peers.has(c.peer_id);label.prepend(cb);
+          cb.addEventListener('change',()=>{if(!live()||!draft)return;if(cb.checked&&draft.peers.size<500)draft.peers.add(c.peer_id);else if(!cb.checked)draft.peers.delete(c.peer_id);cb.checked=draft.peers.has(c.peer_id);count.textContent='Выбрано: '+draft.peers.size;});list.append(label);
+        }count.textContent='Выбрано: '+draft.peers.size;
+      }
+      find.addEventListener('input',draw);
+      const save=action('Сохранить папку',()=>{
+        if(!live()||!draft)return;const value=cleanFolderName(name.value);
+        if(!value){notice.textContent='Введи название папки.';return;}
+        if(folderState.items.some(f=>f.id!==existing?.id&&f.name.toLocaleLowerCase('ru')===value.toLocaleLowerCase('ru'))){notice.textContent='Папка с таким названием уже существует.';return;}
+        const peers=[...draft.peers].filter(id=>available.some(c=>c.peer_id===id));
+        if(existing){existing.name=value;existing.peers=peers;}else{
+          if(folderState.items.length>=20)return;
+          if(!window.crypto?.getRandomValues){notice.textContent='Не удалось создать идентификатор папки.';return;}
+          const id='f'+Array.from(window.crypto.getRandomValues(new Uint8Array(12)),x=>x.toString(16).padStart(2,'0')).join('');
+          folderState.items.push({id,name:value,peers});
+        }notice.textContent='Папка сохранена.';changed();listing();
+      });
+      const controls=el('div',undefined,'nt-row');controls.append(save,action('Отмена изменений',listing));
+      panel.append(name,controls,find,count,list);draw();
+    }
+    notice.textContent='Загрузка выбранных чатов…';
+    void lists().then(([selected,catalog])=>{
+      if(!live())return;const chosen=new Set(selected.map(v=>v.peer_id).filter(validPeer));
+      available=catalog.filter(c=>chosen.has(c.peer_id));
+      if(focusPeer&&!chosen.has(focusPeer)){notice.textContent='Чат больше не выбран.';return;}
+      notice.textContent='';listing();
+    }).catch(e=>{if(live())notice.textContent=e.message;});
+  }
   const reactions4=['👍','❤️','🔥','😂','😢','👏','🎉','👎','🥰','🤔','🤩','😱','🙏','💯','🤝','😍','😎','💔','😡','👀','😁','🤗','⚡','👌'];
   const comfortKey='personal_v2:'+window.NPCoreAndroidUid+':android-chat-comfort-v1:'+(userChats?'user':'owner');
   let comfort={favorite:'👍',recent:[],positions:{}},positionTimer=null,restoringPosition=false,deliveryPanel=null;
@@ -222,7 +340,9 @@
   let filterBar=null,readInbox=null,selection=new Set(),albumFiles=[],forceDocument=false,searchIndex=-1,markdown=false;
   function setPin(id){preferences.pins=preferences.pins.includes(id)?preferences.pins.filter(x=>x!==id):[id,...preferences.pins].slice(0,500);savePreferences();refreshList();}
   function chatCategory(c){return c.is_saved?'saved':c.kind||(String(c.peer_id).startsWith('-')?'group':'private');}
-  function visibleChat(c){const q=listQuery.trim().toLocaleLowerCase('ru'),f=preferences.filter;return (!q||String(c.title||'Недоступный чат').toLocaleLowerCase('ru').includes(q))&&(f==='archive'?archived.has(c.peer_id):!archived.has(c.peer_id)&&(f==='all'||(f==='unread'?c.unread>0:chatCategory(c)===f)));}
+  function visibleChat(c){const q=listQuery.trim().toLocaleLowerCase('ru'),f=preferences.filter,folder=folderState.items.find(v=>v.id===folderState.active);
+    if(folder)return !archived.has(c.peer_id)&&folder.peers.includes(c.peer_id)&&(!q||String(c.title||'Недоступный чат').toLocaleLowerCase('ru').includes(q));
+    return (!q||String(c.title||'Недоступный чат').toLocaleLowerCase('ru').includes(q))&&(f==='archive'?archived.has(c.peer_id):!archived.has(c.peer_id)&&(f==='all'||(f==='unread'?c.unread>0:chatCategory(c)===f)));}
   function orderChats(a,b){const rank=c=>{const i=preferences.pins.indexOf(c.peer_id);return i<0?10000:i;};const pa=rank(a)-rank(b);if(pa)return pa;const time=c=>Date.parse(c.last_date||'')||0;return time(b)-time(a);}
 
   let currentChat=null,menu=null,searchBox=null,selectedFile=null,readOutbox=null,listQuery='',chatRows=new Map(),listRequest=null,sendButton=null,recordButton=null,fileChip=null,attachButton=null,recordRequest=null,recordedKind=null,videoButton=null,recordPanel=null,preparingUpload=false,windowed=false,pendingSearch=false,localPreviewUrl=null,recordedTrim=null;
@@ -396,7 +516,7 @@
     stopGlobalSearch?.();stopGlobalSearch=null;flushDrafts();epoch++;clearMedia();closeMenu();clearTimeout(olderTimer);clearTimeout(highlightTimer);mode=next;dialog.dataset.mode=next;peer=null;currentChat=null;
     body.replaceChildren();headerAvatar.replaceChildren();delete headerAvatar.dataset.avatarKey;delete headerAvatar.dataset.avatarVisible;clearAvatarTargets();body.className='nt-list nt-enter-'+(next==='chat'?'chat':'list');composer.replaceChildren();searchBar.replaceChildren();searchBar.hidden=true;status.textContent='';stopRecording();releaseLocalPreview();selectedFile=null;recordedKind=null;pendingSearch=false;windowed=false;
     back.hidden=next==='list';settings.hidden=next!=='list';findButton.hidden=next==='settings';menuButton.hidden=next!=='chat';close.hidden=next==='chat';
-    headerAvatar.hidden=true;subtitle.textContent='';down.hidden=true;filterBar?.remove();filterBar=null;selection.clear();albumFiles=[];forceDocument=false;readInbox=null;searchIndex=-1;markdown=false;return epoch;
+    headerAvatar.hidden=true;subtitle.textContent='';down.hidden=true;filterBar?.remove();filterBar=null;folderBar?.remove();folderBar=null;selection.clear();albumFiles=[];forceDocument=false;readInbox=null;searchIndex=-1;markdown=false;return epoch;
   }
   function closeMenu(){if(menu){menu.remove();menu=null;}}
   function openMenu(label,items){
@@ -416,6 +536,8 @@
       {label:'Поиск в переписке',run:()=>{searchBar.hidden=true;toggleSearch();}},
       {label:'К первому непрочитанному',run:firstUnread},
       {label:'Медиа, файлы и ссылки',run:openMediaLibrary},
+      {label:'Добавить в папки',run:()=>openFolderManager(peer)},
+      {label:'Уведомления чата',run:()=>openChatNotifications(currentChat)},
       {label:'Любимая реакция: '+comfort.favorite,run:favoriteMenu},
       {label:'Выделить сообщения',run:()=>{selection.clear();status.textContent='Выбери сообщения через меню каждого сообщения.';}},
       ...(selection.size?[{label:'Переслать выбранные ('+selection.size+')',run:()=>forwardMessage(null,[...selection])},{label:'Снять выделение',run:()=>{selection.clear();syncSelection();}}]:[]),
@@ -452,7 +574,7 @@
   let watchAvailable=false,watchController=null,watchRevision=null,watchGeneration=0,watchTimer=null,watchBackoff=1000,dirty=false,lastRefresh=0;
   function refreshLive(force=false){
     if(!dialog.open||document.hidden||window.NPCoreAndroidUid!==nativeOwner)return;
-    if(viewer?.classList.contains('nt-photo-editor')||viewer?.classList.contains('nt-media-library'))return;
+    if(viewer)return;
     if(force||Date.now()-lastRefresh>=60000)dirty=true;
     if(!dirty)return;
     if(mode==='list'&&listRequest===null){dirty=false;lastRefresh=Date.now();void refreshList();}
@@ -517,7 +639,7 @@
           else{if(chat.last_out){const check=el('span',undefined,'nt-check');drawReceipt(check,chat.last_read===true);check.style.verticalAlign='middle';preview.append(check,document.createTextNode(' Вы: '));}preview.append(document.createTextNode(chat.last_text||'Открыть переписку'));}
           const side=el('div',undefined,'nt-chat-side');side.append(el('div',timeLabel(chat.last_date,true),'nt-chat-time'));if(chat.unread>0)side.append(el('div',String(Math.min(chat.unread,999))+(chat.unread>999?'+':''),'nt-unread'));
           const face=avatar(chat.title,chat.peer_id);button.append(face,main,side);let hold=null,suppress=false;
-          const showActions=()=>{suppress=true;openMenu(chat.title,[{label:pinned?'Открепить чат':'Закрепить чат',run:()=>setPin(chat.peer_id)},{label:'Открыть чат',run:()=>showChat(chat)},{label:'К непрочитанным',run:()=>showChat(chat,true)},...(chats3?[{label:archived.has(chat.peer_id)?'Вернуть из архива':'В архив NPCore',run:async()=>{try{await rpc('archive',{peer:chat.peer_id,enabled:!archived.has(chat.peer_id)});if(active(gen))await refreshList(gen);}catch(e){if(active(gen))report(e);}}}]:[])]);};
+          const showActions=()=>{suppress=true;openMenu(chat.title,[{label:pinned?'Открепить чат':'Закрепить чат',run:()=>setPin(chat.peer_id)},{label:'Открыть чат',run:()=>showChat(chat)},{label:'К непрочитанным',run:()=>showChat(chat,true)},{label:'Добавить в папки',run:()=>openFolderManager(chat.peer_id)},{label:'Уведомления чата',run:()=>openChatNotifications(chat)},...(chats3?[{label:archived.has(chat.peer_id)?'Вернуть из архива':'В архив NPCore',run:async()=>{try{await rpc('archive',{peer:chat.peer_id,enabled:!archived.has(chat.peer_id)});if(active(gen))await refreshList(gen);}catch(e){if(active(gen))report(e);}}}]:[])]);};
           button.oncontextmenu=e=>{e.preventDefault();clearTimeout(hold);showActions();};
           button.addEventListener('pointerdown',e=>{if(e.button===0){suppress=false;hold=setTimeout(showActions,500);}});
           for(const event of ['pointerup','pointercancel','pointerleave','pointermove'])button.addEventListener(event,()=>clearTimeout(hold));
@@ -531,7 +653,7 @@
       body.querySelector('.nt-empty')?.remove();
       if(!ordered.length)body.append(el('p','Добавь нужные диалоги через настройки.','nt-empty nt-item'));
       for(const node of avatarObserved.keys())if(!node.isConnected){avatarObserver?.unobserve(node);avatarObserved.delete(node);}
-      drawChatRows();status.textContent='';
+      drawFolders();drawChatRows();status.textContent='';
     }catch(e){if(active(gen))report(e);}finally{if(listRequest===gen)listRequest=null;}
   }
   async function showList(){
@@ -541,8 +663,8 @@
     searchBar.append(searchBox,icon('close','Закрыть поиск',toggleSearch));
     filterBar=el('div',undefined,'nt-filters');
     const filters=[['all','Все'],['unread','Непрочитанные'],['private','Личные'],['group','Группы'],['channel','Каналы'],['saved','Избранное'],['archive','Архив']];
-    for(const [key,label] of filters){const b=action(label,()=>{preferences.filter=key;savePreferences();for(const n of filterBar.children)n.setAttribute('aria-pressed',String(n.dataset.filter===key));drawChatRows();});b.dataset.filter=key;b.setAttribute('aria-pressed',String(preferences.filter===key));filterBar.append(b);}
-    body.before(filterBar);
+    for(const [key,label] of filters){const b=action(label,()=>{folderState.active=null;saveFolders();preferences.filter=key;savePreferences();syncFolderFilters();drawChatRows();});b.dataset.filter=key;b.setAttribute('aria-pressed',String(preferences.filter===key));filterBar.append(b);}
+    folderBar=el('div',undefined,'nt-folder-filters');body.before(filterBar,folderBar);drawFolders();
     await restoreDrafts(gen);if(active(gen))await refreshList(gen);
     if(active(gen)&&chats3)filterBar.append(action('Поиск сообщений',showGlobalSearch));
   }
@@ -638,7 +760,7 @@
           controls.append(action(chosen?'Убрать':'Добавить',async ev=>{
             const b=ev.currentTarget;b.disabled=true;
             try{await rpc(chosen?'remove':'add',{peer:c.peer_id});if(!active(gen))return;
-              if(chosen){map.delete(c.peer_id);delete comfort.positions[c.peer_id];saveComfort();drafts.delete(c.peer_id);draftPending.delete(c.peer_id);preferences.pins=preferences.pins.filter(x=>x!==c.peer_id);savePreferences();}else map.set(c.peer_id,{peer_id:c.peer_id,notifications:true});draw();
+              if(chosen){map.delete(c.peer_id);forgetFolderPeer(c.peer_id);delete comfort.positions[c.peer_id];saveComfort();drafts.delete(c.peer_id);draftPending.delete(c.peer_id);preferences.pins=preferences.pins.filter(x=>x!==c.peer_id);savePreferences();}else map.set(c.peer_id,{peer_id:c.peer_id,notifications:true});draw();
             }catch(e){if(active(gen)){report(e);b.disabled=false;}}
           }));
           if(chosen&&(!userChats||userNotify)){const lab=el('label',' Уведомления');const cb=el('input');cb.type='checkbox';cb.checked=chosen.notifications;lab.prepend(cb);controls.append(lab);
@@ -653,7 +775,7 @@
         native.append(action('Включить фоновые уведомления',()=>{const result=prompt('NPCore:telegram-notify:v1','on');status.textContent=result==='ok'?'Фоновая проверка включена (обычно от 15 минут).':result==='permission'?'Подтверди разрешение Android.':'Разреши уведомления в настройках Android.';}),
         action('Выключить фоновые уведомления',()=>{prompt('NPCore:telegram-notify:v1','off');status.textContent='Фоновые уведомления выключены.';}));
       }else if(!userChats)native.append(el('p','Для фоновых уведомлений требуется новая версия APK.'));
-      if(userChats)native.append(el('p',userNotify?'Фоновые уведомления не содержат имён или текста; Android проверяет их периодически.':'Для фоновых уведомлений требуется NPCore User 1.0.4.'),action('Отключить Telegram',async()=>{if(!confirm('Отозвать серверную Telegram-сессию NPCore на всех своих устройствах?'))return;try{await rpc('link_disconnect',{confirm:true});if(active(gen)){if(userNotify)try{prompt('NPCore:telegram-notify:v1','off');}catch(_){}drafts.clear();draftPending.clear();retryKeys.clear();retryCreated.clear();comfort.positions={};saveComfort();void showUserLink();}}catch(e){if(active(gen))report(e);}}));
+      if(userChats)native.append(el('p',userNotify?'Фоновые уведомления не содержат имён или текста; Android проверяет их периодически.':'Для фоновых уведомлений требуется NPCore User 1.0.4.'),action('Отключить Telegram',async()=>{if(!confirm('Отозвать серверную Telegram-сессию NPCore на всех своих устройствах?'))return;try{await rpc('link_disconnect',{confirm:true});if(active(gen)){if(userNotify)try{prompt('NPCore:telegram-notify:v1','off');}catch(_){}drafts.clear();draftPending.clear();retryKeys.clear();retryCreated.clear();comfort.positions={};saveComfort();folderState={items:[],active:null};saveFolders();void showUserLink();}}catch(e){if(active(gen))report(e);}}));
       if(privacyAvailable)body.append(privacyPanel(gen));body.append(native,find,list);draw();status.textContent='Убрать чат из NPCore — не значит удалить его в Telegram.';
     }catch(e){if(active(gen))report(e);}
   }
