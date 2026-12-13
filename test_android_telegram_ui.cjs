@@ -12,7 +12,7 @@ function setup(owner=true,attachments=[],options={}){
   const nativePrompts=[];if(options.nativePrivacy)w.prompt=(name,value)=>{nativePrompts.push([name,value]);return 'ok';};
   if(options.outgoing){Object.defineProperty(w.crypto,'subtle',{value:require('node:crypto').webcrypto.subtle});w.TextEncoder=TextEncoder;}
   let privacy={read_lock:false,hide_previews:false,notifications:'hidden',...(options.privacy||{})};
-  let revision='a'.repeat(32),watchPending=null,failOnce=!!options.failOnce;const receipts=new Set();
+  let revision='a'.repeat(32),watchPending=null,failOnce=!!options.failOnce,failUploadOnce=!!options.failUploadOnce;const receipts=new Set();
   function updateRevision(){revision=revision==='a'.repeat(32)?'b'.repeat(32):'a'.repeat(32);if(watchPending){const resolve=watchPending;watchPending=null;resolve({revision});}}
   const savedDrafts={},archived=new Set();let selected=[], messages=[{id:10,text:'<img src=x onerror=alert(1)>',out:false,date:'2026-12-11T12:00:00Z',sender_id:'11',media:false},...attachments];
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
@@ -57,7 +57,8 @@ function setup(owner=true,attachments=[],options={}){
     if(req.op==='send'){if(req.request_id)receipts.add(req.request_id);const mid=Math.max(...messages.map(x=>x.id))+1;const original=messages.find(x=>x.id===req.reply_to);messages=[...messages,{id:mid,text:req.text,out:true,date:null,media:false,reply_to:req.reply_to,reply_preview:original?{id:original.id,text:original.text,out:original.out}:undefined}];}
     if(req.op==='send'&&failOnce){failOnce=false;return {ok:false,status:503};}
     if(req.op==='send'){if(options.beforeSendAck)await options.beforeSendAck(req);if(options.sendAck)data={message:messages.at(-1)};}
-    if(req.op==='upload'){messages=[...messages,{id:Math.max(...messages.map(x=>x.id))+1,text:req.text,out:true,date:null,media:true,attachment:{name:req.name,size:3,mime:'application/octet-stream'},base64:req.base64}];}
+    if(req.op==='upload'&&req.request_id&&receipts.has(req.request_id))return {ok:true,json:async()=>({ok:true,deduplicated:true})};
+    if(req.op==='upload'){if(req.request_id)receipts.add(req.request_id);messages=[...messages,{id:Math.max(...messages.map(x=>x.id))+1,text:req.text,out:true,date:null,media:true,attachment:{name:req.name,size:3,mime:'application/octet-stream'},base64:req.base64}];if(failUploadOnce){failUploadOnce=false;return {ok:false,status:503};}}
     if(req.op==='edit'){messages=messages.map(x=>x.id===req.message_id?{...x,text:req.text}:x);}
     if(req.op==='delete'){messages=messages.filter(x=>x.id!==req.message_id);}
     return {ok:true,json:async()=>JSON.parse(JSON.stringify(data))};
@@ -821,4 +822,36 @@ test('Chats 4 pending state is visible until acknowledgment and stale account ca
     other.w.NPCoreAndroidUid=99;await other.press('Повторить безопасно',card);
     assert.equal(other.calls.filter(x=>x.op==='send').length,1);
   }finally{other.dom.window.close();}
+});
+
+test('Chats 4 attachment retry retains exact bytes, identity and caption until confirmation',async()=>{
+  for(const userChats of [false,true]){
+    const ctx=setup(true,[],{outgoing:true,userChats,linkState:'connected',failUploadOnce:true});const {dom,w,press,calls}=ctx;
+    try{
+      await openRecordingChat(ctx);
+      const file=w.document.querySelector('input[type=file]');
+      Object.defineProperty(file,'files',{value:[new w.File(['abc'],'retry.txt',{type:'text/plain'})],configurable:true});
+      file.dispatchEvent(new w.Event('change'));
+      const input=w.document.querySelector('textarea');input.value='caption';input.dispatchEvent(new w.Event('input'));
+      await press('Отправить файл');
+      for(let i=0;i<30&&!w.document.querySelector('.nt-delivery-card[data-delivery="uncertain"]');i++)await new Promise(r=>setTimeout(r,5));
+      const card=w.document.querySelector('.nt-delivery-card[data-delivery="uncertain"]');assert.ok(card);
+      assert.ok(card.textContent.includes('retry.txt'));assert.equal(input.value,'caption');
+      await press('Повторить безопасно',card);
+      for(let i=0;i<30&&w.document.querySelector('.nt-delivery-card');i++)await new Promise(r=>setTimeout(r,5));
+      const uploads=calls.filter(x=>x.op==='upload');assert.equal(uploads.length,2);
+      assert.deepEqual(uploads[0],uploads[1]);assert.equal(uploads[0].base64,'YWJj');
+      assert.equal(input.value,'');assert.equal(w.document.querySelector('.nt-file-chip').hidden,true);
+      assert.equal(w.document.querySelector('.nt-delivery-card'),null);
+    }finally{dom.window.close();}
+  }
+});
+test('Chats 4 does not restore another account or variant history position',async()=>{
+  const pos={favorite:'🔥',recent:['🔥'],positions:{'11':{id:10,last:10,offset:0,at:Date.now()}}};
+  const ctx=setup(true,[],{seedStorage:{'personal_v2:99:android-chat-comfort-v1:owner':pos,'personal_v2:42:android-chat-comfort-v1:user':pos}});const {dom,w,press,calls}=ctx;
+  try{
+    await openRecordingChat(ctx);await press('Меню чата');
+    assert.ok([...w.document.querySelectorAll('button')].some(b=>b.textContent==='Любимая реакция: 👍'));
+    assert.ok(!calls.some(x=>x.op==='history'&&x.offset>0));
+  }finally{dom.window.close();}
 });
