@@ -77,7 +77,7 @@
 #npcore-miniapp body[data-np-ux] :is(#np-next-toolbar,#np-next-pins) button{min-width:0;max-width:100%;box-sizing:border-box;min-height:var(--np-nav-height,44px)!important;font-size:var(--np-nav-font,14px)!important;padding:6px 9px!important;white-space:normal;overflow-wrap:anywhere;line-height:1.25}
 #npcore-miniapp body[data-np-ux] #np-next-toolbar button{flex:1 1 0}
 #npcore-miniapp body[data-np-ux] #np-next-pins button{flex:0 1 auto;display:inline-flex;align-items:center;justify-content:center;gap:5px}
-#npcore-miniapp body[data-np-ux] #np-next-pins button[aria-pressed=true]{--np-control-background:var(--np-nav-accent,var(--btn));--np-control-foreground:#fff;border-color:var(--np-nav-accent,var(--btn));background:var(--np-nav-accent,var(--btn))!important;color:white!important}
+#npcore-miniapp body[data-np-ux] #np-next-pins button[aria-pressed=true]{--np-control-background:var(--np-nav-accent,var(--btn));--np-control-foreground:var(--np-nav-accent-fg,var(--btn-text,#fff));border-color:var(--np-nav-accent,var(--btn));background:var(--np-nav-accent,var(--btn))!important;color:var(--np-nav-accent-fg,var(--btn-text,#fff))!important}
 #npcore-miniapp body[data-np-ux] .np-nav-count{display:inline-flex;justify-content:center;align-items:center;flex:none;border-radius:20px;min-width:18px;padding:2px 5px;background:var(--np-nav-accent,#315c90);color:#fff;font-size:11px;line-height:1.3;font-variant-numeric:tabular-nums}
 #npcore-miniapp body[data-np-ux] .np-nav-count[hidden]{display:none!important}
 #npcore-miniapp body[data-np-ux="compact"] #np-next-toolbar{gap:5px;padding:5px 0 7px}
@@ -86,6 +86,8 @@
 #npcore-miniapp body[data-np-ux="compact"] #today-timer-host .tm-box{padding:7px;margin:6px 0}
 #npcore-miniapp body[data-np-ux="compact"] #today-quick-entry{gap:5px;margin:5px 0}
 #npcore-miniapp body[data-np-ux="compact"] #today-quick-entry>:is(#np-actions-trigger,#np-next-continue){grid-column:auto!important;min-width:0;min-height:var(--np-nav-height,44px)!important;padding:5px 8px!important;font-size:var(--np-nav-font,14px)!important}
+#npcore-miniapp body[data-np-ux="compact"] #today-quick-entry:has(#np-next-continue[hidden]) #np-actions-trigger{grid-column:1/-1!important}
+#npcore-miniapp body[data-np-ux] :is(#np-next-toolbar,#np-next-pins) button:focus-visible{outline:2px solid var(--np-nav-accent,var(--link));outline-offset:2px}
 #npcore-miniapp body[data-np-ux="compact"] #workspace-today-settings{margin:0 0 5px;min-height:var(--np-nav-height,44px)!important;padding:5px 8px!important;font-size:var(--np-nav-font,14px)!important}
 #npcore-miniapp body[data-np-ux] :is(.today-card,.card) :is(.text,.todo-text,.rem-text),#npcore-miniapp body[data-np-ux] .today-list-label{font-size:var(--np-record-font,15px)!important}
 #np-ux-sheet .np-ux-field{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:9px 0;min-height:44px}
@@ -701,7 +703,7 @@
   const ACCENTS={blue:'#315c90',purple:'#69489b',green:'#246e58',orange:'#a04d18'};
   const ownerId=()=>String(androidOwner()??window.Telegram?.WebApp?.initDataUnsafe?.user?.id??'');
   function loadPref(key,fallback){try{const raw=store()?.getItem(key);return raw==null?fallback:JSON.parse(raw);}catch(_){return fallback;}}
-  function savePref(key,value){const personal=store();if(!personal)throw Error('storage');personal.setItem(key,JSON.stringify(value));}
+  function savePref(key,value){const personal=store(),raw=JSON.stringify(value);if(!personal||!ownerId())throw Error('storage');personal.setItem(key,raw);if(personal.getItem(key)!==raw)throw Error('storage');}
   function cleanUX(value){
     const x=value&&typeof value==='object'?value:{};
     const select=(key,values)=>values.includes(x[key])?x[key]:UX_DEFAULT[key];
@@ -716,8 +718,8 @@
     body.style.setProperty('--np-nav-height',a.buttons==='large'?'54px':a.density==='compact'?'44px':'48px');
     body.style.setProperty('--np-nav-font',({normal:14,large:16,xlarge:18}[a.text])+'px');
     body.style.setProperty('--np-record-font',({normal:15,large:17,xlarge:19}[a.text])+'px');
-    if(a.accent==='theme')body.style.removeProperty('--np-nav-accent');
-    else body.style.setProperty('--np-nav-accent',ACCENTS[a.accent]);
+    if(a.accent==='theme'){body.style.removeProperty('--np-nav-accent');body.style.removeProperty('--np-nav-accent-fg');}
+    else{body.style.setProperty('--np-nav-accent',ACCENTS[a.accent]);body.style.setProperty('--np-nav-accent-fg','#fff');}
     N.refreshContinue?.();renderCounts();
   }
   function pinKey(){return 'ux_pinned_tabs_v1';}
@@ -725,7 +727,7 @@
   function localPins(){return cleanPins(loadPref(pinKey(),null))??['today','reminders','todos','calendar'];}
   function syncPins(){return loadPref(SYNC_KEY,false)===true;}
   function pinIds(){const shared=loadPref(SHARED_KEY,null);return syncPins()&&shared?.owner===ownerId()&&cleanPins(shared.pins)||localPins();}
-  let countsOwner='',navCounts={},countsAt=0,chatCount=null,chatCountAt=0,countsBusy=false,lastCounts=0,countsSeq=0,syncBusyPins=false,lastPinsRead=0;
+  let countsOwner='',navCounts={},countsAt=0,chatCount=null,chatCountAt=0,countsBusy=false,lastCounts=0,countsSeq=0,syncBusyPins=false,lastPinsRead=0,pinReadSequence=0;
   function resetCounters(){const current=ownerId();if(countsOwner!==current){countsOwner=current;navCounts={};countsAt=0;chatCount=null;chatCountAt=0;lastCounts=0;lastPinsRead=0;countsSeq++;}}
   const countTitles={todos:'Незавершённые задачи',reminders:'Просроченные активные напоминания',shared:'Оставшиеся покупки в общих списках','android-telegram':'Непрочитанные сообщения выбранных чатов (последняя загрузка)'};
   function renderCounts(){
@@ -738,11 +740,11 @@
       if(!badge)continue;
       const n=id==='android-telegram'?(Date.now()-chatCountAt<300000?chatCount:null):(Date.now()-countsAt<300000?navCounts[id]:null);
       const shown=enabled&&Number.isSafeInteger(n)&&n>0;
-      badge.hidden=!shown;if(shown){badge.textContent=n>999?'999+':String(n);badge.title=countTitles[id]+': '+n;badge.setAttribute('aria-label',badge.title);}
+      badge.hidden=!shown;if(shown){const value=n>999?'999+':String(n);if(badge.textContent!==value)badge.textContent=value;badge.title=countTitles[id]+': '+n;badge.setAttribute('aria-label',badge.title);}else{badge.textContent='';badge.removeAttribute('title');badge.removeAttribute('aria-label');}
     }
   }
   N.updateChatUnread=function(uid,n){
-    resetCounters();if(String(uid)!==ownerId()||androidOwner()===null)return;
+    resetCounters();if(String(uid)!==ownerId()||androidOwner()===null){renderCounts();return;}
     chatCount=Number.isSafeInteger(n)&&n>=0?n:null;chatCountAt=Date.now();renderCounts();
   };
   async function refreshCounts(force=false){
@@ -766,11 +768,12 @@
   }
   async function pullPins(force=false){
     resetCounters();const owner=ownerId();
-    if(!owner||!syncPins()||syncBusyPins||document.hidden||navigator.onLine===false||typeof fetch!=='function'||(!force&&Date.now()-lastPinsRead<60000))return;
-    syncBusyPins=true;lastPinsRead=Date.now();
-    try{const d=await readShared();if(owner!==ownerId()||!syncPins()||!d.revision)return;
+    if(!owner||!syncPins()||syncBusyPins||document.hidden||document.getElementById('np-ux-sheet')?.open||navigator.onLine===false||typeof fetch!=='function'||(!force&&Date.now()-lastPinsRead<60000))return;
+    syncBusyPins=true;lastPinsRead=Date.now();const seq=++pinReadSequence;
+    try{const d=await readShared();if(owner!==ownerId()||seq!==pinReadSequence||!syncPins()||!d.revision||document.getElementById('np-ux-sheet')?.open)return;
+      const saved=loadPref(SHARED_KEY,null);if(saved?.owner===owner&&saved.revision>d.revision)return;
       savePref(SHARED_KEY,{owner,pins:d.pins,revision:d.revision});N.refreshPins();
-    }catch(_){}finally{syncBusyPins=false;}
+    }catch(_){}finally{if(seq===pinReadSequence)syncBusyPins=false;}
   }
   N.refreshNavigation=function(){if(!window.document)return;applyAppearance();N.refreshPins();void refreshCounts();void pullPins();};
   N.refreshPins=function(){
@@ -908,13 +911,15 @@
   };
   N.configurePins=function(){
     const owner=ownerId(),sheet=actionDialog('Быстрые вкладки'),ids=pinIds().filter(id=>availableTabs().some(b=>b.dataset.tab===id)),list=make('div');
+    pinReadSequence++;syncBusyPins=false;
     const count=make('p');count.setAttribute('role','status');
     const modeRow=make('label',null,'np-ux-field'),sync=make('input');sync.type='checkbox';sync.checked=syncPins();sync.setAttribute('aria-label','Общий набор на всех устройствах');
     modeRow.append(make('span','Общий набор на всех устройствах'),sync);
     const remoteStatus=make('p','','np-ux-note');remoteStatus.setAttribute('aria-live','polite');
     const load=make('button','Загрузить общий набор');load.type='button';load.hidden=!sync.checked;
     const appearanceButton=make('button','Оформление');appearanceButton.type='button';appearanceButton.onclick=()=>N.configureAppearance();
-    let remote=null,loading=false,saving=false,sequence=0;
+    let remote=null,loading=false,saving=false,sequence=0,mustLoad=false;
+    const cachedAtOpen=loadPref(SHARED_KEY,null),wasSynced=syncPins();
     let localDraft=localPins().filter(id=>availableTabs().some(b=>b.dataset.tab===id));
     const alive=()=>sheet.isConnected&&sheet.open&&owner===ownerId();
     function draw(){
@@ -932,35 +937,36 @@
     const save=make('button','Сохранить');save.type='button';
     function controls(){
       sync.disabled=saving;appearanceButton.disabled=saving;load.hidden=!sync.checked;load.disabled=saving||loading||!remote||!remote.revision;
-      save.disabled=saving||(sync.checked&&(loading||!remote));
+      save.disabled=saving||(sync.checked&&(loading||!remote||mustLoad));
     }
     async function read(){
       const seq=++sequence;loading=true;remote=null;remoteStatus.textContent='Загрузка общего набора…';controls();
       try{
         const data=await readShared();if(!alive()||seq!==sequence||!sync.checked)return;remote=data;
-        remoteStatus.textContent=data.revision?'Сохранение заменит общий набор. Чтобы использовать серверный вариант, нажми «Загрузить общий набор».':'Общий набор ещё не создан. Сохранение опубликует выбранные разделы.';
+        mustLoad=mustLoad||(wasSynced&&data.revision>0&&(cachedAtOpen?.owner!==owner||cachedAtOpen.revision!==data.revision));
+        remoteStatus.textContent=mustLoad?'Набор изменился на другом устройстве. Загрузи актуальный вариант перед сохранением.':data.revision?'Сохранение заменит общий набор. Чтобы использовать серверный вариант, нажми «Загрузить общий набор».':'Общий набор ещё не создан. Сохранение опубликует выбранные разделы.';
       }catch(_){if(alive()&&seq===sequence)remoteStatus.textContent='Нет связи с сервером. Локальный режим остаётся доступен.';}
       finally{if(seq===sequence){loading=false;if(alive())controls();}}
     }
     sync.onchange=()=>{
       if(sync.checked){localDraft=[...ids];void read();}
-      else{sequence++;loading=false;remote=null;ids.splice(0,ids.length,...localDraft);remoteStatus.textContent='Закрепления только на этом устройстве.';draw();}
+      else{sequence++;loading=false;remote=null;mustLoad=false;ids.splice(0,ids.length,...localDraft);remoteStatus.textContent='Закрепления только на этом устройстве.';draw();}
       controls();
     };
-    load.onclick=()=>{if(!remote||!alive()||saving)return;ids.splice(0,ids.length,...remote.pins.filter(id=>availableTabs().some(b=>b.dataset.tab===id)));draw();remoteStatus.textContent='Загружен общий набор. Нажми «Сохранить».';};
+    load.onclick=()=>{if(!remote||!alive()||saving)return;ids.splice(0,ids.length,...remote.pins.filter(id=>availableTabs().some(b=>b.dataset.tab===id)));mustLoad=false;draw();controls();remoteStatus.textContent='Загружен общий набор. Нажми «Сохранить».';};
     save.onclick=async()=>{
       if(!alive()){sheet.close();notify('Аккаунт изменился');return;}
       const selected=ids.filter(id=>availableTabs().some(b=>b.dataset.tab===id)).slice(0,PIN_LIMIT);
       if(!sync.checked){
         try{savePref(pinKey(),selected);savePref(SYNC_KEY,false);N.refreshPins();sheet.close();}catch(_){notify('Не удалось сохранить настройки');}return;
       }
-      if(!remote||saving)return;
-      saving=true;syncBusyPins=true;controls();draw();remoteStatus.textContent='Сохраняю общий набор…';
+      if(!remote||saving||mustLoad)return;
+      saving=true;pinReadSequence++;syncBusyPins=true;controls();draw();remoteStatus.textContent='Сохраняю общий набор…';
       try{
         const {response,data}=await navFetch('/api/ui_prefs/navigation',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({pins:selected,revision:remote.revision})});
         if(!alive())return;
         if(response.status===409){
-          remote=null;remoteStatus.textContent='Набор изменился на другом устройстве. Загрузи актуальный вариант.';saving=false;controls();draw();void read();return;
+          remote=null;mustLoad=true;remoteStatus.textContent='Набор изменился на другом устройстве. Загрузи актуальный вариант.';saving=false;controls();draw();void read();return;
         }
         if(!response.ok||!validShared(data))throw Error('save');
         savePref(SHARED_KEY,{owner,pins:data.pins,revision:data.revision});savePref(SYNC_KEY,true);N.refreshPins();sheet.close();
