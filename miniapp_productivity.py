@@ -164,6 +164,12 @@ class Store:
                   id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL,
                   kind TEXT NOT NULL, threshold INTEGER NOT NULL,
                   enabled INTEGER NOT NULL DEFAULT 1);
+                CREATE TABLE IF NOT EXISTS np_rule_actions (
+                  uid INTEGER NOT NULL, rule_id INTEGER NOT NULL, action TEXT NOT NULL,
+                  PRIMARY KEY(uid,rule_id));
+                CREATE TABLE IF NOT EXISTS np_rule_reminders (
+                  uid INTEGER NOT NULL, rule_id INTEGER NOT NULL, day TEXT NOT NULL,
+                  PRIMARY KEY(uid,rule_id,day));
                 CREATE TABLE IF NOT EXISTS np_financial_goals (
                   id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL,
                   title TEXT NOT NULL, target_cents INTEGER NOT NULL,
@@ -383,7 +389,9 @@ class Store:
     def rule_list(self, uid):
         with closing(self.connect()) as c:
             rules = [dict(r) for r in c.execute(
-                "SELECT id,kind,threshold,enabled FROM np_rules WHERE uid=? ORDER BY id DESC",
+                "SELECT r.id,r.kind,r.threshold,r.enabled,COALESCE(a.action,'journal') AS action "
+                "FROM np_rules r LEFT JOIN np_rule_actions a ON a.uid=r.uid AND a.rule_id=r.id "
+                "WHERE r.uid=? ORDER BY r.id DESC",
                 (uid,))]
             events = [dict(r) for r in c.execute(
                 "SELECT rule_id,message,created_ts FROM np_rule_events "
@@ -400,8 +408,9 @@ class Store:
             kind == "daily_summary" and not 0 <= threshold < 1440):
             raise ValueError("Неверное условие")
 
-    def add_rule(self, uid, kind, threshold, enabled=True):
+    def add_rule(self, uid, kind, threshold, enabled=True, action="journal"):
         self.validate_rule(kind, threshold)
+        self.validate_action(action)
         if type(enabled) is not bool:
             raise ValueError("Неверное состояние правила")
         with closing(self.connect()) as c, c:
@@ -411,16 +420,27 @@ class Store:
             cur = c.execute(
                 "INSERT INTO np_rules(uid,kind,threshold,enabled) VALUES(?,?,?,?)",
                 (uid, kind, threshold, int(enabled)))
+            c.execute("INSERT INTO np_rule_actions(uid,rule_id,action) VALUES(?,?,?)", (uid, cur.lastrowid, action))
         return cur.lastrowid
 
-    def edit_rule(self, uid, rule_id, kind, threshold):
+    @staticmethod
+    def validate_action(action):
+        if action not in ("journal", "private_reminder"):
+            raise ValueError("Неизвестное действие")
+
+    def edit_rule(self, uid, rule_id, kind, threshold, action=None):
         positive_id(rule_id, "правила")
         self.validate_rule(kind, threshold)
+        if action is not None:
+            self.validate_action(action)
         with closing(self.connect()) as c, c:
             if not c.execute(
                 "UPDATE np_rules SET kind=?,threshold=? WHERE uid=? AND id=?",
                 (kind, threshold, uid, rule_id)).rowcount:
                 raise LookupError("Правило не найдено")
+            if action is not None:
+                c.execute("INSERT INTO np_rule_actions(uid,rule_id,action) VALUES(?,?,?) "
+                          "ON CONFLICT(uid,rule_id) DO UPDATE SET action=excluded.action", (uid, rule_id, action))
 
     def set_rule_enabled(self, uid, rule_id, enabled):
         positive_id(rule_id, "правила")
@@ -442,6 +462,8 @@ class Store:
                 raise LookupError("Правило не найдено")
             c.execute("DELETE FROM np_rule_events WHERE uid=? AND rule_id=?",
                       (uid, rule_id))
+            c.execute("DELETE FROM np_rule_actions WHERE uid=? AND rule_id=?", (uid, rule_id))
+            c.execute("DELETE FROM np_rule_reminders WHERE uid=? AND rule_id=?", (uid, rule_id))
 
     def scheduled_users(self):
         with closing(self.connect()) as c:
@@ -487,21 +509,45 @@ class Store:
         today = valid_day(today or now.date().isoformat()).isoformat()
         with closing(self.connect()) as c:
             rules = c.execute(
-                "SELECT id,kind,threshold FROM np_rules WHERE uid=? AND enabled=1",
+                "SELECT r.id,r.kind,r.threshold,COALESCE(a.action,'journal') AS action "
+                "FROM np_rules r LEFT JOIN np_rule_actions a ON a.uid=r.uid AND a.rule_id=r.id "
+                "WHERE r.uid=? AND r.enabled=1",
                 (uid,)).fetchall()
             if not rules:
                 return 0
             budgets = self.budgets(uid, today[:7]) if any(r["kind"] == "budget_percent" for r in rules) else []
             tasks = self.env["_record_features"].collection(uid, "todo") if any(r["kind"] != "budget_percent" for r in rules) else []
             fired = 0
+            wake = False
             with c:
                 for rule in rules:
+                    fresh = []
                     for key, msg in self.rule_candidates(rule["kind"], rule["threshold"], today, minute, budgets, tasks):
-                        fired += c.execute(
+                        inserted = c.execute(
                             "INSERT OR IGNORE INTO np_rule_events "
                             "(uid,rule_id,event_key,message,created_ts) "
-                            "SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM np_rules WHERE uid=? AND id=? AND enabled=1 AND kind=? AND threshold=?)",
-                            (uid, rule["id"], key, msg, int(now.timestamp()), uid, rule["id"], rule["kind"], rule["threshold"])).rowcount
+                            "SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM np_rules WHERE uid=? AND id=? AND enabled=1 AND kind=? AND threshold=? "
+                            "AND COALESCE((SELECT action FROM np_rule_actions WHERE uid=? AND rule_id=?),'journal')=?)",
+                            (uid, rule["id"], key, msg, int(now.timestamp()), uid, rule["id"], rule["kind"], rule["threshold"], uid, rule["id"], rule["action"])).rowcount
+                        if inserted:
+                            fresh.append(msg)
+                            fired += 1
+                    if fresh and rule["action"] == "private_reminder":
+                        reserved = c.execute("INSERT OR IGNORE INTO np_rule_reminders(uid,rule_id,day) VALUES(?,?,?)",
+                                             (uid, rule["id"], today)).rowcount
+                        if reserved:
+                            positive_id(uid, "пользователя")
+                            text = "Автоматизация MiniApp: " + "; ".join(fresh[:5])
+                            if len(fresh) > 5:
+                                text += f"; ещё событий: {len(fresh)-5}"
+                            ts = int(now.timestamp())
+                            c.execute("INSERT INTO reminders(chat_id,user_id,thread_id,text,kind,interval_seconds,"
+                                      "weekday_time_hhmm,next_run_utc_ts,enabled,created_at_utc_ts,source) "
+                                      "VALUES(?,?,NULL,?,'once',NULL,NULL,?,1,?,'tg')",
+                                      (uid, uid, text[:1000], ts + 30, ts))
+                            wake = True
+            if wake and callable(self.env.get("_wake_bot")):
+                self.env["_wake_bot"]()
             return fired
 
     @staticmethod
@@ -843,7 +889,7 @@ def register(app, env):
     async def rule_create(request: Request, body: dict):
         user = uid(request)
         try:
-            rule_id = store.add_rule(user, body.get("kind"), body.get("threshold"), body.get("enabled", True))
+            rule_id = store.add_rule(user, body.get("kind"), body.get("threshold"), body.get("enabled", True), body.get("action", "journal"))
             return {"ok": True, "id": rule_id}
         except ValueError as exc:
             return fail(exc)
@@ -860,7 +906,7 @@ def register(app, env):
     @app.put("/api/productivity/rules/{rule_id}")
     async def rule_edit(rule_id: int, request: Request, body: dict):
         try:
-            store.edit_rule(uid(request), rule_id, body.get("kind"), body.get("threshold"))
+            store.edit_rule(uid(request), rule_id, body.get("kind"), body.get("threshold"), body.get("action"))
             return {"ok": True}
         except (ValueError, LookupError) as exc:
             return fail(exc)
