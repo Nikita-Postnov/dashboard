@@ -182,7 +182,7 @@ def register(app, ns):
                 "edit": {"peer", "text", "message_id", "format"},
                 "read": {"peer", "message_id"},
                 "delete": {"peer", "message_id", "confirm"},
-                "upload": {"peer", "name", "base64", "text", "voice", "reply_to", "force_document", "request_id", "capture"},
+                "upload": {"peer", "name", "base64", "text", "voice", "reply_to", "force_document", "request_id", "capture", "trim"},
                 "album": {"peer", "files", "text", "reply_to", "request_id"},
                 "first_unread": {"peer"},
                 "react": {"peer", "message_id", "emoji"},
