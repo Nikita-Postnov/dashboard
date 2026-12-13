@@ -24,7 +24,17 @@ MAX_REQUEST = 12 * 1024 * 1024
 MAX_RESPONSE = 12 * 1024 * 1024
 
 
-def normalize_capture(raw, name, kind):
+def capture_trim(value, kind):
+    if kind not in ("audio", "video") or type(value) is not dict or set(value) != {"start_ms", "end_ms"}:
+        raise ValueError("Invalid recording interval")
+    start, end = value["start_ms"], value["end_ms"]
+    limit = 121000 if kind == "audio" else 46000
+    if type(start) is not int or type(end) is not int or not 0 <= start < end <= limit or end-start < 500:
+        raise ValueError("Invalid recording interval")
+    return start, end
+
+
+def normalize_capture(raw, name, kind, trim=None):
     """Bounded local conversion of browser media; no persistent files or network inputs."""
     if kind not in ("audio", "video"):
         raise ValueError()
@@ -45,16 +55,20 @@ def normalize_capture(raw, name, kind):
         demux = "mov"
     if not 0 < len(raw) <= MAX_FILE:
         raise ValueError()
+    interval = capture_trim(trim, kind) if trim is not None else None
+    limit = (interval[1]-interval[0])/1000 if interval else (120 if kind=="audio" else 45)
     fd = os.memfd_create("npcore-capture", os.MFD_CLOEXEC)
     try:
         args = ["/usr/bin/ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
                 "-protocol_whitelist", "pipe", "-threads", "1", "-f", demux, "-i", "pipe:0",
                 "-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn", "-filter_threads", "1",
                 "-map", "0:a:0"]
+        if interval:
+            args += ["-ss", f"{interval[0]/1000:.3f}"]
         if kind == "audio":
-            args += ["-vn", "-t", "120", "-ac", "1", "-ar", "48000", "-c:a", "libopus", "-b:a", "48k", "-f", "ogg"]
+            args += ["-vn", "-t", str(limit), "-ac", "1", "-ar", "48000", "-c:a", "libopus", "-b:a", "48k", "-f", "ogg"]
         else:
-            args += ["-map", "0:v:0", "-t", "45", "-vf", "crop=min(iw\\,ih):min(iw\\,ih),scale=384:384,setsar=1,fps=20",
+            args += ["-map", "0:v:0", "-t", str(limit), "-vf", "crop=min(iw\\,ih):min(iw\\,ih),scale=384:384,setsar=1,fps=20",
                      "-c:v", "libx264", "-threads", "1", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
                      "-b:v", "550k", "-maxrate", "650k", "-bufsize", "1300k",
                      "-c:a", "aac", "-b:a", "64k", "-ac", "1", "-movflags", "+faststart", "-f", "mp4"]
@@ -75,6 +89,8 @@ def normalize_capture(raw, name, kind):
         duration=float(info["format"]["duration"])
         if not 0 < duration <= (121 if kind=="audio" else 46):
             raise ValueError()
+        if interval and not max(0.01, limit-0.25) <= duration <= limit+0.25:
+            raise ValueError("Recording interval outside source")
         streams=info["streams"]
         if kind=="audio":
             if len(streams)!=1 or streams[0]["codec_name"]!="opus" or not data.startswith(b"OggS"):
@@ -711,6 +727,9 @@ class Bridge:
             caption, voice = req.get("text", ""), req.get("voice", False)
             force_document = req.get("force_document", False)
             capture = req.get("capture")
+            trim = req.get("trim")
+            if "trim" in req:
+                capture_trim(trim, capture)
             if capture not in (None, "audio", "video") or (capture is not None and (voice or force_document)) or (capture=="video" and isinstance(caption,str) and caption.strip()):
                 raise ValueError()
             if type(force_document) is not bool or (voice and force_document):
@@ -735,7 +754,7 @@ class Bridge:
                 raise Denied()
             extra = {}
             if capture:
-                raw, duration = await asyncio.to_thread(normalize_capture, raw, name, capture)
+                raw, duration = await asyncio.to_thread(normalize_capture, raw, name, capture, trim) if trim is not None else await asyncio.to_thread(normalize_capture, raw, name, capture)
                 from telethon.tl.types import DocumentAttributeAudio, DocumentAttributeVideo
                 if capture == "audio":
                     name, voice = "voice.ogg", True
