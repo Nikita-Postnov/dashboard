@@ -460,7 +460,7 @@
     avatarSession++;avatarObserver?.disconnect();avatarObserved.clear();avatarJobs.clear();avatarCache.clear();headerAvatar.replaceChildren();delete headerAvatar.dataset.avatarKey;
   }
   const nearBottom=()=>body.scrollHeight-body.scrollTop-body.clientHeight<110;
-  function syncDown(){down.hidden=mode!=='chat'||Boolean(recordedKind)||(!windowed&&nearBottom());down.style.bottom=(composer.offsetHeight+12)+'px';}
+  function syncDown(){down.hidden=mode!=='chat'||Boolean(recordedKind)||(!windowed&&nearBottom());const bottom=(composer.offsetHeight+12)+'px';if(down.style.bottom!==bottom)down.style.bottom=bottom;}
   body.addEventListener('scroll',()=>{syncDown();queuePosition();if(!restoringPosition&&mode==='chat'&&body.scrollTop<65&&oldest&&more&&!more.hidden&&!busy){clearTimeout(olderTimer);olderTimer=setTimeout(()=>{if(mode==='chat'&&body.scrollTop<65&&!busy)history({older:true});},180);}});
   function rpcError(code){
     const error=Error(code===409?'Статус отправки не подтверждён. Проверь историю; повтор с тем же идентификатором не отправит сообщение дважды.':code===401?'Подключи NPCore заново':code===403?'Доступ запрещён':code===413?'Файл слишком большой':code===428?'Подключи свой Telegram':code===429?'Сервис занят. Повтори позже.':code===422?'Некорректные данные или неподдерживаемый файл':'Telegram временно недоступен');error.status=code;return error;
@@ -530,20 +530,25 @@
       clearTimeout(timeout);controller.signal.removeEventListener('abort',abortListener);signal?.removeEventListener('abort',relay);scopedControllers.delete(controller);
     }
   }
+  let probingConnection=false;
+  async function probeConnection(){
+    if(probingConnection)return;probingConnection=true;
+    try{await rpc('list');}catch(_){}finally{probingConnection=false;}
+  }
   function recoverConnection(manual=false){
     if(!dialog.open||document.hidden||window.NPCoreAndroidUid!==nativeOwner||offlineNow)return;
     if(manual){retryAfter=0;dirty=true;stopWatch();}
     if(Date.now()<retryAfter)return;
     if(draftPending.size)void flushDrafts();
-    if(mode==='chat'&&!busy&&!preparingUpload&&!recording&&!recordRequest&&(search||windowed)){
-      if(manual){status.textContent='История сохранена на экране. Для обновления перейди к последним сообщениям.';void rpc('list').catch(()=>{});}
+    if(mode==='chat'&&!busy&&!preparingUpload&&!recording&&!recordRequest&&(search||windowed||selectedFile||editing||viewer)){
+      if(manual||connectionLost)void probeConnection();
     }else if(mode==='link'){if(manual)void showUserLink();}
-    else if(mode==='settings'){if(manual)void showSettings();}
+    else if(mode==='settings'||viewer){if(manual||connectionLost)void probeConnection();}
     else refreshLive(true);
     startWatch();
   }
-  window.addEventListener('offline',()=>{offlineNow=true;dirty=true;cancelScopedReads();stopWatch();showConnection();});
-  window.addEventListener('online',()=>{offlineNow=false;retryAfter=0;connectionLost=true;showConnection();recoverConnection();});
+  window.addEventListener('offline',()=>{offlineNow=true;dirty=true;cancelScopedReads();stopWatch();showConnection();if(mode==='chat')resizeComposer();});
+  window.addEventListener('online',()=>{offlineNow=false;retryAfter=0;connectionLost=true;showConnection();if(mode==='chat')resizeComposer();recoverConnection();});
   function report(error){if(error?.cancelled)return;if(userChats&&error?.status===428&&dialog.open&&mode!=='link'){void showUserLink();return;}status.textContent=error?.message||'Ошибка Telegram';}
   function renderQR(matrix){
     if(!Array.isArray(matrix)||matrix.length<21||matrix.length>177||!matrix.every(row=>typeof row==='string'&&row.length===matrix.length&&/^[01]+$/.test(row)))throw Error('Некорректный QR');
@@ -737,6 +742,8 @@
   async function refreshList(gen=epoch){
     if(listRequest===gen||mode!=='list')return;listRequest=gen;
     try{
+      if(!draftsLoaded)await restoreDrafts(gen);
+      if(!active(gen)||mode!=='list')return;
       const [selected,catalog]=await lists();if(!active(gen)||mode!=='list')return;
       const chosen=new Set(selected.map(x=>x.peer_id));
       const notify=new Map(selected.map(x=>[x.peer_id,x.notifications]));
@@ -1567,7 +1574,7 @@
   }
   function setChatSearch(q){if(!search&&q)rememberPosition();searchIndex=-1;search=q;windowed=false;if(busy||preparingUpload){pendingSearch=true;return;}history({replace:true});}
   async function history({older=false,replace=false}={}){
-    if(mode!=='chat'||busy||preparingUpload||document.hidden)return;
+    if(mode!=='chat'||busy||preparingUpload||document.hidden||offlineNow)return;
     const g=epoch,p=peer,q=search;busy=true;resizeComposer();
     try{const r=await rpc(q?'search':'history',{peer:p,limit:30,offset:older?oldest:0,...(q?{query:q}:{})});
       if(!active(g)||q!==search||pendingSearch)return;
@@ -1812,7 +1819,8 @@
   }
   function resizeComposer(){
     if(mode!=='chat'||!input||!sendButton||!recordButton)return;
-    input.style.height='auto';input.style.height=Math.min(120,Math.max(44,input.scrollHeight))+'px';
+    const measureKey=input.value+'\u0000'+input.clientWidth;
+    if(input._npMeasure!==measureKey){input._npMeasure=measureKey;input.style.height='auto';input.style.height=Math.min(120,Math.max(44,input.scrollHeight))+'px';}
     const hasAttachment=Boolean(selectedFile&&!editing);
     const has=hasAttachment||Boolean(input.value.trim());
     const canRecord=Boolean(recordButton.dataset.supported),capturing=Boolean(recording||recordRequest);
@@ -1826,10 +1834,10 @@
     sendButton.title=sendLabel;
     const cancel=composer.querySelector('.nt-record-cancel');if(cancel)cancel.hidden=!capturing;
     input.readOnly=capturing||Boolean(editing&&busy);
-    sendButton.disabled=busy||preparingUpload||!has||capturing;
+    sendButton.disabled=offlineNow||busy||preparingUpload||!has||capturing;
     if(attachButton)attachButton.disabled=Boolean(editing||capturing)||busy||preparingUpload;
     if(fileChip)for(const button of fileChip.querySelectorAll('button,input'))button.disabled=busy||preparingUpload;
-    if(deliveryPanel)for(const button of deliveryPanel.querySelectorAll('button'))button.disabled=busy||preparingUpload||capturing;
+    if(deliveryPanel)for(const button of deliveryPanel.querySelectorAll('button'))button.disabled=offlineNow||busy||preparingUpload||capturing;
     syncDown();
   }
   function readFileBytes(f){
