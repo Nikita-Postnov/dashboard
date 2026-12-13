@@ -2375,6 +2375,15 @@
   function applyNativePeerAction(operation,g,p){
     if(!active(g)||mode!=='chat'||peer!==p)return;
     if(operation==='reply'){input?.focus();return;}
+    if(operation==='mute'){
+      openMenu('Отключить уведомления NPCore для этого чата?',[
+        {label:'Отключить уведомления',run:async()=>{
+          if(!active(g)||peer!==p)return;
+          try{const r=await rpc('notifications',{peer:p,enabled:false});if(r?.ok!==true)throw Error('Не удалось подтвердить настройку.');if(active(g)&&peer===p){currentChat.notifications=false;status.textContent='Уведомления NPCore для чата отключены.';}}
+          catch(e){if(active(g)&&peer===p)report(e);}
+        }}
+      ]);return;
+    }
     if(operation==='read'){
       if(privacy.read_lock){explainReadLock();return;}
       openMenu('Отметить этот чат прочитанным?',[
@@ -2397,7 +2406,7 @@
     }catch(e){if(active(g))report(e);}
   }
   window.NPCoreTelegramOpenPeer=(id,operation='open')=>{
-    if(window.NPCoreAndroidUid!==nativeOwner||typeof id!=='string'||!/^-?[1-9][0-9]{0,18}$/.test(id)||document.hidden||!['open','reply','read'].includes(operation))return false;
+    if(window.NPCoreAndroidUid!==nativeOwner||typeof id!=='string'||!/^-?[1-9][0-9]{0,18}$/.test(id)||document.hidden||!['open','reply','read','mute'].includes(operation))return false;
     if(document.querySelector('.modal-overlay.show,.workspace-sheet,#workspace-sheet,#records-sheet,#attach-lightbox'))return false;
     if(dialog.open&&(busy||recording||recordRequest||preparingUpload||selectedFile||editing||viewer||menu||mode==='link'||mode==='settings'||mode==='global'))return false;
     if(pendingNativePeer)return false;
