@@ -48,6 +48,7 @@ function fixture(changes={}) {
       url==='/api/productivity/rules'?'rules':
       url==='/api/shared'?'shared':
       url.startsWith('/api/productivity/assignments?')?'assignments':null;
+    if (url==='/api/productivity/rules/preview') return {ok:true,json:async()=>({ok:true,matched:1,examples:['Пример события']})};
     if (api) return {ok:true,json:async()=>values[api]};
     return {ok:true,json:async()=>({ok:true,new_events:0})};
   };
@@ -388,5 +389,24 @@ test('direct automation entry opens rules without creating an extra Today button
     assert.equal(f.w.document.getElementById('today-quick-entry').children.length,2);
     f.w.document.body.dataset.npView='notes';
     assert.equal(f.w.NPProductivity.openAutomations(),false);
+  }finally{f.dom.window.close();}
+});
+
+test('rule edit and preview retain form and only save through explicit PUT',async()=>{
+  const f=fixture({rules:{ok:true,rules:[{id:7,kind:'budget_percent',threshold:95,enabled:1}],events:[]}});
+  try{
+    await f.open('rules');
+    const btn=name=>[...f.root.querySelectorAll('button')].find(e=>e.textContent===name);
+    btn('Изменить').click();
+    const threshold=f.root.querySelector('input[type=number]');
+    assert.equal(threshold.value,'95');
+    threshold.value='110';
+    btn('Тест без запуска').click();await tick();await tick();
+    assert.match(f.root.textContent,/События не записаны/);
+    assert.deepEqual(f.sent.filter(x=>x.method==='POST').map(x=>x.url),['/api/productivity/rules/preview']);
+    assert.equal(f.root.querySelector('input[type=number]'),threshold);
+    btn('Сохранить правило').click();await tick();await tick();
+    assert.deepEqual(f.sent.find(x=>x.method==='PUT').body,{kind:'budget_percent',threshold:110});
+    assert.equal(f.root.querySelector('input[type=number]'),threshold);
   }finally{f.dom.window.close();}
 });
