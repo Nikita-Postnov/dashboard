@@ -204,6 +204,7 @@ build_check(){
         grep -Fq 'ru.npcore.app.TelegramNotifyJob' "$stage/releases/$variant.manifest"
         echo USER_APK_SCOPE=PASS
     fi
+    mv -- "$stage/android-app/out" "$stage/releases/$variant-build"
     echo "$variant SIGNER_AND_PERMISSIONS=PASS"
 }
 owner_artifact="$stage/releases/NPCore_1.0.5.apk"
