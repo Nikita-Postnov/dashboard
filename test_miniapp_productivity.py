@@ -312,3 +312,33 @@ def test_daily_summary_validation(store):
             store.add_rule(10, "daily_summary", value)
     with pytest.raises(ValueError):
         store.add_rule(10, "daily_summary", 480, "false")
+
+
+def test_rule_edit_preview_and_history(store):
+    from miniapp_productivity import MSK
+    now = datetime(2026, 11, 20, 10, 0, tzinfo=MSK)
+    rid = store.add_rule(10, "daily_summary", 480, False)
+    assert store.preview_rule(10, "daily_summary", 480, now)["matched"] == 1
+    assert store.rule_list(10)["events"] == []
+    assert store.preview_rule(20, "all_overdue", 1, now)["matched"] == 0
+    with pytest.raises(LookupError):
+        store.edit_rule(20, rid, "daily_summary", 600)
+    store.edit_rule(10, rid, "daily_summary", 600)
+    assert store.rule_list(10)["rules"][0]["enabled"] == 0
+    store.set_rule_enabled(10, rid, True)
+    assert store.evaluate_rules(10, now=now) == 1
+    store.edit_rule(10, rid, "daily_summary", 540)
+    assert store.evaluate_rules(10, now=now) == 0
+    assert len(store.rule_list(10)["events"]) == 1
+
+
+def test_custom_budget_threshold_and_cap(store):
+    for threshold in (0, 201, True):
+        with pytest.raises(ValueError):
+            store.add_rule(10, "budget_percent", threshold)
+    for _ in range(50):
+        store.add_rule(10, "budget_percent", 95, False)
+    with pytest.raises(ValueError):
+        store.add_rule(10, "budget_percent", 95)
+    assert len(store.rule_list(10)["rules"]) == 50
+    assert store.add_rule(20, "budget_percent", 95) > 0
