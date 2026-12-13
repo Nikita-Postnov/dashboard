@@ -609,7 +609,7 @@ class Bridge:
                     await self.client.unpin_message(entity, mid)
             else:
                 emoji = req.get("emoji")
-                if type(emoji) is not str or emoji not in ("", "👍", "❤️", "🔥", "😂", "😢", "👏", "🎉", "👎", "🥰", "🤔", "🤩", "😱", "🙏", "💯", "🤝", "😍", "😎", "💔", "😡", "👀", "😁", "🙌", "💪", "👌"):
+                if type(emoji) is not str or emoji not in ("", "👍", "❤️", "🔥", "😂", "😢", "👏", "🎉", "👎", "🥰", "🤔", "🤩", "😱", "🙏", "💯", "🤝", "😍", "😎", "💔", "😡", "👀", "😁", "🤗", "⚡", "👌"):
                     raise ValueError()
                 from telethon import functions, types
                 await self.client(functions.messages.SendReactionRequest(
