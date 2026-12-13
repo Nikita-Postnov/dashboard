@@ -126,6 +126,9 @@
     if (allowed.has('today') && typeof window.NPProductivity?.open === 'function') {
       actions.push({id:'planning-tools', title:'📅 Планирование и цели', group:'organize', search:'Планирование и цели проекты бюджеты'});
     }
+    if (allowed.has('today') && typeof window.NPProductivity?.openAutomations === 'function') {
+      actions.push({id:'automations', title:'⚙️ Автоматизации', group:'organize', search:'автоматизация сценарии правила условия расписание сводка журнал'});
+    }
     nav.forEach(function (el) {
       var id = el.dataset.tab;
       if (!allowed.has(id)) return;
@@ -270,6 +273,11 @@
       if (typeof window.qaddOpen !== 'function') return false;
       closeActions();
       window.qaddOpen({autoVoice:false,assistant:true});
+    } else if (type === 'automations') {
+      if (typeof window.NPProductivity?.openAutomations !== 'function' || typeof window.showTab !== 'function') return false;
+      closeActions();
+      window.showTab('today');
+      if (!window.NPProductivity.openAutomations()) return false;
     } else if (type === 'planning-tools') {
       if (typeof window.NPProductivity?.open !== 'function' || typeof window.showTab !== 'function') return false;
       closeActions();
