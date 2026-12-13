@@ -986,3 +986,30 @@ test('Chats 5 photo editor applies a flattened derivative only after confirmatio
     const sent=calls.find(x=>x.op==='upload');assert.equal(sent.name,'original-edited.jpg');assert.equal(sent.base64,w.btoa('edited'));assert.equal(sent.text,'my caption');
   }finally{dom.window.close();}
 });
+
+test('Chats 5 video trim uses six source frames and releases its separate preview URL',async()=>{
+  const frames=[];
+  const ctx=setup(true,[],{nativeRecording:{},configureWindow(w){
+    const original=w.document.createElement.bind(w.document);
+    w.document.createElement=function(tag,...args){
+      const node=original(tag,...args);
+      if(tag==='video'){
+        Object.defineProperties(node,{videoWidth:{value:640},videoHeight:{value:480},duration:{value:12,configurable:true}});
+        let time=0,src='';
+        Object.defineProperty(node,'src',{get:()=>src,set:v=>{src=v;Promise.resolve().then(()=>node.dispatchEvent(new w.Event('loadeddata')));}});
+        Object.defineProperty(node,'currentTime',{get:()=>time,set:v=>{time=v;Promise.resolve().then(()=>node.dispatchEvent(new w.Event('seeked')));}});
+        node.pause=()=>{};node.load=()=>{};
+      }
+      return node;
+    };
+    w.HTMLCanvasElement.prototype.getContext=function(){return {drawImage(video){frames.push(video.currentTime);}};};
+  }});const {dom,w,press,calls,revoked}=ctx;
+  try{
+    await openRecordingChat(ctx);await press('Записать видео');
+    const video=w.document.querySelector('.nt-file-chip video');video.dispatchEvent(new w.Event('loadedmetadata'));
+    for(let i=0;i<20&&frames.length<6;i++)await tick();
+    assert.deepEqual(frames,[1,3,5,7,9,11]);assert.equal(w.document.querySelectorAll('.nt-trim-visual canvas').length,6);
+    assert.ok(revoked.includes('blob:https://test.invalid/2'));assert.ok(!calls.some(x=>x.op==='upload'));
+    await press('Убрать вложение');assert.equal(w.document.querySelector('.nt-trim-visual'),null);
+  }finally{dom.window.close();}
+});
