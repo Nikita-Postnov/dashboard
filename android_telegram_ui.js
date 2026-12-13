@@ -1046,7 +1046,7 @@
       if(!duration)return;const pos=Math.max(0,Math.min(duration,(Number(media.currentTime)||0)*1000));
       playhead.style.left=(pos/duration*100)+'%';
     }
-    function update(which){
+    function update(which,seek=true){
       const left=from/duration*100,right=to/duration*100;
       start.style.left=left+'%';end.style.left=right+'%';
       selection.style.left=left+'%';selection.style.width=(right-left)+'%';
@@ -1060,15 +1060,14 @@
       }
       recordedTrim=from===0&&to===duration?null:{start_ms:from,end_ms:to};
       if(segment||!media.paused)stopPlayback();
-      try{media.currentTime=(which==='end'?Math.max(from,to-100):from)/1000;}catch(_){}
-      paintPosition();
+      if(seek){try{media.currentTime=(which==='end'?Math.max(from,to-100):from)/1000;}catch(_){}paintPosition();}
     }
-    function move(which,value){
+    function move(which,value,seek=true){
       if(!allowed()||!Number.isFinite(value))return;
       value=Math.round(value);
       if(which==='start')from=Math.max(0,Math.min(to-500,value));
       else to=Math.min(duration,Math.max(from+500,value));
-      update(which);
+      update(which,seek);
     }
     function position(event){
       const bounds=track.getBoundingClientRect();
@@ -1087,10 +1086,10 @@
       event.preventDefault();event.stopPropagation();
     });
     rail.addEventListener('pointermove',event=>{
-      if(!drag||drag.id!==event.pointerId)return;const pos=position(event);if(pos!==null)move(drag.which,pos-drag.offset);
+      if(!drag||drag.id!==event.pointerId)return;const pos=position(event);if(pos!==null)move(drag.which,pos-drag.offset,false);
       event.preventDefault();event.stopPropagation();
     });
-    const finishDrag=event=>{if(drag?.id===event.pointerId){drag=null;try{rail.releasePointerCapture(event.pointerId);}catch(_){}event.stopPropagation();}};
+    const finishDrag=event=>{if(drag?.id===event.pointerId){const which=drag.which;drag=null;if(allowed())update(which);try{rail.releasePointerCapture(event.pointerId);}catch(_){}event.stopPropagation();}};
     for(const event of ['pointerup','pointercancel','lostpointercapture'])rail.addEventListener(event,finishDrag);
     for(const [handle,which] of [[start,'start'],[end,'end']]){
       handle.addEventListener('keydown',event=>{
@@ -1110,6 +1109,7 @@
       duration=ms;from=0;to=ms;total.textContent=time(ms);panel.hidden=false;update('start');
     }
     media.addEventListener('timeupdate',()=>{if(!active(g)||selectedFile!==source)return;if(segment&&media.currentTime>=to/1000){stopPlayback();media.currentTime=from/1000;}paintPosition();});
+    media.addEventListener('pause',()=>{if(media.paused&&segment){segment=false;restorePreviewLabel();}});
     media.addEventListener('ended',()=>{segment=false;restorePreviewLabel();paintPosition();});
     panel.append(header,rail,ruler,fine,buttons);panel.hidden=true;fileChip.append(panel);
     media.addEventListener('loadedmetadata',ready);media.addEventListener('durationchange',ready);ready();
