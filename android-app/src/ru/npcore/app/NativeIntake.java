@@ -66,7 +66,7 @@ final class NativeIntake {
                 if(uri==null||!"npcore".equals(uri.getScheme())||!"quick".equals(uri.getAuthority())||uri.getQuery()!=null||uri.getFragment()!=null)return;
                 if((uri.getPathSegments().size()==2||uri.getPathSegments().size()==3)&&"chat".equals(uri.getPathSegments().get(0))){
                     String operation=uri.getPathSegments().size()==3?uri.getLastPathSegment():"open";
-                    if(!Arrays.asList("open","reply","read").contains(operation))return;
+                    if(!Arrays.asList("open","reply","read","mute").contains(operation))return;
                     if(uri.getPathSegments().size()==3){
                         JSONObject saved;
                         try{saved=new Credentials(activity).load();
