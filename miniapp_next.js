@@ -910,7 +910,7 @@
     };sheet.append(save,reset);
   };
   N.configurePins=function(){
-    const owner=ownerId(),sheet=actionDialog('Быстрые вкладки'),ids=pinIds().filter(id=>availableTabs().some(b=>b.dataset.tab===id)),list=make('div');
+    const owner=ownerId(),sheet=actionDialog('Быстрые вкладки'),ids=pinIds().filter(id=>syncPins()||availableTabs().some(b=>b.dataset.tab===id)),list=make('div');
     pinReadSequence++;syncBusyPins=false;
     const count=make('p');count.setAttribute('role','status');
     const modeRow=make('label',null,'np-ux-field'),sync=make('input');sync.type='checkbox';sync.checked=syncPins();sync.setAttribute('aria-label','Общий набор на всех устройствах');
@@ -924,11 +924,11 @@
     const alive=()=>sheet.isConnected&&sheet.open&&owner===ownerId();
     function draw(){
       count.textContent='Закреплено: '+ids.length+' из '+PIN_LIMIT;
-      list.replaceChildren();const available=availableTabs();const ordered=[...ids.map(id=>available.find(b=>b.dataset.tab===id)).filter(Boolean),...available.filter(b=>!ids.includes(b.dataset.tab))];
-      for(const tab of ordered){
-        const id=tab.dataset.tab,row=make('div',null,'np-ux-row'),label=make('label'),check=make('input');check.type='checkbox';check.checked=ids.includes(id);check.disabled=saving;
+      list.replaceChildren();const available=availableTabs(),byId=new Map(available.map(b=>[b.dataset.tab,b]));const ordered=[...ids,...available.map(b=>b.dataset.tab).filter(id=>!ids.includes(id))];
+      for(const id of ordered){
+        const tab=byId.get(id),row=make('div',null,'np-ux-row'),label=make('label'),check=make('input');check.type='checkbox';check.checked=ids.includes(id);check.disabled=saving;
         check.onchange=()=>{if(saving)return;if(check.checked){if(ids.length>=PIN_LIMIT){check.checked=false;notify('Не больше '+PIN_LIMIT+' вкладок');return;}if(!ids.includes(id))ids.push(id);}else ids.splice(ids.indexOf(id),1);draw();};
-        label.append(check,document.createTextNode(' '+tab.querySelector('.tab-label').textContent));row.append(label);
+        label.append(check,document.createTextNode(' '+(tab?.querySelector('.tab-label')?.textContent||'Недоступно здесь ('+id+')')));row.append(label);
         for(const [delta,text] of [[-1,'↑'],[1,'↓']]){
           const b=make('button',text);b.type='button';const at=ids.indexOf(id);b.disabled=saving||at<0||at+delta<0||at+delta>=ids.length;b.onclick=()=>{[ids[at],ids[at+delta]]=[ids[at+delta],ids[at]];draw();};row.append(b);
         }list.append(row);
@@ -953,10 +953,10 @@
       else{sequence++;loading=false;remote=null;mustLoad=false;ids.splice(0,ids.length,...localDraft);remoteStatus.textContent='Закрепления только на этом устройстве.';draw();}
       controls();
     };
-    load.onclick=()=>{if(!remote||!alive()||saving)return;ids.splice(0,ids.length,...remote.pins.filter(id=>availableTabs().some(b=>b.dataset.tab===id)));mustLoad=false;draw();controls();remoteStatus.textContent='Загружен общий набор. Нажми «Сохранить».';};
+    load.onclick=()=>{if(!remote||!alive()||saving)return;ids.splice(0,ids.length,...remote.pins);mustLoad=false;draw();controls();remoteStatus.textContent='Загружен общий набор. Нажми «Сохранить».';};
     save.onclick=async()=>{
       if(!alive()){sheet.close();notify('Аккаунт изменился');return;}
-      const selected=ids.filter(id=>availableTabs().some(b=>b.dataset.tab===id)).slice(0,PIN_LIMIT);
+      const selected=ids.filter(id=>sync.checked||availableTabs().some(b=>b.dataset.tab===id)).slice(0,PIN_LIMIT);
       if(!sync.checked){
         try{savePref(pinKey(),selected);savePref(SYNC_KEY,false);N.refreshPins();sheet.close();}catch(_){notify('Не удалось сохранить настройки');}return;
       }
