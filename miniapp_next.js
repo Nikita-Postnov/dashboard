@@ -72,6 +72,27 @@
       ,'#np-next-dates{padding:0 12px 8px;font-size:13px;flex:none}#np-next-dates label{display:inline-flex;align-items:center;gap:4px;margin:6px 8px 0 0}#np-next-dates input{max-width:145px;color:var(--text);background:var(--secondary)}#np-next-pins{display:flex;gap:6px;overflow-x:auto;padding:6px 0}#np-next-pins button{flex:none;padding:9px;border:1px solid var(--border);border-radius:10px;background:var(--secondary);color:var(--text);min-height:40px}#np-next-pins button[aria-pressed=true]{border-color:var(--link);color:var(--link)}#np-ux-sheet{width:min(92vw,480px);max-height:85dvh;overflow:auto;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:16px}#np-ux-sheet::backdrop{background:#0009}#np-ux-sheet>button{display:block;width:100%;margin:7px 0;min-height:42px}#np-ux-sheet .np-ux-row{display:flex;align-items:center;gap:6px;margin:6px 0}#np-ux-sheet label{flex:1}#np-next-toolbar button{min-width:0;padding:8px;font-size:14px;white-space:normal}#np-next-continue[hidden]{display:none!important}@media(min-width:900px){#np-next-pins{flex-wrap:wrap;overflow-x:visible}#np-next-toolbar button{min-height:44px;font-size:15px}}@media(max-width:420px){#np-next-toolbar{gap:5px}#np-next-toolbar button{padding:8px 4px;font-size:13px}}'
       ,'#np-trash-sheet{width:min(94vw,640px);max-height:85dvh;overflow:auto;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:14px}#np-trash-sheet::backdrop{background:#0009}#np-trash-sheet>input,#np-trash-sheet>select{display:block;width:100%;margin:8px 0;min-height:44px;background:var(--secondary);color:var(--text);box-sizing:border-box}#np-trash-sheet .np-trash-controls{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}#np-trash-sheet button{min-height:44px;color:var(--text);background:var(--secondary);border:1px solid var(--border);border-radius:8px;padding:8px}#np-trash-sheet .np-trash-card{display:flex;align-items:flex-start;gap:10px;border:1px solid var(--border);border-radius:10px;padding:10px;margin:8px 0;overflow-wrap:anywhere}#np-trash-sheet .np-trash-card input{flex:none;width:20px;height:20px}#np-trash-sheet .np-trash-card div{min-width:0}#np-trash-sheet small{display:block;color:var(--hint);margin-top:5px}'
     ].join('');
+    s.textContent+=`
+#npcore-miniapp body[data-np-ux] #np-next-pins{display:flex;flex-wrap:wrap;overflow-x:visible;gap:6px;max-width:100%;min-width:0}
+#npcore-miniapp body[data-np-ux] :is(#np-next-toolbar,#np-next-pins) button{min-width:0;max-width:100%;box-sizing:border-box;min-height:var(--np-nav-height,44px)!important;font-size:var(--np-nav-font,14px)!important;padding:6px 9px!important;white-space:normal;overflow-wrap:anywhere;line-height:1.25}
+#npcore-miniapp body[data-np-ux] #np-next-toolbar button{flex:1 1 0}
+#npcore-miniapp body[data-np-ux] #np-next-pins button{flex:0 1 auto;display:inline-flex;align-items:center;justify-content:center;gap:5px}
+#npcore-miniapp body[data-np-ux] #np-next-pins button[aria-pressed=true]{--np-control-background:var(--np-nav-accent,var(--btn));--np-control-foreground:#fff;border-color:var(--np-nav-accent,var(--btn));background:var(--np-nav-accent,var(--btn))!important;color:white!important}
+#npcore-miniapp body[data-np-ux] .np-nav-count{display:inline-flex;justify-content:center;align-items:center;flex:none;border-radius:20px;min-width:18px;padding:2px 5px;background:var(--np-nav-accent,#315c90);color:#fff;font-size:11px;line-height:1.3;font-variant-numeric:tabular-nums}
+#npcore-miniapp body[data-np-ux] .np-nav-count[hidden]{display:none!important}
+#npcore-miniapp body[data-np-ux="compact"] #np-next-toolbar{gap:5px;padding:5px 0 7px}
+#npcore-miniapp body[data-np-ux="compact"] #np-next-pins{padding:5px 0;gap:5px}
+#npcore-miniapp body[data-np-ux="compact"] #np-android-telegram-entry{width:100%;margin:4px 0!important;min-height:var(--np-nav-height,44px)!important;padding:5px 9px!important}
+#npcore-miniapp body[data-np-ux="compact"] #today-timer-host .tm-box{padding:7px;margin:6px 0}
+#npcore-miniapp body[data-np-ux="compact"] #today-quick-entry{gap:5px;margin:5px 0}
+#npcore-miniapp body[data-np-ux="compact"] #today-quick-entry>:is(#np-actions-trigger,#np-next-continue){grid-column:auto!important;min-width:0;min-height:var(--np-nav-height,44px)!important;padding:5px 8px!important;font-size:var(--np-nav-font,14px)!important}
+#npcore-miniapp body[data-np-ux="compact"] #workspace-today-settings{margin:0 0 5px;min-height:var(--np-nav-height,44px)!important;padding:5px 8px!important;font-size:var(--np-nav-font,14px)!important}
+#npcore-miniapp body[data-np-ux] :is(.today-card,.card) :is(.text,.todo-text,.rem-text),#npcore-miniapp body[data-np-ux] .today-list-label{font-size:var(--np-record-font,15px)!important}
+#np-ux-sheet .np-ux-field{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:9px 0;min-height:44px}
+#np-ux-sheet .np-ux-field select{max-width:58%;min-height:44px;font:inherit;color:var(--text);background:var(--secondary);border:1px solid var(--border);border-radius:8px}
+#np-ux-sheet .np-ux-field input[type=checkbox]{width:22px;height:22px;flex:none}
+#np-ux-sheet .np-ux-note{font-size:12px;color:var(--hint);line-height:1.4}
+`;
     document.head.appendChild(s);
   }
 
@@ -109,7 +130,7 @@
     const pins=make('div');pins.id='np-next-pins';
     tabsMenu.parentNode.insertBefore(pins,tabsMenu);
     N.refreshPins();
-    if(typeof window.MutationObserver==='function')new window.MutationObserver(()=>{N.refreshPins();N.refreshContinue();}).observe(tabsMenu,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','disabled','aria-hidden']});
+    if(typeof window.MutationObserver==='function')new window.MutationObserver(()=>{if(!window.document)return;N.refreshPins();N.refreshContinue();}).observe(tabsMenu,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','disabled','aria-hidden']});
     tabsMenu.parentNode.insertBefore(toolbar,pins);
     contextBar=make('div');contextBar.id='np-next-actions';contextBar.hidden=true;
     const caption=make('span','GPT с данными');caption.className='np-next-context';
@@ -367,7 +388,7 @@
   N.matchingTabs=matchingTabs;
   N.refreshExternalTabs=function(){
     if(panel&&!panel.hidden&&queryInput)showMatchingTabs(queryInput.value.trim());
-    N.refreshContinue?.();
+    N.refreshContinue?.();renderCounts();
   };
   document.addEventListener('np-android-telegram-navigation',()=>N.refreshExternalTabs());
   // The same search engine is now used by the top toolbar and All Actions.
@@ -675,32 +696,99 @@
   document.addEventListener('visibilitychange',()=>{
     if(!document.hidden)attemptStartupFocus();
   });
-  const PIN_LIMIT=8;
-  function pinKey(){return 'ux_pinned_tabs_v1';}
-  function pinIds(){
-    try{const x=JSON.parse(store()?.getItem(pinKey())||'null');if(Array.isArray(x))return [...new Set(x.filter(id=>typeof id==='string'))].slice(0,PIN_LIMIT);}catch(_){}
-    return ['today','reminders','todos','calendar'];
+  const PIN_LIMIT=8, UX_KEY='ux_navigation_appearance_v1', SYNC_KEY='ux_pin_sync_v1', SHARED_KEY='ux_synced_pins_v1';
+  const UX_DEFAULT={density:'compact',buttons:'normal',text:'normal',accent:'theme',counts:true,continue:true};
+  const ACCENTS={blue:'#315c90',purple:'#69489b',green:'#246e58',orange:'#a04d18'};
+  const ownerId=()=>String(androidOwner()??window.Telegram?.WebApp?.initDataUnsafe?.user?.id??'');
+  function loadPref(key,fallback){try{const raw=store()?.getItem(key);return raw==null?fallback:JSON.parse(raw);}catch(_){return fallback;}}
+  function savePref(key,value){const personal=store();if(!personal)throw Error('storage');personal.setItem(key,JSON.stringify(value));}
+  function cleanUX(value){
+    const x=value&&typeof value==='object'?value:{};
+    const select=(key,values)=>values.includes(x[key])?x[key]:UX_DEFAULT[key];
+    return {density:select('density',['compact','normal']),buttons:select('buttons',['normal','large']),
+      text:select('text',['normal','large','xlarge']),accent:select('accent',['theme',...Object.keys(ACCENTS)]),
+      counts:typeof x.counts==='boolean'?x.counts:true,continue:typeof x.continue==='boolean'?x.continue:true};
   }
+  function appearance(){return cleanUX(loadPref(UX_KEY,null));}
+  function applyAppearance(){
+    const body=document.body;if(!body)return;
+    const a=appearance();body.dataset.npUx=a.density;
+    body.style.setProperty('--np-nav-height',a.buttons==='large'?'54px':a.density==='compact'?'44px':'48px');
+    body.style.setProperty('--np-nav-font',({normal:14,large:16,xlarge:18}[a.text])+'px');
+    body.style.setProperty('--np-record-font',({normal:15,large:17,xlarge:19}[a.text])+'px');
+    if(a.accent==='theme')body.style.removeProperty('--np-nav-accent');
+    else body.style.setProperty('--np-nav-accent',ACCENTS[a.accent]);
+    N.refreshContinue?.();renderCounts();
+  }
+  function pinKey(){return 'ux_pinned_tabs_v1';}
+  function cleanPins(x){return Array.isArray(x)?[...new Set(x.filter(id=>typeof id==='string'))].slice(0,PIN_LIMIT):null;}
+  function localPins(){return cleanPins(loadPref(pinKey(),null))??['today','reminders','todos','calendar'];}
+  function syncPins(){return loadPref(SYNC_KEY,false)===true;}
+  function pinIds(){const shared=loadPref(SHARED_KEY,null);return syncPins()&&shared?.owner===ownerId()&&cleanPins(shared.pins)||localPins();}
+  let countsOwner='',navCounts={},chatCount=null,chatCountAt=0,countsBusy=false,lastCounts=0,countsSeq=0,syncBusyPins=false,lastPinsRead=0;
+  function resetCounters(){const current=ownerId();if(countsOwner!==current){countsOwner=current;navCounts={};chatCount=null;chatCountAt=0;lastCounts=0;lastPinsRead=0;countsSeq++;}}
+  const countTitles={todos:'Незавершённые задачи',reminders:'Просроченные активные напоминания',shared:'Оставшиеся покупки в общих списках','android-telegram':'Непрочитанные сообщения выбранных чатов (последняя загрузка)'};
+  function renderCounts(){
+    if(!window.document)return;resetCounters();
+    const enabled=appearance().counts;
+    for(const b of document.querySelectorAll('#np-next-pins [data-pin-id],#np-android-telegram-entry')){
+      const id=b.dataset.pinId||'android-telegram';
+      let badge=b.querySelector('.np-nav-count');
+      if(!badge&&countTitles[id]){badge=make('span','','np-nav-count');badge.hidden=true;b.append(badge);}
+      if(!badge)continue;
+      const n=id==='android-telegram'?(Date.now()-chatCountAt<300000?chatCount:null):navCounts[id];
+      const shown=enabled&&Number.isSafeInteger(n)&&n>0;
+      badge.hidden=!shown;if(shown){badge.textContent=n>999?'999+':String(n);badge.title=countTitles[id]+': '+n;badge.setAttribute('aria-label',badge.title);}
+    }
+  }
+  N.updateChatUnread=function(uid,n){
+    resetCounters();if(String(uid)!==ownerId()||androidOwner()===null)return;
+    chatCount=Number.isSafeInteger(n)&&n>=0?n:null;chatCountAt=Date.now();renderCounts();
+  };
+  async function refreshCounts(force=false){
+    resetCounters();const owner=ownerId();
+    if(!owner||!appearance().counts||countsBusy||document.hidden||navigator.onLine===false||typeof fetch!=='function'||(!force&&Date.now()-lastCounts<60000))return;
+    countsBusy=true;lastCounts=Date.now();const seq=++countsSeq;
+    try{const r=await fetch('/api/ui_prefs/navigation-counts',{cache:'no-store'});const d=await r.json();if(owner!==ownerId()||seq!==countsSeq)return;
+      if(r.ok&&d.ok&&d.counts&&typeof d.counts==='object'){
+        navCounts={};for(const k of ['todos','reminders','shared'])if(Number.isSafeInteger(d.counts[k])&&d.counts[k]>=0)navCounts[k]=d.counts[k];renderCounts();
+      }
+    }catch(_){}finally{countsBusy=false;}
+  }
+  function validShared(d){return d&&d.ok===true&&Number.isSafeInteger(d.revision)&&d.revision>=0&&Array.isArray(d.pins)&&d.pins.length<=PIN_LIMIT&&d.pins.every(x=>typeof x==='string')&&new Set(d.pins).size===d.pins.length;}
+  async function readShared(){
+    const response=await fetch('/api/ui_prefs/navigation',{cache:'no-store'});const data=await response.json();
+    if(!response.ok||!validShared(data))throw Error('read');return data;
+  }
+  async function pullPins(force=false){
+    resetCounters();const owner=ownerId();
+    if(!owner||!syncPins()||syncBusyPins||document.hidden||navigator.onLine===false||typeof fetch!=='function'||(!force&&Date.now()-lastPinsRead<60000))return;
+    syncBusyPins=true;lastPinsRead=Date.now();
+    try{const d=await readShared();if(owner!==ownerId()||!syncPins()||!d.revision)return;
+      savePref(SHARED_KEY,{owner,pins:d.pins,revision:d.revision});N.refreshPins();
+    }catch(_){}finally{syncBusyPins=false;}
+  }
+  N.refreshNavigation=function(){if(!window.document)return;applyAppearance();N.refreshPins();void refreshCounts();void pullPins();};
   N.refreshPins=function(){
     const host=document.getElementById('np-next-pins');if(!host)return;
     const ids=pinIds(), buttons=availableTabs().filter(b=>ids.includes(b.dataset.tab));
     buttons.sort((a,b)=>ids.indexOf(a.dataset.tab)-ids.indexOf(b.dataset.tab));
     const signature=JSON.stringify([activeTab,buttons.map(b=>[b.dataset.tab,b.querySelector('.tab-label')?.textContent])]);
-    if(host.dataset.signature===signature)return;
+    if(host.dataset.signature===signature){renderCounts();return;}
     host.dataset.signature=signature;host.replaceChildren();
     for(const tab of buttons){
       const b=make('button',(tab.querySelector('.tab-icon')?.textContent||'')+' '+(tab.querySelector('.tab-label')?.textContent||''));
-      b.type='button';b.setAttribute('aria-pressed',String(tab.dataset.tab===activeTab));b.onclick=()=>{if(availableTab(tab))tab.click();};host.append(b);
+      b.type='button';b.dataset.pinId=tab.dataset.tab;b.setAttribute('aria-pressed',String(tab.dataset.tab===activeTab));b.onclick=()=>{if(availableTab(tab))tab.click();};host.append(b);
     }
     const settings=make('button','⚙');settings.type='button';settings.setAttribute('aria-label','Настроить быстрые вкладки');settings.onclick=()=>N.configurePins();host.append(settings);
-    const trash=make('button','🗑 Корзина');trash.type='button';trash.id='np-next-trash-button';trash.onclick=()=>N.openTrash();host.append(trash);
+    const trash=make('button','🗑 Корзина');trash.type='button';trash.id='np-next-trash-button';trash.onclick=()=>N.openTrash();host.append(trash);renderCounts();
   };
   N.refreshContinue=function(){
     const host=document.getElementById('today-quick-entry');if(!host)return;
     let button=document.getElementById('np-next-continue');
     if(!button){button=make('button');button.id='np-next-continue';button.type='button';button.style.gridColumn='1 / -1';host.append(button);}
     const previous=matchingTabs('').find(tab=>!['today','game'].includes(tab.dataset.tab));
-    button.hidden=activeTab!=='today'||!previous;
+    button.hidden=activeTab!=='today'||!previous||!appearance().continue;
     if(previous){button.textContent='Продолжить: '+previous.querySelector('.tab-label').textContent;button.onclick=()=>{if(searchableTabs().includes(previous))previous.click();};}
   };
   function actionDialog(title){
@@ -844,7 +932,10 @@
   };
   function start(){
     css();
-    buildToolbar();syncLabel();N.refreshContinue();
+    buildToolbar();syncLabel();N.refreshContinue();N.refreshNavigation();
+    window.setInterval(()=>{if(!document.hidden){void refreshCounts();void pullPins();renderCounts();}},60000);
+    window.addEventListener('online',()=>{void refreshCounts(true);void pullPins(true);});
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)N.refreshNavigation();});
     if(window._npStartSearch===true&&document.body.dataset.npView==='today'){
       window._npStartSearch=false;
       startupFocusPending=true;
