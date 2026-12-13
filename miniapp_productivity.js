@@ -385,7 +385,7 @@
   }
   async function renderRules(host, identity) {
     host.appendChild($('h4','Автоматизации'));
-    host.appendChild($('p','Включённые правила проверяются автоматически каждую минуту. Результаты сохраняются в журнале MiniApp. Telegram и push не отправляются.','np-productivity-muted'));
+    host.appendChild($('p','Включённые правила проверяются автоматически каждую минуту. Результаты сохраняются в журнале MiniApp. Сообщения в Telegram и push-уведомления не отправляются.','np-productivity-muted'));
     const summary=$('div',null,'np-productivity-muted');
     const selection=select([...Object.entries(ruleNames),['budget_percent:custom','Свой порог бюджета']]);
     const time=input('time','08:00');
