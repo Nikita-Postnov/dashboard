@@ -58,9 +58,16 @@ def normalize_capture(raw, name, kind, trim=None):
     interval = capture_trim(trim, kind) if trim is not None else None
     limit = (interval[1]-interval[0])/1000 if interval else (120 if kind=="audio" else 45)
     fd = os.memfd_create("npcore-capture", os.MFD_CLOEXEC)
+    source_fd = None
     try:
-        args = ["/usr/bin/ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-                "-protocol_whitelist", "pipe", "-threads", "1", "-f", demux, "-i", "pipe:0",
+        source = ["-protocol_whitelist", "pipe", "-threads", "1", "-f", demux, "-i", "pipe:0"]
+        if demux == "mov":
+            source_fd = os.memfd_create("npcore-capture-source", os.MFD_CLOEXEC)
+            with os.fdopen(os.dup(source_fd), "wb") as stream:
+                stream.write(raw)
+            os.lseek(source_fd, 0, os.SEEK_SET)
+            source = ["-protocol_whitelist", "file", "-threads", "1", "-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0", "-i", "/proc/self/fd/"+str(source_fd)]
+        args = ["/usr/bin/ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *source,
                 "-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn", "-filter_threads", "1",
                 "-map", "0:a:0"]
         if interval:
@@ -73,8 +80,8 @@ def normalize_capture(raw, name, kind, trim=None):
                      "-b:v", "550k", "-maxrate", "650k", "-bufsize", "1300k",
                      "-c:a", "aac", "-b:a", "64k", "-ac", "1", "-movflags", "+faststart", "-f", "mp4"]
         args += ["-fs", str(MAX_FILE), "/proc/self/fd/"+str(fd)]
-        subprocess.run(args, input=raw, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       pass_fds=(fd,), timeout=25, check=True)
+        subprocess.run(args, input=raw if source_fd is None else b"", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       pass_fds=(fd,) if source_fd is None else (fd, source_fd), timeout=25, check=True)
         size = os.fstat(fd).st_size
         if not 0 < size < MAX_FILE:
             raise ValueError()
@@ -101,6 +108,8 @@ def normalize_capture(raw, name, kind, trim=None):
     except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
         raise ValueError("Recording conversion failed") from None
     finally:
+        if source_fd is not None:
+            os.close(source_fd)
         os.close(fd)
 
 
