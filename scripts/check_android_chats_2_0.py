@@ -117,6 +117,9 @@ async def run(B, A):
         await call("react", message_id=9, emoji="👍")
         reaction = c.calls[-1][1]
         assert reaction.msg_id == 9 and reaction.reaction[0].emoticon == "👍"
+        for emoji in ("🥰", "🤔", "🤩", "😱", "🙏", "💯", "🤝", "😍", "😎", "💔", "😡", "👀", "😁", "🤗", "⚡", "👌"):
+            await call("react", message_id=9, emoji=emoji)
+            assert c.calls[-1][1].reaction[0].emoticon == emoji
         await call("react", message_id=9, emoji="")
         assert c.calls[-1][1].reaction == []
         await deny(ValueError, "react", message_id=9, emoji="invalid")
