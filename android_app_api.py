@@ -265,8 +265,11 @@ def register(app, ns):
                                 ';</script><script src="/android/platform.js"></script>', 1)
         if owner_allowed(ns, uid):
             source = source.replace("</body>", '<script defer src="/api/android/telegram/ui.js"></script><script defer src="/api/android/quick.js"></script></body>', 1)
-        elif user_telegram_gateway.enabled() and user_android_allowed(ns, uid):
-            source = source.replace("</body>", '<script>window.NPCoreUserTelegram=true;</script><script defer src="/api/android/user-telegram/ui.js"></script></body>', 1)
+        elif user_android_allowed(ns, uid):
+            scripts = '<script defer src="/api/android/user-quick.js"></script>'
+            if user_telegram_gateway.enabled():
+                scripts += '<script>window.NPCoreUserTelegram=true;</script><script defer src="/api/android/user-telegram/ui.js"></script>'
+            source = source.replace("</body>", scripts + "</body>", 1)
         return HTMLResponse(source, headers={"Cache-Control": "no-store",
                                              "Referrer-Policy": "no-referrer",
                                              "X-Frame-Options": "DENY"})
@@ -276,6 +279,14 @@ def register(app, ns):
         uid = await full_web_uid(request, ns)
         if not owner_allowed(ns, uid):
             raise HTTPException(403, "Только для владельца")
+        return FileResponse(Path(__file__).with_name("android_native_quick.js"), media_type="application/javascript",
+                            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+    @app.get("/api/android/user-quick.js")
+    async def android_user_quick(request: Request):
+        uid = await full_web_uid(request, ns)
+        if uid is None or owner_allowed(ns, uid) or not user_android_allowed(ns, uid):
+            raise HTTPException(403, "Только для подключенного пользователя")
         return FileResponse(Path(__file__).with_name("android_native_quick.js"), media_type="application/javascript",
                             headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
