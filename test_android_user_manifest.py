@@ -53,4 +53,4 @@ def test_user_first_launch_uses_telegram_without_manual_code():
     assert 'button("Вход по коду (резервный способ)"' in source
     assert 'full/user-link/redeem' in source
     assert 'credentials.savePending(loginProof,loginUntil)' in source
-    assert "version_code=8\n    version_name=1.0.5" in (APP / "build-direct-release.sh").read_text()
+    assert "version_code=9\n    version_name=1.0.6" in (APP / "build-direct-release.sh").read_text()
