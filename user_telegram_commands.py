@@ -33,6 +33,8 @@ async def execute(owner, payload, bridge, directory):
             "send": {"peer", "text", "reply_to", "format", "request_id"},
             "edit": {"peer", "text", "message_id", "format"},
             "read": {"peer", "message_id"},
+            "mark_unread": {"peer", "confirm"}, "pinned_messages": {"peer", "offset"},
+            "peer_profile": {"peer"}, "activity": {"peer"},
             "delete": {"peer", "message_id", "confirm"},
             "upload": {"peer", "name", "base64", "text", "voice", "reply_to", "force_document", "request_id", "capture", "trim"},
             "album": {"peer", "files", "text", "reply_to", "request_id"},
@@ -57,7 +59,7 @@ async def execute(owner, payload, bridge, directory):
         if op == "list":
             result = {"selected": await asyncio.to_thread(store.list), "watch": False, "outgoing_ids": True,
                       "privacy": await asyncio.to_thread(store.privacy),
-                      "archived": await asyncio.to_thread(store.archived), "chats3": True}
+                      "archived": await asyncio.to_thread(store.archived), "chats3": True, "chats8": True}
         elif op == "archive":
             await asyncio.to_thread(store.set_archive, data["peer"], data["enabled"])
             result = {"ok": True}
