@@ -390,18 +390,24 @@ class Store:
                 "WHERE uid=? ORDER BY id DESC LIMIT 30", (uid,))]
         return {"rules": rules, "events": events}
 
-    def add_rule(self, uid, kind, threshold):
-        if kind not in ("budget_percent", "high_overdue"):
+    def add_rule(self, uid, kind, threshold, enabled=True):
+        if type(enabled) is not bool:
+            raise ValueError("Неверное состояние правила")
+        if kind not in ("budget_percent", "high_overdue", "daily_summary", "all_overdue"):
             raise ValueError("Неизвестное правило")
         if type(threshold) is not int or (
             kind == "budget_percent" and threshold not in (80, 100)
-        ) or (kind == "high_overdue" and threshold != 1):
+        ) or (kind in ("high_overdue", "all_overdue") and threshold != 1) or (
+            kind == "daily_summary" and not 0 <= threshold < 1440):
             raise ValueError("Неверное условие")
         with closing(self.connect()) as c:
             with c:
+                c.execute("BEGIN IMMEDIATE")
+                if c.execute("SELECT COUNT(*) FROM np_rules WHERE uid=?", (uid,)).fetchone()[0] >= 50:
+                    raise ValueError("Можно создать не более 50 правил")
                 cur = c.execute(
-                    "INSERT INTO np_rules(uid,kind,threshold,enabled) VALUES(?,?,?,1)",
-                    (uid, kind, threshold))
+                    "INSERT INTO np_rules(uid,kind,threshold,enabled) VALUES(?,?,?,?)",
+                    (uid, kind, threshold, int(enabled)))
         return cur.lastrowid
 
     def set_rule_enabled(self, uid, rule_id, enabled):
@@ -430,8 +436,10 @@ class Store:
             return [r[0] for r in c.execute(
                 "SELECT DISTINCT uid FROM np_rules WHERE enabled=1 ORDER BY uid")]
 
-    def evaluate_rules(self, uid, today=None):
-        today = valid_day(today or datetime.now(MSK).date().isoformat()).isoformat()
+    def evaluate_rules(self, uid, today=None, now=None):
+        now = now or datetime.now(MSK)
+        minute = now.hour * 60 + now.minute
+        today = valid_day(today or now.date().isoformat()).isoformat()
         month = today[:7]
         budgets = self.budgets(uid, month)
         tasks = self.env["_record_features"].collection(uid, "todo")
@@ -449,19 +457,23 @@ class Store:
                                 candidates.append((month + ":" + budget["category"],
                                   "Расходы «%s»: %.0f%% лимита за %s" %
                                   (budget["category"], budget["percent"], month)))
-                    if rule["kind"] == "high_overdue":
+                    if rule["kind"] == "daily_summary" and minute >= rule["threshold"]:
+                        count = sum(not task.get("done") for task in tasks)
+                        candidates.append((today, f"Сводка на день: незавершённых задач — {count}"))
+                    if rule["kind"] in ("high_overdue", "all_overdue"):
                         for task in tasks:
                             due = task.get("deadline_at")
-                            if task.get("done") or task.get("priority") != "high":
+                            if task.get("done") or (rule["kind"] == "high_overdue" and task.get("priority") != "high"):
                                 continue
                             if type(due) is int and 946684800 <= due <= 4102444800 and datetime.fromtimestamp(due, MSK).date().isoformat() < today:
                                 candidates.append((today + ":" + str(task.get("id")),
-                                  "Просрочена важная задача №%s" % task.get("id")))
+                                  ("Просрочена важная задача №%s" if rule["kind"] == "high_overdue" else "Просрочена задача №%s") % task.get("id")))
                     for key, msg in candidates:
                         fired += c.execute(
                             "INSERT OR IGNORE INTO np_rule_events "
-                            "(uid,rule_id,event_key,message,created_ts) VALUES(?,?,?,?,?)",
-                            (uid, rule["id"], key, msg, int(time.time()))).rowcount
+                            "(uid,rule_id,event_key,message,created_ts) "
+                            "SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM np_rules WHERE uid=? AND id=? AND enabled=1)",
+                            (uid, rule["id"], key, msg, int(time.time()), uid, rule["id"])).rowcount
         return fired
 
     @staticmethod
@@ -803,7 +815,7 @@ def register(app, env):
     async def rule_create(request: Request, body: dict):
         user = uid(request)
         try:
-            rule_id = store.add_rule(user, body.get("kind"), body.get("threshold"))
+            rule_id = store.add_rule(user, body.get("kind"), body.get("threshold"), body.get("enabled", True))
             return {"ok": True, "id": rule_id}
         except ValueError as exc:
             return fail(exc)
