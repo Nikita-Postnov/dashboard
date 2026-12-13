@@ -1331,3 +1331,24 @@ test('chat list read does not send offline or under a changed account',async()=>
     assert.equal(calls.filter(x=>x.op==='read').length,0);
   }finally{dom.window.close();}
 });
+
+test('navigation unread count reflects only selected chats after list refresh and explicit read, both editions',async()=>{
+  for(const userChats of [false,true]){
+    const updates=[];
+    const ctx=setup(true,[],{listRead:true,userChats,linkState:'connected',configureWindow(w){
+      w.NPMiniappNext={updateChatUnread:(uid,count)=>updates.push([uid,count])};
+    }});
+    const {dom,w,press,calls,find}=ctx;
+    try{
+      await chats6List(ctx,true);
+      assert.deepEqual(updates.at(-1),[42,3]);
+      const row=find('Test chat · 3 непрочитанных');
+      row.dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+      await press('Пометить как прочитанное');
+      assert.deepEqual(updates.at(-1),[42,0]);
+      assert.equal(calls.filter(x=>x.op==='read').length,1);
+      assert.ok(!calls.some(x=>x.op==='history'));
+      assert.ok(updates.every(([uid,count])=>uid===42&&(count===null||Number.isSafeInteger(count))));
+    }finally{dom.window.close();}
+  }
+});
