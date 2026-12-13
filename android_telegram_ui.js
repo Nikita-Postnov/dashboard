@@ -25,6 +25,30 @@
 #npcore-telegram-dialog .nt-file-chip{flex-wrap:wrap!important}
 #npcore-telegram-dialog .nt-file-chip span{flex-basis:60%}
 `;
+  style.textContent+=`
+#npcore-telegram-dialog .nt-trim-editor{flex:0 0 100%;min-width:0;display:grid;gap:4px;padding:8px 6px;max-height:42dvh;overflow:auto;overscroll-behavior:contain}
+#npcore-telegram-dialog .nt-trim-header,#npcore-telegram-dialog .nt-trim-ruler{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--nt-muted);gap:8px;font-variant-numeric:tabular-nums}
+#npcore-telegram-dialog .nt-trim-summary{color:var(--nt-ink);font-size:14px;white-space:nowrap}
+#npcore-telegram-dialog .nt-trim-rail{padding:0 23px;touch-action:none;user-select:none;min-height:58px;display:flex;align-items:center}
+#npcore-telegram-dialog .nt-trim-track{position:relative;width:100%;height:34px;background:var(--nt-bg);border-radius:8px}
+#npcore-telegram-dialog .nt-trim-selection{position:absolute;top:0;bottom:0;background:#3390ec38;border:2px solid #3390ec;border-radius:4px;pointer-events:none}
+#npcore-telegram-dialog .nt-trim-playhead{position:absolute;top:2px;bottom:2px;width:2px;background:#fff;pointer-events:none;z-index:1}
+#npcore-miniapp body #npcore-telegram-dialog.nt-dialog .nt-trim-handle,#npcore-telegram-dialog .nt-trim-handle{position:absolute!important;top:50%;transform:translate(-50%,-50%);width:44px!important;height:52px!important;min-height:52px!important;min-width:44px!important;padding:0!important;border:0!important;border-radius:8px!important;background:transparent!important;color:#fff!important;touch-action:none;z-index:2;display:grid;place-items:center}
+#npcore-telegram-dialog .nt-trim-handle span{display:grid;place-items:center;width:22px;height:40px;border-radius:6px;background:#2679c1;color:white;font-size:20px;flex:none}
+#npcore-telegram-dialog .nt-trim-handle.nt-trim-chosen{z-index:3}
+#npcore-telegram-dialog .nt-trim-handle.nt-trim-chosen span{background:#3390ec;outline:2px solid #fff}
+#npcore-telegram-dialog .nt-trim-handle:focus-visible{outline:2px solid var(--nt-blue)}
+#npcore-telegram-dialog .nt-trim-ruler{padding:0 23px}
+#npcore-telegram-dialog .nt-trim-fine-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#npcore-telegram-dialog .nt-trim-fine{min-width:0;background:var(--nt-in);border-radius:8px;padding:4px}
+#npcore-telegram-dialog .nt-trim-caption{text-align:center;color:var(--nt-muted);font-size:12px}
+#npcore-telegram-dialog .nt-trim-fine-row{display:flex;align-items:center;justify-content:space-between;gap:2px;font-variant-numeric:tabular-nums}
+#npcore-telegram-dialog .nt-trim-fine-row span{flex:1;text-align:center;min-width:0;white-space:nowrap;font-size:13px;font-weight:600}
+#npcore-miniapp body #npcore-telegram-dialog.nt-dialog .nt-trim-fine-row button,#npcore-telegram-dialog .nt-trim-fine-row button{min-width:44px!important;min-height:44px!important;padding:0!important;font-size:22px!important}
+#npcore-telegram-dialog .nt-trim-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+#npcore-miniapp body #npcore-telegram-dialog.nt-dialog .nt-trim-actions button,#npcore-telegram-dialog .nt-trim-actions button{min-height:44px!important;white-space:normal!important;text-align:center;padding:6px!important}
+#npcore-telegram-dialog .nt-trim-preview{grid-column:1/-1}
+`;
   document.head.append(style);
   const shapes={
     back:'M15 5l-7 7 7 7',close:'M6 6l12 12M18 6L6 18',search:'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0z',
@@ -978,44 +1002,116 @@
     return 'Не удалось начать запись. Проверь поддержку записи в Android System WebView.';
   }
   function installTrimEditor(media,source,kind){
-    const g=epoch, panel=el('div',undefined,'nt-trim-editor');
-    panel.style.cssText='flex:0 0 100%;min-width:0;display:grid;gap:6px;padding:4px 0';
-    const title=el('div','Обрезка записи','nt-meta'), summary=el('div','','nt-meta');
-    const start=el('input'),end=el('input');
-    const activeEditor=()=>active(g)&&selectedFile===source&&panel.isConnected;
-    const time=ms=>{const sec=Math.floor(ms/1000);return Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0')+'.'+Math.floor(ms%1000/100);};
-    let duration=0,from=0,to=0,segment=false;
-    for(const [field,label] of [[start,'Начало обрезки'],[end,'Конец обрезки']]){
-      field.type='range';field.min='0';field.step='1';field.setAttribute('aria-label',label);
-      field.style.cssText='width:100%;accent-color:var(--nt-blue);min-height:32px';
+    const g=epoch,panel=el('div',undefined,'nt-trim-editor');
+    const header=el('div',undefined,'nt-trim-header'),summary=el('strong','','nt-trim-summary');
+    header.append(el('span','Обрезка записи'),summary);
+    const rail=el('div',undefined,'nt-trim-rail'),track=el('div',undefined,'nt-trim-track');
+    const selection=el('div',undefined,'nt-trim-selection'),playhead=el('div',undefined,'nt-trim-playhead');
+    const start=el('button',undefined,'nt-trim-handle nt-trim-start'),end=el('button',undefined,'nt-trim-handle nt-trim-end');
+    const allowed=()=>active(g)&&selectedFile===source&&panel.isConnected&&duration>0&&!busy&&!preparingUpload&&!document.hidden;
+    const time=ms=>{ms=Math.max(0,Math.floor(ms));const sec=Math.floor(ms/1000);return Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0')+'.'+Math.floor(ms%1000/100);};
+    let duration=0,from=0,to=0,segment=false,drag=null,chosen='start';
+    for(const [handle,label] of [[start,'Начало обрезки'],[end,'Конец обрезки']]){
+      handle.type='button';handle.setAttribute('role','slider');handle.setAttribute('aria-label',label);
+      handle.setAttribute('aria-orientation','horizontal');handle.append(el('span','‖')); 
     }
-    const startLabel=el('span','Начало'),endLabel=el('span','Конец');
+    const startLabel=el('span','0:00.0'),endLabel=el('span','0:00.0'),total=el('span','0:00.0');
+    const ruler=el('div',undefined,'nt-trim-ruler');ruler.append(el('span','0:00'),total);
+    track.append(selection,playhead,start,end);rail.append(track);
     const preview=action(kind==='video'?'Просмотреть фрагмент':'Прослушать фрагмент',()=>{
-      if(!activeEditor()||!duration||busy||preparingUpload)return;
-      try{segment=true;media.currentTime=from/1000;media.play()?.catch(()=>{segment=false;});}catch(_){segment=false;}
+      if(!allowed())return;
+      if(segment){stopPlayback();return;}
+      try{
+        segment=true;media.currentTime=from/1000;
+        preview.textContent='Пауза';media.play()?.catch(()=>{segment=false;restorePreviewLabel();});
+      }catch(_){segment=false;restorePreviewLabel();}
     });
-    const reset=action('Сбросить обрезку',()=>{if(!activeEditor()||busy||preparingUpload)return;from=0;to=duration;update();});
-    const retry=action('Записать заново',()=>{if(!activeEditor()||busy||preparingUpload||!confirm('Удалить эту запись и начать заново?'))return;clearFile();recordMedia(g,kind);});
-    const buttons=el('div',undefined,'nt-row');buttons.append(preview,reset,retry);
-    function update(){
-      start.value=String(from);end.value=String(to);
-      startLabel.textContent='Начало: '+time(from);endLabel.textContent='Конец: '+time(to);
-      summary.textContent='Длительность: '+time(to-from)+' из '+time(duration);
+    preview.classList.add('nt-trim-preview');
+    const restorePreviewLabel=()=>{preview.textContent=kind==='video'?'Просмотреть фрагмент':'Прослушать фрагмент';};
+    function stopPlayback(){
+      segment=false;restorePreviewLabel();try{media.pause();}catch(_){}
+    }
+    const reset=action('Сбросить обрезку',()=>{if(!allowed())return;from=0;to=duration;update('start');});
+    const retry=action('Записать заново',()=>{if(!allowed()||!confirm('Удалить эту запись и начать заново?'))return;clearFile();recordMedia(g,kind);});
+    const buttons=el('div',undefined,'nt-trim-actions');buttons.append(preview,reset,retry);
+    function fineGroup(which,label,value){
+      const group=el('div',undefined,'nt-trim-fine'),caption=el('div',label,'nt-trim-caption'),row=el('div',undefined,'nt-trim-fine-row');
+      const minus=action('−',()=>move(which,(which==='start'?from:to)-100)),plus=action('+',()=>move(which,(which==='start'?from:to)+100));
+      minus.setAttribute('aria-label',label+' −0,1 с');plus.setAttribute('aria-label',label+' +0,1 с');
+      row.append(minus,value,plus);group.append(caption,row);return group;
+    }
+    const fine=el('div',undefined,'nt-trim-fine-grid');
+    fine.append(fineGroup('start','Начало',startLabel),fineGroup('end','Конец',endLabel));
+    function paintPosition(){
+      if(!duration)return;const pos=Math.max(0,Math.min(duration,(Number(media.currentTime)||0)*1000));
+      playhead.style.left=(pos/duration*100)+'%';
+    }
+    function update(which){
+      const left=from/duration*100,right=to/duration*100;
+      start.style.left=left+'%';end.style.left=right+'%';
+      selection.style.left=left+'%';selection.style.width=(right-left)+'%';
+      start.classList.toggle('nt-trim-chosen',which==='start');end.classList.toggle('nt-trim-chosen',which==='end');
+      chosen=which;
+      startLabel.textContent=time(from);endLabel.textContent=time(to);
+      summary.textContent=time(to-from)+' / '+time(duration);
+      for(const [handle,value,min,max] of [[start,from,0,to-500],[end,to,from+500,duration]]){
+        handle.setAttribute('aria-valuemin',String(min));handle.setAttribute('aria-valuemax',String(max));
+        handle.setAttribute('aria-valuenow',String(value));handle.setAttribute('aria-valuetext',time(value));
+      }
       recordedTrim=from===0&&to===duration?null:{start_ms:from,end_ms:to};
-      segment=false;
-      try{if(!media.paused)media.pause();media.currentTime=from/1000;}catch(_){}
+      if(segment||!media.paused)stopPlayback();
+      try{media.currentTime=(which==='end'?Math.max(from,to-100):from)/1000;}catch(_){}
+      paintPosition();
+    }
+    function move(which,value){
+      if(!allowed()||!Number.isFinite(value))return;
+      value=Math.round(value);
+      if(which==='start')from=Math.max(0,Math.min(to-500,value));
+      else to=Math.min(duration,Math.max(from+500,value));
+      update(which);
+    }
+    function position(event){
+      const bounds=track.getBoundingClientRect();
+      if(bounds.width<=0)return null;
+      return Math.max(0,Math.min(duration,(event.clientX-bounds.left)/bounds.width*duration));
+    }
+    rail.addEventListener('pointerdown',event=>{
+      if(!allowed()||drag||event.button!==0)return;
+      const pos=position(event);if(pos===null)return;
+      const target=event.target;
+      const which=start.contains(target)?'start':end.contains(target)?'end':Math.abs(pos-from)===Math.abs(pos-to)?chosen:Math.abs(pos-from)<Math.abs(pos-to)?'start':'end';
+      drag={id:event.pointerId,which,offset:start.contains(target)||end.contains(target)?pos-(which==='start'?from:to):0};
+      try{rail.setPointerCapture(event.pointerId);}catch(_){}
+      if(!start.contains(target)&&!end.contains(target))move(which,pos);
+      else{chosen=which;start.classList.toggle('nt-trim-chosen',which==='start');end.classList.toggle('nt-trim-chosen',which==='end');}
+      event.preventDefault();event.stopPropagation();
+    });
+    rail.addEventListener('pointermove',event=>{
+      if(!drag||drag.id!==event.pointerId)return;const pos=position(event);if(pos!==null)move(drag.which,pos-drag.offset);
+      event.preventDefault();event.stopPropagation();
+    });
+    const finishDrag=event=>{if(drag?.id===event.pointerId){drag=null;try{rail.releasePointerCapture(event.pointerId);}catch(_){}event.stopPropagation();}};
+    for(const event of ['pointerup','pointercancel','lostpointercapture'])rail.addEventListener(event,finishDrag);
+    for(const [handle,which] of [[start,'start'],[end,'end']]){
+      handle.addEventListener('keydown',event=>{
+        let val=which==='start'?from:to;
+        if(event.key==='ArrowLeft'||event.key==='ArrowDown')val-=event.shiftKey?1000:100;
+        else if(event.key==='ArrowRight'||event.key==='ArrowUp')val+=event.shiftKey?1000:100;
+        else if(event.key==='Home')val=which==='start'?0:from+500;
+        else if(event.key==='End')val=which==='end'?duration:to-500;
+        else return;
+        event.preventDefault();event.stopPropagation();move(which,val);
+      });
     }
     function ready(){
-      if(!activeEditor()||duration)return;
+      if(!active(g)||selectedFile!==source||!panel.isConnected||duration)return;
       const ms=Math.floor(media.duration*1000),limit=kind==='audio'?121000:46000;
       if(!Number.isFinite(ms)||ms<500||ms>limit)return;
-      duration=ms;from=0;to=ms;start.max=end.max=String(ms);panel.hidden=false;update();
+      duration=ms;from=0;to=ms;total.textContent=time(ms);panel.hidden=false;update('start');
     }
-    start.addEventListener('input',()=>{if(!activeEditor()||busy||preparingUpload)return;from=Math.min(to-500,Math.max(0,Number(start.value)));update();});
-    end.addEventListener('input',()=>{if(!activeEditor()||busy||preparingUpload)return;to=Math.max(from+500,Math.min(duration,Number(end.value)));update();});
-    media.addEventListener('timeupdate',()=>{if(activeEditor()&&segment&&media.currentTime>=to/1000){segment=false;media.pause();media.currentTime=from/1000;}});
-    media.addEventListener('ended',()=>{segment=false;});
-    panel.append(title,startLabel,start,endLabel,end,summary,buttons);panel.hidden=true;fileChip.append(panel);
+    media.addEventListener('timeupdate',()=>{if(!active(g)||selectedFile!==source)return;if(segment&&media.currentTime>=to/1000){stopPlayback();media.currentTime=from/1000;}paintPosition();});
+    media.addEventListener('ended',()=>{segment=false;restorePreviewLabel();paintPosition();});
+    panel.append(header,rail,ruler,fine,buttons);panel.hidden=true;fileChip.append(panel);
     media.addEventListener('loadedmetadata',ready);media.addEventListener('durationchange',ready);ready();
   }
   function stageRecording(blob,kind){
