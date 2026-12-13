@@ -501,7 +501,7 @@
   function networkFailure(){
     if(!dialog.open||window.NPCoreAndroidUid!==nativeOwner)return;
     connectionLost=true;failures=Math.min(6,failures+1);
-    retryAfter=Date.now()+Math.min(30000,1000*2**(failures-1));dirty=true;showConnection();
+    retryAfter=Date.now()+Math.min(30000,1000*2**(failures-1));dirty=true;showConnection();paintSelfPresence();
   }
   function networkSuccess(){
     if(!dialog.open||window.NPCoreAndroidUid!==nativeOwner||offlineNow)return;
@@ -745,7 +745,7 @@
     };
     void run();
   }
-  async function lists(){const g=epoch,s=await rpc('list');if(active(g)){chats3=s.chats3===true;chats8=s.chats8===true;archived=new Set(chats3&&Array.isArray(s.archived)?s.archived:[]);watchAvailable=s.watch===true;outgoingIds=s.outgoing_ids===true;privacyAvailable=!!s.privacy;if(privacyAvailable)privacy=s.privacy;if(watchAvailable)startWatch();}const c=await rpc('catalog');return [s.selected,c.dialogs];}
+  async function lists(){const g=epoch,s=await rpc('list');if(active(g)){chats3=s.chats3===true;chats8=s.chats8===true;archived=new Set(chats3&&Array.isArray(s.archived)?s.archived:[]);watchAvailable=s.watch===true;outgoingIds=s.outgoing_ids===true;privacyAvailable=!!s.privacy;if(privacyAvailable)privacy=s.privacy;if(watchAvailable)startWatch();}const c=await rpc('catalog');return [s.selected,c.dialogs,c.owner===nativeOwner&&Object.prototype.hasOwnProperty.call(c,'self_presence')?c.self_presence:undefined];}
   function timeLabel(value,short=false){
     if(!value)return '';const d=new Date(value);if(!Number.isFinite(d.getTime()))return '';
     if(short&&d.toDateString()!==new Date().toDateString())return d.toLocaleDateString('ru-RU',{day:'numeric',month:'short'});
@@ -772,7 +772,15 @@
     node.dataset.online=String(label==='в сети');
     if(node.classList.contains('nt-presence'))node.hidden=!label;
   }
-  let chatPresence=null,chatPresenceAt=0;
+  let chatPresence=null,chatPresenceAt=0,selfPresence=undefined,selfPresenceAt=0;
+  function paintSelfPresence(){
+    if(mode!=='list')return;
+    if(!active(epoch)||selfPresence===undefined){subtitle.textContent='Telegram';delete subtitle.dataset.online;return;}
+    const label=presenceLabel(selfPresence,selfPresenceAt);
+    const value=label==='в сети'?'Вы в сети':label.startsWith('был(а) ')?'Вы '+label.replace('был(а) ','были '):label==='Статус обновляется'?'Ваш статус обновляется':'Ваш статус недоступен';
+    if(subtitle.textContent!==value)subtitle.textContent=value;
+    subtitle.dataset.online=String(label==='в сети');
+  }
   function applyChatPresence(r){
     if(Object.prototype.hasOwnProperty.call(r,'presence')){
       chatPresence=r.presence;chatPresenceAt=Date.now();
@@ -802,7 +810,7 @@
   }
   function repaintPresence(){
     if(mode==='chat')paintChatHeader();
-    if(mode==='list')for(const row of chatRows.values())paintPresence(row.node.querySelector('.nt-presence'),row.chat.presence,row.presenceAt);
+    if(mode==='list'){paintSelfPresence();for(const row of chatRows.values())paintPresence(row.node.querySelector('.nt-presence'),row.chat.presence,row.presenceAt);}
   }
   function drawChatRows(){
     for(const {node,chat} of chatRows.values())node.hidden=!visibleChat(chat);
@@ -886,7 +894,8 @@
     try{
       if(!draftsLoaded)await restoreDrafts(gen);
       if(!active(gen)||mode!=='list')return;
-      const [selected,catalog]=await lists();if(!active(gen)||mode!=='list')return;
+      const started=Date.now();const [selected,catalog,own]=await lists();if(!active(gen)||mode!=='list')return;
+      selfPresence=own;selfPresenceAt=started;paintSelfPresence();
       const chosen=new Set(selected.map(x=>x.peer_id));
       const unread=catalog.filter(c=>chosen.has(c.peer_id)&&!c.is_saved&&Number.isSafeInteger(c.unread)&&c.unread>0).reduce((sum,c)=>Math.min(Number.MAX_SAFE_INTEGER,sum+c.unread),0);
       window.NPMiniappNext?.updateChatUnread?.(nativeOwner,unread);
@@ -932,7 +941,7 @@
     }
   }
   async function showList(){
-    const gen=change('list');title.textContent='Чаты';subtitle.textContent='Telegram';listQuery='';chatRows=new Map();status.textContent='Загрузка…';
+    const gen=change('list');title.textContent='Чаты';selfPresence=undefined;selfPresenceAt=0;subtitle.textContent='Telegram';listQuery='';chatRows=new Map();status.textContent='Загрузка…';
     searchBox=el('input');searchBox.className='nt-input';searchBox.type='search';searchBox.placeholder='Поиск чатов';
     searchBox.addEventListener('input',()=>{listQuery=searchBox.value;drawChatRows();});
     searchBar.append(searchBox,icon('close','Закрыть поиск',toggleSearch));
@@ -2370,7 +2379,7 @@
     if(dialog.open||window.NPCoreAndroidUid!==nativeOwner)return;
     updateTheme();dialog.showModal();
     recordVisit();
-    watchAvailable=false;chats8=false;outgoingIds=false;dirty=false;lastRefresh=Date.now();showConnection();if(userChats)void showUserLink();else showList();clearInterval(activityTimer);activityTimer=setInterval(()=>{void pollActivity();},2000);timer=setInterval(()=>{if(!dialog.open||document.hidden||window.NPCoreAndroidUid!==nativeOwner)return;repaintPresence();if(offlineNow)return;if(connectionLost){recoverConnection();return;}if(!watchAvailable)refreshLive(true);else refreshLive();},8000);}
+    watchAvailable=false;chats8=false;outgoingIds=false;dirty=false;lastRefresh=Date.now();showConnection();if(userChats)void showUserLink();else showList();clearInterval(activityTimer);activityTimer=setInterval(()=>{void pollActivity();},2000);timer=setInterval(()=>{if(!dialog.open||document.hidden)return;if(window.NPCoreAndroidUid!==nativeOwner){selfPresence=undefined;paintSelfPresence();return;}repaintPresence();if(offlineNow)return;if(connectionLost){recoverConnection();return;}if(!watchAvailable)refreshLive(true);else refreshLive();},8000);}
   let pendingNativePeer=null;
   function applyNativePeerAction(operation,g,p){
     if(!active(g)||mode!=='chat'||peer!==p)return;
@@ -2419,7 +2428,7 @@
   };
   window.NPCoreTelegramBack=()=>{if(!dialog.open)return false;if(viewer){closeViewer();return true;}if(menu){closeMenu();return true;}if(!searchBar.hidden){toggleSearch();return true;}if(mode==='list'||mode==='link')dialog.close();else showList();return true;};
   dialog.addEventListener('cancel',e=>{if(viewer||menu||!searchBar.hidden||(mode!=='list'&&mode!=='link')){e.preventDefault();window.NPCoreTelegramBack();}});
-  dialog.addEventListener('close',()=>{pendingNativePeer=null;rememberPosition();clearTimeout(positionTimer);restoringPosition=false;cancelLocalUpload();clearDelivery();clearTimeout(linkTimer);linkTimer=null;clearTimeout(linkExpiryTimer);linkExpiryTimer=null;linkVisibility=null;if(userChats&&linkPending){linkPending=false;void rpc('link_cancel').catch(()=>{});}stopGlobalSearch?.();stopGlobalSearch=null;flushDrafts();draftsLoaded=false;filterBar?.remove();filterBar=null;folderBar?.remove();folderBar=null;epoch++;cancelScopedReads();clearInterval(timer);clearInterval(activityTimer);activityTimer=null;activityRequest=null;chatActivity=null;activityUntil=0;stopWatch();clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();releaseLocalPreview();clearMedia();closeMenu();rows.clear();drafts.clear();selection.clear();albumFiles=[];selectedFile=null;recordedKind=null;forceDocument=false;body.replaceChildren();composer.replaceChildren();clearAvatars();chatRows.clear();currentChat=null;status.textContent='';mode='';peer=null;notifyNavigation();});
+  dialog.addEventListener('close',()=>{selfPresence=undefined;selfPresenceAt=0;pendingNativePeer=null;rememberPosition();clearTimeout(positionTimer);restoringPosition=false;cancelLocalUpload();clearDelivery();clearTimeout(linkTimer);linkTimer=null;clearTimeout(linkExpiryTimer);linkExpiryTimer=null;linkVisibility=null;if(userChats&&linkPending){linkPending=false;void rpc('link_cancel').catch(()=>{});}stopGlobalSearch?.();stopGlobalSearch=null;flushDrafts();draftsLoaded=false;filterBar?.remove();filterBar=null;folderBar?.remove();folderBar=null;epoch++;cancelScopedReads();clearInterval(timer);clearInterval(activityTimer);activityTimer=null;activityRequest=null;chatActivity=null;activityUntil=0;stopWatch();clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();releaseLocalPreview();clearMedia();closeMenu();rows.clear();drafts.clear();selection.clear();albumFiles=[];selectedFile=null;recordedKind=null;forceDocument=false;body.replaceChildren();composer.replaceChildren();clearAvatars();chatRows.clear();currentChat=null;status.textContent='';mode='';peer=null;notifyNavigation();});
   window.NPCoreTelegramSuspendRecording=()=>{stopRecording();if(recordedKind)clearFile();};
   document.addEventListener('visibilitychange',()=>{linkVisibility?.();if(document.hidden){pendingNativePeer=null;rememberPosition();cancelScopedReads();cancelLocalUpload();closeViewer();stopGlobalSearch?.();stopWatch();window.NPCoreTelegramSuspendRecording();flushDrafts();}else if(dialog.open){dirty=true;showConnection();if(connectionLost)recoverConnection();else{refreshLive();startWatch();}for(const [node,chat] of avatarObserved)if(node.dataset.avatarVisible==='1')queueAvatar(node,chat);}});
   const entry=action('',open);entry.classList.add('nt-entry');entry.id='np-android-telegram-entry';
