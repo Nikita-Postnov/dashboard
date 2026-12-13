@@ -582,6 +582,7 @@
     }
     function draw(r,elapsed){
       if(r.state==='connected'){linkPending=false;hideQR();clearTimeout(linkTimer);void showList();return;}
+      window.NPMiniappNext?.updateChatUnread?.(nativeOwner,null);
       linkPending=r.state==='pending'||r.state==='refreshing';
       // Account for transport delay; never display a token near expiry.
       const ttl=r.state==='pending'&&Number.isFinite(r.ttl_ms)?Math.max(0,Math.min(300000,r.ttl_ms)-elapsed-3000):0;
@@ -771,6 +772,8 @@
       if(!active(gen)||mode!=='list')return;
       const [selected,catalog]=await lists();if(!active(gen)||mode!=='list')return;
       const chosen=new Set(selected.map(x=>x.peer_id));
+      const unread=catalog.filter(c=>chosen.has(c.peer_id)&&!c.is_saved&&Number.isSafeInteger(c.unread)&&c.unread>0).reduce((sum,c)=>Math.min(Number.MAX_SAFE_INTEGER,sum+c.unread),0);
+      window.NPMiniappNext?.updateChatUnread?.(nativeOwner,unread);
       const notify=new Map(selected.map(x=>[x.peer_id,x.notifications]));
       const ordered=[...catalog.filter(c=>chosen.has(c.peer_id)),...selected.filter(x=>!catalog.some(c=>c.peer_id===x.peer_id)).map(x=>({peer_id:x.peer_id,title:'Чат недоступен',unavailable:true}))].map(c=>({...c,notifications:notify.get(c.peer_id)})).sort(orderChats);
       const ids=new Set(ordered.map(c=>c.peer_id));
