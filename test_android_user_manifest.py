@@ -22,8 +22,14 @@ def test_generated_user_manifest(tmp_path):
     assert app.get(A+"roundIcon") == "@mipmap/npcore_adaptive_round"
     assert app.get(A+"allowBackup") == "false"
     assert app.get(A+"usesCleartextTraffic") == "false"
-    assert app.findall("receiver") == []
-    job, = app.findall("service")
+    receivers = app.findall("receiver")
+    assert {r.get(A+"name") for r in receivers} == {"ru.npcore.app.TodayWidget", *{"ru.npcore.app.TodayWidget$"+x for x in ("Tasks","Reminders","Notes","Chats")}}
+    assert all(r.get(A+"exported") == "false" for r in receivers)
+    services = {s.get(A+"name"):s for s in app.findall("service")}
+    assert set(services) == {"ru.npcore.app.TelegramNotifyJob","ru.npcore.app.TodayWidget$RefreshJob"}
+    assert services["ru.npcore.app.TodayWidget$RefreshJob"].get(A+"exported") == "false"
+    assert services["ru.npcore.app.TodayWidget$RefreshJob"].get(A+"permission") == "android.permission.BIND_JOB_SERVICE"
+    job = services["ru.npcore.app.TelegramNotifyJob"]
     assert job.get(A+"name") == "ru.npcore.app.TelegramNotifyJob"
     assert job.get(A+"exported") == "false" and job.get(A+"permission") == "android.permission.BIND_JOB_SERVICE"
     activity, = app.findall("activity")
@@ -53,4 +59,4 @@ def test_user_first_launch_uses_telegram_without_manual_code():
     assert 'button("Вход по коду (резервный способ)"' in source
     assert 'full/user-link/redeem' in source
     assert 'credentials.savePending(loginProof,loginUntil)' in source
-    assert "version_code=10\n    version_name=1.0.7" in (APP / "build-direct-release.sh").read_text()
+    assert "version_code=11\n    version_name=1.0.8" in (APP / "build-direct-release.sh").read_text()
