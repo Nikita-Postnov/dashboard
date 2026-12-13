@@ -1479,6 +1479,11 @@ test('notification opens selected chat, reply focuses composer and read requires
       await press('Подтвердить прочтение');
       assert.equal(calls.filter(x=>x.op==='read').length,1);
       assert.ok(!calls.some(x=>x.op==='send'));
+      assert.equal(w.NPCoreTelegramOpenPeer('11','mute'),true);
+      assert.ok(ctx.find('Отключить уведомления'));
+      assert.ok(!calls.some(x=>x.op==='notifications'));
+      await press('Отключить уведомления');
+      assert.deepEqual(calls.filter(x=>x.op==='notifications'),[{op:'notifications',peer:'11',enabled:false}]);
       assert.equal(w.NPCoreTelegramOpenPeer('11','invalid'),false);
       w.NPCoreAndroidUid=99;
       assert.equal(w.NPCoreTelegramOpenPeer('11','read'),false);
