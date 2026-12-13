@@ -725,8 +725,8 @@
   function localPins(){return cleanPins(loadPref(pinKey(),null))??['today','reminders','todos','calendar'];}
   function syncPins(){return loadPref(SYNC_KEY,false)===true;}
   function pinIds(){const shared=loadPref(SHARED_KEY,null);return syncPins()&&shared?.owner===ownerId()&&cleanPins(shared.pins)||localPins();}
-  let countsOwner='',navCounts={},chatCount=null,chatCountAt=0,countsBusy=false,lastCounts=0,countsSeq=0,syncBusyPins=false,lastPinsRead=0;
-  function resetCounters(){const current=ownerId();if(countsOwner!==current){countsOwner=current;navCounts={};chatCount=null;chatCountAt=0;lastCounts=0;lastPinsRead=0;countsSeq++;}}
+  let countsOwner='',navCounts={},countsAt=0,chatCount=null,chatCountAt=0,countsBusy=false,lastCounts=0,countsSeq=0,syncBusyPins=false,lastPinsRead=0;
+  function resetCounters(){const current=ownerId();if(countsOwner!==current){countsOwner=current;navCounts={};countsAt=0;chatCount=null;chatCountAt=0;lastCounts=0;lastPinsRead=0;countsSeq++;}}
   const countTitles={todos:'Незавершённые задачи',reminders:'Просроченные активные напоминания',shared:'Оставшиеся покупки в общих списках','android-telegram':'Непрочитанные сообщения выбранных чатов (последняя загрузка)'};
   function renderCounts(){
     if(!window.document)return;resetCounters();
@@ -736,7 +736,7 @@
       let badge=b.querySelector('.np-nav-count');
       if(!badge&&countTitles[id]){badge=make('span','','np-nav-count');badge.hidden=true;b.append(badge);}
       if(!badge)continue;
-      const n=id==='android-telegram'?(Date.now()-chatCountAt<300000?chatCount:null):navCounts[id];
+      const n=id==='android-telegram'?(Date.now()-chatCountAt<300000?chatCount:null):(Date.now()-countsAt<300000?navCounts[id]:null);
       const shown=enabled&&Number.isSafeInteger(n)&&n>0;
       badge.hidden=!shown;if(shown){badge.textContent=n>999?'999+':String(n);badge.title=countTitles[id]+': '+n;badge.setAttribute('aria-label',badge.title);}
     }
@@ -749,15 +749,19 @@
     resetCounters();const owner=ownerId();
     if(!owner||!appearance().counts||countsBusy||document.hidden||navigator.onLine===false||typeof fetch!=='function'||(!force&&Date.now()-lastCounts<60000))return;
     countsBusy=true;lastCounts=Date.now();const seq=++countsSeq;
-    try{const r=await fetch('/api/ui_prefs/navigation-counts',{cache:'no-store'});const d=await r.json();if(owner!==ownerId()||seq!==countsSeq)return;
+    try{const {response:r,data:d}=await navFetch('/api/ui_prefs/navigation-counts');if(owner!==ownerId()||seq!==countsSeq)return;
       if(r.ok&&d.ok&&d.counts&&typeof d.counts==='object'){
-        navCounts={};for(const k of ['todos','reminders','shared'])if(Number.isSafeInteger(d.counts[k])&&d.counts[k]>=0)navCounts[k]=d.counts[k];renderCounts();
+        navCounts={};countsAt=Date.now();for(const k of ['todos','reminders','shared'])if(Number.isSafeInteger(d.counts[k])&&d.counts[k]>=0)navCounts[k]=d.counts[k];renderCounts();
       }
-    }catch(_){}finally{countsBusy=false;}
+    }catch(_){}finally{countsBusy=false;renderCounts();}
   }
   function validShared(d){return d&&d.ok===true&&Number.isSafeInteger(d.revision)&&d.revision>=0&&Array.isArray(d.pins)&&d.pins.length<=PIN_LIMIT&&d.pins.every(x=>typeof x==='string')&&new Set(d.pins).size===d.pins.length;}
+  async function navFetch(url,options={}){
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
+    try{const response=await fetch(url,{cache:'no-store',...options,signal:controller.signal});return {response,data:await response.json()};}finally{clearTimeout(timer);}
+  }
   async function readShared(){
-    const response=await fetch('/api/ui_prefs/navigation',{cache:'no-store'});const data=await response.json();
+    const {response,data}=await navFetch('/api/ui_prefs/navigation');
     if(!response.ok||!validShared(data))throw Error('read');return data;
   }
   async function pullPins(force=false){
@@ -875,30 +879,96 @@
     try{await load();if(alive())status.textContent='Всего записей: '+items.length;}
     catch(_){if(alive())status.textContent='Не удалось загрузить корзину. Проверь соединение.';}
   };
+  N.configureAppearance=function(){
+    const sheet=actionDialog('Оформление'),owner=ownerId(),draft=appearance();
+    const choose=(title,key,options)=>{
+      const row=make('label',null,'np-ux-field'),control=make('select');control.setAttribute('aria-label',title);
+      for(const [id,label] of options){const option=make('option',label);option.value=id;control.append(option);}
+      control.value=draft[key];control.onchange=()=>{draft[key]=control.value;};row.append(make('span',title),control);sheet.append(row);
+    };
+    choose('Плотность','density',[['compact','Компактная'],['normal','Обычная']]);
+    choose('Размер кнопок','buttons',[['normal','Обычные'],['large','Крупные']]);
+    choose('Размер текста','text',[['normal','Обычный'],['large','Крупный'],['xlarge','Очень крупный']]);
+    choose('Акцент навигации','accent',[['theme','Как в теме'],['blue','Синий'],['purple','Фиолетовый'],['green','Зелёный'],['orange','Оранжевый']]);
+    for(const [key,label] of [['counts','Счётчики разделов'],['continue','Кнопка «Продолжить»']]){
+      const row=make('label',null,'np-ux-field'),input=make('input');input.type='checkbox';input.checked=draft[key];input.onchange=()=>draft[key]=input.checked;row.append(make('span',label),input);sheet.append(row);
+    }
+    sheet.append(make('p','Размер текста относится к навигации и основным карточкам. Настройки оформления хранятся на этом устройстве. Счётчик чатов появляется после загрузки списка переписок.','np-ux-note'));
+    if(typeof window.NPWorkspace?.showToday==='function'){
+      const blocks=make('button','Настроить блоки «Мой экран»');blocks.type='button';blocks.onclick=()=>{sheet.close();window.NPWorkspace.showToday();};sheet.append(blocks);
+    }
+    const reset=make('button','По умолчанию');reset.type='button';reset.onclick=()=>{
+      if(owner!==ownerId())return;
+      try{savePref(UX_KEY,UX_DEFAULT);applyAppearance();sheet.close();}catch(_){notify('Не удалось сохранить настройки');}
+    };
+    const save=make('button','Сохранить оформление');save.type='button';save.onclick=()=>{
+      if(owner!==ownerId()){sheet.close();notify('Аккаунт изменился');return;}
+      try{savePref(UX_KEY,cleanUX(draft));applyAppearance();void refreshCounts(true);sheet.close();}catch(_){notify('Не удалось сохранить настройки');}
+    };sheet.append(save,reset);
+  };
   N.configurePins=function(){
-    const sheet=actionDialog('Быстрые вкладки'), ids=pinIds().filter(id=>availableTabs().some(b=>b.dataset.tab===id)), list=make('div');
+    const owner=ownerId(),sheet=actionDialog('Быстрые вкладки'),ids=pinIds().filter(id=>availableTabs().some(b=>b.dataset.tab===id)),list=make('div');
     const count=make('p');count.setAttribute('role','status');
-    sheet.append(count,make('p','Остальные доступны через «Разделы». Настройки этого устройства.'),list);
+    const modeRow=make('label',null,'np-ux-field'),sync=make('input');sync.type='checkbox';sync.checked=syncPins();sync.setAttribute('aria-label','Общий набор на всех устройствах');
+    modeRow.append(make('span','Общий набор на всех устройствах'),sync);
+    const remoteStatus=make('p','','np-ux-note');remoteStatus.setAttribute('aria-live','polite');
+    const load=make('button','Загрузить общий набор');load.type='button';load.hidden=!sync.checked;
+    const appearanceButton=make('button','Оформление');appearanceButton.type='button';appearanceButton.onclick=()=>N.configureAppearance();
+    let remote=null,loading=false,saving=false,sequence=0;
+    let localDraft=localPins().filter(id=>availableTabs().some(b=>b.dataset.tab===id));
+    const alive=()=>sheet.isConnected&&sheet.open&&owner===ownerId();
     function draw(){
       count.textContent='Закреплено: '+ids.length+' из '+PIN_LIMIT;
       list.replaceChildren();const available=availableTabs();const ordered=[...ids.map(id=>available.find(b=>b.dataset.tab===id)).filter(Boolean),...available.filter(b=>!ids.includes(b.dataset.tab))];
       for(const tab of ordered){
-        const id=tab.dataset.tab,row=make('div',null,'np-ux-row'),label=make('label'),check=make('input');check.type='checkbox';check.checked=ids.includes(id);
-        check.onchange=()=>{if(check.checked){if(ids.length>=PIN_LIMIT){check.checked=false;notify('Не больше '+PIN_LIMIT+' вкладок');return;}if(!ids.includes(id))ids.push(id);}else ids.splice(ids.indexOf(id),1);draw();};
+        const id=tab.dataset.tab,row=make('div',null,'np-ux-row'),label=make('label'),check=make('input');check.type='checkbox';check.checked=ids.includes(id);check.disabled=saving;
+        check.onchange=()=>{if(saving)return;if(check.checked){if(ids.length>=PIN_LIMIT){check.checked=false;notify('Не больше '+PIN_LIMIT+' вкладок');return;}if(!ids.includes(id))ids.push(id);}else ids.splice(ids.indexOf(id),1);draw();};
         label.append(check,document.createTextNode(' '+tab.querySelector('.tab-label').textContent));row.append(label);
         for(const [delta,text] of [[-1,'↑'],[1,'↓']]){
-          const b=make('button',text);b.type='button';const at=ids.indexOf(id);b.disabled=at<0||at+delta<0||at+delta>=ids.length;b.onclick=()=>{[ids[at],ids[at+delta]]=[ids[at+delta],ids[at]];draw();};row.append(b);
+          const b=make('button',text);b.type='button';const at=ids.indexOf(id);b.disabled=saving||at<0||at+delta<0||at+delta>=ids.length;b.onclick=()=>{[ids[at],ids[at+delta]]=[ids[at+delta],ids[at]];draw();};row.append(b);
         }list.append(row);
       }
-    }draw();
-    const owner=androidOwner()??String(window.Telegram?.WebApp?.initDataUnsafe?.user?.id??'');
-    const save=make('button','Сохранить');save.type='button';save.onclick=()=>{
-      if(owner!==(androidOwner()??String(window.Telegram?.WebApp?.initDataUnsafe?.user?.id??''))){sheet.close();notify('Аккаунт изменился');return;}
-      const personal=store();if(!personal){notify('Настройки недоступны');return;}
+    }
+    const save=make('button','Сохранить');save.type='button';
+    function controls(){
+      sync.disabled=saving;appearanceButton.disabled=saving;load.hidden=!sync.checked;load.disabled=saving||loading||!remote||!remote.revision;
+      save.disabled=saving||(sync.checked&&(loading||!remote));
+    }
+    async function read(){
+      const seq=++sequence;loading=true;remote=null;remoteStatus.textContent='Загрузка общего набора…';controls();
+      try{
+        const data=await readShared();if(!alive()||seq!==sequence||!sync.checked)return;remote=data;
+        remoteStatus.textContent=data.revision?'Сохранение заменит общий набор. Чтобы использовать серверный вариант, нажми «Загрузить общий набор».':'Общий набор ещё не создан. Сохранение опубликует выбранные разделы.';
+      }catch(_){if(alive()&&seq===sequence)remoteStatus.textContent='Нет связи с сервером. Локальный режим остаётся доступен.';}
+      finally{if(seq===sequence){loading=false;if(alive())controls();}}
+    }
+    sync.onchange=()=>{
+      if(sync.checked){localDraft=[...ids];void read();}
+      else{sequence++;loading=false;remote=null;ids.splice(0,ids.length,...localDraft);remoteStatus.textContent='Закрепления только на этом устройстве.';draw();}
+      controls();
+    };
+    load.onclick=()=>{if(!remote||!alive()||saving)return;ids.splice(0,ids.length,...remote.pins.filter(id=>availableTabs().some(b=>b.dataset.tab===id)));draw();remoteStatus.textContent='Загружен общий набор. Нажми «Сохранить».';};
+    save.onclick=async()=>{
+      if(!alive()){sheet.close();notify('Аккаунт изменился');return;}
       const selected=ids.filter(id=>availableTabs().some(b=>b.dataset.tab===id)).slice(0,PIN_LIMIT);
-      try{personal.setItem(pinKey(),JSON.stringify(selected));}catch(_){notify('Не удалось сохранить настройки');return;}
-      N.refreshPins();sheet.close();
-    };sheet.append(save);
+      if(!sync.checked){
+        try{savePref(pinKey(),selected);savePref(SYNC_KEY,false);N.refreshPins();sheet.close();}catch(_){notify('Не удалось сохранить настройки');}return;
+      }
+      if(!remote||saving)return;
+      saving=true;syncBusyPins=true;controls();draw();remoteStatus.textContent='Сохраняю общий набор…';
+      try{
+        const {response,data}=await navFetch('/api/ui_prefs/navigation',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({pins:selected,revision:remote.revision})});
+        if(!alive())return;
+        if(response.status===409){
+          remote=null;remoteStatus.textContent='Набор изменился на другом устройстве. Загрузи актуальный вариант.';saving=false;controls();draw();void read();return;
+        }
+        if(!response.ok||!validShared(data))throw Error('save');
+        savePref(SHARED_KEY,{owner,pins:data.pins,revision:data.revision});savePref(SYNC_KEY,true);N.refreshPins();sheet.close();
+      }catch(_){if(alive())remoteStatus.textContent='Не удалось подтвердить сохранение. Проверь связь и загрузи актуальный набор.';}
+      finally{saving=false;syncBusyPins=false;if(alive()){controls();draw();}}
+    };
+    sheet.append(count,make('p','Остальные доступны через «Разделы». Локальный набор сохраняется отдельно.'),modeRow,remoteStatus,load,list,save,appearanceButton);
+    draw();controls();if(sync.checked)void read();
   };
   N.openAdd=function(){
     const sheet=actionDialog('Быстрое добавление');
