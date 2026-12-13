@@ -523,7 +523,7 @@
     goals:['Финансовые цели',renderGoals,
       'Для чего нужен: вручную отслеживать, сколько накоплено на покупку или событие.'],
     rules:['Контроль и уведомления',renderRules,
-      'Для чего нужен: автоматически проверять бюджетные лимиты и просроченные важные задачи; результаты попадают в журнал.'],
+      'Для чего нужен: автоматически проверять бюджетные лимиты, сроки задач и формировать ежедневные сводки; результаты попадают в журнал.'],
     assignments:['Ответственные',renderAssignments,
       'Для чего нужен: назначать участников и сроки пунктам общих списков.']
   };
@@ -839,6 +839,12 @@
     api.open = () => {
       if (document.body.dataset.npView !== 'today') return false;
       show();
+      return true;
+    };
+    api.openAutomations = () => {
+      if (document.body.dataset.npView !== 'today') return false;
+      show();
+      activate('rules');
       return true;
     };
     dialog.addEventListener('toggle',()=>{
