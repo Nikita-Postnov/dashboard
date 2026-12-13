@@ -256,3 +256,17 @@ def test_new_registered_account_without_pilot_enrolls_via_telegram(pilot, monkey
     assert pilot.get("/api/android/notes", headers=bearer).status_code == 403
     monkeypatch.setattr(D, "_gate_uid_ok", lambda uid: uid in (D._ADMIN_USER_ID, 12345, 67890))
     assert pilot.post("/api/android/full/user-web-session", headers=bearer).status_code == 401
+
+
+def test_user_quick_script_remains_account_scoped(pilot, monkeypatch):
+    record, bearer, cookie = enroll_full(pilot, 12345)
+    _, _, owner_cookie = enroll_full(pilot, D._ADMIN_USER_ID)
+    path = "/api/android/user-quick.js"
+    assert pilot.get(path, headers=cookie).status_code == 200
+    assert pilot.get(path, headers=owner_cookie).status_code == 403
+    assert pilot.get(path, headers=bearer).status_code in (401,403)
+    assert pilot.get(path, headers=signed(12345)).status_code in (401,403)
+    assert pilot.get("/api/android/quick.js", headers=cookie).status_code == 403
+    assert pilot.get("/api/vault/meta", headers=cookie).status_code == 403
+    assert pilot.post("/api/android/revoke", headers=signed(12345), json={"device_id":record["device_id"]}).json()["ok"]
+    assert pilot.get(path, headers=cookie).status_code in (401,403)
