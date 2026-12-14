@@ -1511,6 +1511,20 @@ test('own Telegram presence is separate from peer status in Chats list, both APK
       await chats6List(ctx,false);
       const subtitle=w.document.querySelector('.nt-subtitle');
       assert.match(subtitle.textContent,/Вы были .+ в \d\d:\d\d/);
+      const dialog=subtitle.closest('#npcore-telegram-dialog');
+      assert.equal(dialog.dataset.mode,'list');
+      assert.equal(dialog.open,true);
+      const assertVisible=()=>{
+        for(let node=subtitle;node;node=node.parentElement){
+          assert.equal(node.hidden,false);
+          assert.notEqual(w.getComputedStyle(node).display,'none','Hidden ancestor: '+node.className);
+          assert.notEqual(w.getComputedStyle(node).visibility,'hidden','Invisible ancestor: '+node.className);
+          if(node===dialog)break;
+        }
+      };
+      assertVisible();
+      assert.equal(w.getComputedStyle(subtitle).whiteSpace,'normal');
+
       assert.equal(subtitle.dataset.online,'false');
       assert.equal(w.document.querySelector('.nt-chat-row[aria-label^="Test chat"] .nt-presence').textContent,'в сети');
       await press('Test chat · 1 непрочитанных');
@@ -1519,6 +1533,7 @@ test('own Telegram presence is separate from peer status in Chats list, both APK
       await press('Назад');
       assert.equal(subtitle.textContent,'Вы в сети');
       assert.equal(subtitle.dataset.online,'true');
+      assertVisible();
       await press('Test chat · 1 непрочитанных');
       options.selfPresence={kind:'recently'};
       await press('Назад');
@@ -1531,6 +1546,7 @@ test('own Telegram presence is separate from peer status in Chats list, both APK
       options.selfPresence=null;
       await press('Назад');
       assert.equal(subtitle.textContent,'Ваш статус недоступен');
+      assertVisible();
       await press('Test chat · 1 непрочитанных');
       options.selfOwner=99;
       options.selfPresence={kind:'online',expires_at:Math.floor(Date.now()/1000)+120};
