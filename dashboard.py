@@ -12250,8 +12250,30 @@ def _bday_transfer_validate(payload):
 async def api_birthdays_export(request: Request):
     from fastapi.responses import Response
     uid = _strict_uid(request)
-    data = await api_birthdays_list(request)
-    rows = [{key: row[key] for key in ("name", "day", "month", "birth_year", "gifts")} for row in data]
+    data = _read_birthdays()
+    rows = []
+    for i, index in enumerate(_owner_bday_indices(data, uid), 1):
+        row = data[index]
+        def legacy_int(value, optional=False):
+            if optional and (value is None or value == "" or type(value) is int and value == 0):
+                return None
+            if type(value) is int:
+                return value
+            if type(value) is str and re.fullmatch(r"[0-9]{1,4}", value.strip()):
+                return int(value)
+            raise ValueError()
+        try:
+            if type(row.get("name")) is not str:
+                raise ValueError()
+            entry, err = _validate_bday(row["name"], legacy_int(row.get("day")),
+                                        legacy_int(row.get("month")), legacy_int(row.get("birth_year"), True))
+            if err:
+                raise ValueError()
+        except (ValueError, TypeError):
+            raise HTTPException(422, f"Проверь дату или имя записи №{i}: экспорт не выполнен.") from None
+        entry["gifts"] = _bday_gifts_clean(row.get("gifts"))
+        rows.append(entry)
+    rows.sort(key=lambda row: (row["month"], row["day"]))
     payload = {"format": _BDAY_TRANSFER_FORMAT, "version": 1, "birthdays": rows}
     _bday_transfer_validate(payload)
     raw = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
