@@ -16715,7 +16715,7 @@ async function _bdayExportAll() {
     if (identity !== _todayIdentity()) return;
     const filename = 'NPCore_birthdays.json';
     const url = URL.createObjectURL(blob);
-    if (/\\bNPCoreAndroidFiles\\/1\\b/.test(navigator.userAgent || '') && window.Telegram?.WebApp?.downloadFile) {
+    if ((navigator.userAgent || '').includes('NPCoreAndroidFiles/1') && window.Telegram?.WebApp?.downloadFile) {
       try { window.Telegram.WebApp.downloadFile({url, file_name:filename}, ok => {URL.revokeObjectURL(url); if (!ok) toast('Не удалось открыть сохранение файла');}); }
       catch (_) { URL.revokeObjectURL(url); throw _; }
       return;
