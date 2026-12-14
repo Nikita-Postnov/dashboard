@@ -113,3 +113,19 @@ def test_transfer_limits_and_corrupt_storage(pilot, records, monkeypatch):
     assert pilot.get(ep, headers=signed(12345)).status_code == 503
     assert pilot.post(ip, headers=signed(12345), json=envelope([{"name":"New","day":1,"month":1}])).status_code == 503
     assert path.read_bytes() == b'{"broken":'
+
+
+def test_export_legacy_date_strings_and_missing_year_without_writes(pilot, records):
+    path, original = records
+    original[1].update(day="07", month="05", birth_year="")
+    original[3].update(birth_year=0)
+    path.write_text(json.dumps(original, ensure_ascii=False))
+    before = path.read_bytes()
+    response = pilot.get("/api/birthdays/export", headers=signed(12345))
+    assert response.status_code == 200, response.text
+    rows = {r["name"]:r for r in response.json()["birthdays"]}
+    assert rows["Алёна Иванова"]["day"] == 7
+    assert rows["Алёна Иванова"]["month"] == 5
+    assert rows["Алёна Иванова"]["birth_year"] is None
+    assert rows["Семён"]["birth_year"] is None
+    assert path.read_bytes() == before
