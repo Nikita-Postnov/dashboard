@@ -12248,6 +12248,8 @@ def _bday_transfer_validate(payload):
 
 @app.get("/api/birthdays/export")
 async def api_birthdays_export(request: Request):
+    import json
+    import re
     from fastapi.responses import Response
     uid = _strict_uid(request)
     data = _read_birthdays()
@@ -12286,6 +12288,7 @@ async def api_birthdays_export(request: Request):
 
 @app.post("/api/birthdays/import")
 async def api_birthdays_import(request: Request):
+    import json
     uid = _strict_uid(request)
     raw = bytearray()
     async for chunk in request.stream():
