@@ -12199,6 +12199,127 @@ async def api_birthdays_list(request: Request = None):
     return out
 
 
+_BDAY_TRANSFER_LIMIT = 8 * 1024 * 1024
+_BDAY_TRANSFER_FORMAT = "npcore.birthdays"
+
+
+def _bday_transfer_key(entry):
+    import unicodedata
+    name = unicodedata.normalize("NFKC", str(entry.get("name") or "")).casefold().replace("ё", "е")
+    name = " ".join(name.split())
+    try:
+        return name, int(entry.get("day")), int(entry.get("month"))
+    except (ValueError, TypeError):
+        return None
+
+
+def _bday_transfer_validate(payload):
+    if (type(payload) is not dict or set(payload) != {"format", "version", "birthdays"}
+            or payload["format"] != _BDAY_TRANSFER_FORMAT or type(payload["version"]) is not int
+            or payload["version"] != 1 or type(payload["birthdays"]) is not list):
+        raise HTTPException(422, "Нужен файл экспорта NPCore (формат birthdays, версия 1)")
+    result = []
+    for i, row in enumerate(payload["birthdays"], 1):
+        def invalid():
+            raise HTTPException(422, f"Некорректная запись №{i}. Импорт отменён.")
+        if type(row) is not dict or not {"name", "day", "month"} <= set(row) or set(row) - {"name", "day", "month", "birth_year", "gifts"}:
+            invalid()
+        name, day, month, year = row["name"], row["day"], row["month"], row.get("birth_year")
+        gifts = row.get("gifts", [])
+        if (type(name) is not str or not name.strip() or type(day) is not int or type(month) is not int
+                or (year is not None and type(year) is not int)
+                or type(gifts) is not list or any(type(gift) is not str for gift in gifts)):
+            invalid()
+        try:
+            name.encode("utf-8")
+            for gift in gifts:
+                gift.encode("utf-8")
+        except UnicodeError:
+            invalid()
+        entry, err = _validate_bday(name, day, month, year)
+        if err or year == 0:
+            invalid()
+        gifts = _bday_gifts_clean(gifts)
+        if gifts:
+            entry["gifts"] = gifts
+        result.append(entry)
+    return result
+
+
+@app.get("/api/birthdays/export")
+async def api_birthdays_export(request: Request):
+    import json
+    import re
+    from fastapi.responses import Response
+    uid = _strict_uid(request)
+    data = _read_birthdays()
+    rows = []
+    for i, index in enumerate(_owner_bday_indices(data, uid), 1):
+        row = data[index]
+        def legacy_int(value, optional=False):
+            if optional and (value is None or value == "" or type(value) is int and value == 0):
+                return None
+            if type(value) is int:
+                return value
+            if type(value) is str and re.fullmatch(r"[0-9]{1,4}", value.strip()):
+                return int(value)
+            raise ValueError()
+        try:
+            if type(row.get("name")) is not str:
+                raise ValueError()
+            entry, err = _validate_bday(row["name"], legacy_int(row.get("day")),
+                                        legacy_int(row.get("month")), legacy_int(row.get("birth_year"), True))
+            if err:
+                raise ValueError()
+        except (ValueError, TypeError):
+            raise HTTPException(422, f"Проверь дату или имя записи №{i}: экспорт не выполнен.") from None
+        entry["gifts"] = _bday_gifts_clean(row.get("gifts"))
+        rows.append(entry)
+    rows.sort(key=lambda row: (row["month"], row["day"]))
+    payload = {"format": _BDAY_TRANSFER_FORMAT, "version": 1, "birthdays": rows}
+    _bday_transfer_validate(payload)
+    raw = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+    if len(raw) > _BDAY_TRANSFER_LIMIT:
+        raise HTTPException(413, "Список слишком велик для переноса одним файлом")
+    return Response(raw, media_type="application/json", headers={
+        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": 'attachment; filename="NPCore_birthdays.json"'})
+
+
+@app.post("/api/birthdays/import")
+async def api_birthdays_import(request: Request):
+    import json
+    uid = _strict_uid(request)
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > _BDAY_TRANSFER_LIMIT:
+            raise HTTPException(413, "Файл превышает 8 МиБ")
+        raw.extend(chunk)
+    try:
+        payload = json.loads(raw.decode("utf-8-sig"))
+    except (UnicodeError, ValueError, RecursionError):
+        raise HTTPException(422, "Некорректный JSON-файл") from None
+    entries = _bday_transfer_validate(payload)
+    data = _read_birthdays()
+    keys = {_bday_transfer_key(data[index]) for index in _owner_bday_indices(data, uid)}
+    chat_id, thread_id = _owner_bday_context(data, uid)
+    added = skipped = 0
+    for entry in entries:
+        key = _bday_transfer_key(entry)
+        if key in keys:
+            skipped += 1
+            continue
+        keys.add(key)
+        entry.update(user_id=uid, chat_id=chat_id, thread_id=thread_id,
+                     reminder_text=_bday_reminder_text(entry["name"], entry["day"], entry["month"], entry["birth_year"]))
+        data.append(entry)
+        added += 1
+    if added:
+        _write_birthdays(data)
+    return JSONResponse({"ok": True, "added": added, "skipped": skipped, "total": len(entries)},
+                        headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/birthdays")
 async def api_birthday_create(body: dict, request: Request = None):
     _uid = getattr(request.state, "uid", _ADMIN_USER_ID) if request is not None else _ADMIN_USER_ID

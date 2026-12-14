@@ -16177,6 +16177,7 @@ function onToggleBdaysCal(checked) {
 const _BDAY_MONTHS = ['', 'января','февраля','марта','апреля','мая','июня',
   'июля','августа','сентября','октября','ноября','декабря'];
 let _bdayCache = [];
+let _bdayCacheIdentity = '', _bdaySearchQuery = '', _bdayLoadSeq = 0, _bdayTransferBusy = false;
 let _editingBdayIdx = null;
 
 function _daysUntil(day, month) {
@@ -16561,16 +16562,23 @@ window._bdayGreetCopy = function () {
 };
 async function loadBirthdays() {
   const el = document.getElementById('birthdays-list');
+  const identity = _todayIdentity(), sequence = ++_bdayLoadSeq;
+  if (_bdayCacheIdentity !== identity) {
+    _bdayCache = []; _bdaySearchQuery = ''; _bdayCacheIdentity = identity;
+    el.replaceChildren();
+  }
   _keepScroll('birthdays-list');
   if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.bday-row,.empty')) el.innerHTML = '<div class="loading">Загрузка...</div>';
   try {
     const data = await _cachedJson('/api/birthdays');
+    if (sequence !== _bdayLoadSeq || identity !== _todayIdentity()) return;
     if (window.NPWorkspace?.deferRender('birthdays')) return;
     _bdayCache = Array.isArray(data) ? data : [];
     document.getElementById('birthdays-count').textContent =
       _bdayCache.length ? _bdayCache.length : '';
     renderBirthdays();
   } catch (e) {
+    if (sequence !== _bdayLoadSeq || identity !== _todayIdentity()) return;
     window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.bday-row,.empty')) el.innerHTML = '<div class="empty">Ошибка загрузки</div>';
   }
 }
@@ -16592,13 +16600,42 @@ function _bdayYearWord(n) {
   if (b >= 2 && b <= 4) return '\u0433\u043e\u0434\u0430';
   return '\u043b\u0435\u0442';
 }
+function _bdayNormalize(value) {
+  return String(value || '').normalize('NFKC').toLocaleLowerCase('ru-RU').replace(/ё/g, 'е').trim().replace(/\s+/g, ' ');
+}
+function _bdaySearchChanged(value) {
+  if (_bdayCacheIdentity !== _todayIdentity()) return;
+  _bdaySearchQuery = String(value).slice(0, 256);
+  renderBirthdays();
+}
+function _bdayClearSearch() {
+  _bdaySearchChanged('');
+  document.getElementById('bday-search')?.focus();
+}
+function _bdayPatch(el, html) {
+  _npPatchList(el, html);
+  const field = document.getElementById('bday-search');
+  if (field && field.value !== _bdaySearchQuery) field.value = _bdaySearchQuery;
+}
 function renderBirthdays() {
   const el = document.getElementById('birthdays-list');
+  if (_bdayCacheIdentity !== _todayIdentity()) { el.replaceChildren(); return; }
   const addBtn = `<div style="padding:4px 4px 10px;">
     <button class="btn-primary" style="width:100%;padding:10px;border-radius:10px;cursor:pointer;"
-      onclick="openBdayModal()">\u{1F382} Добавить день рождения</button></div>`;
+      onclick="openBdayModal()">\u{1F382} Добавить день рождения</button></div>` + `
+    <div id="bday-toolbar" data-np-local style="padding:0 4px 10px;display:grid;gap:8px;">
+      <div style="display:flex;align-items:center;gap:6px;">
+        <input id="bday-search" type="search" aria-label="Поиск по имени" placeholder="Поиск по имени…" maxlength="256" autocomplete="off" style="min-width:0;flex:1;" oninput="_bdaySearchChanged(this.value)">
+        <button type="button" class="icon-btn" style="min-width:44px;min-height:44px" aria-label="Очистить поиск" onclick="_bdayClearSearch()">×</button>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="btn-secondary" style="flex:1;min-height:44px" onclick="_bdayPickImport()">Импорт</button>
+        <button type="button" class="btn-secondary" style="flex:1;min-height:44px" onclick="_bdayExportAll()">Экспорт</button>
+      </div>
+      <input id="bday-import-file" type="file" accept=".json,application/json" hidden onchange="_bdayImportSelected(this)">
+    </div>`;
   if (!_bdayCache.length) {
-    _npPatchList(el, addBtn + '<div class="empty">Дней рождения нет</div>');
+    _bdayPatch(el, addBtn + '<div class="empty">Дней рождения нет</div>');
     return;
   }
   const MON_HDR = ['', 'Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
@@ -16606,9 +16643,12 @@ function renderBirthdays() {
   const MON_SH = ['', 'янв', 'фев', 'мар', 'апр', 'мая', 'июн',
     'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
   // Ближайшие сверху: месяцы идут по кругу от текущего.
-  const sorted = _bdayCache.slice().sort((a, b) =>
+  const tokens = _bdayNormalize(_bdaySearchQuery).split(' ').filter(Boolean);
+  const sorted = _bdayCache.filter(b => tokens.every(t => _bdayNormalize(b.name).includes(t))).sort((a, b) =>
     _daysUntil(a.day, a.month) - _daysUntil(b.day, b.month));
   let out = addBtn;
+  if (tokens.length) out += '<div role="status" style="padding:0 4px 8px;font-size:12px;color:var(--hint)">Найдено: ' + sorted.length + ' из ' + _bdayCache.length + '</div>';
+  if (!sorted.length) { _bdayPatch(el, out + '<div class="empty">По этому имени ничего не найдено</div>'); return; }
   let prevMonth = null;
   sorted.forEach((b, i) => {
     if (b.month !== prevMonth) {
@@ -16630,7 +16670,82 @@ function renderBirthdays() {
         'onclick="event.stopPropagation();delBirthday(' + b.idx + ')">' + _icon('trash') + '</button>' +
       '</div>';
   });
-  _npPatchList(el, out);
+  _bdayPatch(el, out);
+}
+
+function _bdayPickImport() {
+  if (_bdayTransferBusy || _bdayCacheIdentity !== _todayIdentity()) return;
+  document.getElementById('bday-import-file')?.click();
+}
+async function _bdayImportSelected(field) {
+  const file = field.files?.[0]; field.value = '';
+  if (!file || _bdayTransferBusy || _bdayCacheIdentity !== _todayIdentity()) return;
+  const identity = _todayIdentity();
+  if (file.size > 8 * 1024 * 1024) { toast('Файл превышает 8 МиБ'); return; }
+  _bdayTransferBusy = true;
+  try {
+    const text = (await file.text()).replace(/^\uFEFF/, '');
+    if (identity !== _todayIdentity()) return;
+    let payload;
+    try { payload = JSON.parse(text); } catch (_) { toast('Некорректный JSON-файл'); return; }
+    if (payload?.format !== 'npcore.birthdays' || payload.version !== 1 || !Array.isArray(payload.birthdays)) {
+      toast('Выбери JSON-файл экспорта NPCore'); return;
+    }
+    if (!confirm('Импортировать записей: ' + payload.birthdays.length + '?\nСовпадения имени и даты будут пропущены. Существующие дни рождения не изменятся.')) return;
+    if (identity !== _todayIdentity()) return;
+    const res = await fetch('/api/birthdays/import', {method:'POST', cache:'no-store', headers:{'Content-Type':'application/json'},body:text});
+    const result = await res.json();
+    if (identity !== _todayIdentity()) return;
+    if (!res.ok || result.ok !== true) { toast(typeof result.detail === 'string' ? result.detail : 'Импорт не выполнен'); return; }
+    toast('Добавлено: ' + result.added + ' · Пропущено: ' + result.skipped);
+    _bdaySearchQuery = '';
+    try { localStorage.removeItem(_CACHE_PREFIX + '/api/birthdays'); } catch (_) {}
+    ++_bdayLoadSeq;
+    await loadBirthdays();
+  } catch (_) { if (identity === _todayIdentity()) toast('Не удалось импортировать. Повторный импорт не создаст дубликаты.'); }
+  finally { _bdayTransferBusy = false; }
+}
+async function _bdayExportAll() {
+  if (_bdayTransferBusy || _bdayCacheIdentity !== _todayIdentity()) return;
+  const identity = _todayIdentity(); _bdayTransferBusy = true;
+  try {
+    const res = await fetch('/api/birthdays/export', {cache:'no-store'});
+    if (!res.ok) { toast('Не удалось экспортировать дни рождения'); return; }
+    const blob = await res.blob();
+    if (identity !== _todayIdentity()) return;
+    const filename = 'NPCore_birthdays.json';
+    const url = URL.createObjectURL(blob);
+    if ((navigator.userAgent || '').includes('NPCoreAndroidFiles/1') && window.Telegram?.WebApp?.downloadFile) {
+      try { window.Telegram.WebApp.downloadFile({url, file_name:filename}, ok => {URL.revokeObjectURL(url); if (!ok) toast('Не удалось открыть сохранение файла');}); }
+      catch (_) { URL.revokeObjectURL(url); throw _; }
+      return;
+    }
+    const dialog = document.createElement('dialog');
+    dialog.id = 'bday-export-dialog';
+    dialog.style.cssText = 'max-width:min(420px,90vw);border:1px solid var(--border);border-radius:14px;background:var(--secondary);color:var(--text);padding:16px;';
+    const title = document.createElement('h3'); title.textContent = 'Экспорт всех дней рождения';
+    const hint = document.createElement('p'); hint.textContent = 'Файл содержит личные данные. Сохрани его в безопасном месте.';
+    const download = document.createElement('a'); download.href = url; download.download = filename; download.textContent = 'Скачать JSON'; download.className = 'btn-primary'; download.style.cssText = 'display:block;text-align:center;padding:12px;';
+    download.addEventListener('click', e => { if (identity !== _todayIdentity()) {e.preventDefault();dialog.close();} });
+    const close = document.createElement('button'); close.type = 'button'; close.className = 'btn-secondary'; close.textContent = 'Закрыть'; close.style.cssText = 'width:100%;margin-top:8px;padding:12px;'; close.onclick = () => dialog.close();
+    dialog.append(title,hint,download);
+    if (navigator.share && typeof File === 'function') {
+      const shareFile = new File([blob],filename,{type:'application/json'});
+      if (navigator.canShare?.({files:[shareFile]})) {
+        const share = document.createElement('button'); share.type='button';share.className='btn-secondary';share.textContent='Поделиться файлом';share.style.cssText='width:100%;margin-top:8px;padding:12px;';
+        share.onclick=async()=>{if(identity!==_todayIdentity()){dialog.close();return;}try{await navigator.share({files:[shareFile]});}catch(e){if(e.name!=='AbortError')toast('Не удалось поделиться файлом');}};
+        dialog.append(share);
+      }
+    }
+    const copy = document.createElement('button'); copy.type='button';copy.className='btn-secondary';copy.textContent='Показать JSON для ручного сохранения';copy.style.cssText='width:100%;margin-top:8px;padding:12px;';
+    copy.onclick=async()=>{const text=await blob.text();if(!dialog.open||identity!==_todayIdentity())return;const area=document.createElement('textarea');area.readOnly=true;area.value=text;area.style.cssText='width:100%;height:160px;margin-top:8px;';copy.replaceWith(area);area.focus();area.select();};
+    dialog.append(copy,close);
+    dialog.addEventListener('close',()=>{URL.revokeObjectURL(url);dialog.remove();},{once:true});
+    document.getElementById('bday-export-dialog')?.close();
+    document.body.append(dialog);
+    try{dialog.showModal();}catch(e){URL.revokeObjectURL(url);dialog.remove();throw e;}
+  } catch (_) { if (identity === _todayIdentity()) toast('Ошибка экспорта'); }
+  finally { _bdayTransferBusy = false; }
 }
 
 function openBdayModal() {
