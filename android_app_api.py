@@ -14,8 +14,8 @@ from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
 
 import android_sessions as sessions
 
-APK_PATH = Path("/root/npcore-android-releases/1.0.7/NPCore_1.0.7.apk")
-USER_APK_PATH = Path("/root/npcore-android-releases/user/1.0.8/NPCore_User_1.0.8.apk")
+APK_PATH = Path("/root/npcore-android-releases/1.0.8/NPCore_1.0.8.apk")
+USER_APK_PATH = Path("/root/npcore-android-releases/user/1.0.9/NPCore_User_1.0.9.apk")
 
 _NATIVE = frozenset({
     ("GET", "/api/android/npcore.apk"),
@@ -36,6 +36,8 @@ _NATIVE = frozenset({
     ("GET", "/api/android/notes"),
     ("GET", "/api/android/todos"),
     ("GET", "/api/android/reminders"),
+    ("GET", "/api/android/reminder-notices"),
+    ("POST", "/api/android/reminder-notice-done"),
     ("GET", "/api/android/widget-summary"),
     ("GET", "/api/android/widget-summary-v2"),
     ("GET", "/api/android/user-widget-summary"),
@@ -178,7 +180,7 @@ def register(app, ns):
         if not APK_PATH.is_file():
             raise HTTPException(503, "Установщик пока недоступен")
         return FileResponse(APK_PATH, media_type="application/vnd.android.package-archive",
-                            filename="NPCore_1.0.7.apk",
+                            filename="NPCore_1.0.8.apk",
                             headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
     @app.api_route("/api/android/user.apk", methods=["GET", "HEAD"])
@@ -186,7 +188,7 @@ def register(app, ns):
         if not USER_APK_PATH.is_file():
             raise HTTPException(503, "Пользовательская сборка пока недоступна")
         return FileResponse(USER_APK_PATH, media_type="application/vnd.android.package-archive",
-                            filename="NPCore_User_1.0.8.apk",
+                            filename="NPCore_User_1.0.9.apk",
                             headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
     @app.get("/api/android/availability")
@@ -374,6 +376,65 @@ def register(app, ns):
     async def reminders(request: Request):
         return await read(request, "api_reminders_list")
 
+
+
+    async def reminder_notice_uid(request, web=False):
+        uid = await full_web_uid(request, ns) if web else await asyncio.to_thread(call, "authenticate_full", token(request))
+        if not user_android_allowed(ns, uid):
+            raise HTTPException(403, "Недоступно для этого аккаунта")
+        return uid
+
+    def reminder_notice_identity(body):
+        from android_reminder_notifications import identity
+        try:
+            identity(body)
+        except ValueError:
+            raise HTTPException(422, "Некорректное срабатывание напоминания") from None
+        return body
+
+    @app.get("/api/android/reminder-notices")
+    async def reminder_notices(request: Request):
+        from android_reminder_notifications import listing
+        uid = await reminder_notice_uid(request)
+        items = await asyncio.to_thread(listing, ns["DB_PATH"], uid)
+        if await reminder_notice_uid(request) != uid:
+            raise HTTPException(403, "Account mismatch")
+        return reply({"items": items})
+
+    async def reminder_notice_complete(body, request, web=False):
+        uid = await reminder_notice_uid(request, web)
+        body = reminder_notice_identity(body)
+        request.state.uid = uid
+        request.state.npcore_reminder_notice = body
+        context = ns["_REQ_UID"]
+        reset = context.set(uid)
+        try:
+            result = await ns["api_reminder_done"](body["id"], request=request)
+            if not result.get("ok"):
+                raise HTTPException(409, "Напоминание изменилось или уже выполнено")
+            return reply(result)
+        finally:
+            context.reset(reset)
+
+    @app.post("/api/android/reminder-notice-done")
+    async def reminder_notice_done(body: dict, request: Request):
+        return await reminder_notice_complete(body, request)
+
+    @app.post("/api/reminders/notification-done")
+    async def reminder_notice_web_done(body: dict, request: Request):
+        return await reminder_notice_complete(body, request, True)
+
+    @app.post("/api/reminders/notification-detail")
+    async def reminder_notice_detail(body: dict, request: Request):
+        from android_reminder_notifications import detail
+        uid = await reminder_notice_uid(request, True)
+        body = reminder_notice_identity(body)
+        item = await asyncio.to_thread(detail, ns["DB_PATH"], uid, body, ns["_rem_row_to_dict"])
+        if await reminder_notice_uid(request, True) != uid:
+            raise HTTPException(403, "Account mismatch")
+        if item is None:
+            raise HTTPException(409, "Напоминание изменилось или уже выполнено")
+        return reply({"item": item, "occurrence": body})
 
     @app.get("/api/android/widget-summary")
     async def widget_summary(request: Request):

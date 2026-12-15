@@ -13,7 +13,7 @@ def test_owner_native_components_and_shortcut_destinations():
     assert activity.get(A+"launchMode") == "singleTop"
     actions = {a.get(A+"name") for a in activity.findall("intent-filter/action")}
     assert {"android.intent.action.SEND","android.intent.action.SEND_MULTIPLE"} <= actions
-    receiver = app.find("receiver")
+    receiver = next(r for r in app.findall("receiver") if r.get(A+"name") == "ru.npcore.app.TodayWidget")
     assert receiver.get(A+"name") == "ru.npcore.app.TodayWidget" and receiver.get(A+"exported") == "false"
     job = next(s for s in app.findall("service") if "TodayWidget" in s.get(A+"name"))
     assert job.get(A+"exported") == "false"
@@ -76,9 +76,13 @@ def test_notification_actions_require_workspace_and_account_binding():
 def test_widget_providers_are_shared_and_count_only():
     app = ET.parse(APP / "AndroidManifest.xml").getroot().find("application")
     receivers = app.findall("receiver")
-    assert len(receivers) == 5
+    assert len(receivers) == 6
     assert all(r.get(A+"exported") == "false" for r in receivers)
-    assert {r.get(A+"name") for r in receivers} == {"ru.npcore.app.TodayWidget", *{"ru.npcore.app.TodayWidget$"+x for x in ("Tasks","Reminders","Notes","Chats")}}
+    assert {r.get(A+"name") for r in receivers} == {"ru.npcore.app.ReminderNotifyJob$ActionReceiver", "ru.npcore.app.TodayWidget", *{"ru.npcore.app.TodayWidget$"+x for x in ("Tasks","Reminders","Notes","Chats")}}
+    providers = [r for r in receivers if r.get(A+"name").startswith("ru.npcore.app.TodayWidget")]
+    assert len(providers) == 5
+    assert all(r.find("meta-data").get(A+"name") == "android.appwidget.provider" for r in providers)
+    assert all({a.get(A+"name") for a in r.findall("intent-filter/action")} == {"android.appwidget.action.APPWIDGET_UPDATE"} for r in providers)
     widget = (JAVA / "TodayWidget.java").read_text()
     intake = (JAVA / "NativeIntake.java").read_text()
     activity = (JAVA / "MainActivity.java").read_text()
@@ -94,3 +98,21 @@ def test_widget_providers_are_shared_and_count_only():
     assert 'if(token==null||privacyBlocked()||!quickResumed||vaultVisible)return;' in activity
     for secret in ('result.getString("text")','result.getString("title")','result.getJSONArray("dialogs")'):
         assert secret not in widget
+
+def test_reminder_notification_components_remain_private():
+    app = ET.parse(APP / "AndroidManifest.xml").getroot().find("application")
+    receivers = [r for r in app.findall("receiver") if r.get(A+"name") == "ru.npcore.app.ReminderNotifyJob$ActionReceiver"]
+    jobs = [s for s in app.findall("service") if s.get(A+"name") == "ru.npcore.app.ReminderNotifyJob"]
+    assert len(receivers) == len(jobs) == 1
+    assert receivers[0].get(A+"exported") == "false"
+    assert not receivers[0].findall("intent-filter")
+    assert jobs[0].get(A+"exported") == "false"
+    assert jobs[0].get(A+"permission") == "android.permission.BIND_JOB_SERVICE"
+    source = (JAVA / "ReminderNotifyJob.java").read_text()
+    assert "PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_CANCEL_CURRENT" in source
+    assert "tag.equals(account(c))" in source
+    assert "locked(c)||deviceLocked(c)" in source
+    assert '"reminder-notice-done"' in source
+    intake = (JAVA / "NativeIntake.java").read_text()
+    assert "accountTag(saved).equals(request.noticeAccount)" in intake
+    assert "gate.ready(view)" in intake
