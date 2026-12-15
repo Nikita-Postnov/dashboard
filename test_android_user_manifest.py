@@ -23,10 +23,15 @@ def test_generated_user_manifest(tmp_path):
     assert app.get(A+"allowBackup") == "false"
     assert app.get(A+"usesCleartextTraffic") == "false"
     receivers = app.findall("receiver")
-    assert {r.get(A+"name") for r in receivers} == {"ru.npcore.app.TodayWidget", *{"ru.npcore.app.TodayWidget$"+x for x in ("Tasks","Reminders","Notes","Chats")}}
+    assert {r.get(A+"name") for r in receivers} == {"ru.npcore.app.ReminderNotifyJob$ActionReceiver", "ru.npcore.app.TodayWidget", *{"ru.npcore.app.TodayWidget$"+x for x in ("Tasks","Reminders","Notes","Chats")}}
+    reminder_receiver = next(r for r in receivers if r.get(A+"name") == "ru.npcore.app.ReminderNotifyJob$ActionReceiver")
+    assert not reminder_receiver.findall("intent-filter")
     assert all(r.get(A+"exported") == "false" for r in receivers)
     services = {s.get(A+"name"):s for s in app.findall("service")}
-    assert set(services) == {"ru.npcore.app.TelegramNotifyJob","ru.npcore.app.TodayWidget$RefreshJob"}
+    assert set(services) == {"ru.npcore.app.TelegramNotifyJob","ru.npcore.app.TodayWidget$RefreshJob","ru.npcore.app.ReminderNotifyJob"}
+    reminder_job = services["ru.npcore.app.ReminderNotifyJob"]
+    assert reminder_job.get(A+"exported") == "false"
+    assert reminder_job.get(A+"permission") == "android.permission.BIND_JOB_SERVICE"
     assert services["ru.npcore.app.TodayWidget$RefreshJob"].get(A+"exported") == "false"
     assert services["ru.npcore.app.TodayWidget$RefreshJob"].get(A+"permission") == "android.permission.BIND_JOB_SERVICE"
     job = services["ru.npcore.app.TelegramNotifyJob"]
