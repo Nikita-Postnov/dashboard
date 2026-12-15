@@ -144,7 +144,7 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, "Не удалось открыть сохранённое подключение", Toast.LENGTH_LONG).show();
         }
         if(state==null)acceptQuick(getIntent());
-        Runnable launch = () -> { if (token == null) pairing(); else { startup(); TelegramNotifyJob.restore(this); } };
+        Runnable launch = () -> { if (token == null) pairing(); else { startup(); TelegramNotifyJob.restore(this); ReminderNotifyJob.restore(this); } };
         if (nativePrivacy != null && nativePrivacy.lockEnabled()) {
             privateContent(new FrameLayout(this));
             nativePrivacy.startWhenUnlocked(launch);
@@ -412,12 +412,26 @@ public final class MainActivity extends Activity {
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dialog.show();
     }
+    private void showReminderNotificationSettings() {
+        if(token==null||privacyBlocked()||!quickResumed||vaultVisible)return;
+        boolean enabled=ReminderNotifyJob.enabled(this);
+        new AlertDialog.Builder(this).setTitle("Уведомления напоминаний")
+            .setMessage("Уведомления NPCore с действиями «Выполнено» и «Открыть». Проверка доставки зависит от фонового расписания Android; Telegram продолжает доставлять напоминания как раньше.")
+            .setNegativeButton("Отмена",null).setPositiveButton(enabled?"Отключить":"Включить",(d,w)->{
+                if(token==null||privacyBlocked())return;
+                if(enabled)ReminderNotifyJob.disable(this);
+                else if(android.os.Build.VERSION.SDK_INT>=33&&!hasPermission("android.permission.POST_NOTIFICATIONS")){
+                    try{requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},46);}catch(RuntimeException e){Toast.makeText(this,"Уведомления недоступны",Toast.LENGTH_SHORT).show();}
+                }else if(!ReminderNotifyJob.enable(this))Toast.makeText(this,"Уведомления недоступны",Toast.LENGTH_SHORT).show();
+            }).show();
+    }
     private void home() {
         page("NPCore");
         TextView status = text("Подключение NPCore", 16);
         connectionStatus = status;
         button("Открыть NPCore", () -> openWorkspace(status));
         button("Виджеты рабочего стола", this::showWidgetSettings);
+        button("Уведомления напоминаний", this::showReminderNotificationSettings);
         text("Если подключение создано в версии 0.1, отключи его и получи код полного доступа.", 14);
         if (!userEdition()) {
             if(nativePrivacy!=null) button("Конфиденциальность NPCore", () -> nativePrivacy.showSettings());
@@ -440,6 +454,7 @@ public final class MainActivity extends Activity {
                         try { VaultBiometrics.forget(this,server,token); } catch(Exception ignored) {}
                     }
                     TelegramNotifyJob.disable(this);
+                    ReminderNotifyJob.disable(this);
                     if(!userEdition()){new OfflineStore(MainActivity.this).disable();new OfflineQueue(MainActivity.this).discardAll();}
                     TodayWidget.setEnabled(MainActivity.this,false);
                     credentials.clear();
@@ -457,6 +472,7 @@ public final class MainActivity extends Activity {
                         try { VaultBiometrics.forget(this,server,token); } catch(Exception ignored) {}
                     }
                     TelegramNotifyJob.disable(this);
+                    ReminderNotifyJob.disable(this);
                     if(!userEdition()){new OfflineStore(MainActivity.this).disable();new OfflineQueue(MainActivity.this).discardAll();}
                     TodayWidget.setEnabled(MainActivity.this,false);
                     credentials.clear();
@@ -567,6 +583,7 @@ public final class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results) {
         super.onRequestPermissionsResult(code,permissions,results);
         if(code==45 && results.length>0 && results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED && token!=null) TelegramNotifyJob.enable(this);
+        if(code==46 && results.length>0 && results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED && token!=null) ReminderNotifyJob.enable(this);
         if(code==WEB_PERMISSION) {
             permissionPromptInFlight=false;
             hardwareResultReady=true;
@@ -798,6 +815,13 @@ public final class MainActivity extends Activity {
                     if(hardwarePending()){result.confirm("busy");return true;}
                     result.confirm("permission");
                     view.post(()->{if(quickResumed&&!privacyBlocked()&&trustedWorkspace(view,url)&&!hardwarePending())askHardware(missing.toArray(new String[0]));});
+                    return true;
+                }
+                if("NPCore:reminder-notify:v1".equals(message)){
+                    if(token==null||!quickReady(view)||!trustedWorkspace(view,url)){result.cancel();return true;}
+                    if("settings".equals(value)){result.confirm("ok");view.post(()->showReminderNotificationSettings());}
+                    else if("refresh".equals(value)){ReminderNotifyJob.immediate(MainActivity.this);TodayWidget.refresh(MainActivity.this);result.confirm("ok");}
+                    else result.cancel();
                     return true;
                 }
                 if("NPCore:telegram-notify:v1".equals(message)){
@@ -1241,6 +1265,7 @@ public final class MainActivity extends Activity {
         completeHardwareIfResumed();
         pumpQuick();
         scheduleOfflineSync();
+        ReminderNotifyJob.immediate(this);
         TodayWidget.refresh(this);
     }
     @Override protected void onPause() {
