@@ -3,11 +3,11 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {JSDOM}=require('jsdom');
 const code=fs.readFileSync('android_native_quick.js','utf8');
-function setup({owner=true,native=true}={}){
+function setup({owner=true,native=true,notice=false}={}){
   const dom=new JSDOM('<body><div id="qc-overlay" class="modal-overlay"><textarea id="qc-text"></textarea></div><div id="modal-overlay" class="modal-overlay"><textarea id="rem-text"></textarea></div></body>',{url:'https://test.invalid/android/app',runScripts:'outside-only',pretendToBeVisual:true});
   const w=dom.window,calls=[];
   if(owner)w.NPCoreAndroidUid=42;
-  Object.defineProperty(w.navigator,'userAgent',{value:native?'NPCoreAndroidQuick/1':''});
+  Object.defineProperty(w.navigator,'userAgent',{value:native?'NPCoreAndroidQuick/1'+(notice?' NPCoreReminderNotice/1':''):''});
   w.showTab=tab=>{calls.push(['tab',tab]);w.document.body.dataset.npView=tab;};
   w._qcDrafts={todo:{files:[],text:'existing'}};
   w.qcOpen=mode=>{calls.push(['form',mode]);w._qcMode=mode;w.document.getElementById('qc-text').value=w._qcDrafts[mode]?.text||'';w.document.getElementById('qc-overlay').classList.add('show');};
@@ -103,6 +103,63 @@ test('widget list destinations open existing tabs without creating or changing r
       w.NPCoreAndroidUid=99;
       assert.equal(q.finish(),false);
       assert.deepEqual(calls,[['tab',tab]]);
+    }finally{dom.window.close();}
+  }
+});
+
+const occurrence={id:7,scheduled:1800000000,message:123,revision:1800000060};
+const settle=()=>new Promise(resolve=>setTimeout(resolve,10));
+test('reminder notice requires new APK, exact occurrence and active account',()=>{
+  for(const options of [{notice:false},{notice:true}]){
+    const {dom,w,q}=setup(options);
+    try{
+      assert.equal(q.reminderNotice({...occurrence,uid:1},'done'),false);
+      w.NPCoreAndroidUid=99;
+      assert.equal(q.reminderNotice(occurrence,'done'),false);
+    }finally{dom.window.close();}
+  }
+});
+test('open notification displays exact delivered record without mutation, then explicit Done',async()=>{
+  const {dom,w,q}=setup({notice:true});
+  const requests=[],messages=[];
+  try{
+    w.HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','');};
+    w.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');};
+    w.toast=s=>messages.push(s);w.prompt=()=> 'ok';
+    w.fetch=async(url,options)=>{
+      requests.push([url,JSON.parse(options.body)]);
+      const data=url.endsWith('detail')?{item:{id:7,text:'<img onerror=alert(1)>',status:'disabled',attachments:[]}}:{ok:true};
+      return {ok:true,status:200,json:async()=>data};
+    };
+    assert.equal(q.reminderNotice(occurrence,'open'),true);
+    await settle();
+    const dialog=w.document.getElementById('np-reminder-notice-dialog');
+    assert.ok(dialog);
+    assert.match(dialog.textContent,/<img onerror=alert\(1\)>/);
+    assert.equal(dialog.querySelector('img'),null);
+    assert.deepEqual(requests,[['/api/reminders/notification-detail',occurrence]]);
+    assert.equal(q.reminderNotice(occurrence,'done'),false);
+    [...dialog.querySelectorAll('button')].find(b=>b.textContent==='Выполнено').click();
+    await settle();
+    assert.deepEqual(requests[1],['/api/reminders/notification-done',occurrence]);
+    assert.equal(w.document.getElementById('np-reminder-notice-dialog'),null);
+    assert.ok(messages.includes('Напоминание выполнено'));
+  }finally{dom.window.close();}
+});
+test('stale reminder action and account switch do not claim success',async()=>{
+  for(const switchAccount of [false,true]){
+    const {dom,w,q}=setup({notice:true});
+    const messages=[];
+    try{
+      w.toast=s=>messages.push(s);w.prompt=()=> 'ok';
+      let release;
+      w.fetch=()=>new Promise(resolve=>{release=resolve;});
+      assert.equal(q.reminderNotice(occurrence,'done'),true);
+      if(switchAccount)w.NPCoreAndroidUid=99;
+      release({ok:switchAccount,status:switchAccount?200:409,json:async()=>({ok:true})});
+      await settle();
+      assert.ok(!messages.includes('Напоминание выполнено'));
+      if(!switchAccount)assert.ok(messages.includes('Напоминание изменилось или уже выполнено.'));
     }finally{dom.window.close();}
   }
 });
