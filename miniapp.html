@@ -2602,6 +2602,8 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
 <div class="tabs">
   <button class="tab active" data-tab="today" onclick="showTab('today')"><span class="tab-icon" aria-hidden="true">☀️</span>
     <span class="tab-label">Сегодня</span><span class="counter" id="today-count"></span></button>
+  <button class="tab" data-tab="dayplans" onclick="showTab('dayplans')"><span class="tab-icon" aria-hidden="true">🗓️</span>
+    <span class="tab-label">Планы на день</span></button>
   <button class="tab" data-tab="reminders" onclick="showTab('reminders')"><span class="tab-icon" aria-hidden="true">🔔</span>
     <span class="tab-label">Напоминания</span><span class="counter" id="reminders-count"></span></button>
   <button class="tab" data-tab="notes" onclick="showTab('notes')"><span class="tab-icon" aria-hidden="true">📝</span>
@@ -2801,6 +2803,7 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
   </div>
 </section>
 <div class="vc-bar" id="vc-bar-todo" style="display:none"><button class="vc-btn" id="vc-btn-todo" onclick="toggleVoiceCreate('todo')">🎤 Голос</button></div>
+<div id="dayplans-list" style="display:none;padding-bottom:88px;"></div>
 <div id="todos-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <div id="checks-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <div id="checks2-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
@@ -13321,7 +13324,7 @@ function showTab(tab, focusId) {
   document.querySelectorAll('.tab').forEach(t => {
     t.classList.toggle('active', t.dataset.tab === tab);
   });
-  ['today', 'reminders', 'notes', 'memes', 'todos', 'checks', 'checks2', 'calendar', 'search', 'birthdays', 'help', 'qa', 'dev', 'system', 'shop', 'subs', 'expenses', 'meters', 'shared', 'colleagues', 'watch', 'recall', 'words', 'spell', 'translator', 'vault', 'gpt', 'storage', 'map', 'calculator'].forEach(t => {
+  ['today', 'dayplans', 'reminders', 'notes', 'memes', 'todos', 'checks', 'checks2', 'calendar', 'search', 'birthdays', 'help', 'qa', 'dev', 'system', 'shop', 'subs', 'expenses', 'meters', 'shared', 'colleagues', 'watch', 'recall', 'words', 'spell', 'translator', 'vault', 'gpt', 'storage', 'map', 'calculator'].forEach(t => {
     var section = document.getElementById(t + '-list'), nextDisplay = tab === t ? '' : 'none';
     if (section.style.display !== nextDisplay) section.style.display = nextDisplay;
   });
@@ -13415,6 +13418,7 @@ function showTab(tab, focusId) {
   else if (tab === 'meters') loadMeters();
   else if (tab === 'vault') loadVault();
   else if (tab === 'today') loadToday();
+  else if (tab === 'dayplans') window.loadDayPlans?.();
   else if (tab === 'reminders') recordLoad = loadReminders();
   else if (tab === 'notes') recordLoad = loadNotes();
   else if (tab === 'memes') {
@@ -17882,6 +17886,7 @@ function _appBusy() {
   return !!document.getElementById('qr-sheet');
 }
 function _appHasDrafts() {
+  if (window.NPDayPlans?.hasDraft()) return true;
   var input = document.getElementById('qadd-in');
   if (input && String(input.value || '').trim()) return true;
   if (typeof _qaFiles !== 'undefined' && _qaFiles.length) return true;
@@ -23635,7 +23640,7 @@ window.loadDev = async function _devLazy () {
 <script src="/miniapp/record-edit.js" defer></script>
 <script src="/miniapp/resilience.js" defer></script>
 <script src="/miniapp/overview.js?v=20261211-assistant-top1" defer></script>
-<script src="/miniapp/productivity.js?v=20261211-no-launch1" defer></script> <script src="/miniapp/next.js?v=20261211-android-chat-recent2" defer></script>
+<script src="/miniapp/productivity.js?v=20261215-dayplans1" defer></script> <script src="/miniapp/next.js?v=20261211-android-chat-recent2" defer></script>
 </body>
 </html>
 

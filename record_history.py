@@ -48,6 +48,8 @@ def state(item, kind, name=None):
         value.update(list=name or item.get('list') or 'default', done=bool(item.get('done')),
             priority=item.get('priority', 'normal'), deadline_at=item.get('deadline_at'),
             subtasks=copy.deepcopy(item.get('subtasks') or []))
+        if item.get('plan_day'):
+            value.update(plan_day=item['plan_day'], plan_time=item.get('plan_time'))
         if item.get('done') and item.get('done_at'):
             value['done_at'] = item['done_at']
     return value
