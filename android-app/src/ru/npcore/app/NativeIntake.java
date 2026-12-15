@@ -77,6 +77,20 @@ final class NativeIntake {
                     }catch(Exception ignored){}
                     return;
                 }
+                if(uri.getPathSegments().size()==5&&"chat_topic".equals(uri.getPathSegments().get(0))){
+                    String peer=uri.getPathSegments().get(1),topic=uri.getPathSegments().get(2),message=uri.getPathSegments().get(3),operation=uri.getLastPathSegment();
+                    String tag=intent.getStringExtra(NOTICE_ACCOUNT);
+                    if(!peer.matches("-[1-9][0-9]{0,18}")||!topic.matches("[1-9][0-9]{0,9}")||!message.matches("[1-9][0-9]{0,9}")||!Arrays.asList("open","reply","read","mute").contains(operation))return;
+                    try{
+                        Long.parseLong(peer);int topicId=Integer.parseInt(topic),messageId=Integer.parseInt(message);
+                        JSONObject saved=new Credentials(activity).load();
+                        if(saved==null||tag==null||!accountTag(saved).equals(tag)||topicId<=0||messageId<=0)return;
+                        JSONObject data=new JSONObject().put("peer",peer).put("topic",topicId).put("message",messageId);
+                        pending=new Request("chat_topic_"+operation,data.toString(),new ArrayList<>());
+                        pending.noticeAccount=tag;
+                    }catch(Exception ignored){}
+                    return;
+                }
                 if((uri.getPathSegments().size()==2||uri.getPathSegments().size()==3)&&"chat".equals(uri.getPathSegments().get(0))){
                     String operation=uri.getPathSegments().size()==3?uri.getLastPathSegment():"open";
                     if(!Arrays.asList("open","reply","read","mute").contains(operation))return;
@@ -130,6 +144,15 @@ final class NativeIntake {
                 if(saved==null||!accountTag(saved).equals(request.noticeAccount))return;
                 String operation=request.mode.substring("reminder_notice_".length());
                 view.evaluateJavascript("Boolean(window.NPCoreNativeQuick&&window.NPCoreNativeQuick.reminderNotice(JSON.parse("+JSONObject.quote(request.text)+"),"+JSONObject.quote(operation)+"))",result->{if(!"true".equals(result)&&gate.ready(view))notice("Закрой открытое окно NPCore и повтори действие.");});
+            }catch(Exception ignored){}
+            return;
+        }
+        if(request.mode!=null&&request.mode.startsWith("chat_topic_")){
+            try{
+                JSONObject saved=new Credentials(activity).load();
+                if(saved==null||!accountTag(saved).equals(request.noticeAccount))return;
+                String operation=request.mode.substring("chat_topic_".length());
+                view.evaluateJavascript("Boolean(window.NPCoreTelegramOpenTopic&&window.NPCoreTelegramOpenTopic(JSON.parse("+JSONObject.quote(request.text)+"),"+JSONObject.quote(operation)+"))",result->{if(!"true".equals(result)&&gate.ready(view))notice("Открой нужный топик вручную.");});
             }catch(Exception ignored){}
             return;
         }
