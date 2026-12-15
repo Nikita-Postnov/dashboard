@@ -698,7 +698,7 @@
   document.addEventListener('visibilitychange',()=>{
     if(!document.hidden)attemptStartupFocus();
   });
-  const PIN_LIMIT=8, UX_KEY='ux_navigation_appearance_v1', SYNC_KEY='ux_pin_sync_v1', SHARED_KEY='ux_synced_pins_v1';
+  const PIN_LIMIT=9, UX_KEY='ux_navigation_appearance_v1', SYNC_KEY='ux_pin_sync_v1', SHARED_KEY='ux_synced_pins_v1';
   const UX_DEFAULT={density:'compact',buttons:'normal',text:'normal',accent:'theme',counts:true,continue:true};
   const ACCENTS={blue:'#315c90',purple:'#69489b',green:'#246e58',orange:'#a04d18'};
   const ownerId=()=>String(androidOwner()??window.Telegram?.WebApp?.initDataUnsafe?.user?.id??'');

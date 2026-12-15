@@ -218,32 +218,32 @@ function pinsFixture(saved,options={}){
   const save=()=>[...sheet().querySelectorAll('button')].find(b=>b.textContent==='Сохранить').click();
   return {ids,w,doc,api,opened,messages,storage,key,host,pinNames,sheet,row,check,save,close:()=>w.close()};
 }
-test('eight pinned sections preserve previous five, order, and separate settings and trash controls',()=>{
+test('nine pinned sections preserve previous five, order, and separate settings and trash controls',()=>{
   const existing=['today','notes','vault','reminders','shared'];
   const f=pinsFixture(existing);
   try{
     assert.deepEqual(f.pinNames(),existing);
     f.api.configurePins();
-    assert.equal(f.sheet().querySelector('[role="status"]').textContent,'Закреплено: 5 из 8');
-    for(const id of ['todos','calendar','checks'])f.check(id).click();
-    assert.equal(f.sheet().querySelector('[role="status"]').textContent,'Закреплено: 8 из 8');
+    assert.equal(f.sheet().querySelector('[role="status"]').textContent,'Закреплено: 5 из 9');
+    for(const id of ['todos','calendar','checks','colleagues'])f.check(id).click();
+    assert.equal(f.sheet().querySelector('[role="status"]').textContent,'Закреплено: 9 из 9');
     f.check('expenses').click();
     assert.equal(f.check('expenses').checked,false);
-    assert.ok(f.messages.includes('Не больше 8 вкладок'));
+    assert.ok(f.messages.includes('Не больше 9 вкладок'));
     f.row('checks').querySelectorAll('button')[0].click();
     f.save();
-    const expected=[...existing,'todos','checks','calendar'];
+    const expected=[...existing,'todos','checks','calendar','colleagues'];
     assert.deepEqual(f.pinNames(),expected);
     assert.deepEqual(JSON.parse(f.storage.get('111:'+f.key)),expected);
-    assert.equal(f.host().querySelectorAll('button').length,10);
+    assert.equal(f.host().querySelectorAll('button').length,11);
     f.host().querySelectorAll('button')[7].click();
     assert.deepEqual(f.opened,['calendar']);
     f.api.configurePins();f.check('calendar').click();f.check('expenses').click();f.save();
-    assert.deepEqual(f.pinNames(),[...existing,'todos','checks','expenses']);
+    assert.deepEqual(f.pinNames(),[...existing,'todos','checks','colleagues','expenses']);
   }finally{f.close();}
 });
-test('eight pins reload, exclude unavailable sections and reject stale account settings',()=>{
-  const expected=['today','notes','vault','reminders','shared','todos','calendar','checks'];
+test('nine pins reload, exclude unavailable sections and reject stale account settings',()=>{
+  const expected=['today','notes','vault','reminders','shared','todos','calendar','checks','colleagues'];
   const f=pinsFixture([...expected.slice(0,2),'notes',...expected.slice(2),'expenses',false]);
   try{
     assert.deepEqual(f.pinNames(),expected);
@@ -388,5 +388,19 @@ test('web quick pins explain Android-only chats and do not expose hidden colleag
     assert.match(f.sheet().textContent,/Система → Мои вкладки/);
     assert.equal(f.row('colleagues'),undefined);
     assert.equal(f.row('Чаты'),undefined);
+  }finally{f.close();}
+});
+
+test('nine synchronized quick pins are accepted and retained after reload',async()=>{
+  const pins=['today','notes','vault','reminders','shared','todos','calendar','checks','colleagues'];
+  let server={ok:true,pins:[],revision:0};const fetch=async(url,opt)=>{
+    if(url.endsWith('navigation-counts'))return jsonResponse({ok:true,counts:{}});
+    if(opt.method==='PUT'){const body=JSON.parse(opt.body);assert.deepEqual(body.pins,pins);server={ok:true,pins:body.pins,revision:1};}
+    return jsonResponse(server);
+  };
+  const f=pinsFixture(pins.slice(0,8),{fetch});try{
+    f.api.configurePins();f.check('colleagues').click();syncToggle(f).click();await flushNav();f.save();await flushNav();
+    assert.deepEqual(f.pinNames(),pins);
+    const other=pinsFixture(undefined,{storage:f.storage,fetch});try{await flushNav();assert.deepEqual(other.pinNames(),pins);}finally{other.close();}
   }finally{f.close();}
 });
