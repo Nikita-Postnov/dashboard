@@ -174,7 +174,7 @@ def register(app, ns):
                 raise ValueError()
             op = data.pop("op", None)
             permitted = {
-                "catalog": set(), "list": set(), "archive": {"peer", "enabled"}, "search_selected": {"query", "peers"}, "transcribe": {"peer", "message_id", "confirm"}, "watch": {"since"}, "set_privacy": {"read_lock", "hide_previews", "notifications"}, "drafts": set(), "save_draft": {"peer", "text"}, "add": {"peer"},
+                "catalog": set(), "list": set(), "set_offline": {"confirm"}, "archive": {"peer", "enabled"}, "search_selected": {"query", "peers"}, "transcribe": {"peer", "message_id", "confirm"}, "watch": {"since"}, "set_privacy": {"read_lock", "hide_previews", "notifications"}, "drafts": set(), "save_draft": {"peer", "text"}, "add": {"peer"},
                 "remove": {"peer"}, "notifications": {"peer", "enabled"},
                 "history": {"peer", "limit", "offset"},
                 "search": {"peer", "limit", "offset", "query"},
@@ -198,6 +198,9 @@ def register(app, ns):
             }
             if type(op) is not str or op not in permitted or set(data) - permitted[op]:
                 raise ValueError()
+            if op == "set_offline":
+                if data.get("confirm") is not True:
+                    raise ValueError()
             if "peer" in permitted[op]:
                 access.peer_id(data.get("peer"))
             if op in ("watch", "activity"):
@@ -212,7 +215,11 @@ def register(app, ns):
             if op == "list":
                 result = {"selected": await asyncio.to_thread(store.list), "watch": True, "outgoing_ids": True,
                           "privacy": await asyncio.to_thread(store.privacy),
-                          "archived": await asyncio.to_thread(store.archived), "chats3": True, "chats8": True}
+                          "archived": await asyncio.to_thread(store.archived), "chats3": True, "chats8": True, "manual_offline": True}
+            elif op == "set_offline":
+                result = await rpc(owner, op, confirm=True)
+                if result.get("owner") != owner or result.get("ok") is not True:
+                    raise HTTPException(503, "Telegram не подтвердил изменение статуса")
             elif op == "archive":
                 await asyncio.to_thread(store.set_archive, data["peer"], data["enabled"])
                 result = {"ok": True}
