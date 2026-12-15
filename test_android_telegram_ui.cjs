@@ -33,7 +33,8 @@ function setup(owner=true,attachments=[],options={}){
     if(req.op==='link_begin')linkState='pending';
     if(req.op==='link_cancel'||req.op==='link_disconnect')linkState='disconnected';
     if(req.op.startsWith('link_'))return {ok:true,json:async()=>({state:linkState,...(linkState==='pending'?{qr:Array(25).fill('1'.repeat(25)),ttl_ms:options.qrTTL??30000}:{})})};
-    if(req.op==='list')data={selected,...(options.watch?{watch:true}:{}),...((options.outgoing||options.userChats)?{outgoing_ids:true}:{}),...(options.privacy?{privacy}:{}),...(options.chats3?{chats3:true,archived:[...archived]}:{}),...(options.chats8?{chats8:true}:{})};
+    if(req.op==='list')data={selected,...(options.manualOffline?{manual_offline:true}:{}),...(options.watch?{watch:true}:{}),...((options.outgoing||options.userChats)?{outgoing_ids:true}:{}),...(options.privacy?{privacy}:{}),...(options.chats3?{chats3:true,archived:[...archived]}:{}),...(options.chats8?{chats8:true}:{})};
+    if(req.op==='set_offline'){assert.deepEqual(req,{op:'set_offline',confirm:true});if(options.beforeOffline)await options.beforeOffline();if(options.failOffline)return {ok:false,status:503};data={owner:options.offlineOwner??42,ok:options.offlineOk??true};}
     if(req.op==='archive'){if(req.enabled)archived.add(req.peer);else archived.delete(req.peer);}
     if(req.op==='search_selected')data={matches:req.peers.map(peer_id=>({peer_id,id:10,text:'synthetic search',date:'2026-12-11T12:00:00Z'})),failed:[],capped:[]};
     if(req.op==='transcribe')data={text:'synthetic voice',pending:false};
@@ -1559,6 +1560,43 @@ test('own Telegram presence is separate from peer status in Chats list, both APK
       w.dispatchEvent(new w.Event('offline'));
       assert.equal(subtitle.textContent,'Ваш статус недоступен');
       assert.ok(!calls.some(x=>x.op==='read'||x.op==='set_typing'||x.op==='set_status'));
+    }finally{dom.window.close();}
+  }
+});
+
+test('manual offline is one explicit account-scoped request in both Android editions',async()=>{
+  for(const userChats of [false,true]){
+    const options={userChats,linkState:'connected',manualOffline:true,selfPresence:{kind:'online',expires_at:Math.floor(Date.now()/1000)+120}};
+    const ctx=setup(true,[],options);const {dom,w,calls,press,find}=ctx;
+    try{
+      await chats6List(ctx,false);
+      assert.ok(find('Стать офлайн'));
+      assert.ok(!calls.some(x=>x.op==='set_offline'));
+      w.confirm=()=>false;await press('Стать офлайн');
+      assert.ok(!calls.some(x=>x.op==='set_offline'));
+      w.confirm=()=>true;
+      await press('Стать офлайн');
+      assert.deepEqual(calls.filter(x=>x.op==='set_offline'),[{op:'set_offline',confirm:true}]);
+      assert.match(w.document.querySelector('.nt-offline-control').textContent,/Telegram подтвердил команду офлайн/);
+      assert.equal(w.document.querySelector('.nt-subtitle').textContent,'Вы в сети');
+      await press('Настройки');
+      assert.equal(find('Стать офлайн'),undefined);
+      assert.ok(!calls.some(x=>['send','read','link_disconnect','set_privacy'].includes(x.op)));
+    }finally{dom.window.close();}
+  }
+});
+test('offline rejection, missing capability and stale account never report success',async()=>{
+  for(const options of [{manualOffline:false},{manualOffline:true,offlineOwner:99},{manualOffline:true,failOffline:true},{manualOffline:true,offlineOk:false}]){
+    const ctx=setup(true,[],options);const {dom,w,calls,press,find}=ctx;
+    try{
+      await chats6List(ctx,false);
+      if(!options.manualOffline){assert.equal(find('Стать офлайн'),undefined);continue;}
+      await press('Стать офлайн');
+      assert.match(w.document.querySelector('.nt-offline-control').textContent,/Не удалось подтвердить/);
+      w.NPCoreAndroidUid=99;
+      const before=calls.filter(x=>x.op==='set_offline').length;
+      find('Стать офлайн').click();await tick();
+      assert.equal(calls.filter(x=>x.op==='set_offline').length,before);
     }finally{dom.window.close();}
   }
 });
