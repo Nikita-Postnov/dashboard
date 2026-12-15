@@ -80,7 +80,10 @@ async def notification_status(owner, preview="hidden"):
                 if isinstance(body, str):
                     row["text"] = " ".join(body.split())[:240]
         chats.append(row)
-    return {"chats": chats}
+    enabled &= {x["peer_id"] for x in await asyncio.to_thread(store.list) if x["notifications"]}
+    if (await asyncio.to_thread(store.privacy))["notifications"] == "none":
+        return {"chats": []}
+    return {"chats": [row for row in chats if row["peer_id"] in enabled]}
 
 
 def register(app, ns):
