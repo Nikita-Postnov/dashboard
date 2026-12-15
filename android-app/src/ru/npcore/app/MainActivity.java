@@ -726,7 +726,7 @@ public final class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setGeolocationEnabled(true);
         settings.setTextZoom(90);
-        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1 NPCoreAndroidFiles/1 NPCoreAndroidCompact/1 NPCoreAndroidBio/1 NPCoreAndroidCapture/2"+(userEdition()?" NPCoreAndroidUserTelegram/1 NPCoreAndroidQuick/1 NPCoreAndroidMedia/1 NPCoreAndroidNativeRecord/1":" NPCoreAndroidTelegram/1 NPCoreAndroidPrivacy/1 NPCoreAndroidQuick/1 NPCoreAndroidMedia/1 NPCoreAndroidNativeRecord/1"));
+        settings.setUserAgentString(settings.getUserAgentString()+" NPCoreAndroidQR/1 NPCoreAndroidFiles/1 NPCoreAndroidCompact/1 NPCoreAndroidBio/1 NPCoreAndroidCapture/2 NPCoreReminderNotice/1"+(userEdition()?" NPCoreAndroidUserTelegram/1 NPCoreAndroidQuick/1 NPCoreAndroidMedia/1 NPCoreAndroidNativeRecord/1":" NPCoreAndroidTelegram/1 NPCoreAndroidPrivacy/1 NPCoreAndroidQuick/1 NPCoreAndroidMedia/1 NPCoreAndroidNativeRecord/1"));
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);
