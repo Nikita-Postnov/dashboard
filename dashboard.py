@@ -5400,7 +5400,7 @@ def _ui_prefs_update(uid, key, value):
     _write_json(_UI_PREFS_PATH, d)
 
 
-_HIDEABLE_TABS = frozenset(("reminders", "notes", "memes", "todos", "map", "shop", "subs",
+_HIDEABLE_TABS = frozenset(("dayplans", "reminders", "notes", "memes", "todos", "map", "shop", "subs",
                           "expenses", "meters", "calculator", "shared", "colleagues", "watch", "words", "spell", "translator", "checks",
                           "checks2", "calendar", "birthdays", "search", "help", "qa", "dev", "vault", "gpt",
                           "storage", "game"))
@@ -8125,8 +8125,12 @@ async def api_todo_update(todo_id: int, payload: dict, request: Request = None):
     if "expected_planning" in payload and payload["expected_planning"] != {
             "priority": found_todo.get("priority", "normal"), "deadline_at": found_todo.get("deadline_at")} :
         return JSONResponse({"ok": False, "conflict": True, "error": "Срок или важность изменены на другом устройстве. Черновик сохранён"}, status_code=409)
+    if "expected_plan" in payload and payload["expected_plan"] != {
+            "plan_day": found_todo.get("plan_day"), "plan_time": found_todo.get("plan_time")}:
+        return JSONResponse({"ok": False, "conflict": True, "error": "План изменён на другом устройстве"}, status_code=409)
     if "expected_subtasks" in payload and payload["expected_subtasks"] != found_todo.get("subtasks", []):
         return JSONResponse({"ok": False, "conflict": True, "error": "Шаги уже изменились. Черновик сохранён"}, status_code=409)
+    previous_deadline = found_todo.get("deadline_at")
     found_todo.update(planning)
     found_todo.setdefault("record_uid", __import__("uuid").uuid4().hex)
     found_todo["text"] = text
@@ -8139,7 +8143,10 @@ async def api_todo_update(todo_id: int, payload: dict, request: Request = None):
             cont[new_list] = []
         cont[new_list].append(found_todo)
     _write_json(_TODOS_PATH, data)
-    _todo_sync_reminder(_uid, found_todo)
+    if not (found_todo.get("plan_day") and not found_todo.get("done")
+            and type(previous_deadline) is int and previous_deadline <= int(time.time())
+            and found_todo.get("deadline_at") == previous_deadline):
+        _todo_sync_reminder(_uid, found_todo)
     return {"ok": True, "id": todo_id, "old_list": found_list, "new_list": new_list}
 
 
@@ -8185,7 +8192,9 @@ async def api_todos_create(body: dict, request: Request = None):
 
 
 @app.post("/api/todo_done/{todo_id}")
-async def api_todo_done(todo_id: int, request: Request = None):
+async def api_todo_done(todo_id: int, request: Request = None, payload: dict = None):
+    if payload is not None and (set(payload) != {"done"} or type(payload["done"]) is not bool):
+        return JSONResponse({"ok": False, "error": "Неверная отметка выполнения"}, status_code=422)
     _uid = getattr(request.state, "uid", _ADMIN_USER_ID) if request is not None else _ADMIN_USER_ID
     data = _read_json(_TODOS_PATH)
     cont = _todos_container(data, _uid)
@@ -8194,7 +8203,10 @@ async def api_todo_done(todo_id: int, request: Request = None):
             continue
         for item in items:
             if isinstance(item, dict) and item.get("id") == todo_id:
-                item["done"] = not item.get("done", False)
+                desired = payload["done"] if payload is not None else not item.get("done", False)
+                if bool(item.get("done")) == desired:
+                    return {"ok": True}
+                item["done"] = desired
                 if item["done"]:
                     item["done_at"] = datetime.now(MSK).strftime("%Y-%m-%d %H:%M")
                 else:

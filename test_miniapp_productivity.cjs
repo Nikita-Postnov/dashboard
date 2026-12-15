@@ -425,3 +425,63 @@ test('private reminder action requires explicit selection and never triggers on 
     assert.equal(f.sent.find(x=>x.method==='POST'&&x.url==='/api/productivity/rules').body.action,'private_reminder');
   }finally{f.dom.window.close();}
 });
+
+
+test('day plans: separate tab, optional reminders, edits and explicit completion',async()=>{
+  const dom=new JSDOM('<!doctype html><html><head></head><body data-np-view="dayplans"><div id="dayplans-list"></div></body></html>',{
+    url:'https://npcore.test/miniapp',runScripts:'outside-only'
+  });
+  const w=dom.window,d=w.document,requests=[],items=[];
+  w.Telegram={WebApp:{initDataUnsafe:{user:{id:10}}}};
+  w.confirm=()=>true;
+  w.fetch=async (url,options={})=>{
+    const method=options.method||'GET',body=options.body?JSON.parse(options.body):null;
+    requests.push({url,method,body});
+    let data={ok:true};
+    if(method==='GET')data=items.map(x=>({...x}));
+    else if(url==='/api/todos'){
+      const id=items.length+1;items.push({...body,id,done:false});data.id=id;
+    }else if(url.startsWith('/api/todos/'))Object.assign(items.find(x=>x.id===Number(url.split('/').pop())),body);
+    else if(url.startsWith('/api/todo_done/'))items.find(x=>x.id===Number(url.split('/').pop())).done=body.done;
+    else if(url.startsWith('/api/todo/'))items.splice(items.findIndex(x=>x.id===Number(url.split('/').pop())),1);
+    return {ok:true,json:async()=>data};
+  };
+  const settle=async()=>{await tick();await tick();await tick();};
+  const get=id=>d.getElementById('np-dayplans-'+id);
+  const submit=()=>d.querySelector('#dayplans-list form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  const click=label=>[...d.querySelectorAll('#dayplans-list button')].find(x=>x.textContent===label).click();
+  try{
+    // Only the standalone day plans module: the older planning dialog is not a prerequisite.
+    const marker="  const zone = 'Europe/Moscow';";
+    const index=source.lastIndexOf(marker);
+    assert.ok(index>0);
+    w.eval(source.slice(source.lastIndexOf('(function () {',index)));
+    await settle();
+    assert.equal(d.querySelector('#np-productivity'),null);
+    const future=new Date(Date.now()+3*86400000).toISOString().slice(0,10);
+    get('title').value='План <img src=x>';
+    get('date').value=future;
+    get('time').value='10:00';
+    submit();await settle();
+    assert.equal(items.length,1);
+    assert.equal(items[0].deadline_at,null);
+    assert.equal(items[0].plan_time,'10:00');
+    assert.equal(d.querySelector('#dayplans-list img'),null);
+    click('Изменить');
+    get('notify').checked=true;get('notify').dispatchEvent(new w.Event('change'));
+    get('reminder-date').value=future;get('reminder-time').value='09:15';
+    submit();await settle();
+    assert.equal(items[0].deadline_at,Date.parse(future+'T09:15+03:00')/1000);
+    click('Выполнено');await settle();
+    assert.equal(items[0].done,true);
+    click('Вернуть');await settle();
+    assert.equal(items[0].done,false);
+    assert.deepEqual(requests.filter(x=>x.url==='/api/todo_done/1').map(x=>x.body),[{done:true},{done:false}]);
+    click('Удалить');await settle();
+    assert.equal(items.length,0);
+    assert.match(d.getElementById('dayplans-list').textContent,/планов пока нет/);
+    w.Telegram.WebApp.initDataUnsafe.user.id=20;
+    await w.loadDayPlans();
+    assert.equal(get('title').value,'');
+  }finally{dom.window.close();}
+});

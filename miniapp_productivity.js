@@ -1013,3 +1013,243 @@
     document.addEventListener('DOMContentLoaded',init,{once:true});
   else init();
 })();
+
+
+(function () {
+  'use strict';
+  const zone = 'Europe/Moscow';
+  const listName = 'Планы на день';
+  const uid = () => String(window.Telegram?.WebApp?.initDataUnsafe?.user?.id || '');
+  const dayOf = date => new Intl.DateTimeFormat('sv-SE', {
+    timeZone:zone, year:'numeric', month:'2-digit', day:'2-digit'
+  }).format(date);
+  const clockOf = date => new Intl.DateTimeFormat('ru-RU', {
+    timeZone:zone, hour:'2-digit', minute:'2-digit', hourCycle:'h23'
+  }).format(date);
+  function node(tag, label, cls) {
+    const el = document.createElement(tag);
+    if (label != null) el.textContent = label;
+    if (cls) el.className = cls;
+    return el;
+  }
+  function button(label, fn) {
+    const el = node('button',label,'np-dayplans-btn');
+    el.type='button'; el.addEventListener('click',fn); return el;
+  }
+  function input(type) {
+    const el=node('input'); el.type=type; return el;
+  }
+  function field(label, el) {
+    const wrap=node('label',null,'np-dayplans-field'); wrap.append(node('span',label),el); return wrap;
+  }
+  const api=window.NPDayPlans={hasDraft:()=>false};
+  let host, owner, viewDay, form, title, date, time, notify, reminderDate, reminderTime, reminderField, save, cancel, status, rows, summary;
+  let editing=null, busy=false, requestSeq=0;
+  let items=[];
+  const onTab=()=>document.body.dataset.npView==='dayplans';
+  function sameOwner() { return !!owner && owner===uid(); }
+  function textStatus(value,error=false) {
+    if(!sameOwner()||!status)return;
+    status.textContent=value; status.dataset.error=String(error);
+  }
+  function resetEditor() {
+    editing=null; title.value=''; date.value=viewDay.value; time.value='';
+    notify.checked=false; reminderDate.value=''; reminderTime.value=''; reminderField.hidden=true;
+    save.textContent='Добавить план'; cancel.hidden=true;
+  }
+  function setBusy(value) {
+    busy=value;
+    if(!form)return;
+    for(const control of form.elements)control.disabled=value;
+    for(const control of rows.querySelectorAll('button'))control.disabled=value||control.dataset.pending==='true';
+  }
+  function selected(day) {
+    return items.filter(item=>item&&item.plan_day===day&&Number.isSafeInteger(item.id))
+      .sort((a,b)=>Number(!!a.done)-Number(!!b.done)||
+        (a.plan_time||'99:99').localeCompare(b.plan_time||'99:99')||a.id-b.id);
+  }
+  function draw() {
+    if(!sameOwner())return;
+    const plans=selected(viewDay.value);
+    const completed=plans.filter(item=>item.done).length;
+    summary.textContent='Выполнено '+completed+' из '+plans.length;
+    rows.replaceChildren();
+    if(!plans.length){rows.append(node('p','На эту дату планов пока нет.','np-dayplans-muted'));return;}
+    for(const item of plans){
+      const card=node('article',null,'np-dayplans-card'+(item.done?' completed':''));
+      const label=node('div',null,'np-dayplans-title');
+      label.append(node('strong',item.text||'Без названия'));
+      const meta=[item.plan_time||'Без времени'];
+      if(item.deadline_at){
+        const dt=new Date(item.deadline_at*1000);
+        if(Number.isFinite(dt.getTime()))meta.push((item.done?'Напоминание завершённой задачи':'Срок напоминания')+': '+(dayOf(dt)===item.plan_day?'':dayOf(dt)+' ')+clockOf(dt));
+      }
+      if(item.done)meta.push('Выполнено');
+      if(item.pending_sync)meta.push(item.pending_review?'Нужно проверить синхронизацию':'Ждёт отправки');
+      label.append(node('small',meta.join(' · '),'np-dayplans-muted'));
+      const actions=node('div',null,'np-dayplans-actions');
+      const done=button(item.done?'Вернуть':'Выполнено',()=>changeDone(item));
+      const edit=button('Изменить',()=>editItem(item));
+      const del=button('Удалить',()=>deleteItem(item));
+      actions.append(done,edit,del);
+      for(const action of actions.children){
+        action.dataset.pending=String(!!item.pending_sync);
+        action.disabled=busy||!!item.pending_sync;
+      }
+      card.append(label,actions); rows.append(card);
+    }
+  }
+  async function request(url,method='GET',body) {
+    const options={method,credentials:'same-origin',cache:'no-store'};
+    if(body!==undefined){options.headers={'Content-Type':'application/json'};options.body=JSON.stringify(body);}
+    const response=await fetch(url,options);
+    const data=await response.json();
+    if(!response.ok||data?.ok===false)throw Error(data?.error||data?.detail||'Запрос не выполнен');
+    return data;
+  }
+  async function refresh() {
+    const seq=++requestSeq, account=owner;
+    try{
+      const data=window.NPWorkspace?.readJson
+        ? await window.NPWorkspace.readJson('/api/todos', {cache:'no-store'},()=>{
+            if(sameOwner()&&account===owner&&seq===requestSeq)
+              textStatus('Нет связи · показаны сохранённые планы');
+          })
+        : await request('/api/todos');
+      if(!sameOwner()||account!==owner||seq!==requestSeq)return;
+      if(!Array.isArray(data))throw Error('Неверный ответ сервера');
+      items=data; draw();
+    }catch(error){
+      if(sameOwner()&&account===owner&&seq===requestSeq){
+        rows.replaceChildren(node('p','Не удалось загрузить планы. Повтори обновление.','np-dayplans-muted'));
+        summary.textContent=''; textStatus(error.message,true);
+        window.NPWorkspace?.refreshFailed?.();
+      }
+    }
+  }
+  function editItem(item) {
+    if(busy||!sameOwner())return;
+    editing=item;
+    title.value=item.text||''; date.value=item.plan_day; time.value=item.plan_time||'';
+    const dt=new Date(Number(item.deadline_at)*1000);
+    notify.checked=!!item.deadline_at&&Number.isFinite(dt.getTime());
+    reminderDate.value=notify.checked?dayOf(dt):'';
+    reminderTime.value=notify.checked?clockOf(dt):'';
+    reminderField.hidden=!notify.checked;
+    cancel.hidden=false; save.textContent='Сохранить';
+    title.focus();
+  }
+  async function mutate(fn,after) {
+    if(busy||!sameOwner())return;
+    const account=owner;
+    setBusy(true); textStatus('');
+    try {
+      const result=await fn();
+      if(!sameOwner()||owner!==account)return;
+      if(result?.ok!==true)throw Error('Сервер не подтвердил изменение');
+      after?.();
+      textStatus(result.queued?'Сохранено в очереди · ждёт отправки':'Сохранено');
+      await refresh();
+    } catch(error) {
+      if(sameOwner()&&owner===account)textStatus(error.message||'Не удалось сохранить',true);
+    } finally {if(sameOwner()&&owner===account)setBusy(false);}
+  }
+  function changeDone(item) {
+    return mutate(()=>request('/api/todo_done/'+item.id,'POST',{done:!item.done}),()=>{
+      if(editing?.id===item.id)resetEditor();
+    });
+  }
+  function deleteItem(item) {
+    if(!confirm('Удалить этот план и связанное напоминание?'))return;
+    return mutate(()=>request('/api/todo/'+item.id,'DELETE'),()=>{
+      if(editing?.id===item.id)resetEditor();
+    });
+  }
+  function submit(event) {
+    event.preventDefault();
+    if(busy||!sameOwner())return;
+    const text=title.value.trim(), day=date.value, planned=time.value||null;
+    if(!text||!day){textStatus('Укажи название и дату плана',true);return;}
+    const original=editing;
+    let deadline=null;
+    if(notify.checked){
+      const stamp=reminderDate.value+'T'+reminderTime.value;
+      const parsed=Date.parse(stamp+'+03:00');
+      const old=original?.deadline_at?new Date(original.deadline_at*1000):null;
+      const unchanged=old&&Number.isFinite(old.getTime())&&
+        dayOf(old)===reminderDate.value&&clockOf(old)===reminderTime.value;
+      if(!reminderDate.value||!reminderTime.value||!Number.isFinite(parsed)||(!unchanged&&parsed<=Date.now())){
+        textStatus('Для нового напоминания выбери будущие дату и время (МСК)',true);return;
+      }
+      deadline=unchanged?original.deadline_at:Math.floor(parsed/1000);
+    }
+    const body={text,list:original?.list||listName,plan_day:day,plan_time:planned,deadline_at:deadline};
+    if(original){
+      body.expected_text=original.text;
+      body.expected_list=original.list;
+      body.expected_done=!!original.done;
+      body.expected_planning={priority:original.priority||'normal',deadline_at:original.deadline_at??null};
+      body.expected_plan={plan_day:original.plan_day,plan_time:original.plan_time??null};
+    }
+    return mutate(()=>request(original?'/api/todos/'+original.id:'/api/todos',original?'PUT':'POST',body),()=>{
+      viewDay.value=day; resetEditor();
+    });
+  }
+  function mount(el) {
+    host=el; owner=uid(); items=[]; requestSeq++; busy=false;
+    host.replaceChildren();
+    if(!owner)return;
+    const heading=node('h3','Планы на день');
+    const nav=node('div',null,'np-dayplans-row');
+    viewDay=input('date'); viewDay.value=dayOf(new Date()); viewDay.setAttribute('aria-label','Дата просмотра');
+    viewDay.addEventListener('change',()=>{if(!viewDay.value)return;if(!editing&&!title.value.trim())date.value=viewDay.value;draw();refresh();});
+    function move(delta){
+      const dt=new Date(viewDay.value+'T12:00:00+03:00');
+      if(!Number.isFinite(dt.getTime()))return;
+      dt.setUTCDate(dt.getUTCDate()+delta);
+      viewDay.value=dayOf(dt);viewDay.dispatchEvent(new Event('change'));
+    }
+    nav.append(button('‹',()=>move(-1)),viewDay,button('›',()=>move(1)),button('Сегодня',()=>{
+      viewDay.value=dayOf(new Date());viewDay.dispatchEvent(new Event('change'));
+    }),button('Обновить',refresh));
+    form=node('form',null,'np-dayplans-form'); form.addEventListener('submit',submit);
+    title=input('text');title.id='np-dayplans-title';title.placeholder='Что нужно сделать?';title.maxLength=2000;title.required=true;
+    date=input('date');date.id='np-dayplans-date';date.required=true;
+    time=input('time');time.id='np-dayplans-time';
+    notify=input('checkbox');notify.id='np-dayplans-notify';
+    reminderDate=input('date');reminderDate.id='np-dayplans-reminder-date';
+    reminderTime=input('time');reminderTime.id='np-dayplans-reminder-time';
+    reminderField=node('div',null,'np-dayplans-row');
+    reminderField.append(field('Дата напоминания',reminderDate),field('Время напоминания (МСК)',reminderTime));
+    notify.addEventListener('change',()=>{
+      reminderField.hidden=!notify.checked;
+      if(notify.checked&&!reminderDate.value)reminderDate.value=date.value;
+      if(notify.checked&&!reminderTime.value&&time.value)reminderTime.value=time.value;
+    });
+    const dates=node('div',null,'np-dayplans-row');dates.append(field('Дата',date),field('Время (необязательно, МСК)',time));
+    const checkbox=node('label',null,'np-dayplans-check');checkbox.append(notify,node('span','Установить напоминание'));
+    const controls=node('div',null,'np-dayplans-row');
+    save=button('Добавить план',()=>{});save.type='submit';save.classList.add('primary');
+    cancel=button('Отмена',resetEditor);controls.append(save,cancel);
+    form.append(field('План',title),dates,checkbox,reminderField,controls);
+    status=node('p','', 'np-dayplans-status');status.setAttribute('role','status');
+    summary=node('p','','np-dayplans-muted');
+    rows=node('div');
+    host.append(heading,nav,form,status,summary,rows);
+    resetEditor();
+  }
+  api.hasDraft=()=>sameOwner()&&!!(busy||editing||title?.value.trim());
+  window.loadDayPlans=function () {
+    const el=document.getElementById('dayplans-list');
+    if(!el||!onTab())return;
+    if(el!==host||owner!==uid())mount(el);
+    if(!sameOwner()||busy)return;
+    return refresh();
+  };
+  if(document.getElementById('dayplans-list')){
+    const style=node('style');
+    style.textContent='#dayplans-list{max-width:850px;margin:auto}#dayplans-list h3{margin:12px 0}.np-dayplans-row,.np-dayplans-actions{display:flex;flex-wrap:wrap;gap:7px;align-items:end}.np-dayplans-row{margin:6px 0}.np-dayplans-field{display:flex;flex-direction:column;gap:5px;flex:1 1 155px;min-width:0;font-size:13px}.np-dayplans-form{display:grid;gap:9px;padding:12px;margin:12px 0;border:1px solid var(--border);border-radius:11px}.np-dayplans-form input:not([type=checkbox]),#dayplans-list input[type=date]{box-sizing:border-box;min-width:0;width:100%;min-height:40px;padding:7px;border:1px solid var(--border);border-radius:8px;color:var(--text);background:var(--secondary);font:inherit}#dayplans-list .np-dayplans-row>input{width:auto;flex:1 1 125px}.np-dayplans-check{display:flex;gap:9px;align-items:center;font-size:14px}.np-dayplans-check input{width:20px;height:20px}.np-dayplans-btn{min-height:38px;padding:7px 10px;border:1px solid var(--border);border-radius:8px;background:var(--secondary);color:var(--text);font:inherit;cursor:pointer}.np-dayplans-btn.primary{background:var(--btn);color:var(--btn-text)}.np-dayplans-card{border:1px solid var(--border);border-radius:10px;padding:11px;margin:7px 0;overflow-wrap:anywhere;display:grid;gap:9px}.np-dayplans-title{display:grid;gap:4px}.np-dayplans-card.completed strong{text-decoration:line-through;opacity:.7}.np-dayplans-muted{font-size:13px;color:var(--hint)}.np-dayplans-status[data-error=true]{color:var(--danger,#d55)}#dayplans-list [hidden]{display:none!important}';
+    document.head.append(style);
+    if(onTab())window.loadDayPlans();
+  }
+})();

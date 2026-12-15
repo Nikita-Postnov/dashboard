@@ -34,6 +34,22 @@ def normalize(body, partial=False):
         else:
             raise ValueError('Неверный срок задачи')
         result['deadline_at'] = value
+    if 'plan_day' in body or 'plan_time' in body:
+        day = body.get('plan_day')
+        clock = body.get('plan_time')
+        if not isinstance(day, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', day):
+            raise ValueError('Укажи дату плана')
+        try:
+            parsed = datetime.strptime(day, '%Y-%m-%d')
+            if not 2000 <= parsed.year <= 2099:
+                raise ValueError
+        except ValueError:
+            raise ValueError('Неверная дата плана') from None
+        if clock in (None, ''):
+            clock = None
+        elif not isinstance(clock, str) or not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', clock):
+            raise ValueError('Неверное время плана')
+        result.update(plan_day=day, plan_time=clock)
     return result
 
 

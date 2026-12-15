@@ -376,3 +376,40 @@ def test_private_reminder_failure_does_not_consume_event(store):
     with pytest.raises(sqlite3.OperationalError):
         store.evaluate_rules(10, now=now)
     assert store.rule_list(10)["events"] == []
+
+
+def test_dayplans_task_metadata_validation_and_history():
+    import pytest
+    import task_fields
+    import record_history
+    plain = task_fields.normalize({"text": "ordinary"})
+    assert "plan_day" not in plain and "plan_time" not in plain
+    plan = task_fields.normalize({"plan_day": "2026-12-15", "plan_time": "09:30",
+                                  "deadline_at": "2026-12-15T09:00"})
+    assert plan["plan_day"] == "2026-12-15"
+    assert plan["plan_time"] == "09:30"
+    assert plan["deadline_at"] == int(task_fields.datetime(2026, 12, 15, 9,
+                                     tzinfo=task_fields.MSK).timestamp())
+    assert task_fields.normalize({"plan_day": "2026-12-15", "plan_time": ""})["plan_time"] is None
+    assert "plan_day" not in task_fields.normalize({"text": "changed"}, partial=True)
+    for payload in ({"plan_day": "2026-02-30"}, {"plan_day": "2026-12-15", "plan_time": "24:00"},
+                    {"plan_time": "10:00"}, {"plan_day": 42}):
+        with pytest.raises(ValueError):
+            task_fields.normalize(payload)
+    state = record_history.state(dict(plan, text="Plan"), "todo", "Plans")
+    assert state["plan_day"] == plan["plan_day"] and state["plan_time"] == plan["plan_time"]
+
+
+def test_dayplans_navigation_and_reminder_lifecycle_wiring():
+    from pathlib import Path
+    root = Path(__file__).parent
+    html = (root / "miniapp.html").read_text()
+    server = (root / "dashboard.py").read_text()
+    queue = (root / "workspace_api.py").read_text()
+    script = (root / "miniapp_productivity.js").read_text()
+    assert 'data-tab="dayplans"' in html and 'id="dayplans-list"' in html
+    assert "window.loadDayPlans?.()" in html
+    assert '_HIDEABLE_TABS = frozenset(("dayplans",' in server
+    assert 'await asyncio.to_thread(env[\'_todo_sync_reminder\'], uid, saved)' in queue
+    assert '"/api/todo_done/{todo_id}"' in server
+    assert "deadline_at:deadline" in script and "expected_plan" in script

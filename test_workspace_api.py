@@ -243,3 +243,60 @@ def test_legacy_quiet_widget_is_removed_without_losing_other_preferences():
     assert preferences({'order': ['weather', 'quiet', 'todos'], 'hidden': ['quiet', 'qr'], 'compact': True}) == {
         'order': ['weather', 'todos'], 'hidden': ['qr'], 'compact': True,
     }
+
+
+def test_dayplans_reminder_lifecycle_and_isolation(workspace):
+    from datetime import datetime, timedelta
+    from task_fields import MSK
+
+    (client, notes, todos, _, database, wakeups), _, _ = workspace
+    with sqlite3.connect(database) as db:
+        db.execute("ALTER TABLE reminders ADD COLUMN escalate_count INTEGER NOT NULL DEFAULT 0")
+    day = (datetime.now(MSK) + timedelta(days=2)).date().isoformat()
+    first_time = int(datetime.fromisoformat(day + "T09:00").replace(tzinfo=MSK).timestamp())
+    body = {"text": "Личный план", "list": "Планы на день", "plan_day": day,
+            "plan_time": "10:00", "deadline_at": first_time}
+    first = create(client, "/api/todos", body, "dayplans-test-request-0001").json()
+    assert first["ok"]
+    rid = first["id"]
+    assert create(client, "/api/todos", body, "dayplans-test-request-0001").json() == first
+
+    def active():
+        with sqlite3.connect(database) as db:
+            return db.execute("SELECT id,user_id,chat_id,thread_id,next_run_utc_ts,text "
+                              "FROM reminders WHERE enabled=1 ORDER BY id").fetchall()
+
+    initial = active()
+    assert len(initial) == 1
+    assert initial[0][1:] == (111, 111, None, first_time, "Личный план")
+    task = next(item for item in client.get("/api/todos").json() if item["id"] == rid)
+    assert task["plan_day"] == day and task["plan_time"] == "10:00"
+
+    no_reminder = dict(body, text="План без напоминания", deadline_at=None, plan_time=None)
+    other = create(client, "/api/todos", no_reminder, "dayplans-test-request-0002").json()
+    assert other["ok"] and other["id"] != rid and active() == initial
+    assert len(wakeups) >= 1
+
+    update = dict(body, text="Перенесённый план", plan_time="11:00",
+                  deadline_at=first_time + 3600,
+                  expected_plan={"plan_day": day, "plan_time": "10:00"})
+    assert client.put(f"/api/todos/{rid}", json=update).json()["ok"]
+    assert active() == [(initial[0][0], 111, 111, None, first_time + 3600, "Перенесённый план")]
+    assert client.put(f"/api/todos/{rid}", json=update).status_code == 409
+
+    for _ in range(2):
+        assert client.post(f"/api/todo_done/{rid}", json={"done": True}).json()["ok"]
+        assert active() == []
+    assert client.post(f"/api/todo_done/{rid}", json={"done": "true"}).status_code == 422
+    assert client.post(f"/api/todo_done/{rid}", json={"done": False}).json()["ok"]
+    assert len(active()) == 1 and active()[0][0] != initial[0][0]
+
+    foreign = client.get("/api/todos", headers={"X-Telegram-Init-Data": "uid:333"}).json()
+    assert all(item.get("plan_day") != day for item in foreign)
+    assert "Перенесённый план" not in str(foreign)
+    assert client.get("/api/todos", headers={"X-Telegram-Init-Data": "uid:111"}).json()
+    assert client.delete(f"/api/todo/{rid}").json()["ok"]
+    assert active() == []
+    data = json.loads(todos.read_text())
+    assert data["333"]["default"][0]["text"] == "Чужая задача"
+    assert any(item["id"] == other["id"] for item in data["111"]["Планы на день"])

@@ -29,7 +29,7 @@
   };
   // Static identifiers also classify old drafts before their controls are in the DOM.
   const SETTINGS = /^(ym-playlist|sh-add-(quantity|unit|unit-custom)|sh-quantity-unit|ec-type|td-cat|dr-f|.*-(sort|filter)|todos-autoclean-(on|days)|subs-f-(id|cur|period|day|month|n|next|rb)|wt-(int|kind)|gpt-model|sh-new-kind|remind-(dt|daily)-[0-9]+)$/;
-  const DRAFT_TABS = new Set(['today','reminders','notes','todos','shop','shared','colleagues','subs','expenses','birthdays','meters','watch','words','checks','checks2','translator','qa']);
+  const DRAFT_TABS = new Set(['today','dayplans','reminders','notes','todos','shop','shared','colleagues','subs','expenses','birthdays','meters','watch','words','checks','checks2','translator','qa']);
   const CREATE = new Set(['/api/notes','/api/todos','/api/reminders','/api/shop','/api/expenses','/api/subs','/api/birthdays','/api/countdowns','/api/meters','/api/shared','/api/watch','/api/words','/api/reminders/recurring','/api/checks/create','/api/checks/add','/api/checks/sub_add','/api/checks/set_kind']);
   let stopped = false;
   let bootUID, prefix, nativeFetch, dbPromise, writes = 0, flushing = false, restoreTimer, filesTimer, filePending = 0, filesScheduled = false, filesReady = false, filesRestored = false;
@@ -356,7 +356,7 @@
       const matches=kind==='shared' ? /^\/api\/shared\/\d+$/.test(path) : path==='/api/'+kind;
       if(!matches)continue;
       const item=rows.find(x=>x.id===id);if(!item)continue;
-      for(const key of ['text','tags','list','priority','deadline_at','subtasks','done','quantity','unit'])if(key in op.body)item[key]=structuredClone(op.body[key]);
+      for(const key of ['text','tags','list','priority','deadline_at','subtasks','done','quantity','unit','plan_day','plan_time'])if(key in op.body)item[key]=structuredClone(op.body[key]);
       if(kind==='shared') {item.version=op.base.version+1;if('done' in op.body)item.done_by=op.body.done?'Я · ждёт отправки':'';}
       if(kind==='reminders' && op.body.datetime){item.datetime_local=op.body.datetime;item.next_run_utc_ts=Math.floor(Date.parse(op.body.datetime+'+03:00')/1000);}
       if(kind==='todos' && op.body.list && !Array.isArray(value) && Array.isArray(value[op.body.list]) && Object.values(value).some(v=>Array.isArray(v)&&v.includes(item))){for(const list of Object.values(value))if(Array.isArray(list)){const index=list.indexOf(item);if(index>=0)list.splice(index,1);}value[op.body.list].push(item);}
@@ -376,7 +376,7 @@
       if(kind==='todos' && !Array.isArray(data))rows=Object.entries(data || {}).flatMap(([list,items])=>Array.isArray(items)?items.map(x=>({...x,list})):[]);
       const item=rows.find(x=>x.id===id);if(!item)continue;
       if(kind==='shared')return {version:item.version};
-      const keys={notes:['text','tags'],todos:['text','list','done','priority','deadline_at','subtasks'],reminders:['text','next_run_utc_ts','kind'],shop:['text','done']}[kind];
+      const keys={notes:['text','tags'],todos:['text','list','done','priority','deadline_at','subtasks','plan_day','plan_time'],reminders:['text','next_run_utc_ts','kind'],shop:['text','done']}[kind];
       const defaults={tags:[],subtasks:[],done:false,priority:'normal',deadline_at:null};
       const base={};for(const key of keys)if(key in item || key in defaults)base[key]=item[key] ?? defaults[key];
       if(kind==='reminders' && (base.kind!=='once' || !Number.isSafeInteger(base.next_run_utc_ts)))return null;
@@ -491,7 +491,7 @@
   W.isRefreshing = () => refreshing;
   W.refreshFailed = () => { if (refreshing) { deferred = true; refreshSkipped = true; } };
   W.deferRender = function (tab) { if (!refreshing) return false; if (busy() || typeof currentTab !== 'undefined' && currentTab !== tab) { deferred = true; refreshSkipped = true; return true; } return false; };
-  const LOADERS = {today:'loadToday',notes:'loadNotes',todos:'loadTodos',reminders:'loadReminders',shop:'loadShop',birthdays:'loadBirthdays',shared:'loadShared',colleagues:'loadColleagues',subs:'loadSubs',expenses:'loadExpenses',meters:'loadMeters',watch:'loadWatch',words:'loadWords',checks:'loadChecks',checks2:'loadChecks',calendar:'loadCalendar'};
+  const LOADERS = {today:'loadToday',dayplans:'loadDayPlans',notes:'loadNotes',todos:'loadTodos',reminders:'loadReminders',shop:'loadShop',birthdays:'loadBirthdays',shared:'loadShared',colleagues:'loadColleagues',subs:'loadSubs',expenses:'loadExpenses',meters:'loadMeters',watch:'loadWatch',words:'loadWords',checks:'loadChecks',checks2:'loadChecks',calendar:'loadCalendar'};
   async function sync() {
     if (!owned() || document.hidden) return;
     await W.flush(); if (!owned()) return;
