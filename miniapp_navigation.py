@@ -25,7 +25,7 @@ def register(app, env):
         value = value if isinstance(value, dict) else {}
         revision = value.get("revision")
         pins = value.get("pins")
-        allowed = env["_HIDEABLE_TABS"] | {"today", "system"}
+        allowed = env["_HIDEABLE_TABS"] | {"today", "system", "android-telegram"}
         if (type(revision) is not int or revision < 1 or not isinstance(pins, list)
                 or len(pins) > PIN_LIMIT or any(not isinstance(p, str) or p not in allowed for p in pins)
                 or len(set(pins)) != len(pins)):
@@ -44,7 +44,7 @@ def register(app, env):
     async def put_navigation(body: dict, request: Request):
         uid = uid_for(request)
         pins, revision = body.get("pins"), body.get("revision")
-        allowed = env["_HIDEABLE_TABS"] | {"today", "system"}
+        allowed = env["_HIDEABLE_TABS"] | {"today", "system", "android-telegram"}
         if (set(body) != {"pins", "revision"} or type(revision) is not int or revision < 0
                 or not isinstance(pins, list) or len(pins) > PIN_LIMIT
                 or any(not isinstance(p, str) or p not in allowed for p in pins)
