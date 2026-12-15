@@ -73,6 +73,94 @@
       return true;
     }catch(_){notice('Не удалось открыть форму NPCore.');return false;}
   }
-  window.NPCoreNativeQuick=Object.freeze({begin,chunk,finish,reset});
+  let noticeBusy=false;
+  const noticeKeys=['id','scheduled','message','revision'];
+  const noticeIdentity=value=>value&&typeof value==='object'&&Object.keys(value).length===noticeKeys.length&&noticeKeys.every(k=>Number.isSafeInteger(value[k])&&value[k]>0);
+  const noticeAccount=()=>window.NPCoreAndroidUid===nativeOwner&&!document.hidden;
+  function reminderRefresh(){
+    try{window.prompt('NPCore:reminder-notify:v1','refresh');}catch(_){}
+    if(typeof loadReminders==='function'&&document.body.dataset.npView==='reminders')void loadReminders();
+    if(typeof loadToday==='function'&&document.body.dataset.npView==='today')void loadToday();
+  }
+  async function reminderRequest(value,operation){
+    if(!noticeAccount())throw Error('account');
+    const response=await fetch('/api/reminders/notification-'+operation,{
+      method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',cache:'no-store',body:JSON.stringify(value)
+    });
+    if(!noticeAccount())throw Error('account');
+    if(response.status===409){reminderRefresh();throw Error('stale');}
+    if(!response.ok)throw Error('network');
+    const data=await response.json();
+    if(!noticeAccount())throw Error('account');
+    return data;
+  }
+  function reminderError(error){
+    if(noticeAccount())notice(error?.message==='stale'?'Напоминание изменилось или уже выполнено.':'Не удалось подтвердить действие. Проверь связь и повтори.');
+  }
+  function renderReminderNotice(value,item){
+    if(!safe()||!item||Number(item.id)!==value.id)return;
+    const dialog=document.createElement('dialog');
+    dialog.id='np-reminder-notice-dialog';
+    dialog.setAttribute('aria-label','Напоминание');
+    Object.assign(dialog.style,{width:'min(92vw,520px)',maxHeight:'80vh',overflow:'auto',padding:'18px',border:'1px solid var(--border)',borderRadius:'14px',background:'var(--card,var(--bg))',color:'var(--text)'});
+    const title=document.createElement('h3');title.textContent='Напоминание';
+    const body=document.createElement('div');body.textContent=String(item.text||'Напоминание с вложением');body.style.whiteSpace='pre-wrap';body.style.overflowWrap='anywhere';
+    const date=document.createElement('p');date.textContent=new Date(value.scheduled*1000).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})+' МСК';
+    const actions=document.createElement('div');Object.assign(actions.style,{display:'flex',gap:'8px',flexWrap:'wrap',marginTop:'16px'});
+    const close=()=>{dialog.close();dialog.remove();};
+    const button=(label,run)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=run;actions.append(b);return b;};
+    const done=button('Выполнено',async()=>{
+      if(noticeBusy||!noticeAccount())return;
+      noticeBusy=true;done.disabled=true;
+      try{
+        const result=await reminderRequest(value,'done');
+        if(result.ok!==true)throw Error('network');
+        close();reminderRefresh();notice('Напоминание выполнено');
+      }catch(e){reminderError(e);if(e?.message==='stale')close();}
+      finally{noticeBusy=false;done.disabled=false;}
+    });
+    if(item.status==='active'&&typeof openEditModal==='function'){
+      button('К записи',()=>{
+        if(!noticeAccount())return;
+        close();showTab('reminders');
+        if(document.body.dataset.npView==='reminders'){
+          const cache=Array.isArray(window._remsCache)?window._remsCache:[];
+          window._remsCache=[...cache.filter(r=>Number(r.id)!==value.id),item];
+          openEditModal(item);
+        }
+      });
+    }
+    button('Закрыть',close);
+    dialog.append(title,body,date);
+    for(const file of Array.isArray(item.attachments)?item.attachments:[]){
+      if(!file||typeof file.id!=='string'||typeof window.downloadAttach!=='function')continue;
+      const b=document.createElement('button');b.type='button';b.textContent=String(file.name||'Вложение');b.style.display='block';
+      b.onclick=()=>{if(noticeAccount())window.downloadAttach('/api/reminders',value.id,file.id,String(file.name||'Вложение'));};
+      dialog.append(b);
+    }
+    dialog.append(actions);dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+    document.body.append(dialog);dialog.showModal();
+  }
+  function reminderNotice(value,operation){
+    if(noticeBusy||!safe()||!noticeIdentity(value)||!['open','done'].includes(operation))return false;
+    noticeBusy=true;
+    void (async()=>{
+      try{
+        const data=await reminderRequest(value,operation==='open'?'detail':'done');
+        if(operation==='open')renderReminderNotice(value,data.item);
+        else{if(data.ok!==true)throw Error('network');reminderRefresh();notice('Напоминание выполнено');}
+      }catch(e){reminderError(e);}
+      finally{noticeBusy=false;}
+    })();
+    return true;
+  }
+  const settingsHost=document.getElementById('notify-time-box');
+  if(settingsHost&&!document.getElementById('np-reminder-notice-settings')){
+    const settings=document.createElement('button');
+    settings.id='np-reminder-notice-settings';settings.type='button';settings.textContent='Уведомления NPCore на этом устройстве';
+    settings.onclick=()=>{if(noticeAccount())try{window.prompt('NPCore:reminder-notify:v1','settings');}catch(_){}};
+    settingsHost.append(settings);
+  }
+  window.NPCoreNativeQuick=Object.freeze({begin,chunk,finish,reset,reminderNotice});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)reset();});
 })();
