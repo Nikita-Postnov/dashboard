@@ -355,3 +355,38 @@ test('UX2 aggregates use own account and stale in-flight counts cannot surface a
     assert.ok([...f.host().querySelectorAll('.np-nav-count')].every(b=>b.hidden&&!b.textContent));
   }finally{f.close();}
 });
+
+test('quick pins include live account-owned Android chats, prioritize colleagues and filter by name',()=>{
+  const f=pinsFixture(['today'],{android:true});
+  try{
+    const chat=f.doc.createElement('button');chat.id='np-android-telegram-entry';
+    chat.dataset.tab='android-telegram';chat.dataset.npAndroidOwner='111';
+    chat.dataset.searchAliases='Telegram чаты';chat.innerHTML='<span class="tab-label">Чаты</span>';
+    chat.onclick=()=>f.opened.push('android-telegram');f.doc.querySelector('.tabs').after(chat);
+    f.api.configurePins();
+    const names=[...f.sheet().querySelectorAll('.np-ux-row label')].map(e=>e.textContent.trim());
+    assert.deepEqual(names.slice(0,3),['today','Чаты','colleagues']);
+    const filter=f.sheet().querySelector('[aria-label="Найти вкладку"]');
+    filter.value='Telegram';filter.dispatchEvent(new f.w.Event('input'));
+    assert.equal(f.sheet().querySelectorAll('.np-ux-row').length,1);
+    f.check('Чаты').click();filter.value='';filter.dispatchEvent(new f.w.Event('input'));
+    f.check('colleagues').click();f.save();
+    assert.deepEqual(f.pinNames(),['today','android-telegram','colleagues']);
+    f.host().querySelector('[data-pin-id="android-telegram"]').click();
+    assert.deepEqual(f.opened,['android-telegram']);
+    f.w.NPCoreAndroidUid=222;f.w.Telegram.WebApp.initDataUnsafe.user.id=222;
+    f.api.refreshExternalTabs();
+    assert.ok(!f.pinNames().includes('android-telegram'));
+  }finally{f.close();}
+});
+test('web quick pins explain Android-only chats and do not expose hidden colleagues',()=>{
+  const f=pinsFixture(['today']);
+  try{
+    f.doc.querySelector('[data-tab="colleagues"]').classList.add('np-tab-hidden');
+    f.api.configurePins();
+    assert.match(f.sheet().textContent,/Чаты Telegram доступны в NPCore APK/);
+    assert.match(f.sheet().textContent,/Система → Мои вкладки/);
+    assert.equal(f.row('colleagues'),undefined);
+    assert.equal(f.row('Чаты'),undefined);
+  }finally{f.close();}
+});

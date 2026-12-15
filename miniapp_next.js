@@ -922,17 +922,24 @@
     const cachedAtOpen=loadPref(SHARED_KEY,null),wasSynced=syncPins();
     let localDraft=localPins().filter(id=>searchableTabs().some(b=>b.dataset.tab===id));
     const alive=()=>sheet.isConnected&&sheet.open&&owner===ownerId();
+    const filter=make('input');filter.type='search';filter.placeholder='Найти вкладку';filter.setAttribute('aria-label','Найти вкладку');filter.style.width='100%';filter.style.boxSizing='border-box';filter.oninput=()=>draw();
+    const hint=make('p','','np-ux-note');
     function draw(){
       count.textContent='Закреплено: '+ids.length+' из '+PIN_LIMIT;
       list.replaceChildren();const available=searchableTabs(),byId=new Map(available.map(b=>[b.dataset.tab,b]));const preferred=['android-telegram','colleagues'];const ordered=[...ids,...preferred.filter(id=>byId.has(id)&&!ids.includes(id)),...available.map(b=>b.dataset.tab).filter(id=>!ids.includes(id)&&!preferred.includes(id))];
+      hint.textContent=[!byId.has('android-telegram')?'Чаты Telegram доступны в NPCore APK.':'',!byId.has('colleagues')?'Если раздел «Коллеги» скрыт, включи его в «Система → Мои вкладки».':''].filter(Boolean).join(' ');hint.hidden=!hint.textContent;
+      const forms=searchForms(filter.value||'');let shown=0;
       for(const id of ordered){
-        const tab=byId.get(id),row=make('div',null,'np-ux-row'),label=make('label'),check=make('input');check.type='checkbox';check.checked=ids.includes(id);check.disabled=saving;
+        const tab=byId.get(id),title=tab?.querySelector('.tab-label')?.textContent?.trim()||(id==='android-telegram'?'Чаты (только APK)':'Недоступно здесь ('+id+')');
+        if(forms[0]&&!searchScore(title+' '+(tab?.dataset.searchAliases||''),forms))continue;shown++;
+        const row=make('div',null,'np-ux-row'),label=make('label'),check=make('input');check.type='checkbox';check.checked=ids.includes(id);check.disabled=saving;
         check.onchange=()=>{if(saving)return;if(check.checked){if(ids.length>=PIN_LIMIT){check.checked=false;notify('Не больше '+PIN_LIMIT+' вкладок');return;}if(!ids.includes(id))ids.push(id);}else ids.splice(ids.indexOf(id),1);draw();};
-        label.append(check,document.createTextNode(' '+(tab?.querySelector('.tab-label')?.textContent||(id==='android-telegram'?'Чаты (только APK)':'Недоступно здесь ('+id+')'))));row.append(label);
+        label.append(check,document.createTextNode(' '+title));row.append(label);
         for(const [delta,text] of [[-1,'↑'],[1,'↓']]){
           const b=make('button',text);b.type='button';const at=ids.indexOf(id);b.disabled=saving||at<0||at+delta<0||at+delta>=ids.length;b.onclick=()=>{[ids[at],ids[at+delta]]=[ids[at+delta],ids[at]];draw();};row.append(b);
         }list.append(row);
       }
+      if(!shown)list.append(make('p','Вкладки не найдены.'));
     }
     const save=make('button','Сохранить');save.type='button';
     function controls(){
@@ -973,7 +980,7 @@
       }catch(_){if(alive())remoteStatus.textContent='Не удалось подтвердить сохранение. Проверь связь и загрузи актуальный набор.';}
       finally{saving=false;syncBusyPins=false;if(alive()){controls();draw();}}
     };
-    sheet.append(count,make('p','Остальные доступны через «Разделы». Локальный набор сохраняется отдельно.'),modeRow,remoteStatus,load,list,save,appearanceButton);
+    sheet.append(count,make('p','Остальные доступны через «Разделы». Локальный набор сохраняется отдельно.'),modeRow,remoteStatus,load,filter,hint,list,save,appearanceButton);
     draw();controls();if(sync.checked)void read();
   };
   N.openAdd=function(){
