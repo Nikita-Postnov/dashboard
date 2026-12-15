@@ -745,7 +745,8 @@
     };
     void run();
   }
-  async function lists(){const g=epoch,s=await rpc('list');if(active(g)){chats3=s.chats3===true;chats8=s.chats8===true;archived=new Set(chats3&&Array.isArray(s.archived)?s.archived:[]);watchAvailable=s.watch===true;outgoingIds=s.outgoing_ids===true;privacyAvailable=!!s.privacy;if(privacyAvailable)privacy=s.privacy;if(watchAvailable)startWatch();}const c=await rpc('catalog');return [s.selected,c.dialogs,c.owner===nativeOwner&&Object.prototype.hasOwnProperty.call(c,'self_presence')?c.self_presence:undefined];}
+  let manualOfflineAvailable=false,offlinePending=false;
+  async function lists(){const g=epoch,s=await rpc('list');if(active(g)){manualOfflineAvailable=s.manual_offline===true;chats3=s.chats3===true;chats8=s.chats8===true;archived=new Set(chats3&&Array.isArray(s.archived)?s.archived:[]);watchAvailable=s.watch===true;outgoingIds=s.outgoing_ids===true;privacyAvailable=!!s.privacy;if(privacyAvailable)privacy=s.privacy;if(watchAvailable)startWatch();}const c=await rpc('catalog');return [s.selected,c.dialogs,c.owner===nativeOwner&&Object.prototype.hasOwnProperty.call(c,'self_presence')?c.self_presence:undefined];}
   function timeLabel(value,short=false){
     if(!value)return '';const d=new Date(value);if(!Number.isFinite(d.getTime()))return '';
     if(short&&d.toDateString()!==new Date().toDateString())return d.toLocaleDateString('ru-RU',{day:'numeric',month:'short'});
@@ -940,8 +941,26 @@
       if(listReadRefresh===gen){listReadRefresh=null;if(active(gen)&&mode==='list')void refreshList(gen);}
     }
   }
+  function offlineControl(gen){
+    const panel=el('div',undefined,'nt-row'),note=el('span','','nt-meta');
+    const button=action('Стать офлайн',async()=>{
+      if(!active(gen)||mode!=='list'||offlinePending)return;
+      if(!confirm('Перевести текущий аккаунт Telegram в офлайн? Другие активные сессии могут снова изменить статус.'))return;
+      offlinePending=true;button.disabled=true;note.textContent='Отправляю команду…';
+      try{
+        const r=await rpc('set_offline',{confirm:true});
+        if(!active(gen)||mode!=='list')return;
+        if(r.ok!==true||r.owner!==nativeOwner)throw Error('Telegram не подтвердил команду.');
+        note.textContent='Telegram подтвердил команду офлайн.';
+        selfPresence=undefined;selfPresenceAt=0;paintSelfPresence();
+        void refreshList(gen);
+      }catch(e){if(active(gen))note.textContent='Не удалось подтвердить переход в офлайн. '+e.message;}
+      finally{offlinePending=false;button.disabled=false;}
+    });
+    button.disabled=offlinePending;panel.append(button,note);return panel;
+  }
   async function showList(){
-    const gen=change('list');title.textContent='Чаты';selfPresence=undefined;selfPresenceAt=0;subtitle.textContent='Telegram';listQuery='';chatRows=new Map();status.textContent='Загрузка…';
+    const gen=change('list');title.textContent='Чаты';manualOfflineAvailable=false;selfPresence=undefined;selfPresenceAt=0;subtitle.textContent='Telegram';listQuery='';chatRows=new Map();status.textContent='Загрузка…';
     searchBox=el('input');searchBox.className='nt-input';searchBox.type='search';searchBox.placeholder='Поиск чатов';
     searchBox.addEventListener('input',()=>{listQuery=searchBox.value;drawChatRows();});
     searchBar.append(searchBox,icon('close','Закрыть поиск',toggleSearch));
@@ -951,6 +970,7 @@
     folderBar=el('div',undefined,'nt-folder-filters');body.before(filterBar,folderBar);drawFolders();
     await restoreDrafts(gen);if(active(gen))await refreshList(gen);
     if(active(gen)&&chats3)filterBar.append(action('Поиск сообщений',showGlobalSearch));
+    if(active(gen)&&manualOfflineAvailable)filterBar.append(offlineControl(gen));
     if(active(gen))void consumeNativePeer();
 
   }
