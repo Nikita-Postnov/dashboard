@@ -116,3 +116,15 @@ def test_reminder_notification_components_remain_private():
     intake = (JAVA / "NativeIntake.java").read_text()
     assert "accountTag(saved).equals(request.noticeAccount)" in intake
     assert "gate.ready(view)" in intake
+
+def test_forum_notifications_have_exact_bound_topic_destination():
+    job = (JAVA / "TelegramNotifyJob.java").read_text()
+    intake = (JAVA / "NativeIntake.java").read_text()
+    assert 'npcore://quick/chat_topic/' in job
+    assert 'latest.optInt("topic_id",0)' in job
+    assert 'topicIntent(c,selectedPeer,topic,(int)message,"read",2,tag)' in job
+    assert 'else if(specific&&!forum)' in job
+    assert '!item.optBoolean("topic_muted",false)' in job
+    assert 'uri.getPathSegments().size()==5&&"chat_topic".equals' in intake
+    assert 'accountTag(saved).equals(request.noticeAccount)' in intake
+    assert 'window.NPCoreTelegramOpenTopic' in intake
