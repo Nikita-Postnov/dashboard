@@ -80,7 +80,14 @@ def register(app, ns):
         for row in result["chats"]:
             if (type(row) is dict and type(row.get("peer_id")) is str and
                 type(row.get("last_id")) is int and type(row.get("unread")) is int):
-                rows.append({k:row[k] for k in ("peer_id","last_id","unread")})
+                item = {k:row[k] for k in ("peer_id","last_id","unread")}
+                if row.get("forum") is True:
+                    item["forum"] = True
+                    topic = row.get("topic_id")
+                    if type(topic) is int and 0 < topic <= 2147483647:
+                        item["topic_id"] = topic
+                        item["topic_muted"] = row.get("topic_muted") is True
+                rows.append(item)
         return JSONResponse({"chats":rows},headers={"Cache-Control":"no-store"})
 
     @app.get("/api/android/user-telegram/ui.js")

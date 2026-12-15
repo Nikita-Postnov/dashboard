@@ -33,7 +33,7 @@ function setup(owner=true,attachments=[],options={}){
     if(req.op==='link_begin')linkState='pending';
     if(req.op==='link_cancel'||req.op==='link_disconnect')linkState='disconnected';
     if(req.op.startsWith('link_'))return {ok:true,json:async()=>({state:linkState,...(linkState==='pending'?{qr:Array(25).fill('1'.repeat(25)),ttl_ms:options.qrTTL??30000}:{})})};
-    if(req.op==='list')data={selected,...(options.manualOffline?{manual_offline:true}:{}),...(options.watch?{watch:true}:{}),...((options.outgoing||options.userChats)?{outgoing_ids:true}:{}),...(options.privacy?{privacy}:{}),...(options.chats3?{chats3:true,archived:[...archived]}:{}),...(options.chats8?{chats8:true}:{})};
+    if(req.op==='list')data={selected,...(options.forum?{forum_topics:true}:{}),...(options.manualOffline?{manual_offline:true}:{}),...(options.watch?{watch:true}:{}),...((options.outgoing||options.userChats)?{outgoing_ids:true}:{}),...(options.privacy?{privacy}:{}),...(options.chats3?{chats3:true,archived:[...archived]}:{}),...(options.chats8?{chats8:true}:{})};
     if(req.op==='set_offline'){assert.deepEqual(req,{op:'set_offline',confirm:true});if(options.beforeOffline)await options.beforeOffline();if(options.failOffline)return {ok:false,status:503};data={owner:options.offlineOwner??42,ok:options.offlineOk??true};}
     if(req.op==='archive'){if(req.enabled)archived.add(req.peer);else archived.delete(req.peer);}
     if(req.op==='search_selected')data={matches:req.peers.map(peer_id=>({peer_id,id:10,text:'synthetic search',date:'2026-12-11T12:00:00Z'})),failed:[],capped:[]};
@@ -45,6 +45,21 @@ function setup(owner=true,attachments=[],options={}){
     if(req.op==='drafts')data={drafts:savedDrafts};
     if(req.op==='save_draft'){if(req.text)savedDrafts[req.peer]=req.text;else delete savedDrafts[req.peer];}
     if(req.op==='catalog')data={...(Object.hasOwn(options,'selfPresence')?{owner:options.selfOwner??42,self_presence:options.selfPresence}:{}),dialogs:[{peer_id:'42',title:'Избранное',unread:0,is_saved:true},{peer_id:'11',title:'Test chat',unread:listUnread,...(manualUnread?{unread_mark:true}:{}),last_id:options.listRead?listLastId:Math.max(...messages.map(m=>m.id)),...(selected.some(x=>x.peer_id==='11')?{avatar_key:'123',...(options.presence?{presence:options.presence}: {})}:{})},{peer_id:'12',title:'Other chat',unread:0}]};
+    if(req.op==='catalog'&&options.forum)data.dialogs.push({peer_id:'-1000000000100',title:'Рабочая группа',unread:2,last_id:12,...(selected.some(x=>x.peer_id==='-1000000000100')?{forum:true,last_topic_id:10,kind:'group'}:{})});
+    if(req.op==='forum'){
+      assert.equal(req.peer,'-1000000000100');
+      const topics=[{id:1,title:'Общее',unread:0,last_id:31},{id:10,title:'Задачи',unread:2,last_id:12},{id:20,title:'Документы',unread:1,last_id:21}];
+      if(req.action==='list')data={topics,cursor:null,manage:true};
+      else if(req.action==='resolve'){
+        if(req.topic_id!==10||req.message_id!==12)return {ok:false,status:403};
+        data={topic:topics[1],manage:true};
+      }else if(req.action==='history'){
+        const topic=topics.find(t=>t.id===req.topic_id);assert.ok(topic);
+        data={topic,messages:[{id:topic.last_id,text:'Текст '+topic.title,out:false,date:null}],next_offset:0};
+      }else if(req.action==='send'){assert.ok(/^[0-9a-f]{32}$/.test(req.request_id));data={ok:true};}
+      else if(req.action==='read'){assert.equal(req.confirm,true);data={ok:true};}
+      else data={ok:true};
+    }
     if(req.op==='add')selected.push({peer_id:req.peer,notifications:true});
     if(req.op==='remove')selected=selected.filter(x=>x.peer_id!==req.peer);
     if(req.op==='notifications'){if(options.failNotification)return {ok:false,status:503};selected.find(x=>x.peer_id===req.peer).notifications=req.enabled;data={ok:true};}
@@ -1597,6 +1612,59 @@ test('offline rejection, missing capability and stale account never report succe
       const before=calls.filter(x=>x.op==='set_offline').length;
       find('Стать офлайн').click();await tick();
       assert.equal(calls.filter(x=>x.op==='set_offline').length,before);
+    }finally{dom.window.close();}
+  }
+});
+
+async function addForum(ctx){
+  const {w,press}=ctx;
+  await press('💬 Чаты');await press('Настройки');
+  const row=[...w.document.querySelectorAll('.nt-item')].find(x=>x.textContent.includes('Рабочая группа'));
+  await press('Добавить',row);await press('Назад');
+}
+test('forum groups list exact topics, keep separate drafts and send only to selected topic in both editions',async()=>{
+  for(const userChats of [false,true]){
+    const ctx=setup(true,[],{userChats,linkState:'connected',forum:true});
+    const {dom,w,press,calls,find}=ctx;
+    try{
+      await addForum(ctx);await press('Рабочая группа · 2 непрочитанных');
+      assert.equal(w.document.querySelectorAll('.nt-topic-row').length,3);
+      const topic=(name)=>[...w.document.querySelectorAll('.nt-topic-row')].find(x=>x.textContent.includes(name));
+      topic('Задачи').click();for(let i=0;i<10;i++)await tick();
+      assert.equal(w.document.querySelector('.nt-title').textContent,'Задачи');
+      assert.match(w.document.querySelector('.nt-chat').textContent,/Текст Задачи/);
+      assert.ok(!w.document.querySelector('.nt-chat').textContent.includes('Документы'));
+      const field=w.document.querySelector('textarea');field.value='Черновик задачи';field.dispatchEvent(new w.Event('input'));
+      await press('Назад');topic('Документы').click();for(let i=0;i<10;i++)await tick();
+      assert.equal(w.document.querySelector('textarea').value,'');
+      w.document.querySelector('textarea').value='Файл скоро';
+      await press('Отправить в топик');
+      const sent=calls.filter(x=>x.op==='forum'&&x.action==='send');
+      assert.equal(sent.length,1);assert.equal(sent[0].topic_id,20);assert.equal(sent[0].text,'Файл скоро');
+      await press('Назад');topic('Задачи').click();for(let i=0;i<10;i++)await tick();
+      assert.equal(w.document.querySelector('textarea').value,'Черновик задачи');
+      assert.ok(!calls.some(x=>x.op==='read'||x.op==='forum'&&x.action==='read'));
+      await press('Отметить топик прочитанным');
+      assert.deepEqual(calls.filter(x=>x.op==='forum'&&x.action==='read'),[{op:'forum',peer:'-1000000000100',action:'read',topic_id:10,message_id:12,confirm:true}]);
+    }finally{dom.window.close();}
+  }
+});
+test('forum notification resolves exact topic and message; read requires explicit confirmation',async()=>{
+  for(const userChats of [false,true]){
+    const ctx=setup(true,[],{userChats,linkState:'connected',forum:true});
+    const {dom,w,press,calls,find}=ctx;
+    try{
+      await addForum(ctx);
+      assert.equal(w.NPCoreTelegramOpenTopic({peer:'-1000000000100',topic:10,message:12},'read'),true);
+      for(let i=0;i<20;i++)await tick();
+      assert.equal(w.document.querySelector('.nt-title').textContent,'Задачи');
+      assert.ok(find('Подтвердить прочтение'));
+      assert.ok(!calls.some(x=>x.op==='read'||x.op==='forum'&&x.action==='read'));
+      await press('Подтвердить прочтение');
+      assert.equal(calls.filter(x=>x.op==='forum'&&x.action==='read').length,1);
+      assert.ok(!calls.some(x=>x.op==='read'));
+      w.NPCoreAndroidUid=99;
+      assert.equal(w.NPCoreTelegramOpenTopic({peer:'-1000000000100',topic:10,message:12},'open'),false);
     }finally{dom.window.close();}
   }
 });

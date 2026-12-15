@@ -73,8 +73,8 @@ def test_owner_manifest_and_shortcuts():
     shortcuts = ET.parse(ROOT / "res/xml/npcore_shortcuts.xml").getroot()
     assert all(x.get(A+"icon") == "@mipmap/npcore_adaptive" for x in shortcuts)
     release = (ROOT / "build-direct-release.sh").read_text()
-    assert "version_code=28" in release and "version_name=1.0.8" in release
+    assert "version_code=29" in release and "version_name=1.0.9" in release
     user_variant = release.split("  user)", 1)[1].split("    ;;", 1)[0]
     assert "package=ru.npcore.user" in user_variant
-    assert "version_code=12" in user_variant and "version_name=1.0.9" in user_variant
+    assert "version_code=13" in user_variant and "version_name=1.0.10" in user_variant
     assert "replace('@mipmap/npcore_adaptive" not in release

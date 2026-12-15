@@ -309,6 +309,34 @@ def message(m):
             "attachment": a, "group_id": str(group) if type(group) is int else None}
 
 
+def forum_message_topic(m):
+    header = getattr(m, "reply_to", None)
+    if type(getattr(m, "action", None)).__name__ == "MessageActionTopicCreate":
+        return m.id
+    if getattr(header, "forum_topic", False):
+        value = getattr(header, "reply_to_top_id", None)
+        if not value and not getattr(header, "reply_to_peer_id", None):
+            value = getattr(header, "reply_to_msg_id", None)
+        return value if type(value) is int and value > 0 else None
+    return 1
+
+
+def forum_request(functions, name, entity, **args):
+    cls = getattr(functions.messages, name, None)
+    if cls is not None:
+        return cls(peer=entity, **args)
+    return getattr(functions.channels, name)(channel=entity, **args)
+
+
+def forum_row(t):
+    until = getattr(getattr(t, "notify_settings", None), "mute_until", None)
+    muted = (until.timestamp() if hasattr(until, "timestamp") else until or 0) > time.time()
+    return {"id": t.id, "title": str(t.title or "")[:256],
+            "unread": t.unread_count, "last_id": t.top_message,
+            "closed": bool(t.closed), "hidden": bool(t.hidden),
+            "pinned": bool(t.pinned), "my": bool(t.my), "muted": muted}
+
+
 def user_presence(entity, peer):
     """Expose only Telegram's account-visible status for the selected private peer."""
     if not isinstance(peer, str) or not peer.isdigit() or entity is None:
@@ -468,6 +496,8 @@ class Bridge:
                 setattr(self, flag, False)
         async with self.lock:
             result = await self._dispatch(req)
+            if req.get('op') == 'forum' and req.get('action') not in ('list', 'history', 'download', 'resolve'):
+                self.invalidate()
             if req.get('op') in ('send', 'edit', 'read', 'mark_unread', 'delete', 'upload', 'album', 'react', 'pin', 'schedule', 'forward', 'forward_many'):
                 self.invalidate()
             return result
@@ -541,6 +571,226 @@ class Bridge:
         asyncio.get_running_loop().call_later(180, expire)
         return {"text": text, "pending": pending}
 
+    async def forum_command(self, owner, peer, entity, profile, req):
+        from telethon import functions, types
+        action = req.get("action")
+        fields = {
+            "list": {"query", "cursor"}, "history": {"topic_id", "offset", "query"},
+            "resolve": {"topic_id", "message_id"},
+            "send": {"topic_id", "text", "reply_to", "request_id"},
+            "upload": {"topic_id", "name", "base64", "text", "request_id", "capture"},
+            "download": {"topic_id", "message_id"}, "read": {"topic_id", "message_id", "confirm"},
+            "react": {"topic_id", "message_id", "emoji"}, "pin_message": {"topic_id", "message_id", "enabled", "confirm"},
+            "create": {"title", "confirm"}, "rename": {"topic_id", "title", "confirm"},
+            "close": {"topic_id", "enabled", "confirm"}, "pin": {"topic_id", "enabled", "confirm"},
+            "mute": {"topic_id", "enabled", "confirm"},
+        }
+        if type(action) is not str or action not in fields or set(req) - {"owner", "op", "peer", "action"} - fields[action]:
+            raise ValueError()
+        def check():
+            if not selected(self.directory, owner, peer):
+                raise Denied()
+        rights = getattr(profile, "admin_rights", None)
+        manager = bool(getattr(profile, "creator", False) or getattr(rights, "manage_topics", False))
+        if action == "list":
+            offset = req.get("cursor")
+            query = req.get("query", "")
+            if type(query) is not str or len(query) > 256:
+                raise ValueError()
+            if offset is None:
+                offset = {"date": 0, "message": 0, "topic": 0}
+            if type(offset) is not dict or set(offset) != {"date", "message", "topic"}:
+                raise ValueError()
+            for value in offset.values():
+                number(value, 0, 2147483647)
+            result = await self.client(forum_request(functions, "GetForumTopicsRequest", entity,
+                offset_date=offset["date"], offset_id=offset["message"], offset_topic=offset["topic"],
+                limit=50, q=query or None))
+            topics = [t for t in result.topics if isinstance(t, types.ForumTopic)]
+            dates = {m.id: m.date for m in result.messages if getattr(m, "date", None)}
+            check()
+            cursor = None
+            if topics and len(result.topics) >= 50:
+                last = topics[-1]
+                date = last.date if getattr(result, "order_by_create_date", False) else dates.get(last.top_message)
+                if date is not None:
+                    stamp = int(date.timestamp()) if hasattr(date, "timestamp") else int(date)
+                    cursor = {"date": stamp, "message": last.top_message, "topic": last.id}
+                    if cursor == offset:
+                        cursor = None
+            return {"topics": [forum_row(t) for t in topics], "cursor": cursor, "manage": manager}
+        if action == "create":
+            title = req.get("title")
+            if req.get("confirm") is not True or type(title) is not str or not 1 <= len(title.strip()) <= 128:
+                raise ValueError()
+            check()
+            await self.client(forum_request(functions, "CreateForumTopicRequest", entity,
+                title=title.strip(), random_id=secrets.randbits(63)))
+            return {"ok": True}
+        topic = number(req.get("topic_id"), 1, 2147483647)
+        result = await self.client(forum_request(functions, "GetForumTopicsByIDRequest", entity, topics=[topic]))
+        row = next((t for t in result.topics if isinstance(t, types.ForumTopic) and t.id == topic), None)
+        if row is None:
+            raise Denied()
+        check()
+        def belongs(m):
+            return bool(m and str(m.chat_id) == peer and forum_message_topic(m) == topic)
+        async def exact(mid):
+            number(mid, 1, 2147483647)
+            m = await self.client.get_messages(entity, ids=mid)
+            if not belongs(m):
+                raise Denied()
+            check()
+            return m
+        if action == "resolve":
+            await exact(req.get("message_id"))
+            return {"topic": forum_row(row), "manage": manager}
+        if action == "history":
+            offset = number(req.get("offset", 0), 0, 2147483647)
+            query = req.get("query", "")
+            if type(query) is not str or len(query) > 256:
+                raise ValueError()
+            if topic != 1 and not query:
+                raw = await self.client.get_messages(entity, reply_to=topic, offset_id=offset, limit=30)
+                rows = raw
+            else:
+                result = await self.client(functions.messages.SearchRequest(peer=entity, q=query,
+                    filter=types.InputMessagesFilterEmpty(), min_date=0, max_date=0,
+                    offset_id=offset, add_offset=0, limit=30, max_id=0, min_id=0, hash=0, top_msg_id=topic))
+                raw = result.messages
+                ids = [m.id for m in raw if type(getattr(m, "id", None)) is int and m.id > 0]
+                rows = await self.client.get_messages(entity, ids=ids) if ids else []
+            check()
+            ids = [m.id for m in raw if type(getattr(m, "id", None)) is int and m.id > 0]
+            cursor = min(ids) if len(raw) >= 30 and ids else 0
+            if offset and cursor >= offset:
+                cursor = 0
+            return {"topic": forum_row(row), "messages": [message(m) for m in rows if belongs(m) and not getattr(m, "action", None)],
+                    "next_offset": cursor}
+        if action in ("send", "upload"):
+            if row.closed or row.hidden:
+                raise Denied()
+            text = req.get("text", "")
+            if type(text) is not str or len(text) > (4096 if action == "send" else 1024):
+                raise ValueError()
+            if action == "send":
+                if not text.strip():
+                    raise ValueError()
+                reply = req.get("reply_to")
+                if reply is not None:
+                    await exact(reply)
+                if topic != 1 and reply is not None and reply != topic:
+                    invoke = lambda: self.client(functions.messages.SendMessageRequest(peer=entity, message=text,
+                        random_id=secrets.randbits(63), reply_to=types.InputReplyToMessage(reply_to_msg_id=reply, top_msg_id=topic)))
+                else:
+                    invoke = lambda: self.client.send_message(entity, text, reply_to=reply or (topic if topic != 1 else None), parse_mode=None)
+            else:
+                name, encoded = req.get("name"), req.get("base64")
+                if type(name) is not str or not 1 <= len(name) <= 160 or name in (".", "..") or any(ord(c) < 32 or c in "/\\:" for c in name):
+                    raise ValueError()
+                if type(encoded) is not str or len(encoded) > (MAX_FILE + 2) // 3 * 4:
+                    raise ValueError()
+                raw = base64.b64decode(encoded, validate=True)
+                if not 0 < len(raw) <= MAX_FILE:
+                    raise ValueError()
+                capture = req.get("capture")
+                extra = {}
+                if capture is not None:
+                    if capture not in ("audio", "video") or (capture == "video" and text.strip()):
+                        raise ValueError()
+                    raw, duration = await asyncio.to_thread(normalize_capture, raw, name, capture)
+                    from telethon.tl.types import DocumentAttributeAudio, DocumentAttributeVideo
+                    if capture == "audio":
+                        name = "voice.ogg"
+                        extra = {"voice_note": True, "attributes": [DocumentAttributeAudio(duration=duration, voice=True)], "mime_type": "audio/ogg"}
+                    else:
+                        name = "video.mp4"
+                        extra = {"video_note": True, "supports_streaming": True, "mime_type": "video/mp4",
+                                 "attributes": [DocumentAttributeVideo(duration=duration, w=384, h=384, round_message=True, supports_streaming=True)]}
+                    me = await self.client.get_me()
+                    if not me or me.id != owner or me.bot:
+                        raise Denied()
+                    refreshed = await self.client(forum_request(functions, "GetForumTopicsByIDRequest", entity, topics=[topic]))
+                    if not any(isinstance(t, types.ForumTopic) and t.id == topic and not t.closed and not t.hidden for t in refreshed.topics):
+                        raise Denied()
+                stream = io.BytesIO(raw)
+                stream.name = name
+                invoke = lambda: self.client.send_file(entity, stream, caption=text, reply_to=topic if topic != 1 else None, parse_mode=None, **extra)
+            if type(req.get("request_id")) is not str:
+                raise ValueError()
+            check()
+            replay, _ = await self.outgoing({**req, "op": "forum_" + action, "target_peer": str(topic)}, invoke)
+            return {"ok": True, "deduplicated": replay}
+        if action == "download":
+            m = await exact(req.get("message_id"))
+            info = attachment(m)
+            if info is None or (info["size"] is not None and info["size"] > MAX_FILE):
+                raise ValueError()
+            buffer = BoundedMedia()
+            result = await self.client.download_media(m, file=buffer)
+            check()
+            if result is None or not 0 < buffer.tell() <= MAX_FILE:
+                raise ValueError()
+            if getattr(m, "document", None) and info["size"] is not None and buffer.tell() != info["size"]:
+                raise ValueError()
+            return {**info, "base64": base64.b64encode(buffer.getvalue()).decode("ascii")}
+        if action == "read":
+            if req.get("confirm") is not True:
+                raise ValueError()
+            m = await exact(req.get("message_id"))
+            if read_locked(self.directory, owner):
+                raise Denied()
+            result = await self.client(functions.messages.ReadDiscussionRequest(peer=entity, msg_id=topic, read_max_id=m.id))
+            if result is not True:
+                raise Uncertain()
+        elif action == "react":
+            m = await exact(req.get("message_id"))
+            emoji = req.get("emoji")
+            if emoji not in ("", "👍", "❤️", "😂", "🔥", "👎"):
+                raise ValueError()
+            await self.client(functions.messages.SendReactionRequest(peer=entity, msg_id=m.id,
+                reaction=[types.ReactionEmoji(emoticon=emoji)] if emoji else []))
+        elif action == "pin_message":
+            if req.get("confirm") is not True or type(req.get("enabled")) is not bool:
+                raise ValueError()
+            m = await exact(req.get("message_id"))
+            if req["enabled"]:
+                await self.client.pin_message(entity, m.id, notify=False)
+            else:
+                await self.client.unpin_message(entity, m.id)
+        elif action in ("rename", "close", "pin", "mute"):
+            if req.get("confirm") is not True:
+                raise ValueError()
+            if action in ("rename", "close"):
+                if not manager and not row.my:
+                    raise Denied()
+                args = {"topic_id": topic}
+                if action == "rename":
+                    title = req.get("title")
+                    if type(title) is not str or not 1 <= len(title.strip()) <= 128:
+                        raise ValueError()
+                    args["title"] = title.strip()
+                else:
+                    if type(req.get("enabled")) is not bool:
+                        raise ValueError()
+                    args["closed"] = req["enabled"]
+                await self.client(forum_request(functions, "EditForumTopicRequest", entity, **args))
+            else:
+                if type(req.get("enabled")) is not bool:
+                    raise ValueError()
+                if action == "pin":
+                    await self.client(forum_request(functions, "UpdatePinnedForumTopicRequest", entity,
+                        topic_id=topic, pinned=req["enabled"]))
+                else:
+                    result = await self.client(functions.account.UpdateNotifySettingsRequest(
+                        peer=types.InputNotifyForumTopic(peer=entity, top_msg_id=topic),
+                        settings=types.InputPeerNotifySettings(mute_until=2147483647 if req["enabled"] else 0)))
+                    if result is not True:
+                        raise Uncertain()
+        else:
+            raise ValueError()
+        return {"ok": True}
+
     async def _dispatch(self, req):
         if not isinstance(req, dict):
             raise ValueError()
@@ -566,7 +816,7 @@ class Bridge:
             return {"owner": owner, "ok": True}
         if op == "search_selected":
             return await self.search_selected(owner, req)
-        if op not in ("catalog", "history", "search", "transcribe", "send", "edit", "read", "delete", "upload", "download", "preview", "forward", "avatar", "react", "pin", "first_unread", "schedule", "album", "forward_many", "mark_unread", "pinned_messages", "peer_profile", "activity"):
+        if op not in ("catalog", "history", "search", "transcribe", "send", "edit", "read", "delete", "upload", "download", "preview", "forward", "avatar", "react", "pin", "first_unread", "schedule", "album", "forward_many", "mark_unread", "pinned_messages", "peer_profile", "activity", "forum"):
             raise ValueError()
         peer = req.get("peer")
         if op != "catalog":
@@ -615,6 +865,12 @@ class Bridge:
                         presence = user_presence(ent, ident)
                         if presence is not None:
                             row["presence"] = presence
+                    if getattr(ent, "forum", False) and ident.startswith("-"):
+                        row["forum"] = True
+                        if last and str(getattr(last, "chat_id", "")) == ident and not last.out:
+                            topic_id = forum_message_topic(last)
+                            if type(topic_id) is int and 0 < topic_id <= 2147483647:
+                                row["last_topic_id"] = topic_id
                     row["kind"] = ("saved" if ident == self_peer else "channel" if getattr(ent, "broadcast", False)
                                    else "group" if ident.startswith("-") else "private")
                 dialogs.append(row)
@@ -637,12 +893,19 @@ class Bridge:
             still_chosen = selected_peers(self.directory, owner)
             for row in dialogs:
                 if row["peer_id"] not in still_chosen:
-                    for key in ("last_text", "last_date", "last_out", "avatar_key", "last_read", "kind", "presence", "unread_mark"):
+                    for key in ("last_text", "last_date", "last_out", "avatar_key", "last_read", "kind", "presence", "unread_mark", "forum", "last_topic_id"):
                         row.pop(key, None)
             return {"owner": owner, "dialogs": dialogs, "self_presence": user_presence(me, self_peer)}
         if peer == self_peer:
             entity = "me"
         if entity is None or not selected(self.directory, owner, peer):
+            raise Denied()
+        forum = bool(getattr(profile_entity, "forum", False) and peer.startswith("-"))
+        if op == "forum":
+            if not forum:
+                raise Denied()
+            return await self.forum_command(owner, peer, entity, profile_entity, req)
+        if forum and op in ("history", "search", "send", "upload", "album", "edit", "delete", "read", "mark_unread", "react", "pin", "forward", "forward_many", "schedule", "first_unread", "pinned_messages", "transcribe"):
             raise Denied()
         if op == "mark_unread":
             if peer == self_peer or req.get("confirm") is not True:
@@ -746,6 +1009,8 @@ class Bridge:
             else:
                 async for d in self.client.iter_dialogs(limit=500, ignore_migrated=True):
                     if str(d.id) == dest:
+                        if getattr(getattr(d, "entity", None), "forum", False):
+                            raise Denied()
                         target = d.input_entity
                         break
             if target is None or not selected(self.directory, owner, peer) or not selected(self.directory, owner, dest):

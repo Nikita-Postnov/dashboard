@@ -60,6 +60,17 @@ async def notification_status(owner, preview="hidden"):
         if x["peer_id"] not in enabled:
             continue
         row = {"peer_id": x["peer_id"], "last_id": x["last_id"], "unread": x["unread"]}
+        if x.get("forum") is True:
+            row["forum"] = True
+            topic = x.get("last_topic_id")
+            if type(topic) is int and 0 < topic <= 2147483647 and x["unread"] > 0:
+                try:
+                    detail = await rpc(owner, "forum", peer=x["peer_id"], action="resolve", topic_id=topic, message_id=x["last_id"])
+                    if detail["topic"]["id"] == topic:
+                        row["topic_id"] = topic
+                        row["topic_muted"] = detail["topic"]["muted"] is True
+                except (HTTPException, ValueError, KeyError, TypeError):
+                    pass
         if preview != "hidden" and x["unread"] > 0 and x.get("last_out") is False:
             title = x.get("title")
             if isinstance(title, str):
@@ -69,7 +80,10 @@ async def notification_status(owner, preview="hidden"):
                 if isinstance(body, str):
                     row["text"] = " ".join(body.split())[:240]
         chats.append(row)
-    return {"chats": chats}
+    enabled &= {x["peer_id"] for x in await asyncio.to_thread(store.list) if x["notifications"]}
+    if (await asyncio.to_thread(store.privacy))["notifications"] == "none":
+        return {"chats": []}
+    return {"chats": [row for row in chats if row["peer_id"] in enabled]}
 
 
 def register(app, ns):
@@ -174,7 +188,7 @@ def register(app, ns):
                 raise ValueError()
             op = data.pop("op", None)
             permitted = {
-                "catalog": set(), "list": set(), "set_offline": {"confirm"}, "archive": {"peer", "enabled"}, "search_selected": {"query", "peers"}, "transcribe": {"peer", "message_id", "confirm"}, "watch": {"since"}, "set_privacy": {"read_lock", "hide_previews", "notifications"}, "drafts": set(), "save_draft": {"peer", "text"}, "add": {"peer"},
+                "catalog": set(), "list": set(), "set_offline": {"confirm"}, "forum": {"peer", "action", "topic_id", "cursor", "query", "offset", "text", "reply_to", "request_id", "name", "base64", "message_id", "confirm", "emoji", "enabled", "title", "capture"}, "archive": {"peer", "enabled"}, "search_selected": {"query", "peers"}, "transcribe": {"peer", "message_id", "confirm"}, "watch": {"since"}, "set_privacy": {"read_lock", "hide_previews", "notifications"}, "drafts": set(), "save_draft": {"peer", "text"}, "add": {"peer"},
                 "remove": {"peer"}, "notifications": {"peer", "enabled"},
                 "history": {"peer", "limit", "offset"},
                 "search": {"peer", "limit", "offset", "query"},
@@ -215,7 +229,7 @@ def register(app, ns):
             if op == "list":
                 result = {"selected": await asyncio.to_thread(store.list), "watch": True, "outgoing_ids": True,
                           "privacy": await asyncio.to_thread(store.privacy),
-                          "archived": await asyncio.to_thread(store.archived), "chats3": True, "chats8": True, "manual_offline": True}
+                          "archived": await asyncio.to_thread(store.archived), "chats3": True, "chats8": True, "manual_offline": True, "forum_topics": True}
             elif op == "set_offline":
                 result = await rpc(owner, op, confirm=True)
                 if result.get("owner") != owner or result.get("ok") is not True:
