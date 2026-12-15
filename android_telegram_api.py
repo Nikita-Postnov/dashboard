@@ -60,6 +60,17 @@ async def notification_status(owner, preview="hidden"):
         if x["peer_id"] not in enabled:
             continue
         row = {"peer_id": x["peer_id"], "last_id": x["last_id"], "unread": x["unread"]}
+        if x.get("forum") is True:
+            row["forum"] = True
+            topic = x.get("last_topic_id")
+            if type(topic) is int and 0 < topic <= 2147483647 and x["unread"] > 0:
+                try:
+                    detail = await rpc(owner, "forum", peer=x["peer_id"], action="resolve", topic_id=topic, message_id=x["last_id"])
+                    if detail["topic"]["id"] == topic:
+                        row["topic_id"] = topic
+                        row["topic_muted"] = detail["topic"]["muted"] is True
+                except (HTTPException, ValueError, KeyError, TypeError):
+                    pass
         if preview != "hidden" and x["unread"] > 0 and x.get("last_out") is False:
             title = x.get("title")
             if isinstance(title, str):
