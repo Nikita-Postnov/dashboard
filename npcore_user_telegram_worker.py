@@ -399,8 +399,28 @@ class Manager:
                     return {"chats":[]}
                 catalog = await slot.bridge.dispatch({"owner":uid,"op":"catalog"})
                 access.verify_telegram_account(uid,catalog["owner"])
-                return {"chats":[{k:row[k] for k in ("peer_id","last_id","unread")}
-                                 for row in catalog["dialogs"] if row["peer_id"] in peers]}
+                rows = []
+                for item in catalog["dialogs"]:
+                    if item["peer_id"] not in peers:
+                        continue
+                    row = {k:item[k] for k in ("peer_id","last_id","unread")}
+                    if item.get("forum") is True:
+                        row["forum"] = True
+                        topic = item.get("last_topic_id")
+                        if type(topic) is int and 0 < topic <= 2147483647 and item["unread"] > 0:
+                            try:
+                                detail = await slot.bridge.dispatch({"owner":uid,"op":"forum","peer":item["peer_id"],
+                                    "action":"resolve","topic_id":topic,"message_id":item["last_id"]})
+                                if detail["topic"]["id"] == topic:
+                                    row["topic_id"] = topic
+                                    row["topic_muted"] = detail["topic"]["muted"] is True
+                            except Exception:
+                                pass
+                    rows.append(row)
+                peers = {x["peer_id"] for x in await asyncio.to_thread(store.list) if x["notifications"]}
+                if (await asyncio.to_thread(store.privacy))["notifications"] == "none":
+                    return {"chats":[]}
+                return {"chats":[row for row in rows if row["peer_id"] in peers]}
             if not await self.load(uid,slot):
                 fail(428)
             outgoing = op in ("send","upload","album","schedule","forward","forward_many")
