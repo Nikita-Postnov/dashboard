@@ -73,6 +73,7 @@
       return true;
     }catch(_){notice('Не удалось открыть форму NPCore.');return false;}
   }
+  const noticeSupported=/\bNPCoreReminderNotice\/1\b/.test(navigator.userAgent||'');
   let noticeBusy=false;
   const noticeKeys=['id','scheduled','message','revision'];
   const noticeIdentity=value=>value&&typeof value==='object'&&Object.keys(value).length===noticeKeys.length&&noticeKeys.every(k=>Number.isSafeInteger(value[k])&&value[k]>0);
@@ -142,7 +143,7 @@
     document.body.append(dialog);dialog.showModal();
   }
   function reminderNotice(value,operation){
-    if(noticeBusy||!safe()||!noticeIdentity(value)||!['open','done'].includes(operation))return false;
+    if(!noticeSupported||noticeBusy||!safe()||!noticeIdentity(value)||!['open','done'].includes(operation))return false;
     noticeBusy=true;
     void (async()=>{
       try{
@@ -155,7 +156,7 @@
     return true;
   }
   const settingsHost=document.getElementById('notify-time-box');
-  if(settingsHost&&!document.getElementById('np-reminder-notice-settings')){
+  if(noticeSupported&&settingsHost&&!document.getElementById('np-reminder-notice-settings')){
     const settings=document.createElement('button');
     settings.id='np-reminder-notice-settings';settings.type='button';settings.textContent='Уведомления NPCore на этом устройстве';
     settings.onclick=()=>{if(noticeAccount())try{window.prompt('NPCore:reminder-notify:v1','settings');}catch(_){}};
