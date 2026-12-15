@@ -17,9 +17,9 @@ if ! "$py" -c 'import telethon' 2>/dev/null; then
 fi
 npm ci --ignore-scripts --no-audit --no-fund
 echo "=== PYTHON TESTS ==="
-"$py" -m py_compile android_app_api.py android_reminder_notifications.py dashboard.py
+"$py" -m py_compile android_app_api.py android_reminder_notifications.py dashboard.py miniapp_navigation.py npcore_telegram_bridge.py android_telegram_api.py user_telegram_commands.py user_telegram_gateway.py npcore_user_telegram_worker.py
 "$py" -m pytest -q --noconftest \
-    test_android_app_api.py test_android_user_pilot.py test_android_reminder_notifications.py test_android_manual_offline.py test_android_forum_topics.py \
+    test_miniapp_navigation.py test_android_app_api.py test_android_user_pilot.py test_android_reminder_notifications.py test_android_manual_offline.py test_android_forum_topics.py \
     test_android_user_manifest.py test_android_adaptive_icon.py \
     test_android_telegram_native_privacy.py test_android_telegram_native_integration.py \
     test_android_telegram_bridge.py test_android_telegram_access.py \
