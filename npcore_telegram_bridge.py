@@ -314,10 +314,10 @@ def forum_message_topic(m):
     if type(getattr(m, "action", None)).__name__ == "MessageActionTopicCreate":
         return m.id
     if getattr(header, "forum_topic", False):
-        value = getattr(header, "reply_to_top_id", None) or getattr(header, "reply_to_msg_id", None)
+        value = getattr(header, "reply_to_top_id", None)
+        if not value and not getattr(header, "reply_to_peer_id", None):
+            value = getattr(header, "reply_to_msg_id", None)
         return value if type(value) is int and value > 0 else None
-    if getattr(header, "reply_to_top_id", None):
-        return None
     return 1
 
 
@@ -329,10 +329,12 @@ def forum_request(functions, name, entity, **args):
 
 
 def forum_row(t):
+    until = getattr(getattr(t, "notify_settings", None), "mute_until", None)
+    muted = (until.timestamp() if hasattr(until, "timestamp") else until or 0) > time.time()
     return {"id": t.id, "title": str(t.title or "")[:256],
             "unread": t.unread_count, "last_id": t.top_message,
             "closed": bool(t.closed), "hidden": bool(t.hidden),
-            "pinned": bool(t.pinned), "my": bool(t.my)}
+            "pinned": bool(t.pinned), "my": bool(t.my), "muted": muted}
 
 
 def user_presence(entity, peer):
@@ -494,7 +496,7 @@ class Bridge:
                 setattr(self, flag, False)
         async with self.lock:
             result = await self._dispatch(req)
-            if req.get('op') == 'forum' and req.get('action') not in ('list', 'history', 'download'):
+            if req.get('op') == 'forum' and req.get('action') not in ('list', 'history', 'download', 'resolve'):
                 self.invalidate()
             if req.get('op') in ('send', 'edit', 'read', 'mark_unread', 'delete', 'upload', 'album', 'react', 'pin', 'schedule', 'forward', 'forward_many'):
                 self.invalidate()
@@ -574,8 +576,9 @@ class Bridge:
         action = req.get("action")
         fields = {
             "list": {"query", "cursor"}, "history": {"topic_id", "offset", "query"},
+            "resolve": {"topic_id", "message_id"},
             "send": {"topic_id", "text", "reply_to", "request_id"},
-            "upload": {"topic_id", "name", "base64", "text", "request_id"},
+            "upload": {"topic_id", "name", "base64", "text", "request_id", "capture"},
             "download": {"topic_id", "message_id"}, "read": {"topic_id", "message_id", "confirm"},
             "react": {"topic_id", "message_id", "emoji"}, "pin_message": {"topic_id", "message_id", "enabled", "confirm"},
             "create": {"title", "confirm"}, "rename": {"topic_id", "title", "confirm"},
@@ -639,6 +642,9 @@ class Bridge:
                 raise Denied()
             check()
             return m
+        if action == "resolve":
+            await exact(req.get("message_id"))
+            return {"topic": forum_row(row), "manage": manager}
         if action == "history":
             offset = number(req.get("offset", 0), 0, 2147483647)
             query = req.get("query", "")
@@ -687,9 +693,29 @@ class Bridge:
                 raw = base64.b64decode(encoded, validate=True)
                 if not 0 < len(raw) <= MAX_FILE:
                     raise ValueError()
+                capture = req.get("capture")
+                extra = {}
+                if capture is not None:
+                    if capture not in ("audio", "video") or (capture == "video" and text.strip()):
+                        raise ValueError()
+                    raw, duration = await asyncio.to_thread(normalize_capture, raw, name, capture)
+                    from telethon.tl.types import DocumentAttributeAudio, DocumentAttributeVideo
+                    if capture == "audio":
+                        name = "voice.ogg"
+                        extra = {"voice_note": True, "attributes": [DocumentAttributeAudio(duration=duration, voice=True)], "mime_type": "audio/ogg"}
+                    else:
+                        name = "video.mp4"
+                        extra = {"video_note": True, "supports_streaming": True, "mime_type": "video/mp4",
+                                 "attributes": [DocumentAttributeVideo(duration=duration, w=384, h=384, round_message=True, supports_streaming=True)]}
+                    me = await self.client.get_me()
+                    if not me or me.id != owner or me.bot:
+                        raise Denied()
+                    refreshed = await self.client(forum_request(functions, "GetForumTopicsByIDRequest", entity, topics=[topic]))
+                    if not any(isinstance(t, types.ForumTopic) and t.id == topic and not t.closed and not t.hidden for t in refreshed.topics):
+                        raise Denied()
                 stream = io.BytesIO(raw)
                 stream.name = name
-                invoke = lambda: self.client.send_file(entity, stream, caption=text, reply_to=topic if topic != 1 else None, parse_mode=None)
+                invoke = lambda: self.client.send_file(entity, stream, caption=text, reply_to=topic if topic != 1 else None, parse_mode=None, **extra)
             if type(req.get("request_id")) is not str:
                 raise ValueError()
             check()
@@ -704,6 +730,8 @@ class Bridge:
             result = await self.client.download_media(m, file=buffer)
             check()
             if result is None or not 0 < buffer.tell() <= MAX_FILE:
+                raise ValueError()
+            if getattr(m, "document", None) and info["size"] is not None and buffer.tell() != info["size"]:
                 raise ValueError()
             return {**info, "base64": base64.b64encode(buffer.getvalue()).decode("ascii")}
         if action == "read":
@@ -839,6 +867,10 @@ class Bridge:
                             row["presence"] = presence
                     if getattr(ent, "forum", False) and ident.startswith("-"):
                         row["forum"] = True
+                        if last and str(getattr(last, "chat_id", "")) == ident and not last.out:
+                            topic_id = forum_message_topic(last)
+                            if type(topic_id) is int and 0 < topic_id <= 2147483647:
+                                row["last_topic_id"] = topic_id
                     row["kind"] = ("saved" if ident == self_peer else "channel" if getattr(ent, "broadcast", False)
                                    else "group" if ident.startswith("-") else "private")
                 dialogs.append(row)
@@ -861,7 +893,7 @@ class Bridge:
             still_chosen = selected_peers(self.directory, owner)
             for row in dialogs:
                 if row["peer_id"] not in still_chosen:
-                    for key in ("last_text", "last_date", "last_out", "avatar_key", "last_read", "kind", "presence", "unread_mark", "forum"):
+                    for key in ("last_text", "last_date", "last_out", "avatar_key", "last_read", "kind", "presence", "unread_mark", "forum", "last_topic_id"):
                         row.pop(key, None)
             return {"owner": owner, "dialogs": dialogs, "self_presence": user_presence(me, self_peer)}
         if peer == self_peer:
