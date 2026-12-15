@@ -218,32 +218,32 @@ function pinsFixture(saved,options={}){
   const save=()=>[...sheet().querySelectorAll('button')].find(b=>b.textContent==='Сохранить').click();
   return {ids,w,doc,api,opened,messages,storage,key,host,pinNames,sheet,row,check,save,close:()=>w.close()};
 }
-test('eight pinned sections preserve previous five, order, and separate settings and trash controls',()=>{
+test('nine pinned sections preserve previous five, order, and separate settings and trash controls',()=>{
   const existing=['today','notes','vault','reminders','shared'];
   const f=pinsFixture(existing);
   try{
     assert.deepEqual(f.pinNames(),existing);
     f.api.configurePins();
-    assert.equal(f.sheet().querySelector('[role="status"]').textContent,'Закреплено: 5 из 8');
-    for(const id of ['todos','calendar','checks'])f.check(id).click();
-    assert.equal(f.sheet().querySelector('[role="status"]').textContent,'Закреплено: 8 из 8');
+    assert.equal(f.sheet().querySelector('[role="status"]').textContent,'Закреплено: 5 из 9');
+    for(const id of ['todos','calendar','checks','colleagues'])f.check(id).click();
+    assert.equal(f.sheet().querySelector('[role="status"]').textContent,'Закреплено: 9 из 9');
     f.check('expenses').click();
     assert.equal(f.check('expenses').checked,false);
-    assert.ok(f.messages.includes('Не больше 8 вкладок'));
+    assert.ok(f.messages.includes('Не больше 9 вкладок'));
     f.row('checks').querySelectorAll('button')[0].click();
     f.save();
-    const expected=[...existing,'todos','checks','calendar'];
+    const expected=[...existing,'todos','checks','calendar','colleagues'];
     assert.deepEqual(f.pinNames(),expected);
     assert.deepEqual(JSON.parse(f.storage.get('111:'+f.key)),expected);
-    assert.equal(f.host().querySelectorAll('button').length,10);
+    assert.equal(f.host().querySelectorAll('button').length,11);
     f.host().querySelectorAll('button')[7].click();
     assert.deepEqual(f.opened,['calendar']);
     f.api.configurePins();f.check('calendar').click();f.check('expenses').click();f.save();
-    assert.deepEqual(f.pinNames(),[...existing,'todos','checks','expenses']);
+    assert.deepEqual(f.pinNames(),[...existing,'todos','checks','colleagues','expenses']);
   }finally{f.close();}
 });
-test('eight pins reload, exclude unavailable sections and reject stale account settings',()=>{
-  const expected=['today','notes','vault','reminders','shared','todos','calendar','checks'];
+test('nine pins reload, exclude unavailable sections and reject stale account settings',()=>{
+  const expected=['today','notes','vault','reminders','shared','todos','calendar','checks','colleagues'];
   const f=pinsFixture([...expected.slice(0,2),'notes',...expected.slice(2),'expenses',false]);
   try{
     assert.deepEqual(f.pinNames(),expected);
@@ -353,5 +353,54 @@ test('UX2 aggregates use own account and stale in-flight counts cannot surface a
     assert.equal(chat.querySelector('.np-nav-count').hidden,true);
     assert.equal(chat.querySelector('.np-nav-count').textContent,'');
     assert.ok([...f.host().querySelectorAll('.np-nav-count')].every(b=>b.hidden&&!b.textContent));
+  }finally{f.close();}
+});
+
+test('quick pins include live account-owned Android chats, prioritize colleagues and filter by name',()=>{
+  const f=pinsFixture(['today'],{android:true});
+  try{
+    const chat=f.doc.createElement('button');chat.id='np-android-telegram-entry';
+    chat.dataset.tab='android-telegram';chat.dataset.npAndroidOwner='111';
+    chat.dataset.searchAliases='Telegram чаты';chat.innerHTML='<span class="tab-label">Чаты</span>';
+    chat.onclick=()=>f.opened.push('android-telegram');f.doc.querySelector('.tabs').after(chat);
+    f.api.configurePins();
+    const names=[...f.sheet().querySelectorAll('.np-ux-row label')].map(e=>e.textContent.trim());
+    assert.deepEqual(names.slice(0,3),['today','Чаты','colleagues']);
+    const filter=f.sheet().querySelector('[aria-label="Найти вкладку"]');
+    filter.value='Telegram';filter.dispatchEvent(new f.w.Event('input'));
+    assert.equal(f.sheet().querySelectorAll('.np-ux-row').length,1);
+    f.check('Чаты').click();filter.value='';filter.dispatchEvent(new f.w.Event('input'));
+    f.check('colleagues').click();f.save();
+    assert.deepEqual(f.pinNames(),['today','android-telegram','colleagues']);
+    f.host().querySelector('[data-pin-id="android-telegram"]').click();
+    assert.deepEqual(f.opened,['android-telegram']);
+    f.w.NPCoreAndroidUid=222;f.w.Telegram.WebApp.initDataUnsafe.user.id=222;
+    f.api.refreshExternalTabs();
+    assert.ok(!f.pinNames().includes('android-telegram'));
+  }finally{f.close();}
+});
+test('web quick pins explain Android-only chats and do not expose hidden colleagues',()=>{
+  const f=pinsFixture(['today']);
+  try{
+    f.doc.querySelector('[data-tab="colleagues"]').classList.add('np-tab-hidden');
+    f.api.configurePins();
+    assert.match(f.sheet().textContent,/Чаты Telegram доступны в NPCore APK/);
+    assert.match(f.sheet().textContent,/Система → Мои вкладки/);
+    assert.equal(f.row('colleagues'),undefined);
+    assert.equal(f.row('Чаты'),undefined);
+  }finally{f.close();}
+});
+
+test('nine synchronized quick pins are accepted and retained after reload',async()=>{
+  const pins=['today','notes','vault','reminders','shared','todos','calendar','checks','colleagues'];
+  let server={ok:true,pins:[],revision:0};const fetch=async(url,opt)=>{
+    if(url.endsWith('navigation-counts'))return jsonResponse({ok:true,counts:{}});
+    if(opt.method==='PUT'){const body=JSON.parse(opt.body);assert.deepEqual(body.pins,pins);server={ok:true,pins:body.pins,revision:1};}
+    return jsonResponse(server);
+  };
+  const f=pinsFixture(pins.slice(0,8),{fetch});try{
+    f.api.configurePins();f.check('colleagues').click();syncToggle(f).click();await flushNav();f.save();await flushNav();
+    assert.deepEqual(f.pinNames(),pins);
+    const other=pinsFixture(undefined,{storage:f.storage,fetch});try{await flushNav();assert.deepEqual(other.pinNames(),pins);}finally{other.close();}
   }finally{f.close();}
 });

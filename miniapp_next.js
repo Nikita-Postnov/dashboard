@@ -390,7 +390,7 @@
   N.matchingTabs=matchingTabs;
   N.refreshExternalTabs=function(){
     if(panel&&!panel.hidden&&queryInput)showMatchingTabs(queryInput.value.trim());
-    N.refreshContinue?.();renderCounts();
+    N.refreshPins?.();N.refreshContinue?.();renderCounts();
   };
   document.addEventListener('np-android-telegram-navigation',()=>N.refreshExternalTabs());
   // The same search engine is now used by the top toolbar and All Actions.
@@ -698,7 +698,7 @@
   document.addEventListener('visibilitychange',()=>{
     if(!document.hidden)attemptStartupFocus();
   });
-  const PIN_LIMIT=8, UX_KEY='ux_navigation_appearance_v1', SYNC_KEY='ux_pin_sync_v1', SHARED_KEY='ux_synced_pins_v1';
+  const PIN_LIMIT=9, UX_KEY='ux_navigation_appearance_v1', SYNC_KEY='ux_pin_sync_v1', SHARED_KEY='ux_synced_pins_v1';
   const UX_DEFAULT={density:'compact',buttons:'normal',text:'normal',accent:'theme',counts:true,continue:true};
   const ACCENTS={blue:'#315c90',purple:'#69489b',green:'#246e58',orange:'#a04d18'};
   const ownerId=()=>String(androidOwner()??window.Telegram?.WebApp?.initDataUnsafe?.user?.id??'');
@@ -778,14 +778,14 @@
   N.refreshNavigation=function(){if(!window.document)return;applyAppearance();N.refreshPins();void refreshCounts();void pullPins();};
   N.refreshPins=function(){
     const host=document.getElementById('np-next-pins');if(!host)return;
-    const ids=pinIds(), buttons=availableTabs().filter(b=>ids.includes(b.dataset.tab));
+    const ids=pinIds(), buttons=searchableTabs().filter(b=>ids.includes(b.dataset.tab));
     buttons.sort((a,b)=>ids.indexOf(a.dataset.tab)-ids.indexOf(b.dataset.tab));
     const signature=JSON.stringify([activeTab,buttons.map(b=>[b.dataset.tab,b.querySelector('.tab-label')?.textContent])]);
     if(host.dataset.signature===signature){renderCounts();return;}
     host.dataset.signature=signature;host.replaceChildren();
     for(const tab of buttons){
       const b=make('button',(tab.querySelector('.tab-icon')?.textContent||'')+' '+(tab.querySelector('.tab-label')?.textContent||''));
-      b.type='button';b.dataset.pinId=tab.dataset.tab;b.setAttribute('aria-pressed',String(tab.dataset.tab===activeTab));b.onclick=()=>{if(availableTab(tab))tab.click();};host.append(b);
+      b.type='button';b.dataset.pinId=tab.dataset.tab;b.setAttribute('aria-pressed',String(tab.dataset.tab===activeTab));b.onclick=()=>{if(searchableTabs().includes(tab))tab.click();};host.append(b);
     }
     const settings=make('button','⚙');settings.type='button';settings.setAttribute('aria-label','Настроить быстрые вкладки');settings.onclick=()=>N.configurePins();host.append(settings);
     const trash=make('button','🗑 Корзина');trash.type='button';trash.id='np-next-trash-button';trash.onclick=()=>N.openTrash();host.append(trash);renderCounts();
@@ -910,7 +910,7 @@
     };sheet.append(save,reset);
   };
   N.configurePins=function(){
-    const owner=ownerId(),sheet=actionDialog('Быстрые вкладки'),ids=pinIds().filter(id=>syncPins()||availableTabs().some(b=>b.dataset.tab===id)),list=make('div');
+    const owner=ownerId(),sheet=actionDialog('Быстрые вкладки'),ids=pinIds().filter(id=>syncPins()||searchableTabs().some(b=>b.dataset.tab===id)),list=make('div');
     pinReadSequence++;syncBusyPins=false;
     const count=make('p');count.setAttribute('role','status');
     const modeRow=make('label',null,'np-ux-field'),sync=make('input');sync.type='checkbox';sync.checked=syncPins();sync.setAttribute('aria-label','Общий набор на всех устройствах');
@@ -920,19 +920,26 @@
     const appearanceButton=make('button','Оформление');appearanceButton.type='button';appearanceButton.onclick=()=>N.configureAppearance();
     let remote=null,loading=false,saving=false,sequence=0,mustLoad=false;
     const cachedAtOpen=loadPref(SHARED_KEY,null),wasSynced=syncPins();
-    let localDraft=localPins().filter(id=>availableTabs().some(b=>b.dataset.tab===id));
+    let localDraft=localPins().filter(id=>searchableTabs().some(b=>b.dataset.tab===id));
     const alive=()=>sheet.isConnected&&sheet.open&&owner===ownerId();
+    const filter=make('input');filter.type='search';filter.placeholder='Найти вкладку';filter.setAttribute('aria-label','Найти вкладку');filter.style.width='100%';filter.style.boxSizing='border-box';filter.oninput=()=>draw();
+    const hint=make('p','','np-ux-note');
     function draw(){
       count.textContent='Закреплено: '+ids.length+' из '+PIN_LIMIT;
-      list.replaceChildren();const available=availableTabs(),byId=new Map(available.map(b=>[b.dataset.tab,b]));const ordered=[...ids,...available.map(b=>b.dataset.tab).filter(id=>!ids.includes(id))];
+      list.replaceChildren();const available=searchableTabs(),byId=new Map(available.map(b=>[b.dataset.tab,b]));const preferred=['android-telegram','colleagues'];const ordered=[...ids,...preferred.filter(id=>byId.has(id)&&!ids.includes(id)),...available.map(b=>b.dataset.tab).filter(id=>!ids.includes(id)&&!preferred.includes(id))];
+      hint.textContent=[!byId.has('android-telegram')?'Чаты Telegram доступны в NPCore APK.':'',!byId.has('colleagues')?'Если раздел «Коллеги» скрыт, включи его в «Система → Мои вкладки».':''].filter(Boolean).join(' ');hint.hidden=!hint.textContent;
+      const forms=searchForms(filter.value||'');let shown=0;
       for(const id of ordered){
-        const tab=byId.get(id),row=make('div',null,'np-ux-row'),label=make('label'),check=make('input');check.type='checkbox';check.checked=ids.includes(id);check.disabled=saving;
+        const tab=byId.get(id),title=tab?.querySelector('.tab-label')?.textContent?.trim()||(id==='android-telegram'?'Чаты (только APK)':'Недоступно здесь ('+id+')');
+        if(forms[0]&&!searchScore(title+' '+(tab?.dataset.searchAliases||''),forms))continue;shown++;
+        const row=make('div',null,'np-ux-row'),label=make('label'),check=make('input');check.type='checkbox';check.checked=ids.includes(id);check.disabled=saving;
         check.onchange=()=>{if(saving)return;if(check.checked){if(ids.length>=PIN_LIMIT){check.checked=false;notify('Не больше '+PIN_LIMIT+' вкладок');return;}if(!ids.includes(id))ids.push(id);}else ids.splice(ids.indexOf(id),1);draw();};
-        label.append(check,document.createTextNode(' '+(tab?.querySelector('.tab-label')?.textContent||'Недоступно здесь ('+id+')')));row.append(label);
+        label.append(check,document.createTextNode(' '+title));row.append(label);
         for(const [delta,text] of [[-1,'↑'],[1,'↓']]){
           const b=make('button',text);b.type='button';const at=ids.indexOf(id);b.disabled=saving||at<0||at+delta<0||at+delta>=ids.length;b.onclick=()=>{[ids[at],ids[at+delta]]=[ids[at+delta],ids[at]];draw();};row.append(b);
         }list.append(row);
       }
+      if(!shown)list.append(make('p','Вкладки не найдены.'));
     }
     const save=make('button','Сохранить');save.type='button';
     function controls(){
@@ -956,7 +963,7 @@
     load.onclick=()=>{if(!remote||!alive()||saving)return;ids.splice(0,ids.length,...remote.pins);mustLoad=false;draw();controls();remoteStatus.textContent='Загружен общий набор. Нажми «Сохранить».';};
     save.onclick=async()=>{
       if(!alive()){sheet.close();notify('Аккаунт изменился');return;}
-      const selected=ids.filter(id=>sync.checked||availableTabs().some(b=>b.dataset.tab===id)).slice(0,PIN_LIMIT);
+      const selected=ids.filter(id=>sync.checked||searchableTabs().some(b=>b.dataset.tab===id)).slice(0,PIN_LIMIT);
       if(!sync.checked){
         try{savePref(pinKey(),selected);savePref(SYNC_KEY,false);N.refreshPins();sheet.close();}catch(_){notify('Не удалось сохранить настройки');}return;
       }
@@ -973,7 +980,7 @@
       }catch(_){if(alive())remoteStatus.textContent='Не удалось подтвердить сохранение. Проверь связь и загрузи актуальный набор.';}
       finally{saving=false;syncBusyPins=false;if(alive()){controls();draw();}}
     };
-    sheet.append(count,make('p','Остальные доступны через «Разделы». Локальный набор сохраняется отдельно.'),modeRow,remoteStatus,load,list,save,appearanceButton);
+    sheet.append(count,make('p','Остальные доступны через «Разделы». Локальный набор сохраняется отдельно.'),modeRow,remoteStatus,load,filter,hint,list,save,appearanceButton);
     draw();controls();if(sync.checked)void read();
   };
   N.openAdd=function(){
