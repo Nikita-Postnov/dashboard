@@ -170,7 +170,7 @@
   const top=el('header',undefined,'nt-top'), title=el('div','Telegram','nt-title'), subtitle=el('div','','nt-subtitle'), heading=el('div',undefined,'nt-heading');
   heading.append(title,subtitle);
   const headerAvatar=avatar('Telegram','telegram');headerAvatar.hidden=true;
-  const back=icon('back','Назад',()=>showList()), settings=icon('settings','Настройки',()=>showSettings()), close=icon('close','Закрыть',()=>{rememberPosition();dialog.close();});
+  const back=icon('back','Назад',()=>forumBack()), settings=icon('settings','Настройки',()=>showSettings()), close=icon('close','Закрыть',()=>{rememberPosition();dialog.close();});
   const findButton=icon('search','Поиск',()=>toggleSearch()), menuButton=icon('more','Меню чата',()=>chatMenu());
   top.append(back,headerAvatar,heading,findButton,menuButton,settings,close);
   const status=el('div','','nt-status');status.setAttribute('role','status');
@@ -714,6 +714,7 @@
     if(force||Date.now()-lastRefresh>=60000)dirty=true;
     if(!dirty)return;
     if(mode==='list'&&listRequest===null){dirty=false;lastRefresh=Date.now();void refreshList();}
+    else if((mode==='forum'||mode==='topic')&&forumState?.refresh){dirty=false;lastRefresh=Date.now();forumState.refresh();}
     else if(mode==='chat'&&!search&&!windowed&&!busy&&!editing&&!recording&&!selectedFile&&!preparingUpload){
       dirty=false;lastRefresh=Date.now();void history({replace:rows.size===0});
     }
@@ -747,8 +748,8 @@
     };
     void run();
   }
-  let manualOfflineAvailable=false,offlinePending=false,offlinePanel=null,offlineButton=null;
-  async function lists(){const g=epoch,s=await rpc('list');if(active(g)){manualOfflineAvailable=s.manual_offline===true;chats3=s.chats3===true;chats8=s.chats8===true;archived=new Set(chats3&&Array.isArray(s.archived)?s.archived:[]);watchAvailable=s.watch===true;outgoingIds=s.outgoing_ids===true;privacyAvailable=!!s.privacy;if(privacyAvailable)privacy=s.privacy;if(watchAvailable)startWatch();}const c=await rpc('catalog');return [s.selected,c.dialogs,c.owner===nativeOwner&&Object.prototype.hasOwnProperty.call(c,'self_presence')?c.self_presence:undefined];}
+  let manualOfflineAvailable=false,offlinePending=false,offlinePanel=null,offlineButton=null,forumAvailable=false;
+  async function lists(){const g=epoch,s=await rpc('list');if(active(g)){manualOfflineAvailable=s.manual_offline===true;forumAvailable=s.forum_topics===true;chats3=s.chats3===true;chats8=s.chats8===true;archived=new Set(chats3&&Array.isArray(s.archived)?s.archived:[]);watchAvailable=s.watch===true;outgoingIds=s.outgoing_ids===true;privacyAvailable=!!s.privacy;if(privacyAvailable)privacy=s.privacy;if(watchAvailable)startWatch();}const c=await rpc('catalog');return [s.selected,c.dialogs,c.owner===nativeOwner&&Object.prototype.hasOwnProperty.call(c,'self_presence')?c.self_presence:undefined];}
   function timeLabel(value,short=false){
     if(!value)return '';const d=new Date(value);if(!Number.isFinite(d.getTime()))return '';
     if(short&&d.toDateString()!==new Date().toDateString())return d.toLocaleDateString('ru-RU',{day:'numeric',month:'short'});
@@ -853,7 +854,7 @@
   const listReadPending=new Set();
   let listReadRefresh=null;
   function canMarkListRead(chat){
-    return Boolean(chat&&!chat.unavailable&&!chat.is_saved&&validPeer(chat.peer_id)&&Number.isSafeInteger(chat.last_id)&&chat.last_id>0&&chat.last_id<=2147483647&&((Number.isSafeInteger(chat.unread)&&chat.unread>0)||chat.unread_mark===true));
+    return Boolean(chat&&!chat.forum&&!chat.unavailable&&!chat.is_saved&&validPeer(chat.peer_id)&&Number.isSafeInteger(chat.last_id)&&chat.last_id>0&&chat.last_id<=2147483647&&((Number.isSafeInteger(chat.unread)&&chat.unread>0)||chat.unread_mark===true));
   }
   async function markUnread(g,p){
     if(!chats8||!active(g)||document.hidden||offlineNow||!validPeer(p)||listReadPending.has(p))return;
@@ -914,11 +915,12 @@
           button.setAttribute('aria-label',chat.title+' · '+(chat.unread||0)+' непрочитанных'+(chat.unread_mark===true&&!(chat.unread>0)?' · отмечен непрочитанным':''));
           const main=el('div',undefined,'nt-chat-main'),preview=el('div',undefined,'nt-chat-preview');main.append(el('div',(pinned?'📌 ':'')+chat.title+(chat.notifications===false?' 🔕':''),'nt-chat-name'),el('div','','nt-presence'),preview);
           if(privacy.hide_previews)preview.textContent='Содержимое скрыто';
+          else if(chat.forum)preview.textContent='Группа с топиками · открыть темы';
           else if(drafts.get(chat.peer_id)?.trim())preview.textContent='Черновик: '+drafts.get(chat.peer_id);
           else{if(chat.last_out){const check=el('span',undefined,'nt-check');drawReceipt(check,chat.last_read===true);check.style.verticalAlign='middle';preview.append(check,document.createTextNode(' Вы: '));}preview.append(document.createTextNode(chat.last_text||'Открыть переписку'));}
           const side=el('div',undefined,'nt-chat-side');side.append(el('div',timeLabel(chat.last_date,true),'nt-chat-time'));if(chat.unread>0)side.append(el('div',String(Math.min(chat.unread,999))+(chat.unread>999?'+':''),'nt-unread'));else if(chat.unread_mark===true){const dot=el('div','','nt-unread nt-unread-manual');dot.setAttribute('aria-label','Отмечен непрочитанным');side.append(dot);}
           const face=avatar(chat.title,chat.peer_id);button.append(face,main,side);let hold=null,suppress=false;
-          const showActions=()=>{if(!active(gen)||mode!=='list'||!button.isConnected||chatRows.get(chat.peer_id)?.node!==button)return;suppress=true;openMenu(chat.title,[{label:pinned?'Открепить чат':'Закрепить чат',run:()=>setPin(chat.peer_id)},{label:'Открыть чат',run:()=>showChat(chatRows.get(chat.peer_id)?.chat||chat)},{label:'К непрочитанным',run:()=>showChat(chatRows.get(chat.peer_id)?.chat||chat,true)},...(canMarkListRead(chat)&&!listReadPending.has(chat.peer_id)?[{label:'Пометить как прочитанное',run:()=>markListRead(gen,chat.peer_id)}]:[]),...(chats8&&!chat.is_saved&&!chat.unavailable&&!chat.unread&&!chat.unread_mark&&!listReadPending.has(chat.peer_id)?[{label:'Пометить как непрочитанное',run:()=>markUnread(gen,chat.peer_id)}]:[]),{label:'Добавить в папки',run:()=>openFolderManager(chat.peer_id)},{label:'Уведомления чата',run:()=>openChatNotifications(chat)},...(chats3?[{label:archived.has(chat.peer_id)?'Вернуть из архива':'В архив NPCore',run:async()=>{try{await rpc('archive',{peer:chat.peer_id,enabled:!archived.has(chat.peer_id)});if(active(gen))await refreshList(gen);}catch(e){if(active(gen))report(e);}}}]:[])]);};
+          const showActions=()=>{if(!active(gen)||mode!=='list'||!button.isConnected||chatRows.get(chat.peer_id)?.node!==button)return;suppress=true;openMenu(chat.title,[{label:pinned?'Открепить чат':'Закрепить чат',run:()=>setPin(chat.peer_id)},{label:'Открыть чат',run:()=>showChat(chatRows.get(chat.peer_id)?.chat||chat)},{label:'К непрочитанным',run:()=>showChat(chatRows.get(chat.peer_id)?.chat||chat,true)},...(canMarkListRead(chat)&&!listReadPending.has(chat.peer_id)?[{label:'Пометить как прочитанное',run:()=>markListRead(gen,chat.peer_id)}]:[]),...(chats8&&!chat.forum&&!chat.is_saved&&!chat.unavailable&&!chat.unread&&!chat.unread_mark&&!listReadPending.has(chat.peer_id)?[{label:'Пометить как непрочитанное',run:()=>markUnread(gen,chat.peer_id)}]:[]),{label:'Добавить в папки',run:()=>openFolderManager(chat.peer_id)},{label:'Уведомления чата',run:()=>openChatNotifications(chat)},...(chats3?[{label:archived.has(chat.peer_id)?'Вернуть из архива':'В архив NPCore',run:async()=>{try{await rpc('archive',{peer:chat.peer_id,enabled:!archived.has(chat.peer_id)});if(active(gen))await refreshList(gen);}catch(e){if(active(gen))report(e);}}}]:[])]);};
           button.oncontextmenu=e=>{e.preventDefault();clearTimeout(hold);showActions();};
           let holdX=0,holdY=0;
           button.addEventListener('pointerdown',e=>{if(e.button===0){suppress=false;holdX=e.clientX;holdY=e.clientY;clearTimeout(hold);hold=setTimeout(showActions,500);}});
@@ -2356,6 +2358,7 @@
     finally{if(recordRequest===request)recordRequest=null;if(active(g))resizeComposer();}
   }
   function showChat(chat,jumpUnread=false,targetId=null){
+    if(chat.forum){if(forumAvailable)void showForum(chat);else status.textContent='Топики пока недоступны.';return;}
     const g=change('chat');peer=chat.peer_id;currentChat=chat;title.textContent=chat.title;title.title=chat.title;chatPresence=chat.presence||null;chatPresenceAt=Date.now();paintPresence(subtitle,chatPresence,chatPresenceAt,'Telegram');rows=new Map();oldest=0;reply=null;editing=null;search='';readOutbox=null;
     const a=avatar(chat.title,chat.peer_id);headerAvatar.replaceChildren(...a.childNodes);headerAvatar.dataset.color=a.dataset.color;delete headerAvatar.dataset.avatarKey;if(a.dataset.saved)headerAvatar.dataset.saved=a.dataset.saved;else delete headerAvatar.dataset.saved;headerAvatar.hidden=false;loadAvatar(headerAvatar,chat);
     searchBox=el('input');searchBox.className='nt-input';searchBox.type='search';searchBox.placeholder='Поиск в переписке';
@@ -2387,6 +2390,214 @@
     restoringPosition=Boolean(saved);
     void pollActivity();
     history({replace:true}).then(async()=>{if(!active(g))return;try{if(targetId)await jumpTo(targetId);else if(jumpUnread)await firstUnread();else if(saved)await restorePosition(g,p,saved);}finally{if(active(g))restoringPosition=false;}});
+  }
+  let forumGroup=null,forumState=null,forumDrafts=new Map(),forumPending=new Map();
+  function forumBack(){
+    if(mode==='topic'&&forumGroup){void showForum(forumGroup);return;}
+    void showList();
+  }
+  function forumCall(group,action,args={}){
+    return rpc('forum',{peer:group.peer_id,action,...args});
+  }
+  function forumField(placeholder){
+    const field=el('input');field.className='nt-input';field.type='search';field.placeholder=placeholder;field.maxLength=256;return field;
+  }
+  function forumHeader(gen,group,topic){
+    title.textContent=topic?topic.title:group.title;
+    title.title=title.textContent;
+    subtitle.textContent=topic?group.title:'Темы группы';
+    findButton.hidden=true;menuButton.hidden=true;
+    forumGroup=group;
+    forumState={gen,group,topic};
+  }
+  function forumAlive(state){
+    return active(state.gen)&&forumState===state&&!document.hidden;
+  }
+  async function showForum(group){
+    const gen=change('forum');
+    forumHeader(gen,group,null);
+    const state=forumState,field=forumField('Поиск топиков'),tools=el('div',undefined,'nt-row nt-item'),list=el('div'),seen=new Set();
+    let cursor=null,loading=false,query='';
+    const more=action('Ещё топики',()=>load(false));more.hidden=true;
+    const create=action('Создать топик',async()=>{
+      const name=prompt('Название топика','');
+      if(!name?.trim()||!forumAlive(state))return;
+      if(!confirm('Создать топик в этой группе?'))return;
+      create.disabled=true;
+      try{const r=await forumCall(group,'create',{title:name.trim(),confirm:true});if(forumAlive(state)&&r.ok===true)await load(true);}
+      catch(e){if(forumAlive(state))report(e);}finally{create.disabled=false;}
+    });
+    tools.append(field,action('Найти',()=>load(true)),action('Обновить',()=>load(true)),create);
+    body.append(tools,list,more);
+    field.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();void load(true);}});
+    async function load(reset){
+      if(loading||!forumAlive(state))return;
+      loading=true;more.disabled=true;status.textContent='Загрузка топиков…';
+      try{
+        if(reset){query=field.value.trim();cursor=null;}
+        const r=await forumCall(group,'list',{query,...(cursor?{cursor}:{})});
+        if(!forumAlive(state))return;
+        if(!Array.isArray(r.topics))throw Error('Некорректный список топиков.');
+        if(reset){list.replaceChildren();seen.clear();}
+        for(const topic of r.topics){
+          if(!Number.isSafeInteger(topic.id)||topic.id<=0||typeof topic.title!=='string'||seen.has(topic.id))continue;
+          seen.add(topic.id);
+          const node=el('button',undefined,'nt-chat-row nt-topic-row');node.type='button';
+          const main=el('div',undefined,'nt-chat-main');
+          main.append(el('div',(topic.pinned?'📌 ':'')+topic.title,'nt-chat-name'),
+            el('div',topic.hidden?'Скрытая тема':topic.closed?'Закрытый топик':'Открыть топик','nt-chat-preview'));
+          node.append(avatar(topic.title,String(topic.id)),main);
+          if(Number.isSafeInteger(topic.unread)&&topic.unread>0)node.append(el('span',String(topic.unread),'nt-unread'));
+          node.onclick=()=>showTopic(group,topic,r.manage===true);
+          list.append(node);
+        }
+        cursor=r.cursor||null;more.hidden=!cursor;
+        status.textContent=seen.size?'':'Топики не найдены.';
+      }catch(e){if(forumAlive(state))report(e);}finally{loading=false;more.disabled=false;}
+    }
+    state.refresh=()=>{if(!field.value.trim())void load(true);};
+    await load(true);
+  }
+  function forumFileBase64(file){
+    return new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onload=()=>{const data=String(reader.result||''),pos=data.indexOf(',');if(pos<0)reject(Error('Некорректный файл.'));else resolve(data.slice(pos+1));};
+      reader.onerror=()=>reject(Error('Не удалось прочитать файл.'));
+      reader.readAsDataURL(file);
+    });
+  }
+  async function showTopic(group,initial,manage){
+    const gen=change('topic');
+    forumHeader(gen,group,initial);
+    const state=forumState,key=group.peer_id+':'+initial.id;
+    let topic=initial,cursor=0,query='',replyId=null,selectedFile=null,loading=false,sending=false,editingSearch=false;
+    const entries=new Map(),toolbar=el('div',undefined,'nt-row nt-item'),field=forumField('Поиск по топику'),
+      list=el('div',undefined,'nt-chat'),more=action('Предыдущие сообщения',()=>load(false));
+    const box=el('textarea');box.className='nt-input';box.rows=2;box.maxLength=4096;box.placeholder='Сообщение в топик';
+    box.value=forumDrafts.get(key)||'';
+    const attachment=el('input');attachment.type='file';attachment.setAttribute('aria-label','Вложение в топик');
+    const note=el('div','','nt-meta'),replyNote=el('div','','nt-meta');
+    const updateDraft=()=>{if(box.value)forumDrafts.set(key,box.value);else forumDrafts.delete(key);};
+    box.addEventListener('input',updateDraft);
+    const cancelReply=action('Отменить ответ',()=>{replyId=null;replyNote.textContent='';cancelReply.hidden=true;});
+    cancelReply.hidden=true;
+    attachment.onchange=()=>{
+      const file=attachment.files?.[0];selectedFile=null;
+      if(file&&file.size>0&&file.size<=MAX_FILE){selectedFile=file;note.textContent=file.name;}
+      else{attachment.value='';note.textContent=file?'Файл превышает 8 МБ или пуст.':'';}
+    };
+    const clearAttachment=action('Убрать вложение',()=>{selectedFile=null;attachment.value='';note.textContent='';});
+    const sendButton=action('Отправить в топик',sendTopic);
+    const readButton=action('Отметить топик прочитанным',async()=>{
+      if(!forumAlive(state)||privacy.read_lock){status.textContent='Отметки прочтения отключены.';return;}
+      if(!Number.isSafeInteger(topic.last_id)||topic.last_id<=0||!confirm('Отметить прочитанным только этот топик?'))return;
+      await mutateTopic('read',{message_id:topic.last_id,confirm:true});
+    });
+    const menuAction=action('Настройки топика',()=>{
+      const items=[
+        {label:topic.pinned?'Открепить топик':'Закрепить топик',run:()=>mutateTopic('pin',{enabled:!topic.pinned,confirm:true})},
+        {label:'Отключить уведомления Telegram',run:()=>mutateTopic('mute',{enabled:true,confirm:true})},
+        {label:'Включить уведомления Telegram',run:()=>mutateTopic('mute',{enabled:false,confirm:true})}
+      ];
+      if(manage||topic.my){
+        items.push({label:'Переименовать топик',run:()=>{const value=prompt('Название топика',topic.title);if(value?.trim())void mutateTopic('rename',{title:value.trim(),confirm:true});}});
+        items.push({label:topic.closed?'Открыть топик':'Закрыть топик',run:()=>{if(confirm(topic.closed?'Открыть топик?':'Закрыть топик?'))void mutateTopic('close',{enabled:!topic.closed,confirm:true});}});
+      }
+      openMenu(topic.title,items);
+    });
+    toolbar.append(field,action('Найти',()=>{editingSearch=true;void load(true);}),action('Обновить',()=>load(true)),readButton,menuAction);
+    field.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();editingSearch=true;void load(true);}};
+    more.hidden=true;body.append(toolbar,more,list);
+    composer.append(replyNote,cancelReply,box,attachment,note,clearAttachment,sendButton);
+    function syncCompose(){
+      const locked=topic.closed||topic.hidden||sending;
+      for(const node of [box,attachment,sendButton,clearAttachment,cancelReply])node.disabled=locked;
+      if(topic.closed||topic.hidden)note.textContent='Топик закрыт или скрыт. Отправка отключена.';
+    }
+    function render(){
+      const nodes=[];
+      for(const m of [...entries.values()].sort((a,b)=>a.id-b.id)){
+        const node=el('div',undefined,'nt-message'+(m.out?' out':''));
+        node.dataset.messageId=String(m.id);
+        if(!m.out&&m.sender_name)node.append(el('div',m.sender_name,'nt-sender'));
+        if(m.reply_to&&m.reply_to!==topic.id)node.append(el('div','Ответ на сообщение #'+m.reply_to,'nt-meta'));
+        node.append(el('div',String(m.text||''),'nt-text'));
+        if(m.attachment){
+          node.append(action('Скачать '+String(m.attachment.name||'файл'),async()=>{
+            try{
+              const r=await forumCall(group,'download',{topic_id:topic.id,message_id:m.id});
+              if(!forumAlive(state))return;
+              if(typeof r.base64!=='string'||r.base64.length>Math.ceil(MAX_FILE/3)*4)throw Error('Некорректное вложение.');
+              const raw=atob(r.base64),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
+              if(bytes.length>MAX_FILE)throw Error('Файл слишком большой.');
+              const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'})),link=el('a');
+              link.href=url;link.download=String(r.name||'file');link.click();URL.revokeObjectURL(url);
+            }catch(e){if(forumAlive(state))report(e);}
+          }));
+        }
+        if(m.reactions?.length)node.append(el('div',m.reactions.map(r=>r.emoji+' '+r.count).join('  '),'nt-meta'));
+        const controls=el('div',undefined,'nt-row');
+        if(!topic.closed&&!topic.hidden)controls.append(action('Ответить',()=>{replyId=m.id;replyNote.textContent='Ответ: '+String(m.text||m.attachment?.name||'Сообщение').slice(0,100);cancelReply.hidden=false;box.focus();}));
+        controls.append(action('Реакция',()=>openMenu('Реакции',['👍','❤️','😂','🔥','👎',''].map(emoji=>({label:emoji||'Убрать реакцию',run:()=>mutateTopic('react',{message_id:m.id,emoji})})))));
+        controls.append(action(m.pinned?'Открепить':'Закрепить',()=>{if(confirm(m.pinned?'Открепить сообщение?':'Закрепить сообщение?'))void mutateTopic('pin_message',{message_id:m.id,enabled:!m.pinned,confirm:true});}));
+        node.append(controls,el('div',timeLabel(m.date),'nt-meta'));nodes.push(node);
+      }
+      list.replaceChildren(...nodes);
+    }
+    async function load(reset,merge=false){
+      if(loading||!forumAlive(state))return;
+      loading=true;more.disabled=true;
+      try{
+        if(reset){query=field.value.trim();if(!merge)cursor=0;}
+        const r=await forumCall(group,'history',{topic_id:topic.id,offset:reset?0:cursor,query});
+        if(!forumAlive(state))return;
+        if(r.topic?.id!==topic.id||!Array.isArray(r.messages))throw Error('Топик не подтверждён.');
+        topic=r.topic;title.textContent=topic.title;syncCompose();
+        if(reset&&!merge)entries.clear();
+        for(const m of r.messages)if(Number.isSafeInteger(m.id)&&m.id>0)entries.set(m.id,m);
+        if(!merge||!cursor)cursor=r.next_offset||0;
+        more.hidden=!cursor;render();status.textContent=entries.size?'':'Сообщений нет.';
+      }catch(e){if(forumAlive(state))report(e);}finally{loading=false;more.disabled=false;}
+    }
+    async function mutateTopic(action,args){
+      if(!forumAlive(state)||sending)return;
+      try{
+        const r=await forumCall(group,action,{topic_id:topic.id,...args});
+        if(!forumAlive(state))return;
+        if(r.ok!==true)throw Error('Telegram не подтвердил действие.');
+        await load(true);
+      }catch(e){if(forumAlive(state))report(e);}
+    }
+    async function sendTopic(){
+      if(!forumAlive(state)||sending||topic.closed||topic.hidden||offlineNow)return;
+      if(!selectedFile&&!box.value.trim())return;
+      if(selectedFile&&replyId!==null){status.textContent='Для вложения сначала отмени ответ: файл будет отправлен в текущий топик.';return;}
+      const text=box.value,file=selectedFile,reply=replyId;
+      if(file&&text.length>1024){status.textContent='Подпись к файлу — не более 1024 символов.';return;}
+      sending=true;syncCompose();status.textContent='Отправка…';
+      try{
+        const payload=file?{topic_id:topic.id,text,name:file.name,base64:await forumFileBase64(file)}:{topic_id:topic.id,text,...(reply?{reply_to:reply}:{})};
+        if(!forumAlive(state))return;
+        const signature=JSON.stringify([file?'upload':'send',payload]);
+        let pending=forumPending.get(key);
+        if(pending&&pending.signature!==signature)throw Error('Предыдущая отправка не подтверждена. Верни исходный текст или файл для безопасного повтора.');
+        if(!pending){
+          pending={signature,id:Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('')};
+          forumPending.set(key,pending);
+        }
+        const r=await forumCall(group,file?'upload':'send',{...payload,request_id:pending.id});
+        if(r.ok!==true)throw Error('Telegram не подтвердил отправку.');
+        forumPending.delete(key);
+        if(forumDrafts.get(key)===text)forumDrafts.delete(key);
+        if(!forumAlive(state))return;
+        if(box.value===text)box.value='';updateDraft();replyId=null;replyNote.textContent='';cancelReply.hidden=true;
+        selectedFile=null;attachment.value='';note.textContent='';field.value='';editingSearch=false;
+        await load(true);
+      }catch(e){if(forumAlive(state))report(e);}
+      finally{sending=false;if(forumAlive(state))syncCompose();}
+    }
+    state.refresh=()=>{if(!sending&&!editingSearch&&!field.value.trim()&&!selectedFile)void load(true,true);};
+    syncCompose();await load(true);
   }
   const nativeOwner=window.NPCoreAndroidUid;
   function notifyNavigation(){document.dispatchEvent(new Event('np-android-telegram-navigation'));}
@@ -2447,13 +2658,13 @@
     if(dialog.open&&mode==='chat'&&peer===id){applyNativePeerAction(operation,epoch,id);return true;}
     pendingNativePeer={id,operation};
     if(!dialog.open)open();
-    else if(mode==='chat')void showList();
+    else if(mode==='chat'||mode==='forum'||mode==='topic')void showList();
     else if(mode==='list'&&listRequest===null)void consumeNativePeer();
     return true;
   };
-  window.NPCoreTelegramBack=()=>{if(!dialog.open)return false;if(viewer){closeViewer();return true;}if(menu){closeMenu();return true;}if(!searchBar.hidden){toggleSearch();return true;}if(mode==='list'||mode==='link')dialog.close();else showList();return true;};
+  window.NPCoreTelegramBack=()=>{if(!dialog.open)return false;if(viewer){closeViewer();return true;}if(menu){closeMenu();return true;}if(!searchBar.hidden){toggleSearch();return true;}if(mode==='list'||mode==='link')dialog.close();else forumBack();return true;};
   dialog.addEventListener('cancel',e=>{if(viewer||menu||!searchBar.hidden||(mode!=='list'&&mode!=='link')){e.preventDefault();window.NPCoreTelegramBack();}});
-  dialog.addEventListener('close',()=>{selfPresence=undefined;selfPresenceAt=0;pendingNativePeer=null;rememberPosition();clearTimeout(positionTimer);restoringPosition=false;cancelLocalUpload();clearDelivery();clearTimeout(linkTimer);linkTimer=null;clearTimeout(linkExpiryTimer);linkExpiryTimer=null;linkVisibility=null;if(userChats&&linkPending){linkPending=false;void rpc('link_cancel').catch(()=>{});}stopGlobalSearch?.();stopGlobalSearch=null;flushDrafts();draftsLoaded=false;offlinePanel?.remove();offlinePanel=null;offlineButton=null;filterBar?.remove();filterBar=null;folderBar?.remove();folderBar=null;epoch++;cancelScopedReads();clearInterval(timer);clearInterval(activityTimer);activityTimer=null;activityRequest=null;chatActivity=null;activityUntil=0;stopWatch();clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();releaseLocalPreview();clearMedia();closeMenu();rows.clear();drafts.clear();selection.clear();albumFiles=[];selectedFile=null;recordedKind=null;forceDocument=false;body.replaceChildren();composer.replaceChildren();clearAvatars();chatRows.clear();currentChat=null;status.textContent='';mode='';peer=null;notifyNavigation();});
+  dialog.addEventListener('close',()=>{forumState=null;forumGroup=null;forumDrafts.clear();forumPending.clear();selfPresence=undefined;selfPresenceAt=0;pendingNativePeer=null;rememberPosition();clearTimeout(positionTimer);restoringPosition=false;cancelLocalUpload();clearDelivery();clearTimeout(linkTimer);linkTimer=null;clearTimeout(linkExpiryTimer);linkExpiryTimer=null;linkVisibility=null;if(userChats&&linkPending){linkPending=false;void rpc('link_cancel').catch(()=>{});}stopGlobalSearch?.();stopGlobalSearch=null;flushDrafts();draftsLoaded=false;offlinePanel?.remove();offlinePanel=null;offlineButton=null;filterBar?.remove();filterBar=null;folderBar?.remove();folderBar=null;epoch++;cancelScopedReads();clearInterval(timer);clearInterval(activityTimer);activityTimer=null;activityRequest=null;chatActivity=null;activityUntil=0;stopWatch();clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();releaseLocalPreview();clearMedia();closeMenu();rows.clear();drafts.clear();selection.clear();albumFiles=[];selectedFile=null;recordedKind=null;forceDocument=false;body.replaceChildren();composer.replaceChildren();clearAvatars();chatRows.clear();currentChat=null;status.textContent='';mode='';peer=null;notifyNavigation();});
   window.NPCoreTelegramSuspendRecording=()=>{stopRecording();if(recordedKind)clearFile();};
   document.addEventListener('visibilitychange',()=>{linkVisibility?.();if(document.hidden){pendingNativePeer=null;rememberPosition();cancelScopedReads();cancelLocalUpload();closeViewer();stopGlobalSearch?.();stopWatch();window.NPCoreTelegramSuspendRecording();flushDrafts();}else if(dialog.open){dirty=true;showConnection();if(connectionLost)recoverConnection();else{refreshLive();startWatch();}for(const [node,chat] of avatarObserved)if(node.dataset.avatarVisible==='1')queueAvatar(node,chat);}});
   const entry=action('',open);entry.classList.add('nt-entry');entry.id='np-android-telegram-entry';
