@@ -228,6 +228,7 @@ final class NativePrivacy {
                     if(!wanted)new OfflineStore(activity).disable();
                     TodayWidget.clear(activity);
                     TodayWidget.refresh(activity);
+                    ReminderNotifyJob.privacyChanged(activity);
                     captureChanged.run();
                 }
                 if (resumed) showSettings();
