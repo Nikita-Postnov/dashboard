@@ -30,6 +30,7 @@ public final class ReminderNotifyJob extends JobService {
     private static final String CHANNEL="npcore-reminders", PREFIX="npcore-reminder-", ACTION="ru.npcore.app.REMINDER_DONE";
     private static final String[] KEYS={"id","scheduled","message","revision"};
     private static long epoch;
+    private static final java.util.concurrent.atomic.AtomicBoolean FETCHING=new java.util.concurrent.atomic.AtomicBoolean();
     private final ConcurrentHashMap<JobParameters,Boolean> running=new ConcurrentHashMap<>();
     private static SharedPreferences prefs(Context c){return c.getSharedPreferences("reminder-notify",Context.MODE_PRIVATE);}
     static boolean enabled(Context c){return prefs(c).getBoolean("enabled",false);}
@@ -59,15 +60,15 @@ public final class ReminderNotifyJob extends JobService {
     }
     private static void clearNotices(Context c){
         NotificationManager nm=c.getSystemService(NotificationManager.class);
-        if(nm!=null)for(android.service.notification.StatusBarNotification n:nm.getActiveNotifications())
-            if(n.getId()==NOTICE&&n.getTag()!=null&&n.getTag().startsWith(PREFIX))nm.cancel(n.getTag(),NOTICE);
+        try{if(nm!=null)for(android.service.notification.StatusBarNotification n:nm.getActiveNotifications())
+            if(n.getId()==NOTICE&&n.getTag()!=null&&n.getTag().startsWith(PREFIX))nm.cancel(n.getTag(),NOTICE);}catch(RuntimeException ignored){}
     }
     static synchronized void disable(Context c){
         epoch++;
-        prefs(c).edit().clear().commit();
-        JobScheduler js=c.getSystemService(JobScheduler.class);
+        try{prefs(c).edit().clear().commit();}catch(RuntimeException ignored){}
+        try{JobScheduler js=c.getSystemService(JobScheduler.class);
         if(js!=null)for(JobInfo j:js.getAllPendingJobs())
-            if(j.getId()==PERIODIC||j.getId()==IMMEDIATE||j.getId()>=ACTION_MIN&&j.getId()<=ACTION_MAX)js.cancel(j.getId());
+            if(j.getId()==PERIODIC||j.getId()==IMMEDIATE||j.getId()>=ACTION_MIN&&j.getId()<=ACTION_MAX)js.cancel(j.getId());}catch(RuntimeException ignored){}
         clearNotices(c);
     }
     static synchronized void privacyChanged(Context c){
@@ -152,6 +153,7 @@ public final class ReminderNotifyJob extends JobService {
     @Override public boolean onStartJob(JobParameters p){
         if(!allowed(this))return false;
         final boolean action=p.getJobId()>=ACTION_MIN&&p.getJobId()<=ACTION_MAX;
+        if(!action&&!FETCHING.compareAndSet(false,true))return false;
         final long ticket;
         synchronized(ReminderNotifyJob.class){ticket=epoch;}
         running.put(p,Boolean.TRUE);
@@ -193,6 +195,7 @@ public final class ReminderNotifyJob extends JobService {
             }catch(Exception e){
                 if(action)toast(this,"Нет подтверждения сервера. Проверь связь и повтори действие.");else retry=true;
             }finally{
+                if(!action)FETCHING.set(false);
                 if(running.remove(p)!=null)try{jobFinished(p,retry&&!action&&enabled(this));}catch(RuntimeException ignored){}
             }
         },"npcore-reminder-notify").start();
