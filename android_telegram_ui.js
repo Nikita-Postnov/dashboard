@@ -518,7 +518,7 @@
     if(scoped)scopedControllers.add(controller);
     const relay=()=>controller.abort();
     if(signal?.aborted)controller.abort();else signal?.addEventListener('abort',relay,{once:true});
-    const limit=op==='watch'?45000:op==='transcribe'||op==='upload'||op==='album'?120000:35000;
+    const limit=op==='watch'?45000:op==='transcribe'||op==='upload'||op==='album'||op==='forum'&&args.action==='upload'?120000:35000;
     let timedOut=false,timeout,abortListener;
     try{
       const interrupted=new Promise((_,reject)=>{
@@ -643,7 +643,7 @@
     if(mode==='chat')resizeComposer();
   }
   function change(next){
-    rememberPosition();clearTimeout(positionTimer);restoringPosition=false;cancelLocalUpload();clearDelivery();
+    clearForumPreview();rememberPosition();clearTimeout(positionTimer);restoringPosition=false;cancelLocalUpload();clearDelivery();
     outgoingFailure=null;
     clearTimeout(linkTimer);linkTimer=null;clearTimeout(linkExpiryTimer);linkExpiryTimer=null;linkVisibility=null;
     stopGlobalSearch?.();stopGlobalSearch=null;cancelScopedReads();flushDrafts();epoch++;clearMedia();closeMenu();clearTimeout(olderTimer);clearTimeout(highlightTimer);mode=next;dialog.dataset.mode=next;peer=null;currentChat=null;
@@ -2391,7 +2391,8 @@
     void pollActivity();
     history({replace:true}).then(async()=>{if(!active(g))return;try{if(targetId)await jumpTo(targetId);else if(jumpUnread)await firstUnread();else if(saved)await restorePosition(g,p,saved);}finally{if(active(g))restoringPosition=false;}});
   }
-  let forumGroup=null,forumState=null,forumDrafts=new Map(),forumPending=new Map();
+  let forumGroup=null,forumState=null,forumDrafts=new Map(),forumPending=new Map(),forumPreviewUrl=null;
+  function clearForumPreview(){if(forumPreviewUrl){URL.revokeObjectURL(forumPreviewUrl);forumPreviewUrl=null;}}
   function forumBack(){
     if(mode==='topic'&&forumGroup){void showForum(forumGroup);return;}
     void showList();
@@ -2466,28 +2467,68 @@
       reader.readAsDataURL(file);
     });
   }
-  async function showTopic(group,initial,manage){
+  async function showTopic(group,initial,manage,notice=null){
     const gen=change('topic');
     forumHeader(gen,group,initial);
     const state=forumState,key=group.peer_id+':'+initial.id;
-    let topic=initial,cursor=0,query='',replyId=null,selectedFile=null,loading=false,sending=false,editingSearch=false;
+    let topic=initial,cursor=0,query='',replyId=null,selectedFile=null,captureKind=null,loading=false,sending=false,editingSearch=false;
     const entries=new Map(),toolbar=el('div',undefined,'nt-row nt-item'),field=forumField('Поиск по топику'),
       list=el('div',undefined,'nt-chat'),more=action('Предыдущие сообщения',()=>load(false));
     const box=el('textarea');box.className='nt-input';box.rows=2;box.maxLength=4096;box.placeholder='Сообщение в топик';
     box.value=forumDrafts.get(key)||'';
     const attachment=el('input');attachment.type='file';attachment.setAttribute('aria-label','Вложение в топик');
-    const note=el('div','','nt-meta'),replyNote=el('div','','nt-meta');
+    const note=el('div','','nt-meta'),replyNote=el('div','','nt-meta'),preview=el('div',undefined,'nt-attachment');
     const updateDraft=()=>{if(box.value)forumDrafts.set(key,box.value);else forumDrafts.delete(key);};
     box.addEventListener('input',updateDraft);
     const cancelReply=action('Отменить ответ',()=>{replyId=null;replyNote.textContent='';cancelReply.hidden=true;});
     cancelReply.hidden=true;
     attachment.onchange=()=>{
-      const file=attachment.files?.[0];selectedFile=null;
+      const file=attachment.files?.[0];selectedFile=null;captureKind=null;preview.replaceChildren();clearForumPreview();
       if(file&&file.size>0&&file.size<=MAX_FILE){selectedFile=file;note.textContent=file.name;}
       else{attachment.value='';note.textContent=file?'Файл превышает 8 МБ или пуст.':'';}
     };
-    const clearAttachment=action('Убрать вложение',()=>{selectedFile=null;attachment.value='';note.textContent='';});
+    const clearAttachment=action('Убрать вложение',()=>{selectedFile=null;captureKind=null;preview.replaceChildren();clearForumPreview();attachment.value='';note.textContent='';});
     const sendButton=action('Отправить в топик',sendTopic);
+    const audio=action('Записать голосовое',()=>recordTopic('audio')),video=action('Записать видео',()=>recordTopic('video'));
+    audio.hidden=video.hidden=!nativeRecording;
+    async function recordTopic(kind){
+      if(!forumAlive(state)||recordRequest||sending||selectedFile||topic.closed||topic.hidden)return;
+      let permission;
+      try{permission=prompt('NPCore:media-permissions:v1',kind);}catch(_){}
+      if(permission!=='ok'){status.textContent='Разреши микрофон или камеру и повтори запись.';return;}
+      const request={kind,nativeId:null};recordRequest=request;syncCompose();
+      const valid=()=>forumAlive(state)&&recordRequest===request;
+      try{
+        const answer=nativeRecordCommand('begin:'+kind);
+        if(!/^ok:[a-f0-9-]{36}$/.test(answer||''))throw Error('Не удалось начать запись.');
+        request.nativeId=answer.slice(3);
+        let result;
+        while(valid()){
+          result=nativeRecordCommand('state:'+request.nativeId);
+          if(result!=='pending'&&result!=='recording')break;
+          await new Promise(resolve=>setTimeout(resolve,150));
+        }
+        if(!valid()||result==='cancelled'||result===null)return;
+        if(!/^ready:\d+$/.test(result||''))throw Error('Не удалось завершить запись.');
+        const size=Number(result.slice(6)),chunk=48*1024;
+        if(!Number.isSafeInteger(size)||size<=0||size>MAX_FILE)throw Error('Размер записи недопустим.');
+        const bytes=new Uint8Array(size);
+        for(let offset=0;offset<size;offset+=chunk){
+          if(!valid())return;
+          const data=atob(nativeRecordCommand('read:'+request.nativeId+':'+offset)||'');
+          if(data.length!==Math.min(chunk,size-offset))throw Error('Не удалось прочитать запись.');
+          for(let i=0;i<data.length;i++)bytes[offset+i]=data.charCodeAt(i);
+          if(offset&&offset%(chunk*8)===0)await new Promise(resolve=>setTimeout(resolve,0));
+        }
+        if(!valid())return;
+        selectedFile=new File([bytes],kind==='audio'?'voice.m4a':'video.mp4',{type:kind==='audio'?'audio/mp4':'video/mp4'});
+        captureKind=kind;clearForumPreview();forumPreviewUrl=URL.createObjectURL(selectedFile);
+        const media=el(kind==='audio'?'audio':'video');media.src=forumPreviewUrl;media.controls=true;media.preload='metadata';
+        preview.replaceChildren(media);
+        note.textContent='Запись готова. Проверь и нажми «Отправить в топик».';
+      }catch(e){if(valid())status.textContent=e.message;}
+      finally{if(request.nativeId)try{nativeRecordCommand('cancel:'+request.nativeId);}catch(_){}if(recordRequest===request)recordRequest=null;if(forumAlive(state))syncCompose();}
+    }
     const readButton=action('Отметить топик прочитанным',async()=>{
       if(!forumAlive(state)||privacy.read_lock){status.textContent='Отметки прочтения отключены.';return;}
       if(!Number.isSafeInteger(topic.last_id)||topic.last_id<=0||!confirm('Отметить прочитанным только этот топик?'))return;
@@ -2508,10 +2549,11 @@
     toolbar.append(field,action('Найти',()=>{editingSearch=true;void load(true);}),action('Обновить',()=>load(true)),readButton,menuAction);
     field.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();editingSearch=true;void load(true);}};
     more.hidden=true;body.append(toolbar,more,list);
-    composer.append(replyNote,cancelReply,box,attachment,note,clearAttachment,sendButton);
+    composer.append(replyNote,cancelReply,box,attachment,note,preview,clearAttachment,audio,video,sendButton);
     function syncCompose(){
-      const locked=topic.closed||topic.hidden||sending;
-      for(const node of [box,attachment,sendButton,clearAttachment,cancelReply])node.disabled=locked;
+      const locked=topic.closed||topic.hidden||sending||Boolean(recordRequest);
+      for(const node of [box,attachment,sendButton,clearAttachment,cancelReply,audio,video])node.disabled=locked;
+      audio.disabled=video.disabled=locked||Boolean(selectedFile);
       if(topic.closed||topic.hidden)note.textContent='Топик закрыт или скрыт. Отправка отключена.';
     }
     function render(){
@@ -2572,16 +2614,18 @@
       if(!forumAlive(state)||sending||topic.closed||topic.hidden||offlineNow)return;
       if(!selectedFile&&!box.value.trim())return;
       if(selectedFile&&replyId!==null){status.textContent='Для вложения сначала отмени ответ: файл будет отправлен в текущий топик.';return;}
-      const text=box.value,file=selectedFile,reply=replyId;
+      const text=box.value,file=selectedFile,reply=replyId,capture=captureKind;
+      if(capture==='video'&&text.trim()){status.textContent='Видеосообщение отправляется без подписи.';return;}
       if(file&&text.length>1024){status.textContent='Подпись к файлу — не более 1024 символов.';return;}
       sending=true;syncCompose();status.textContent='Отправка…';
       try{
-        const payload=file?{topic_id:topic.id,text,name:file.name,base64:await forumFileBase64(file)}:{topic_id:topic.id,text,...(reply?{reply_to:reply}:{})};
+        const payload=file?{topic_id:topic.id,text,name:file.name,base64:await forumFileBase64(file),...(capture?{capture}:{})}:{topic_id:topic.id,text,...(reply?{reply_to:reply}:{})};
         if(!forumAlive(state))return;
         const signature=JSON.stringify([file?'upload':'send',payload]);
         let pending=forumPending.get(key);
         if(pending&&pending.signature!==signature)throw Error('Предыдущая отправка не подтверждена. Верни исходный текст или файл для безопасного повтора.');
         if(!pending){
+          if(forumPending.size>=4)throw Error('Слишком много неподтверждённых отправок. Проверь историю.');
           pending={signature,id:Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('')};
           forumPending.set(key,pending);
         }
@@ -2591,13 +2635,21 @@
         if(forumDrafts.get(key)===text)forumDrafts.delete(key);
         if(!forumAlive(state))return;
         if(box.value===text)box.value='';updateDraft();replyId=null;replyNote.textContent='';cancelReply.hidden=true;
-        selectedFile=null;attachment.value='';note.textContent='';field.value='';editingSearch=false;
+        selectedFile=null;captureKind=null;preview.replaceChildren();clearForumPreview();attachment.value='';note.textContent='';field.value='';editingSearch=false;
         await load(true);
       }catch(e){if(forumAlive(state))report(e);}
       finally{sending=false;if(forumAlive(state))syncCompose();}
     }
-    state.refresh=()=>{if(!sending&&!editingSearch&&!field.value.trim()&&!selectedFile)void load(true,true);};
+    state.refresh=()=>{if(!sending&&!editingSearch&&!field.value.trim()&&!selectedFile&&!recordRequest)void load(true,true);};
     syncCompose();await load(true);
+    if(!forumAlive(state)||!notice)return;
+    if(notice.operation==='reply'&&!topic.closed&&!topic.hidden)box.focus();
+    else if(notice.operation==='read'){
+      if(privacy.read_lock){status.textContent='Отметки прочтения отключены.';return;}
+      openMenu('Прочитать сообщения этого топика до уведомления?',[{label:'Подтвердить прочтение',run:()=>mutateTopic('read',{message_id:notice.message,confirm:true})}]);
+    }else if(notice.operation==='mute'){
+      openMenu('Отключить уведомления только этого топика?',[{label:'Отключить уведомления топика',run:()=>mutateTopic('mute',{enabled:true,confirm:true})}]);
+    }
   }
   const nativeOwner=window.NPCoreAndroidUid;
   function notifyNavigation(){document.dispatchEvent(new Event('np-android-telegram-navigation'));}
@@ -2646,7 +2698,15 @@
       if(!active(g)||mode!=='list'||busy||recording||recordRequest||preparingUpload||selectedFile||editing||viewer||menu)return;
       const chat=catalog.find(c=>c.peer_id===request.id);
       if(!chat||!selected.some(c=>c.peer_id===request.id)){status.textContent='Чат больше не выбран в NPCore.';return;}
+      if(request.topic){
+        if(!chat.forum||!forumAvailable){status.textContent='Топик недоступен.';return;}
+        const r=await forumCall(chat,'resolve',{topic_id:request.topic,message_id:request.message});
+        if(!active(g)||mode!=='list')return;
+        if(r.topic?.id!==request.topic){status.textContent='Топик больше недоступен.';return;}
+        await showTopic(chat,r.topic,r.manage===true,request);return;
+      }
       showChat(chat);
+      if(chat.forum){if(request.operation!=='open')status.textContent='Выбери нужный топик.';return;}
       applyNativePeerAction(request.operation,epoch,request.id);
     }catch(e){if(active(g))report(e);}
   }
@@ -2662,9 +2722,20 @@
     else if(mode==='list'&&listRequest===null)void consumeNativePeer();
     return true;
   };
+  window.NPCoreTelegramOpenTopic=(data,operation='open')=>{
+    if(!data||typeof data.peer!=='string'||!/^-[1-9][0-9]{0,18}$/.test(data.peer)||!Number.isSafeInteger(data.topic)||data.topic<1||data.topic>2147483647||!Number.isSafeInteger(data.message)||data.message<1||data.message>2147483647)return false;
+    if(window.NPCoreAndroidUid!==nativeOwner||document.hidden||!['open','reply','read','mute'].includes(operation)||pendingNativePeer||busy||recording||recordRequest||preparingUpload||selectedFile||editing||viewer||menu||mode==='link'||mode==='settings'||mode==='global')return false;
+    if(document.querySelector('.modal-overlay.show,.workspace-sheet,#workspace-sheet,#records-sheet,#attach-lightbox'))return false;
+    if(mode==='topic'&&forumState?.refresh&&forumDrafts.size)return false;
+    pendingNativePeer={id:data.peer,topic:data.topic,message:data.message,operation};
+    if(!dialog.open)open();
+    else if(mode==='list'&&listRequest===null)void consumeNativePeer();
+    else if(mode!=='list')void showList();
+    return true;
+  };
   window.NPCoreTelegramBack=()=>{if(!dialog.open)return false;if(viewer){closeViewer();return true;}if(menu){closeMenu();return true;}if(!searchBar.hidden){toggleSearch();return true;}if(mode==='list'||mode==='link')dialog.close();else forumBack();return true;};
   dialog.addEventListener('cancel',e=>{if(viewer||menu||!searchBar.hidden||(mode!=='list'&&mode!=='link')){e.preventDefault();window.NPCoreTelegramBack();}});
-  dialog.addEventListener('close',()=>{forumState=null;forumGroup=null;forumDrafts.clear();forumPending.clear();selfPresence=undefined;selfPresenceAt=0;pendingNativePeer=null;rememberPosition();clearTimeout(positionTimer);restoringPosition=false;cancelLocalUpload();clearDelivery();clearTimeout(linkTimer);linkTimer=null;clearTimeout(linkExpiryTimer);linkExpiryTimer=null;linkVisibility=null;if(userChats&&linkPending){linkPending=false;void rpc('link_cancel').catch(()=>{});}stopGlobalSearch?.();stopGlobalSearch=null;flushDrafts();draftsLoaded=false;offlinePanel?.remove();offlinePanel=null;offlineButton=null;filterBar?.remove();filterBar=null;folderBar?.remove();folderBar=null;epoch++;cancelScopedReads();clearInterval(timer);clearInterval(activityTimer);activityTimer=null;activityRequest=null;chatActivity=null;activityUntil=0;stopWatch();clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();releaseLocalPreview();clearMedia();closeMenu();rows.clear();drafts.clear();selection.clear();albumFiles=[];selectedFile=null;recordedKind=null;forceDocument=false;body.replaceChildren();composer.replaceChildren();clearAvatars();chatRows.clear();currentChat=null;status.textContent='';mode='';peer=null;notifyNavigation();});
+  dialog.addEventListener('close',()=>{clearForumPreview();forumState=null;forumGroup=null;forumDrafts.clear();forumPending.clear();selfPresence=undefined;selfPresenceAt=0;pendingNativePeer=null;rememberPosition();clearTimeout(positionTimer);restoringPosition=false;cancelLocalUpload();clearDelivery();clearTimeout(linkTimer);linkTimer=null;clearTimeout(linkExpiryTimer);linkExpiryTimer=null;linkVisibility=null;if(userChats&&linkPending){linkPending=false;void rpc('link_cancel').catch(()=>{});}stopGlobalSearch?.();stopGlobalSearch=null;flushDrafts();draftsLoaded=false;offlinePanel?.remove();offlinePanel=null;offlineButton=null;filterBar?.remove();filterBar=null;folderBar?.remove();folderBar=null;epoch++;cancelScopedReads();clearInterval(timer);clearInterval(activityTimer);activityTimer=null;activityRequest=null;chatActivity=null;activityUntil=0;stopWatch();clearTimeout(olderTimer);clearTimeout(highlightTimer);stopRecording();releaseLocalPreview();clearMedia();closeMenu();rows.clear();drafts.clear();selection.clear();albumFiles=[];selectedFile=null;recordedKind=null;forceDocument=false;body.replaceChildren();composer.replaceChildren();clearAvatars();chatRows.clear();currentChat=null;status.textContent='';mode='';peer=null;notifyNavigation();});
   window.NPCoreTelegramSuspendRecording=()=>{stopRecording();if(recordedKind)clearFile();};
   document.addEventListener('visibilitychange',()=>{linkVisibility?.();if(document.hidden){pendingNativePeer=null;rememberPosition();cancelScopedReads();cancelLocalUpload();closeViewer();stopGlobalSearch?.();stopWatch();window.NPCoreTelegramSuspendRecording();flushDrafts();}else if(dialog.open){dirty=true;showConnection();if(connectionLost)recoverConnection();else{refreshLive();startWatch();}for(const [node,chat] of avatarObserved)if(node.dataset.avatarVisible==='1')queueAvatar(node,chat);}});
   const entry=action('',open);entry.classList.add('nt-entry');entry.id='np-android-telegram-entry';
