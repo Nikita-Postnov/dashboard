@@ -2394,7 +2394,7 @@
   let forumGroup=null,forumState=null,forumDrafts=new Map(),forumPending=new Map(),forumPreviewUrl=null;
   function clearForumPreview(){if(forumPreviewUrl){URL.revokeObjectURL(forumPreviewUrl);forumPreviewUrl=null;}}
   function forumBack(){
-    if(mode==='topic'&&forumGroup){void showForum(forumGroup);return;}
+    if(mode==='topic'&&forumGroup){if(forumState?.blocked?.()){status.textContent='Заверши отправку или убери вложение перед выходом.';return;}void showForum(forumGroup);return;}
     void showList();
   }
   function forumCall(group,action,args={}){
@@ -2572,8 +2572,7 @@
               if(typeof r.base64!=='string'||r.base64.length>Math.ceil(MAX_FILE/3)*4)throw Error('Некорректное вложение.');
               const raw=atob(r.base64),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
               if(bytes.length>MAX_FILE)throw Error('Файл слишком большой.');
-              const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'})),link=el('a');
-              link.href=url;link.download=String(r.name||'file');link.click();URL.revokeObjectURL(url);
+              saveBytes(bytes,String(r.name||'file'));
             }catch(e){if(forumAlive(state))report(e);}
           }));
         }
@@ -2640,6 +2639,7 @@
       }catch(e){if(forumAlive(state))report(e);}
       finally{sending=false;if(forumAlive(state))syncCompose();}
     }
+    state.blocked=()=>Boolean(sending||selectedFile||recordRequest);
     state.refresh=()=>{if(!sending&&!editingSearch&&!field.value.trim()&&!selectedFile&&!recordRequest)void load(true,true);};
     syncCompose();await load(true);
     if(!forumAlive(state)||!notice)return;
@@ -2714,7 +2714,7 @@
     if(window.NPCoreAndroidUid!==nativeOwner||typeof id!=='string'||!/^-?[1-9][0-9]{0,18}$/.test(id)||document.hidden||!['open','reply','read','mute'].includes(operation))return false;
     if(document.querySelector('.modal-overlay.show,.workspace-sheet,#workspace-sheet,#records-sheet,#attach-lightbox'))return false;
     if(dialog.open&&(busy||recording||recordRequest||preparingUpload||selectedFile||editing||viewer||menu||mode==='link'||mode==='settings'||mode==='global'))return false;
-    if(pendingNativePeer)return false;
+    if(pendingNativePeer||(mode==='topic'&&(forumState?.blocked?.()||forumDrafts.size)))return false;
     if(dialog.open&&mode==='chat'&&peer===id){applyNativePeerAction(operation,epoch,id);return true;}
     pendingNativePeer={id,operation};
     if(!dialog.open)open();
@@ -2726,7 +2726,7 @@
     if(!data||typeof data.peer!=='string'||!/^-[1-9][0-9]{0,18}$/.test(data.peer)||!Number.isSafeInteger(data.topic)||data.topic<1||data.topic>2147483647||!Number.isSafeInteger(data.message)||data.message<1||data.message>2147483647)return false;
     if(window.NPCoreAndroidUid!==nativeOwner||document.hidden||!['open','reply','read','mute'].includes(operation)||pendingNativePeer||busy||recording||recordRequest||preparingUpload||selectedFile||editing||viewer||menu||mode==='link'||mode==='settings'||mode==='global')return false;
     if(document.querySelector('.modal-overlay.show,.workspace-sheet,#workspace-sheet,#records-sheet,#attach-lightbox'))return false;
-    if(mode==='topic'&&forumState?.refresh&&forumDrafts.size)return false;
+    if(mode==='topic'&&(forumState?.blocked?.()||forumDrafts.size))return false;
     pendingNativePeer={id:data.peer,topic:data.topic,message:data.message,operation};
     if(!dialog.open)open();
     else if(mode==='list'&&listRequest===null)void consumeNativePeer();
