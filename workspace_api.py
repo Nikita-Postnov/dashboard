@@ -140,9 +140,13 @@ def register(app, env):
             if any(isinstance(value, list) for value in data.values()):
                 env['_todos_container'](data, env['_ADMIN_USER_ID'])
             return env['_todos_container'](data, owner)
+        extra = {}
+        if kind == 'todo' and record.get('plan_day'):
+            import record_trash
+            extra['next_todo_id'] = lambda ids: record_trash.next_todo_id(env['DB_PATH'], uid, ids)
         result = await asyncio.to_thread(record_attachments.create_json,
             env['_NOTES_PATH'] if kind == 'note' else env['_TODOS_PATH'], env['_ATTACH_DIR'],
-            uid, record, [], created_at, env['_note_owned'], env['_next_note_id'], container)
+            uid, record, [], created_at, env['_note_owned'], env['_next_note_id'], container, **extra)
         if kind == 'todo' and record.get('plan_day'):
             # Reuse the task reminder reconciliation and stable record identity.
             saved = await asyncio.to_thread(env['_record_features'].get, uid, 'todo', result['id'])

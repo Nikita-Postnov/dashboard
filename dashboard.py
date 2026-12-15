@@ -8130,6 +8130,7 @@ async def api_todo_update(todo_id: int, payload: dict, request: Request = None):
         return JSONResponse({"ok": False, "conflict": True, "error": "План изменён на другом устройстве"}, status_code=409)
     if "expected_subtasks" in payload and payload["expected_subtasks"] != found_todo.get("subtasks", []):
         return JSONResponse({"ok": False, "conflict": True, "error": "Шаги уже изменились. Черновик сохранён"}, status_code=409)
+    previous_deadline = found_todo.get("deadline_at")
     found_todo.update(planning)
     found_todo.setdefault("record_uid", __import__("uuid").uuid4().hex)
     found_todo["text"] = text
@@ -8142,7 +8143,10 @@ async def api_todo_update(todo_id: int, payload: dict, request: Request = None):
             cont[new_list] = []
         cont[new_list].append(found_todo)
     _write_json(_TODOS_PATH, data)
-    _todo_sync_reminder(_uid, found_todo)
+    if not (found_todo.get("plan_day") and not found_todo.get("done")
+            and type(previous_deadline) is int and previous_deadline <= int(time.time())
+            and found_todo.get("deadline_at") == previous_deadline):
+        _todo_sync_reminder(_uid, found_todo)
     return {"ok": True, "id": todo_id, "old_list": found_list, "new_list": new_list}
 
 

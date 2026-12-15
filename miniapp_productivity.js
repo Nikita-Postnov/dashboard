@@ -1043,7 +1043,7 @@
     const wrap=node('label',null,'np-dayplans-field'); wrap.append(node('span',label),el); return wrap;
   }
   const api=window.NPDayPlans={hasDraft:()=>false};
-  let host, owner, viewDay, form, title, date, time, notify, reminderTime, reminderField, save, cancel, status, rows, summary;
+  let host, owner, viewDay, form, title, date, time, notify, reminderDate, reminderTime, reminderField, save, cancel, status, rows, summary;
   let editing=null, busy=false, requestSeq=0;
   let items=[];
   const onTab=()=>document.body.dataset.npView==='dayplans';
@@ -1054,14 +1054,14 @@
   }
   function resetEditor() {
     editing=null; title.value=''; date.value=viewDay.value; time.value='';
-    notify.checked=false; reminderTime.value=''; reminderField.hidden=true;
+    notify.checked=false; reminderDate.value=''; reminderTime.value=''; reminderField.hidden=true;
     save.textContent='Добавить план'; cancel.hidden=true;
   }
   function setBusy(value) {
     busy=value;
     if(!form)return;
     for(const control of form.elements)control.disabled=value;
-    for(const control of rows.querySelectorAll('button'))control.disabled=value;
+    for(const control of rows.querySelectorAll('button'))control.disabled=value||control.dataset.pending==='true';
   }
   function selected(day) {
     return items.filter(item=>item&&item.plan_day===day&&Number.isSafeInteger(item.id))
@@ -1085,13 +1085,17 @@
         if(Number.isFinite(dt.getTime()))meta.push((item.done?'Напоминание завершённой задачи':'Срок напоминания')+': '+(dayOf(dt)===item.plan_day?'':dayOf(dt)+' ')+clockOf(dt));
       }
       if(item.done)meta.push('Выполнено');
+      if(item.pending_sync)meta.push(item.pending_review?'Нужно проверить синхронизацию':'Ждёт отправки');
       label.append(node('small',meta.join(' · '),'np-dayplans-muted'));
       const actions=node('div',null,'np-dayplans-actions');
       const done=button(item.done?'Вернуть':'Выполнено',()=>changeDone(item));
       const edit=button('Изменить',()=>editItem(item));
       const del=button('Удалить',()=>deleteItem(item));
       actions.append(done,edit,del);
-      for(const action of actions.children)action.disabled=busy;
+      for(const action of actions.children){
+        action.dataset.pending=String(!!item.pending_sync);
+        action.disabled=busy||!!item.pending_sync;
+      }
       card.append(label,actions); rows.append(card);
     }
   }
@@ -1106,7 +1110,12 @@
   async function refresh() {
     const seq=++requestSeq, account=owner;
     try{
-      const data=await request('/api/todos');
+      const data=window.NPWorkspace?.readJson
+        ? await window.NPWorkspace.readJson('/api/todos', {cache:'no-store'},()=>{
+            if(sameOwner()&&account===owner&&seq===requestSeq)
+              textStatus('Нет связи · показаны сохранённые планы');
+          })
+        : await request('/api/todos');
       if(!sameOwner()||account!==owner||seq!==requestSeq)return;
       if(!Array.isArray(data))throw Error('Неверный ответ сервера');
       items=data; draw();
@@ -1124,6 +1133,7 @@
     title.value=item.text||''; date.value=item.plan_day; time.value=item.plan_time||'';
     const dt=new Date(Number(item.deadline_at)*1000);
     notify.checked=!!item.deadline_at&&Number.isFinite(dt.getTime());
+    reminderDate.value=notify.checked?dayOf(dt):'';
     reminderTime.value=notify.checked?clockOf(dt):'';
     reminderField.hidden=!notify.checked;
     cancel.hidden=false; save.textContent='Сохранить';
@@ -1160,11 +1170,19 @@
     if(busy||!sameOwner())return;
     const text=title.value.trim(), day=date.value, planned=time.value||null;
     if(!text||!day){textStatus('Укажи название и дату плана',true);return;}
-    const deadline=notify.checked?day+'T'+reminderTime.value:null;
-    if(notify.checked&&(!reminderTime.value||!(Date.parse(deadline+'+03:00')>Date.now()))){
-      textStatus('Для напоминания выбери будущее время (МСК)',true);return;
-    }
     const original=editing;
+    let deadline=null;
+    if(notify.checked){
+      const stamp=reminderDate.value+'T'+reminderTime.value;
+      const parsed=Date.parse(stamp+'+03:00');
+      const old=original?.deadline_at?new Date(original.deadline_at*1000):null;
+      const unchanged=old&&Number.isFinite(old.getTime())&&
+        dayOf(old)===reminderDate.value&&clockOf(old)===reminderTime.value;
+      if(!reminderDate.value||!reminderTime.value||!Number.isFinite(parsed)||(!unchanged&&parsed<=Date.now())){
+        textStatus('Для нового напоминания выбери будущие дату и время (МСК)',true);return;
+      }
+      deadline=unchanged?original.deadline_at:Math.floor(parsed/1000);
+    }
     const body={text,list:original?.list||listName,plan_day:day,plan_time:planned,deadline_at:deadline};
     if(original){
       body.expected_text=original.text;
@@ -1195,14 +1213,17 @@
       viewDay.value=dayOf(new Date());viewDay.dispatchEvent(new Event('change'));
     }),button('Обновить',refresh));
     form=node('form',null,'np-dayplans-form'); form.addEventListener('submit',submit);
-    title=input('text');title.placeholder='Что нужно сделать?'; title.maxLength=2000; title.required=true;
-    date=input('date');date.required=true;
-    time=input('time');
-    notify=input('checkbox');
-    reminderTime=input('time');
-    reminderField=field('Время напоминания (МСК)',reminderTime);
+    title=input('text');title.id='np-dayplans-title';title.placeholder='Что нужно сделать?';title.maxLength=2000;title.required=true;
+    date=input('date');date.id='np-dayplans-date';date.required=true;
+    time=input('time');time.id='np-dayplans-time';
+    notify=input('checkbox');notify.id='np-dayplans-notify';
+    reminderDate=input('date');reminderDate.id='np-dayplans-reminder-date';
+    reminderTime=input('time');reminderTime.id='np-dayplans-reminder-time';
+    reminderField=node('div',null,'np-dayplans-row');
+    reminderField.append(field('Дата напоминания',reminderDate),field('Время напоминания (МСК)',reminderTime));
     notify.addEventListener('change',()=>{
       reminderField.hidden=!notify.checked;
+      if(notify.checked&&!reminderDate.value)reminderDate.value=date.value;
       if(notify.checked&&!reminderTime.value&&time.value)reminderTime.value=time.value;
     });
     const dates=node('div',null,'np-dayplans-row');dates.append(field('Дата',date),field('Время (необязательно, МСК)',time));
