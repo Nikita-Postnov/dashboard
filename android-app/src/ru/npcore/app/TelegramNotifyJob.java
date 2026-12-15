@@ -164,6 +164,13 @@ public final class TelegramNotifyJob extends JobService {
         else intent.setAction(NativeIntake.QUICK).setData(android.net.Uri.parse("npcore://quick/chats"));
         return PendingIntent.getActivity(c,code,intent,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_CANCEL_CURRENT);
     }
+    private static PendingIntent topicIntent(Context c,String peer,int topic,int message,String operation,int code,String tag){
+        Intent intent=new Intent(c,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        intent.setAction(NativeIntake.QUICK)
+            .setData(android.net.Uri.parse("npcore://quick/chat_topic/"+peer+"/"+topic+"/"+message+"/"+operation))
+            .putExtra(NativeIntake.NOTICE_ACCOUNT,tag);
+        return PendingIntent.getActivity(c,code,intent,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_CANCEL_CURRENT);
+    }
     private static void process(Context c,JSONObject result, String preview, JSONObject saved) throws Exception {
         JSONArray chats = result.getJSONArray("chats");
         SharedPreferences p = prefs(c);
@@ -181,7 +188,7 @@ public final class TelegramNotifyJob extends JobService {
             next.put(peer, last);
             if (count > 0) {
                 unread += Math.min(count, 100000);
-                if (previous.has(peer) && last > previous.optLong(peer)) { changed++; latest = item; }
+                if (previous.has(peer) && last > previous.optLong(peer) && !item.optBoolean("topic_muted",false)) { changed++; latest = item; }
             }
         }
         if (!p.edit().putString("seen", next.toString()).commit()) return;
@@ -202,7 +209,12 @@ public final class TelegramNotifyJob extends JobService {
         String selectedPeer=changed==1&&latest!=null?latest.optString("peer_id",""):"";
         boolean specific=selectedPeer.matches("-?[1-9][0-9]{0,18}");
         String tag=NativeIntake.accountTag(saved);
-        PendingIntent open = actionIntent(c,specific?selectedPeer:null,"open",0,tag);
+        boolean forum=specific&&latest.optBoolean("forum",false);
+        int topic=forum?latest.optInt("topic_id",0):0;
+        long message=forum?latest.optLong("last_id",0):0;
+        boolean exact=forum&&topic>0&&message>0&&message<=Integer.MAX_VALUE;
+        PendingIntent open = exact?topicIntent(c,selectedPeer,topic,(int)message,"open",0,tag):
+            actionIntent(c,specific?selectedPeer:null,"open",0,tag);
         Notification.Builder builder = new Notification.Builder(c, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle(title).setContentText(text)
@@ -210,7 +222,11 @@ public final class TelegramNotifyJob extends JobService {
             .setVisibility(Notification.VISIBILITY_SECRET).setContentIntent(open)
             .setNumber(Math.min(unread,9999))
             .setAutoCancel(true).setOnlyAlertOnce(false);
-        if(specific){
+        if(exact){
+            builder.addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"Ответить",topicIntent(c,selectedPeer,topic,(int)message,"reply",1,tag)).build());
+            builder.addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"Прочитано",topicIntent(c,selectedPeer,topic,(int)message,"read",2,tag)).build());
+            builder.addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"Без звука",topicIntent(c,selectedPeer,topic,(int)message,"mute",3,tag)).build());
+        }else if(specific&&!forum){
             builder.addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"Ответить",actionIntent(c,selectedPeer,"reply",1,tag)).build());
             builder.addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"Прочитано",actionIntent(c,selectedPeer,"read",2,tag)).build());
             builder.addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"Без звука",actionIntent(c,selectedPeer,"mute",3,tag)).build());
