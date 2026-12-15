@@ -39,6 +39,7 @@ final class NativeIntake {
     private final Runnable deadline=()->{if(running){cancel();notice("Импорт прерван по таймауту. Повтори отправку.");}};
     private static final class Request {
         final String mode, text;
+        String noticeAccount;
         final ArrayList<Uri> uris;
         Request(String mode,String text,ArrayList<Uri> uris) { this.mode=mode;this.text=text;this.uris=uris; }
     }
@@ -64,6 +65,18 @@ final class NativeIntake {
             if(QUICK.equals(action)){
                 Uri uri=intent.getData();
                 if(uri==null||!"npcore".equals(uri.getScheme())||!"quick".equals(uri.getAuthority())||uri.getQuery()!=null||uri.getFragment()!=null)return;
+                if(uri.getPathSegments().size()==6&&"reminder_notice".equals(uri.getPathSegments().get(0))){
+                    String operation=uri.getLastPathSegment(),tag=intent.getStringExtra(NOTICE_ACCOUNT);
+                    if(!"open".equals(operation)&&!"done".equals(operation))return;
+                    try{
+                        JSONObject saved=new Credentials(activity).load();
+                        if(saved==null||tag==null||!accountTag(saved).equals(tag))return;
+                        JSONObject item=ReminderNotifyJob.intake(uri);
+                        pending=new Request("reminder_notice_"+operation,item.toString(),new ArrayList<>());
+                        pending.noticeAccount=tag;
+                    }catch(Exception ignored){}
+                    return;
+                }
                 if((uri.getPathSegments().size()==2||uri.getPathSegments().size()==3)&&"chat".equals(uri.getPathSegments().get(0))){
                     String operation=uri.getPathSegments().size()==3?uri.getLastPathSegment():"open";
                     if(!Arrays.asList("open","reply","read","mute").contains(operation))return;
@@ -111,6 +124,15 @@ final class NativeIntake {
         if(closed||pending==null||running||choice!=null||view==null||!gate.ready(view))return;
         final Request request=pending;pending=null;
         if("widget_settings".equals(request.mode)){if(activity instanceof MainActivity)((MainActivity)activity).showWidgetSettings();return;}
+        if(request.mode!=null&&request.mode.startsWith("reminder_notice_")){
+            try{
+                JSONObject saved=new Credentials(activity).load();
+                if(saved==null||!accountTag(saved).equals(request.noticeAccount))return;
+                String operation=request.mode.substring("reminder_notice_".length());
+                view.evaluateJavascript("Boolean(window.NPCoreNativeQuick&&window.NPCoreNativeQuick.reminderNotice(JSON.parse("+JSONObject.quote(request.text)+"),"+JSONObject.quote(operation)+"))",result->{if(!"true".equals(result)&&gate.ready(view))notice("Закрой открытое окно NPCore и повтори действие.");});
+            }catch(Exception ignored){}
+            return;
+        }
         if(request.mode!=null&&request.mode.startsWith("chat_")){
             String operation=request.mode.substring(5);
             view.evaluateJavascript("Boolean(window.NPCoreTelegramOpenPeer&&window.NPCoreTelegramOpenPeer("+JSONObject.quote(request.text)+","+JSONObject.quote(operation)+"))",result->{if(!"true".equals(result)&&gate.ready(view))notice("Открой нужный чат вручную.");});
