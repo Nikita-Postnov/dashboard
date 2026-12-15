@@ -23,6 +23,7 @@ def occurrences(conn, uid, now=None, rid=None):
     ).fetchone()[0]
     if tables != 3:
         return []
+    audited = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reminder_schedule_audit'").fetchone() is not None
     sql = (
         "WITH candidates AS (SELECT r.id AS rid,r.text AS body,r.kind AS kind,"
         "a.scheduled_ts AS scheduled,a.telegram_message_id AS message,"
@@ -33,12 +34,27 @@ def occurrences(conn, uid, now=None, rid=None):
         "JOIN rem_msgs m ON m.rem_id=r.id AND m.chat_id=r.chat_id AND m.msg_id=a.telegram_message_id "
         "WHERE r.user_id=? AND r.kind!='geo' AND a.state='sent' "
         "AND a.completed_ts BETWEEN ? AND ? AND a.scheduled_ts<=? "
-        "AND ((r.enabled=1 AND (r.kind='once' OR r.next_run_utc_ts=a.scheduled_ts OR r.next_run_utc_ts>?)) "
+        "AND ((r.enabled=1 AND (r.next_run_utc_ts=a.scheduled_ts OR r.next_run_utc_ts>?)) "
         "OR (r.enabled=0 AND r.kind='once' AND r.next_run_utc_ts=a.scheduled_ts)) "
+        "AND NOT EXISTS(SELECT 1 FROM reminder_delivery_attempts b WHERE b.reminder_id=r.id AND b.state='sent' "
+        "AND (b.completed_ts>a.completed_ts OR (b.completed_ts=a.completed_ts AND b.scheduled_ts>a.scheduled_ts) "
+        "OR (b.completed_ts=a.completed_ts AND b.scheduled_ts=a.scheduled_ts AND b.telegram_message_id>a.telegram_message_id))) "
         "AND NOT EXISTS(SELECT 1 FROM fired_action_claims f WHERE f.rem_id=m.rem_id "
         "AND f.chat_id=m.chat_id AND f.msg_id=m.msg_id) "
     )
     params = [uid, now-WINDOW, now, now, now]
+    if audited:
+        sql += (
+            "AND (r.next_run_utc_ts=a.scheduled_ts OR EXISTS("
+            "SELECT 1 FROM reminder_schedule_audit z WHERE z.reminder_id=r.id AND z.user_id=r.user_id "
+            "AND z.id=(SELECT MAX(y.id) FROM reminder_schedule_audit y WHERE y.reminder_id=r.id AND y.user_id=r.user_id) "
+            "AND z.action='automatic_reschedule' AND z.source='telegram_delivery' "
+            "AND z.old_next_run_utc_ts=a.scheduled_ts AND z.new_next_run_utc_ts=r.next_run_utc_ts)) "
+            "AND NOT EXISTS(SELECT 1 FROM reminder_schedule_audit z WHERE z.reminder_id=r.id AND z.user_id=r.user_id "
+            "AND z.changed_at_utc_ts>=a.completed_ts AND z.action NOT IN ('automatic_reschedule','disable')) "
+        )
+    else:
+        sql += "AND r.next_run_utc_ts=a.scheduled_ts "
     if rid is not None:
         sql += "AND r.id=? "
         params.append(rid)
