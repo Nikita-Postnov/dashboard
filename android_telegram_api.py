@@ -174,7 +174,7 @@ def register(app, ns):
                 raise ValueError()
             op = data.pop("op", None)
             permitted = {
-                "catalog": set(), "list": set(), "set_offline": {"confirm"}, "archive": {"peer", "enabled"}, "search_selected": {"query", "peers"}, "transcribe": {"peer", "message_id", "confirm"}, "watch": {"since"}, "set_privacy": {"read_lock", "hide_previews", "notifications"}, "drafts": set(), "save_draft": {"peer", "text"}, "add": {"peer"},
+                "catalog": set(), "list": set(), "set_offline": {"confirm"}, "forum": {"peer", "action", "topic_id", "cursor", "query", "offset", "text", "reply_to", "request_id", "name", "base64", "message_id", "confirm", "emoji", "enabled", "title"}, "archive": {"peer", "enabled"}, "search_selected": {"query", "peers"}, "transcribe": {"peer", "message_id", "confirm"}, "watch": {"since"}, "set_privacy": {"read_lock", "hide_previews", "notifications"}, "drafts": set(), "save_draft": {"peer", "text"}, "add": {"peer"},
                 "remove": {"peer"}, "notifications": {"peer", "enabled"},
                 "history": {"peer", "limit", "offset"},
                 "search": {"peer", "limit", "offset", "query"},
@@ -215,7 +215,7 @@ def register(app, ns):
             if op == "list":
                 result = {"selected": await asyncio.to_thread(store.list), "watch": True, "outgoing_ids": True,
                           "privacy": await asyncio.to_thread(store.privacy),
-                          "archived": await asyncio.to_thread(store.archived), "chats3": True, "chats8": True, "manual_offline": True}
+                          "archived": await asyncio.to_thread(store.archived), "chats3": True, "chats8": True, "manual_offline": True, "forum_topics": True}
             elif op == "set_offline":
                 result = await rpc(owner, op, confirm=True)
                 if result.get("owner") != owner or result.get("ok") is not True:
