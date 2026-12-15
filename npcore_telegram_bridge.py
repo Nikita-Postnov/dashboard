@@ -554,6 +554,16 @@ class Bridge:
         op = req.get("op")
         if op == "identity":
             return {"owner": owner}
+        if op == "set_offline":
+            if set(req) != {"owner", "op", "confirm"} or req.get("confirm") is not True:
+                raise ValueError()
+            from telethon import functions
+            result = await asyncio.wait_for(
+                self.client(functions.account.UpdateStatusRequest(offline=True)), timeout=15
+            )
+            if result is not True:
+                raise Uncertain()
+            return {"owner": owner, "ok": True}
         if op == "search_selected":
             return await self.search_selected(owner, req)
         if op not in ("catalog", "history", "search", "transcribe", "send", "edit", "read", "delete", "upload", "download", "preview", "forward", "avatar", "react", "pin", "first_unread", "schedule", "album", "forward_many", "mark_unread", "pinned_messages", "peer_profile", "activity"):
