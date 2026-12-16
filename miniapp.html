@@ -3609,7 +3609,7 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
     <textarea id="rem-text" rows="4" placeholder="Напомнить себе о…" spellcheck="true" lang="ru" autocorrect="on" autocapitalize="sentences" oninput="_remSmartPreview()" onblur="_remSmartApply()"></textarea>
     <div id="rem-smart-hint" role="status" aria-live="polite" style="font-size:12px;line-height:1.5;opacity:.8;margin:6px 0 10px;">Пример: «Напомни послезавтра в 15:00 позвонить клиенту»</div>
     <div id="rem-new-attachments" style="margin:8px 0 14px;padding:10px 0;border-top:1px solid var(--sep,#444);">
-      <div style="font-size:13px;font-weight:600;margin-bottom:8px;">📎 Фото или файлы <span style="opacity:.7;font-weight:400;">(текст необязателен)</span></div>
+      <div style="font-size:13px;font-weight:600;margin-bottom:8px;">📎 Фото или файлы <span style="opacity:.7;font-weight:400;">(текст необязателен, Ctrl+V для картинки)</span></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <button type="button" class="attach-add-btn" onclick="document.getElementById('rem-new-photo-input').click()">📷 Фото</button>
         <button type="button" class="attach-add-btn" onclick="document.getElementById('rem-new-file-input').click()">+ Файл</button>
@@ -15549,9 +15549,12 @@ function _kbReset() {
 // the reminder. Never create an empty reminder and upload files afterwards.
 var _remNewFiles = [];
 var _remNewTokens = Object.create(null);
+var _remPreviewUrls = [];
 window._remNewRender = function () {
   var target = document.getElementById('rem-new-file-list');
   if (!target) return;
+  _remPreviewUrls.forEach(function(url) { URL.revokeObjectURL(url); });
+  _remPreviewUrls = [];
   target.replaceChildren();
   _remNewFiles.forEach(function (file, i) {
     var row = document.createElement('div');
@@ -15569,6 +15572,14 @@ window._remNewRender = function () {
       _remNewTokens = Object.create(null);
       _remNewRender();
     };
+    if (file.type.startsWith('image/') && typeof URL.createObjectURL === 'function') {
+      var thumb = document.createElement('img');
+      thumb.className = 'attach-thumb';
+      thumb.alt = 'Предпросмотр изображения';
+      thumb.src = URL.createObjectURL(file);
+      _remPreviewUrls.push(thumb.src);
+      row.append(thumb);
+    }
     row.append(label, remove);
     target.append(row);
   });
@@ -15585,7 +15596,7 @@ window._remNewClear = function () {
 window._remNewChooseFiles = function (input) {
   var selected = Array.from(input?.files || []);
   if (input) input.value = '';
-  if (!selected.length) return;
+  if (!selected.length || document.getElementById('modal-save')?.disabled) return;
   var combined = _remNewFiles.concat(selected);
   var total = combined.reduce(function (n, file) { return n + file.size; }, 0);
   if (combined.length > 10 || total > 50 * 1024 * 1024 ||
@@ -15597,6 +15608,19 @@ window._remNewChooseFiles = function (input) {
   _remNewTokens = Object.create(null);
   _remNewRender();
 };
+document.addEventListener('paste', function(event) {
+  var modal = document.getElementById('modal-overlay');
+  if (!modal?.classList.contains('show') || !modal.contains(event.target) ||
+      document.getElementById('modal-save')?.disabled || editingRemId) return;
+  var clipboard = event.clipboardData;
+  var files = Array.from(clipboard?.items || [])
+    .filter(function(item) { return item.kind === 'file' && item.type.startsWith('image/'); })
+    .map(function(item) { return item.getAsFile(); }).filter(Boolean);
+  if (!files.length) files = Array.from(clipboard?.files || []).filter(function(file) { return file.type.startsWith('image/'); });
+  if (!files.length) return;
+  event.preventDefault();
+  _remNewChooseFiles({files:files, value:''});
+});
 function _remNewSaveWithFiles(text, datetime, slot) {
   var link = window.NPRecords?.reminderLink?.() || null;
   var signature = JSON.stringify([text, datetime, slot, link, _remNewFiles.map(function (file) {
@@ -15786,7 +15810,7 @@ async function saveReminder() {
   if (typeof _remSmartApply === 'function' && !_remSmartApply()) return;
   const text = document.getElementById('rem-text').value.trim();
   const dt = document.getElementById('rem-datetime').value;
-  const hasNewFiles = !editingRemId && (window._remNewFiles?.length || 0) > 0;
+  const hasNewFiles = !editingRemId && _remNewFiles.length > 0;
   const hasExistingFiles = !!(editingRemId && typeof window._remCur === 'function' && window._remCur()?.attachments?.length);
   if (!dt || (!text && !hasNewFiles && !hasExistingFiles)) {
     toast('Укажи время и добавь текст или хотя бы один файл');
