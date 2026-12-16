@@ -12206,14 +12206,22 @@ async def api_today(request: Request = None):
     return res
 
 
+def _gift_birthday_exists(owner, birthday_id):
+    return any(b.get("birthday_id") == birthday_id
+               for b in _read_birthdays()
+               if isinstance(b, dict) and b.get("user_id") == owner)
+
+
 @app.get("/api/birthdays")
 async def api_birthdays_list(request: Request = None):
     _uid = getattr(request.state, "uid", _ADMIN_USER_ID) if request is not None else _ADMIN_USER_ID
     data = _read_birthdays()
+    if gift_ideas.ensure_birthday_ids(data, _uid):
+        _write_birthdays(data)
     out = []
     for oi, fi in enumerate(_owner_bday_indices(data, _uid)):
         b = data[fi]
-        out.append({"idx": oi, "name": b.get("name", ""), "day": b.get("day"),
+        out.append({"idx": oi, "birthday_id": b["birthday_id"], "name": b.get("name", ""), "day": b.get("day"),
                     "month": b.get("month"), "birth_year": b.get("birth_year"),
                     "gifts": _bday_gifts_clean(b.get("gifts"))})
     out.sort(key=lambda x: (x["month"] or 0, x["day"] or 0))
