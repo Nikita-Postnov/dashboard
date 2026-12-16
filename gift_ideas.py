@@ -3,6 +3,8 @@ import binascii
 import json
 import sqlite3
 import time
+import re
+import uuid
 from contextlib import contextmanager
 from datetime import date
 from urllib.parse import urlsplit
@@ -12,8 +14,27 @@ from fastapi.responses import JSONResponse
 STATUSES = ("idea", "planned", "ordered", "bought", "given", "archived")
 FIELDS = {"title": 160, "recipient": 120, "occasion": 120, "notes": 4000, "url": 2000, "due": 10}
 
+def valid_birthday_id(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{32}", value) is not None
+
+
+def ensure_birthday_ids(records, owner):
+    seen = set()
+    changed = False
+    for row in records:
+        if not isinstance(row, dict) or row.get("user_id") != owner:
+            continue
+        value = row.get("birthday_id")
+        if not valid_birthday_id(value) or value in seen:
+            value = uuid.uuid4().hex
+            row["birthday_id"] = value
+            changed = True
+        seen.add(value)
+    return changed
+
+
 def normalize(body):
-    if set(body) - (set(FIELDS) | {"status", "priority", "budget", "actual", "photo"}):
+    if set(body) - (set(FIELDS) | {"status", "priority", "budget", "actual", "photo", "birthday_id"}):
         raise HTTPException(422, "Неизвестные поля")
     result = {}
     for key, limit in FIELDS.items():
@@ -21,6 +42,10 @@ def normalize(body):
         if not isinstance(value, str) or len(value) > limit:
             raise HTTPException(422, "Некорректное поле: " + key)
         result[key] = value.strip()
+    birthday_id = body.get("birthday_id")
+    if birthday_id is not None and not valid_birthday_id(birthday_id):
+        raise HTTPException(422, "Некорректная связь с днём рождения")
+    result["birthday_id"] = birthday_id
     if not result["title"]:
         raise HTTPException(422, "Укажите название подарка")
     if result["due"]:
@@ -81,17 +106,28 @@ def register(app, env):
     def response(data):
         return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
+    def check_birthday(owner, birthday_id):
+        if birthday_id is None:
+            return
+        if not valid_birthday_id(birthday_id) or not env["_gift_birthday_exists"](owner, birthday_id):
+            raise HTTPException(422, "День рождения недоступен. Выберите другой или введите повод вручную.")
+
     @app.get("/api/gift-ideas")
-    def list_gifts(request: Request):
+    def list_gifts(request: Request, birthday_id: str = None):
         owner = uid(request)
+        check_birthday(owner, birthday_id)
         with database() as db:
             rows = db.execute("SELECT id,data,updated FROM gift_ideas WHERE uid=? ORDER BY id DESC", (owner,)).fetchall()
-        return response({"ok": True, "items": [dict(json.loads(data), id=ident, updated=updated) for ident,data,updated in rows]})
+        items = [dict(json.loads(data), id=ident, updated=updated) for ident, data, updated in rows]
+        if birthday_id is not None:
+            items = [item for item in items if item.get("birthday_id") == birthday_id]
+        return response({"ok": True, "items": items})
 
     @app.post("/api/gift-ideas")
     def create_gift(body: dict, request: Request):
         owner = uid(request)
         data = normalize(body)
+        check_birthday(owner, data['birthday_id'])
         with database() as db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT count(*) FROM gift_ideas WHERE uid=?", (owner,)).fetchone()[0] >= 100:
@@ -103,6 +139,7 @@ def register(app, env):
     def update_gift(ident: int, body: dict, request: Request):
         owner = uid(request)
         data = normalize(body)
+        check_birthday(owner, data['birthday_id'])
         with database() as db:
             if not db.execute("UPDATE gift_ideas SET data=?,updated=? WHERE uid=? AND id=?", (json.dumps(data,ensure_ascii=False),int(time.time()),owner,ident)).rowcount:
                 raise HTTPException(404, "Идея не найдена")
