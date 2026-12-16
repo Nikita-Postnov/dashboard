@@ -1,3 +1,5 @@
+import base64
+import binascii
 import json
 import sqlite3
 import time
@@ -11,7 +13,7 @@ STATUSES = ("idea", "planned", "ordered", "bought", "given", "archived")
 FIELDS = {"title": 160, "recipient": 120, "occasion": 120, "notes": 4000, "url": 2000, "due": 10}
 
 def normalize(body):
-    if set(body) - (set(FIELDS) | {"status", "priority", "budget", "actual"}):
+    if set(body) - (set(FIELDS) | {"status", "priority", "budget", "actual", "photo"}):
         raise HTTPException(422, "Неизвестные поля")
     result = {}
     for key, limit in FIELDS.items():
@@ -39,6 +41,19 @@ def normalize(body):
         if value is not None and (type(value) is not int or not 0 <= value <= 100000000000):
             raise HTTPException(422, "Некорректная стоимость")
         result[key] = value
+    photo = body.get("photo", "")
+    if not isinstance(photo, str) or len(photo) > 1400000:
+        raise HTTPException(422, "Фото слишком большое")
+    if photo:
+        try:
+            prefix, encoded = photo.split(",", 1)
+            raw = base64.b64decode(encoded, validate=True)
+            valid = (prefix == "data:image/jpeg;base64" and raw.startswith(b"\\xff\\xd8\\xff")) or (prefix == "data:image/png;base64" and raw.startswith(b"\\x89PNG\\r\\n\\x1a\\n"))
+            if not valid or len(raw) > 1000000:
+                raise ValueError()
+        except (ValueError, binascii.Error):
+            raise HTTPException(422, "Некорректное фото")
+    result["photo"] = photo
     result["status"] = body.get("status", "idea")
     result["priority"] = body.get("priority", "normal")
     if result["status"] not in STATUSES or result["priority"] not in ("low", "normal", "high"):
