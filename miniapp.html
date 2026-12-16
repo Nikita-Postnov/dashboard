@@ -2642,6 +2642,7 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
     <span class="tab-label">Чек-лист</span><span class="counter" id="checks2-count"></span></button>
   <button class="tab" data-tab="calendar" onclick="showTab('calendar')"><span class="tab-icon" aria-hidden="true">📅</span>
     <span class="tab-label">Календарь</span></button>
+  <button class="tab" data-tab="gifts" onclick="showTab('gifts')"><span class="tab-icon" aria-hidden="true">🎁</span><span class="tab-label">Идеи для подарков</span></button>
   <button class="tab" data-tab="birthdays" onclick="showTab('birthdays')"><span class="tab-icon" aria-hidden="true">🎂</span>
     <span class="tab-label">Дни рождения</span><span class="counter" id="birthdays-count"></span></button>
   <button class="tab" data-tab="search" onclick="showTab('search')"><span class="tab-icon" aria-hidden="true">🔍</span>
@@ -2921,6 +2922,7 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
   </div>
 </details>
 <div id="colleagues-list" style="display:none;padding-bottom:88px;"></div>
+<div id="gifts-list" style="display:none;padding-bottom:88px"></div>
 <div id="birthdays-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <div id="help-list" style="display:none"><div class="loading">Загрузка...</div></div>
 <div id="qa-list" style="display:none"></div>
@@ -13324,7 +13326,7 @@ function showTab(tab, focusId) {
   document.querySelectorAll('.tab').forEach(t => {
     t.classList.toggle('active', t.dataset.tab === tab);
   });
-  ['today', 'dayplans', 'reminders', 'notes', 'memes', 'todos', 'checks', 'checks2', 'calendar', 'search', 'birthdays', 'help', 'qa', 'dev', 'system', 'shop', 'subs', 'expenses', 'meters', 'shared', 'colleagues', 'watch', 'recall', 'words', 'spell', 'translator', 'vault', 'gpt', 'storage', 'map', 'calculator'].forEach(t => {
+  ['today', 'dayplans', 'reminders', 'notes', 'memes', 'todos', 'checks', 'checks2', 'calendar', 'search', 'birthdays', 'gifts', 'help', 'qa', 'dev', 'system', 'shop', 'subs', 'expenses', 'meters', 'shared', 'colleagues', 'watch', 'recall', 'words', 'spell', 'translator', 'vault', 'gpt', 'storage', 'map', 'calculator'].forEach(t => {
     var section = document.getElementById(t + '-list'), nextDisplay = tab === t ? '' : 'none';
     if (section.style.display !== nextDisplay) section.style.display = nextDisplay;
   });
@@ -13439,6 +13441,7 @@ function showTab(tab, focusId) {
   else if (tab === 'search') loadSearch();
   else if (tab === 'calendar') loadCalendar();
   else if (tab === 'birthdays') loadBirthdays();
+  else if (tab === 'gifts') loadGiftIdeas();
   else if (tab === 'help') loadHelp();
   else if (tab === 'qa') loadQA();
   else if (tab === 'dev') loadDev();
@@ -16588,6 +16591,65 @@ window._bdayGreetCopy = function () {
     if (typeof toast === 'function') toast('Не удалось');
   }
 };
+
+const giftStatuses = {idea:'Идея',planned:'В планах',ordered:'Заказано',bought:'Куплено',given:'Подарено',archived:'Архив'};
+let giftSequence = 0;
+async function loadGiftIdeas() {
+  const root = document.getElementById('gifts-list'), owner = _todayIdentity(), seq = ++giftSequence;
+  root.replaceChildren();
+  const make = (tag, text, parent) => { const el = document.createElement(tag); if(text != null) el.textContent = text; if(parent) parent.append(el); return el; };
+  const button = (text,parent,fn) => { const b=make('button',text,parent); b.type='button'; b.className='btn'; b.onclick=fn; return b; };
+  const valid = () => seq === giftSequence && owner === _todayIdentity();
+  const request = async (path='',method='GET',body) => {
+    const res=await fetch('/api/gift-ideas'+path,{method,cache:'no-store',headers:{'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});
+    const data=await res.json(); if(!res.ok || !data.ok) throw Error(typeof data.detail==='string'?data.detail:'Ошибка сохранения'); return data;
+  };
+  make('h2','Идеи для подарков',root);
+  const info=make('p','Загрузка…',root);
+  let items;
+  try { items=(await request()).items; } catch(e) { if(valid()) info.textContent=e.message; return; }
+  if(!valid()) return;
+  const money=n=>new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'}).format(n/100);
+  const active=items.filter(x=>x.status!=='archived');
+  info.textContent='Идей: '+active.length+' · Бюджет: '+money(active.reduce((a,x)=>a+(x.budget??0),0))+' · Потрачено: '+money(active.reduce((a,x)=>a+(x.actual??0),0));
+  const editor=make('div',null,root);
+  function edit(item={}) {
+    editor.replaceChildren();
+    const form=make('form',null,editor); form.className='card';
+    const fields={};
+    const field=(key,label,type='text')=>{const l=make('label',label,form);const e=make(type==='textarea'?'textarea':'input',null,l);if(type!=='textarea')e.type=type;e.style.cssText='display:block;width:100%;box-sizing:border-box;margin:5px 0 12px';e.value=item[key]??'';fields[key]=e;return e;};
+    field('title','Название').required=true;
+    const recipient=field('recipient','Кому');
+    const contacts=make('datalist',null,form);contacts.id='gift-recipient-options';recipient.setAttribute('list',contacts.id);
+    fetch('/api/birthdays',{cache:'no-store'}).then(r=>r.ok?r.json():[]).then(rows=>{if(valid()&&form.isConnected&&Array.isArray(rows)){for(const b of rows){if(typeof b.name==='string'){const o=make('option',null,contacts);o.value=b.name;}}}}).catch(()=>{});
+    field('occasion','Повод');field('due','Дата вручения','date');field('url','Ссылка','url');field('notes','Описание','textarea');
+    for(const [key,label] of [['budget','Планируемая стоимость, ₽'],['actual','Фактическая стоимость, ₽']]){const e=field(key,label,'number');e.min='0';e.step='0.01';e.value=item[key]==null?'':item[key]/100;}
+    for(const [key,label,options] of [['status','Статус',giftStatuses],['priority','Приоритет',{low:'Низкий',normal:'Обычный',high:'Высокий'}]]){const l=make('label',label,form),e=make('select',null,l);for(const [v,t] of Object.entries(options)){const o=make('option',t,e);o.value=v;}e.value=item[key]||(key==='status'?'idea':'normal');fields[key]=e;}
+    let photo=item.photo||'', photoBusy=false;
+    const preview=make('img',null,form);preview.style.cssText='max-width:100%;max-height:200px;object-fit:contain;display:none';preview.alt='Фото подарка';
+    const refreshPhoto=()=>{preview.hidden=!photo;preview.style.display=photo?'block':'none';if(photo)preview.src=photo;else preview.removeAttribute('src');};
+    const picker=make('input',null,form);picker.type='file';picker.accept='image/png,image/jpeg,image/webp';picker.setAttribute('aria-label','Фото подарка');
+    const photoError=make('p','Фото можно вставить через Ctrl+V',form);
+    async function choosePhoto(file){if(!file||photoBusy||!valid())return;photoBusy=true;try{if(file.size>20000000)throw Error('Фото больше 20 МБ');const image=await createImageBitmap(file);try{const scale=Math.min(1,1000/Math.max(image.width,image.height));const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0,canvas.width,canvas.height);photo=canvas.toDataURL('image/jpeg',0.8);refreshPhoto();photoError.textContent='Фото добавлено';}finally{image.close();}}catch(e){photoError.textContent=e.message;}finally{photoBusy=false;}}
+    picker.onchange=()=>choosePhoto(picker.files[0]);
+    form.addEventListener('paste',e=>{const file=Array.from(e.clipboardData?.items||[]).find(i=>i.kind==='file'&&i.type.startsWith('image/'))?.getAsFile();if(file){e.preventDefault();choosePhoto(file);}});
+    button('Удалить фото',form,()=>{if(!photoBusy){photo='';picker.value='';refreshPhoto();}});
+    refreshPhoto();
+    const save=make('button','Сохранить',form);save.type='submit';save.className='btn';
+    button('Отмена',form,()=>editor.replaceChildren());
+    const error=make('p','',form);
+    form.onsubmit=async ev=>{ev.preventDefault();if(!valid()||save.disabled||photoBusy)return;save.disabled=true;const data=Object.fromEntries(Object.entries(fields).map(([k,e])=>[k,['budget','actual'].includes(k)?(e.value===''?null:Math.round(Number(e.value)*100)):e.value]));data.photo=photo;try{await request(item.id?'/'+item.id:'',item.id?'PUT':'POST',data);if(valid())loadGiftIdeas();}catch(e){if(valid())error.textContent=e.message;}finally{save.disabled=false;}};
+    fields.title.focus();
+  }
+  button('＋ Добавить идею',root,()=>edit());
+  const search=make('input',null,root);search.placeholder='Поиск по подаркам и получателям';search.type='search';search.style.width='100%';
+  const filter=make('select',null,root);for(const [v,t] of Object.entries({all:'Все активные',...giftStatuses})){const o=make('option',t,filter);o.value=v;}
+  const sort=make('select',null,root);for(const [v,t] of [['new','Сначала новые'],['date','По дате вручения'],['priority','По приоритету']]){const o=make('option',t,sort);o.value=v;}
+  const list=make('div',null,root);
+  function render(){list.replaceChildren();const q=search.value.toLocaleLowerCase('ru');const rows=items.filter(x=>(filter.value==='all'?x.status!=='archived':x.status===filter.value)&&[x.title,x.recipient,x.occasion,x.notes].join(' ').toLocaleLowerCase('ru').includes(q));if(sort.value==='date')rows.sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999'));if(sort.value==='priority')rows.sort((a,b)=>['high','normal','low'].indexOf(a.priority)-['high','normal','low'].indexOf(b.priority));if(!rows.length)make('p','Нет подходящих идей',list);for(const x of rows){const c=make('div',null,list);c.className='card';if(x.photo&&/^data:image\/(jpeg|png);base64,/.test(x.photo)){const img=make('img',null,c);img.src=x.photo;img.alt='Фото подарка';img.style.cssText='max-width:100%;max-height:180px;object-fit:contain';}make('h3',x.title,c);make('p',[x.recipient,x.occasion,x.due,giftStatuses[x.status]].filter(Boolean).join(' · '),c);if(x.budget!=null||x.actual!=null)make('p',[x.budget==null?'':'План: '+money(x.budget),x.actual==null?'':'Факт: '+money(x.actual)].filter(Boolean).join(' · '),c);if(x.notes){const n=make('p',x.notes,c);n.style.whiteSpace='pre-wrap';}if(x.url&&/^https?:\/\//i.test(x.url)){const a=make('a','Открыть товар',c);a.href=x.url;a.target='_blank';a.rel='noopener noreferrer';}button('Редактировать',c,()=>edit(x));if(!['given','archived'].includes(x.status))button('Напомнить о покупке',c,()=>{if(!valid())return;openCreateModal();const t=document.getElementById('rem-text');t.value='Купить подарок: '+x.title+(x.recipient?' — '+x.recipient:'');t.dispatchEvent(new Event('input',{bubbles:true}));});button('Удалить',c,async()=>{if(!valid()||!confirm('Удалить идею?'))return;try{await request('/'+x.id,'DELETE');if(valid())loadGiftIdeas();}catch(e){if(valid())toast(e.message);}});}}
+  search.oninput=filter.onchange=sort.onchange=render;render();
+}
+
 async function loadBirthdays() {
   const el = document.getElementById('birthdays-list');
   const identity = _todayIdentity(), sequence = ++_bdayLoadSeq;
