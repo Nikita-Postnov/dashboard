@@ -48,7 +48,7 @@ def normalize(body):
         try:
             prefix, encoded = photo.split(",", 1)
             raw = base64.b64decode(encoded, validate=True)
-            valid = (prefix == "data:image/jpeg;base64" and raw.startswith(b"\\xff\\xd8\\xff")) or (prefix == "data:image/png;base64" and raw.startswith(b"\\x89PNG\\r\\n\\x1a\\n"))
+            valid = (prefix == "data:image/jpeg;base64" and raw.startswith(b"\xff\xd8\xff")) or (prefix == "data:image/png;base64" and raw.startswith(b"\x89PNG\r\n\x1a\n"))
             if not valid or len(raw) > 1000000:
                 raise ValueError()
         except (ValueError, binascii.Error):
@@ -94,7 +94,7 @@ def register(app, env):
         data = normalize(body)
         with database() as db:
             db.execute("BEGIN IMMEDIATE")
-            if db.execute("SELECT count(*) FROM gift_ideas WHERE uid=?", (owner,)).fetchone()[0] >= 1000:
+            if db.execute("SELECT count(*) FROM gift_ideas WHERE uid=?", (owner,)).fetchone()[0] >= 100:
                 raise HTTPException(409, "Достигнут лимит идей")
             ident = db.execute("INSERT INTO gift_ideas(uid,data,updated) VALUES(?,?,?)", (owner,json.dumps(data,ensure_ascii=False),int(time.time()))).lastrowid
         return response({"ok": True, "id": ident})
