@@ -3540,6 +3540,7 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
     </div>
     <label for="bday-gifts" style="margin-top:8px">🎁 Идеи подарков — каждая с новой строки</label>
     <textarea id="bday-gifts" style="min-height:84px" placeholder="Беспроводные наушники&#10;Сертификат в спа"></textarea>
+    <div id="bday-linked-gifts" hidden style="margin-top:12px"></div>
     <div class="bday-gift-ai" id="bday-gift-ai-box"><button id="bday-gift-ai" onclick="bdayGiftIdeas()">✨ Подсказать идеи</button></div>
     <div id="bday-gift-sugg"></div>
     <div style="display:flex; gap:8px; margin-top:12px; justify-content:flex-end">
@@ -16621,8 +16622,45 @@ async function loadGiftIdeas() {
     field('title','Название').required=true;
     const recipient=field('recipient','Кому');
     const contacts=make('datalist',null,form);contacts.id='gift-recipient-options';recipient.setAttribute('list',contacts.id);
-    fetch('/api/birthdays',{cache:'no-store'}).then(r=>r.ok?r.json():[]).then(rows=>{if(valid()&&form.isConnected&&Array.isArray(rows)){for(const b of rows){if(typeof b.name==='string'){const o=make('option',null,contacts);o.value=b.name;}}}}).catch(()=>{});
-    field('occasion','Повод');field('due','Дата вручения','date');field('url','Ссылка','url');field('notes','Описание','textarea');
+    const occasionLabel=make('label','Повод',form);
+    const birthdaySelect=make('select',null,occasionLabel);
+    birthdaySelect.style.cssText='display:block;width:100%;margin:5px 0 8px';
+    birthdaySelect.setAttribute('aria-label','Способ указания повода');
+    const manual=make('option','Ввести вручную',birthdaySelect);manual.value='';
+    const occasion=field('occasion','Название повода');occasion.maxLength=120;
+    const birthdayRows=new Map();
+    const existingId=item.birthday_id||'';
+    if(existingId){const option=make('option','Связанный день рождения (загрузка…)',birthdaySelect);option.value=existingId;birthdaySelect.value=existingId;occasion.readOnly=true;}
+    const linkHint=make('p','',form);
+    birthdaySelect.onchange=()=>{
+      const selected=birthdayRows.get(birthdaySelect.value);
+      occasion.readOnly=!!birthdaySelect.value;
+      if(selected){
+        occasion.value=('День рождения — '+selected.name).slice(0,120);
+        if(!recipient.value.trim())recipient.value=selected.name.slice(0,120);
+      }else if(!birthdaySelect.value){occasion.focus();}
+      linkHint.textContent='';
+    };
+    fetch('/api/birthdays',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.json();}).then(rows=>{
+      if(!valid()||!form.isConnected)return;
+      if(!Array.isArray(rows))throw Error();
+      const selectedId=birthdaySelect.value;
+      birthdaySelect.replaceChildren(manual);
+      for(const b of rows){
+        if(typeof b.name!=='string')continue;
+        const o=make('option',null,contacts);o.value=b.name;
+        if(!/^[a-f0-9]{32}$/.test(b.birthday_id||''))continue;
+        birthdayRows.set(b.birthday_id,b);
+        const choice=make('option','🎂 '+b.name+' — '+b.day+'.'+String(b.month).padStart(2,'0'),birthdaySelect);choice.value=b.birthday_id;
+      }
+      if(selectedId&&!birthdayRows.has(selectedId)){
+        const unavailable=make('option','День рождения недоступен',birthdaySelect);unavailable.value=selectedId;
+        linkHint.textContent='Выберите другой день рождения или введите повод вручную.';
+      }
+      birthdaySelect.value=selectedId;
+      occasion.readOnly=!!selectedId;
+    }).catch(()=>{if(valid()&&form.isConnected)linkHint.textContent='Дни рождения не загрузились. Повод можно ввести вручную.';});
+    field('due','Дата вручения','date');field('url','Ссылка','url');field('notes','Описание','textarea');
     for(const [key,label] of [['budget','Планируемая стоимость, ₽'],['actual','Фактическая стоимость, ₽']]){const e=field(key,label,'number');e.min='0';e.step='0.01';e.value=item[key]==null?'':item[key]/100;}
     for(const [key,label,options] of [['status','Статус',giftStatuses],['priority','Приоритет',{low:'Низкий',normal:'Обычный',high:'Высокий'}]]){const l=make('label',label,form),e=make('select',null,l);for(const [v,t] of Object.entries(options)){const o=make('option',t,e);o.value=v;}e.value=item[key]||(key==='status'?'idea':'normal');fields[key]=e;}
     let photo=item.photo||'', photoBusy=false;
@@ -16638,7 +16676,7 @@ async function loadGiftIdeas() {
     const save=make('button','Сохранить',form);save.type='submit';save.className='btn';
     button('Отмена',form,()=>editor.replaceChildren());
     const error=make('p','',form);
-    form.onsubmit=async ev=>{ev.preventDefault();if(!valid()||save.disabled||photoBusy)return;save.disabled=true;const data=Object.fromEntries(Object.entries(fields).map(([k,e])=>[k,['budget','actual'].includes(k)?(e.value===''?null:Math.round(Number(e.value)*100)):e.value]));data.photo=photo;try{await request(item.id?'/'+item.id:'',item.id?'PUT':'POST',data);if(valid())loadGiftIdeas();}catch(e){if(valid())error.textContent=e.message;}finally{save.disabled=false;}};
+    form.onsubmit=async ev=>{ev.preventDefault();if(!valid()||save.disabled||photoBusy)return;save.disabled=true;const data=Object.fromEntries(Object.entries(fields).map(([k,e])=>[k,['budget','actual'].includes(k)?(e.value===''?null:Math.round(Number(e.value)*100)):e.value]));data.photo=photo;data.birthday_id=birthdaySelect.value||null;try{await request(item.id?'/'+item.id:'',item.id?'PUT':'POST',data);if(valid())loadGiftIdeas();}catch(e){if(valid())error.textContent=e.message;}finally{save.disabled=false;}};
     fields.title.focus();
   }
   button('＋ Добавить идею',root,()=>edit());
@@ -16838,7 +16876,43 @@ async function _bdayExportAll() {
   finally { _bdayTransferBusy = false; }
 }
 
+let bdayGiftSequence=0;
+function clearBirthdayLinkedGifts(){
+  ++bdayGiftSequence;
+  const host=document.getElementById('bday-linked-gifts');
+  host.replaceChildren();host.hidden=true;
+}
+async function loadBirthdayLinkedGifts(b){
+  clearBirthdayLinkedGifts();
+  if(!b.birthday_id)return;
+  const host=document.getElementById('bday-linked-gifts'),seq=bdayGiftSequence,identity=_todayIdentity();
+  const valid=()=>seq===bdayGiftSequence&&identity===_todayIdentity()&&_editingBdayIdx===b.idx&&document.getElementById('bday-overlay').classList.contains('show');
+  const make=(tag,text,parent=host)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;parent.append(el);return el;};
+  host.hidden=false;
+  make('h4','🎁 Связанные идеи для подарков');
+  const info=make('p','Загрузка…');
+  try{
+    const response=await fetch('/api/gift-ideas?birthday_id='+encodeURIComponent(b.birthday_id),{cache:'no-store'});
+    const data=await response.json();
+    if(!valid())return;
+    if(!response.ok||!data.ok||!Array.isArray(data.items))throw Error();
+    if(!data.items.length){host.hidden=true;host.replaceChildren();return;}
+    info.remove();
+    const money=n=>new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'}).format(n/100);
+    for(const item of data.items){
+      const card=make('div',null);card.className='card';card.style.cssText='margin-top:8px;padding:10px';
+      make('strong',item.title,card);
+      make('p',[giftStatuses[item.status],item.due?'Дата вручения: '+item.due:''].filter(Boolean).join(' · '),card);
+      if(item.photo&&/^data:image\/(jpeg|png);base64,/.test(item.photo)){const img=make('img',null,card);img.src=item.photo;img.alt='Фото подарка';img.style.cssText='max-width:100%;max-height:160px;object-fit:contain';}
+      if(item.budget!=null||item.actual!=null)make('p',[item.budget==null?'':'План: '+money(item.budget),item.actual==null?'':'Факт: '+money(item.actual)].filter(Boolean).join(' · '),card);
+      if(item.notes){const text=make('p',item.notes,card);text.style.whiteSpace='pre-wrap';}
+      if(item.url&&/^https?:\/\//i.test(item.url)){const link=make('a','Открыть товар',card);link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';}
+    }
+  }catch(e){if(valid())info.textContent='Не удалось загрузить связанные идеи.';}
+}
+
 function openBdayModal() {
+  clearBirthdayLinkedGifts();
   _editingBdayIdx = null;
   document.getElementById('bday-title').textContent = '🎂 Новый день рождения';
   document.getElementById('bday-name').value = 'ДР ';
@@ -16869,9 +16943,11 @@ function editBirthday(idx) {
   document.getElementById('bday-overlay').classList.add('show'); window.NPWorkspace?.formOpened("bday-overlay");
   _kbReset();
   _focusField('bday-name');
+  loadBirthdayLinkedGifts(b);
 }
 
 function closeBdayModal() {
+  clearBirthdayLinkedGifts();
   document.getElementById('bday-overlay').classList.remove('show');
   _kbReset();
   _editingBdayIdx = null;
