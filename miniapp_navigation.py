@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
-PIN_LIMIT = 9
+PIN_LIMIT = 12
 DEFAULT_PINS = ["today", "reminders", "todos", "calendar"]
 
 
