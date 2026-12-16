@@ -414,11 +414,16 @@ test('recent sections keep the latest eight visible visits and compact only the 
     f.api.openSearch();
     const host=f.doc.getElementById('np-next-tabs');
     assert.ok(host.classList.contains('np-recent'));
+    const style=f.w.getComputedStyle(host);
+    assert.equal(style.maxHeight,'none');
+    assert.equal(style.overflow,'visible');
+    assert.ok(host.parentElement.classList.contains('np-show-recent'));
     assert.deepEqual([...host.querySelectorAll('[data-np-nav-tab]')].map(b=>b.dataset.npNavTab),
       ['colleagues','checks','calendar','todos','shared','reminders','vault','notes']);
     const input=f.doc.getElementById('np-next-query');
     input.value='today';
     input.dispatchEvent(new f.w.Event('input',{bubbles:true}));
     assert.equal(host.classList.contains('np-recent'),false);
+    assert.equal(host.parentElement.classList.contains('np-show-recent'),false);
   }finally{f.close();}
 });

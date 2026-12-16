@@ -58,9 +58,10 @@
       '#np-next-tab-title{font-size:13px;font-weight:700;color:var(--hint);margin:0 0 9px}',
       '#np-next-tab-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}',
       '#np-next-tabs button{display:flex;gap:7px;align-items:center;justify-content:center;min-width:0;min-height:46px;padding:10px 9px;border:1px solid var(--border);border-radius:12px;background:var(--secondary);color:var(--text);font:inherit;font-size:14px;line-height:1.25;cursor:pointer;overflow-wrap:anywhere}',
-      '#np-next-tabs.np-recent{padding-bottom:6px}#np-next-tabs.np-recent #np-next-tab-title{margin-bottom:5px}',
-      '#np-next-tabs.np-recent #np-next-tab-grid{gap:4px}#np-next-tabs.np-recent button{min-height:40px;padding:4px 6px;gap:4px;font-size:13px;border-radius:9px}',
+      '#np-next-tabs.np-recent{max-height:none;overflow:visible;padding-bottom:6px}#np-next-tabs.np-recent #np-next-tab-title{margin-bottom:5px}',
+      '#np-next-tabs.np-recent #np-next-tab-grid{gap:4px}#np-next-tabs.np-recent button{box-sizing:border-box;min-height:40px;padding:3px 5px;gap:4px;font-size:13px;line-height:1.2;border-radius:9px;white-space:normal}#np-next-tabs.np-recent button span:last-child{min-width:0;overflow-wrap:anywhere}',
       '#np-next-tabs.np-recent .np-next-tab-icon{font-size:15px}@media(min-width:700px){#np-next-tabs.np-recent #np-next-tab-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}',
+      '#np-next-dialog.np-show-recent{overflow-y:auto;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px)}#np-next-dialog.np-show-recent > *{flex-shrink:0}#np-next-dialog.np-show-recent #np-next-results{overflow:visible}',
       '#np-next-tabs button:focus-visible{outline:3px solid var(--link);outline-offset:1px}',
       '#np-next-tabs .np-next-tab-icon{flex:none;font-size:17px}',
       '#np-next-results{flex:1 1 auto;min-height:0;overflow-y:auto;padding:8px 12px 16px;overscroll-behavior:contain}',
@@ -363,8 +364,10 @@
     const matches=matchingTabs(query);
     tabResults.replaceChildren();
     tabResults.hidden=!matches.length;
+    const recent=matches.length>0&&!query.trim();
+    tabResults.classList.toggle('np-recent',recent);
+    tabResults.parentElement.classList.toggle('np-show-recent',recent);
     if(!matches.length)return;
-    tabResults.classList.toggle('np-recent',!query.trim());
     const title=make('div',query.trim()?'Вкладки · '+matches.length:'Недавние разделы');
     title.id='np-next-tab-title';
     const grid=make('div');grid.id='np-next-tab-grid';
