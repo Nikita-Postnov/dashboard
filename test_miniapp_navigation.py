@@ -61,7 +61,7 @@ def test_navigation_isolation_and_no_other_preferences_overwritten(env):
     client, auth, prefs = env
     assert client.get(NAV).status_code == 403
     assert client.get(NAV, headers=auth(OTHER)).json()["revision"] == 0
-    owner = ["today", "notes", "vault", "reminders", "shared", "todos", "calendar", "checks", "android-telegram"]
+    owner = ["today", "notes", "vault", "reminders", "shared", "todos", "calendar", "checks", "android-telegram", "expenses", "gifts", "birthdays"]
     result = client.put(NAV, headers=auth(OWNER), json={"pins": owner, "revision": 0})
     assert result.status_code == 200 and result.json()["pins"] == owner
     assert result.json()["revision"] == 1
@@ -91,7 +91,7 @@ def test_revision_conflict_and_idempotent_save(env):
 
 
 @pytest.mark.parametrize("body", [
-    {"pins": ["today", "notes", "vault", "reminders", "shared", "todos", "calendar", "checks", "colleagues", "android-telegram"], "revision": 0},
+    {"pins": ["today", "notes", "vault", "reminders", "shared", "todos", "calendar", "checks", "colleagues", "android-telegram", "expenses", "gifts", "birthdays"], "revision": 0},
     {"pins": ["today", "today"], "revision": 0},
     {"pins": ["unknown"], "revision": 0},
     {"pins": [1], "revision": 0},

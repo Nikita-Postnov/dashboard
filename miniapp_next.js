@@ -15,7 +15,7 @@
   };
   const store = () => window.NPNextPersonalStorage || null;
   const notify = s => { if (typeof window.toast === 'function') window.toast(s); };
-  const recentTabPrefix = 'recent_tab_v1:', recentTabLimit = 6;
+  const recentTabPrefix = 'recent_tab_v1:', recentTabLimit = 8;
   const visitTimes = new Map();
   let visitOwner, lastVisitTime = 0, activeTab = 'today';
   let toolbar, navBtn, contextBar, expanded = false;
@@ -58,6 +58,9 @@
       '#np-next-tab-title{font-size:13px;font-weight:700;color:var(--hint);margin:0 0 9px}',
       '#np-next-tab-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}',
       '#np-next-tabs button{display:flex;gap:7px;align-items:center;justify-content:center;min-width:0;min-height:46px;padding:10px 9px;border:1px solid var(--border);border-radius:12px;background:var(--secondary);color:var(--text);font:inherit;font-size:14px;line-height:1.25;cursor:pointer;overflow-wrap:anywhere}',
+      '#np-next-tabs.np-recent{padding-bottom:6px}#np-next-tabs.np-recent #np-next-tab-title{margin-bottom:5px}',
+      '#np-next-tabs.np-recent #np-next-tab-grid{gap:4px}#np-next-tabs.np-recent button{min-height:40px;padding:4px 6px;gap:4px;font-size:13px;border-radius:9px}',
+      '#np-next-tabs.np-recent .np-next-tab-icon{font-size:15px}@media(min-width:700px){#np-next-tabs.np-recent #np-next-tab-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}',
       '#np-next-tabs button:focus-visible{outline:3px solid var(--link);outline-offset:1px}',
       '#np-next-tabs .np-next-tab-icon{flex:none;font-size:17px}',
       '#np-next-results{flex:1 1 auto;min-height:0;overflow-y:auto;padding:8px 12px 16px;overscroll-behavior:contain}',
@@ -361,6 +364,7 @@
     tabResults.replaceChildren();
     tabResults.hidden=!matches.length;
     if(!matches.length)return;
+    tabResults.classList.toggle('np-recent',!query.trim());
     const title=make('div',query.trim()?'Вкладки · '+matches.length:'Недавние разделы');
     title.id='np-next-tab-title';
     const grid=make('div');grid.id='np-next-tab-grid';
@@ -698,7 +702,7 @@
   document.addEventListener('visibilitychange',()=>{
     if(!document.hidden)attemptStartupFocus();
   });
-  const PIN_LIMIT=9, UX_KEY='ux_navigation_appearance_v1', SYNC_KEY='ux_pin_sync_v1', SHARED_KEY='ux_synced_pins_v1';
+  const PIN_LIMIT=12, UX_KEY='ux_navigation_appearance_v1', SYNC_KEY='ux_pin_sync_v1', SHARED_KEY='ux_synced_pins_v1';
   const UX_DEFAULT={density:'compact',buttons:'normal',text:'normal',accent:'theme',counts:true,continue:true};
   const ACCENTS={blue:'#315c90',purple:'#69489b',green:'#246e58',orange:'#a04d18'};
   const ownerId=()=>String(androidOwner()??window.Telegram?.WebApp?.initDataUnsafe?.user?.id??'');

@@ -193,7 +193,7 @@ test('Android visit is recorded even if navigation script is not ready',()=>{
 
 
 function pinsFixture(saved,options={}){
-  const ids=['today','notes','vault','reminders','shared','todos','calendar','checks','expenses','colleagues'];
+  const ids=['today','notes','vault','reminders','shared','todos','calendar','checks','expenses','colleagues','gifts','birthdays','map'];
   const dom=new JSDOM('<!doctype html><html id="npcore-miniapp"><body><div class="tabs">'+ids.map(id=>'<button class="tab" data-tab="'+id+'"><span class="tab-label">'+id+'</span></button>').join('')+'</div><div id="today-quick-entry"></div></body></html>',{url:'https://npcore.test',runScripts:'outside-only',pretendToBeVisual:true});
   const w=dom.window,doc=w.document,opened=[],messages=[],storage=options.storage||new Map();
   const key='ux_pinned_tabs_v1';
@@ -218,32 +218,32 @@ function pinsFixture(saved,options={}){
   const save=()=>[...sheet().querySelectorAll('button')].find(b=>b.textContent==='Сохранить').click();
   return {ids,w,doc,api,opened,messages,storage,key,host,pinNames,sheet,row,check,save,close:()=>w.close()};
 }
-test('nine pinned sections preserve previous five, order, and separate settings and trash controls',()=>{
+test('twelve pinned sections preserve previous five, order, and separate settings and trash controls',()=>{
   const existing=['today','notes','vault','reminders','shared'];
   const f=pinsFixture(existing);
   try{
     assert.deepEqual(f.pinNames(),existing);
     f.api.configurePins();
-    assert.equal(f.sheet().querySelector('[role="status"]').textContent,'Закреплено: 5 из 9');
-    for(const id of ['todos','calendar','checks','colleagues'])f.check(id).click();
-    assert.equal(f.sheet().querySelector('[role="status"]').textContent,'Закреплено: 9 из 9');
+    assert.equal(f.sheet().querySelector('[role="status"]').textContent,'Закреплено: 5 из 12');
+    for(const id of ['todos','calendar','checks','colleagues','gifts','birthdays','map'])f.check(id).click();
+    assert.equal(f.sheet().querySelector('[role="status"]').textContent,'Закреплено: 12 из 12');
     f.check('expenses').click();
     assert.equal(f.check('expenses').checked,false);
-    assert.ok(f.messages.includes('Не больше 9 вкладок'));
+    assert.ok(f.messages.includes('Не больше 12 вкладок'));
     f.row('checks').querySelectorAll('button')[0].click();
     f.save();
-    const expected=[...existing,'todos','checks','calendar','colleagues'];
+    const expected=[...existing,'todos','checks','calendar','colleagues','gifts','birthdays','map'];
     assert.deepEqual(f.pinNames(),expected);
     assert.deepEqual(JSON.parse(f.storage.get('111:'+f.key)),expected);
-    assert.equal(f.host().querySelectorAll('button').length,11);
+    assert.equal(f.host().querySelectorAll('button').length,14);
     f.host().querySelectorAll('button')[7].click();
     assert.deepEqual(f.opened,['calendar']);
     f.api.configurePins();f.check('calendar').click();f.check('expenses').click();f.save();
-    assert.deepEqual(f.pinNames(),[...existing,'todos','checks','colleagues','expenses']);
+    assert.deepEqual(f.pinNames(),[...existing,'todos','checks','colleagues','gifts','birthdays','map','expenses']);
   }finally{f.close();}
 });
-test('nine pins reload, exclude unavailable sections and reject stale account settings',()=>{
-  const expected=['today','notes','vault','reminders','shared','todos','calendar','checks','colleagues'];
+test('twelve pins reload, exclude unavailable sections and reject stale account settings',()=>{
+  const expected=['today','notes','vault','reminders','shared','todos','calendar','checks','colleagues','gifts','birthdays','map'];
   const f=pinsFixture([...expected.slice(0,2),'notes',...expected.slice(2),'expenses',false]);
   try{
     assert.deepEqual(f.pinNames(),expected);
@@ -391,16 +391,34 @@ test('web quick pins explain Android-only chats and do not expose hidden colleag
   }finally{f.close();}
 });
 
-test('nine synchronized quick pins are accepted and retained after reload',async()=>{
-  const pins=['today','notes','vault','reminders','shared','todos','calendar','checks','colleagues'];
+test('twelve synchronized quick pins are accepted and retained after reload',async()=>{
+  const pins=['today','notes','vault','reminders','shared','todos','calendar','checks','colleagues','gifts','birthdays','map'];
   let server={ok:true,pins:[],revision:0};const fetch=async(url,opt)=>{
     if(url.endsWith('navigation-counts'))return jsonResponse({ok:true,counts:{}});
     if(opt.method==='PUT'){const body=JSON.parse(opt.body);assert.deepEqual(body.pins,pins);server={ok:true,pins:body.pins,revision:1};}
     return jsonResponse(server);
   };
-  const f=pinsFixture(pins.slice(0,8),{fetch});try{
-    f.api.configurePins();f.check('colleagues').click();syncToggle(f).click();await flushNav();f.save();await flushNav();
+  const f=pinsFixture(pins.slice(0,9),{fetch});try{
+    f.api.configurePins();for(const id of pins.slice(9))f.check(id).click();syncToggle(f).click();await flushNav();f.save();await flushNav();
     assert.deepEqual(f.pinNames(),pins);
     const other=pinsFixture(undefined,{storage:f.storage,fetch});try{await flushNav();assert.deepEqual(other.pinNames(),pins);}finally{other.close();}
+  }finally{f.close();}
+});
+
+test('recent sections keep the latest eight visible visits and compact only the empty query',()=>{
+  const f=pinsFixture([]);
+  try{
+    const ids=['today','notes','vault','reminders','shared','todos','calendar','checks','expenses','colleagues'];
+    ids.forEach((id,i)=>f.storage.set('111:recent_tab_v1:'+id,String(i+1)));
+    f.doc.querySelector('[data-tab="expenses"]').classList.add('np-tab-hidden');
+    f.api.openSearch();
+    const host=f.doc.getElementById('np-next-tabs');
+    assert.ok(host.classList.contains('np-recent'));
+    assert.deepEqual([...host.querySelectorAll('[data-np-nav-tab]')].map(b=>b.dataset.npNavTab),
+      ['colleagues','checks','calendar','todos','shared','reminders','vault','notes']);
+    const input=f.doc.getElementById('np-next-query');
+    input.value='today';
+    input.dispatchEvent(new f.w.Event('input',{bubbles:true}));
+    assert.equal(host.classList.contains('np-recent'),false);
   }finally{f.close();}
 });
