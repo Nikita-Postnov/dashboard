@@ -5402,7 +5402,7 @@ def _ui_prefs_update(uid, key, value):
 
 _HIDEABLE_TABS = frozenset(("dayplans", "reminders", "notes", "memes", "todos", "map", "shop", "subs",
                           "expenses", "meters", "calculator", "shared", "colleagues", "watch", "words", "spell", "translator", "checks",
-                          "checks2", "calendar", "birthdays", "search", "help", "qa", "dev", "vault", "gpt",
+                          "checks2", "calendar", "birthdays", "gifts", "search", "help", "qa", "dev", "vault", "gpt",
                           "storage", "game"))
 
 
@@ -5419,6 +5419,8 @@ def _ui_personal_clean(value):
 
 import miniapp_navigation
 miniapp_navigation.register(app, globals())
+import gift_ideas
+gift_ideas.register(app, globals())
 
 
 @app.patch("/api/ui_prefs/personal")
