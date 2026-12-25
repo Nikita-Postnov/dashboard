@@ -12,6 +12,7 @@ const loader=match[0].replace(/^<script>/,'').replace(/<\/script>$/,'');
 const finance=fs.readFileSync(path.join(__dirname,'miniapp_finance.js'),'utf8');
 const spell=fs.readFileSync(path.join(__dirname,'miniapp_spell.js'),'utf8');
 const perf=fs.readFileSync(path.join(__dirname,'miniapp_performance.js'),'utf8');
+const vaultTools=fs.readFileSync(path.join(__dirname,'miniapp_vault_tools.js'),'utf8');
 
 function fixture(tab='today') {
   const dom=new JSDOM('<!doctype html><html><head></head><body data-np-view="'+tab+'">'+
@@ -39,7 +40,8 @@ function fixture(tab='today') {
       window.loadExpenses=()=>{loaded.push('expenses');return true;};
       window.loadMeters=()=>{loaded.push('meters');return true;};
       window.expEdit=id=>{loaded.push('expense:'+id);return true;};
-    }else throw Error('unrecognized module URL: '+script.src);
+    }else if(script.src.includes('/vault-tools.js')){window.eval(vaultTools);loaded.push('vault');}
+    else throw Error('unrecognized module URL: '+script.src);
     script.onload();
   }
   function rejectNext() {
@@ -49,7 +51,7 @@ function fixture(tab='today') {
   return {dom,window,calls,loaded,resolveNext,rejectNext};
 }
 
-test('initial Today view does not request Spell or Finance modules',()=>{
+test('initial Today view does not request Spell, Finance or Vault modules',()=>{
   const f=fixture();
   assert.deepEqual(f.calls,[]);
   assert.equal(typeof f.window.loadSpell,'function');
@@ -111,6 +113,27 @@ test('failed module request allows explicit retry without losing existing data',
   assert.ok(f.loaded.includes('spell'));
 });
 
+test('vault tools are on demand, coalesce requests and retry after failure',async()=> {
+  const f=fixture('vault');
+  try {
+    assert.equal(f.window._totp,undefined);
+    let first=f.window.NPLazyModules.ensure('vault');
+    f.rejectNext();
+    await assert.rejects(first);
+    const second=f.window.NPLazyModules.ensure('vault');
+    const third=f.window.NPLazyModules.ensure('vault');
+    assert.equal(second,third);
+    assert.equal(f.calls.length,2);
+    assert.match(f.calls[1],/\/miniapp\/vault-tools\.js\?v=[a-f0-9]{16}$/);
+    f.resolveNext();
+    await second;
+    assert.equal(typeof f.window._totp.parse,'function');
+    assert.equal(typeof f.window.vaultCodes,'function');
+    await f.window.NPLazyModules.ensure('vault');
+    assert.equal(f.calls.length,2);
+  } finally {f.dom.window.close();}
+});
+
 test('HTML was split into independent compilable modules with registered routes',()=>{
   assert.ok(finance.length>15000);
   assert.ok(spell.length>5000);
@@ -125,8 +148,10 @@ test('HTML was split into independent compilable modules with registered routes'
   assert.doesNotThrow(()=>new Function(finance));
   assert.doesNotThrow(()=>new Function(spell));
   assert.doesNotThrow(()=>new Function(perf));
+  assert.doesNotThrow(()=>new Function(vaultTools));
+  assert.doesNotMatch(html,/TOTP2FA v1:/,'vault helpers must not be embedded in the initial document');
   const py=fs.readFileSync(path.join(__dirname,'dashboard.py'),'utf8');
-  for(const entry of ['/miniapp/spell.js','/miniapp/finance.js','/miniapp/performance.js'])
+  for(const entry of ['/miniapp/spell.js','/miniapp/finance.js','/miniapp/performance.js','/miniapp/vault-tools.js'])
     assert.ok(py.includes('@app.get("'+entry+'")'),entry);
 });
 

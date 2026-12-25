@@ -16,7 +16,8 @@ function setup() {
   );
   const w = dom.window;
   w.eval(`
-    var _todayFxSequence = 0;
+    var _todayFxSequence = 0, _todayLoadSequence = 0;
+    function _todayIdentity(){return "synthetic-owner";}
     function loadSharedWidget(){}
     function _todaySharedWidgetBoot(){loadSharedWidget(false);}
     async function _cachedJson(){return {reminders:[],todos:[]};}

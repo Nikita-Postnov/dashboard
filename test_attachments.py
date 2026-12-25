@@ -2,6 +2,7 @@
 import json, os, tempfile, sys, asyncio, shutil, sqlite3
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dashboard as D
+from audit_test_helpers import expire_trash, cleanup_after_grace
 
 
 class FakeUpload:
@@ -191,7 +192,10 @@ def test_orphan_attachments_cleaned_on_next_delete():
         _del_note(7)                       # 7 → в undo, папка живёт
         assert os.path.isdir(d7)
 
-        _del_note(8)                       # undo теперь про 8 → 7 стала сиротой
+        _del_note(8)
+        assert os.path.isdir(d7), "корзина должна сохранять вложение 30 дней"
+        expire_trash(D.DB_PATH, "note", 7)
+        cleanup_after_grace(D)
         assert not os.path.exists(d7), "сирота не убрана"
         assert os.path.isdir(d8), "папка в undo-буфере убита"
     finally:
@@ -285,7 +289,10 @@ def test_voice_survives_for_undo_then_cleaned(monkeypatch):
         assert asyncio.run(D.api_notes_delete(21))["ok"] is True
         assert os.path.isdir(d), "голосовое убито до истечения undo"
 
-        asyncio.run(D.api_notes_delete(22))  # undo перекрыт → 21 стала сиротой
+        asyncio.run(D.api_notes_delete(22))
+        assert os.path.isdir(d), "голосовое должно оставаться в корзине"
+        expire_trash(D.DB_PATH, "note", 21)
+        cleanup_after_grace(D)
         assert not os.path.exists(d), "голосовое-сирота не убрано"
     finally:
         e.teardown()

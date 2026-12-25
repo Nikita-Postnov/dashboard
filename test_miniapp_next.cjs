@@ -73,80 +73,37 @@ test('navigation starts collapsed and ignores older expanded preferences',()=>{
 });
 
 
-function mountNavigation(options = {}) {
-  const callbacks = new Map();
-  const windowCallbacks = new Map();
-  const pref = new Map();
-  if (options.legacyExpanded) pref.set('np-next-compact-v1', '0');
-  const changed = new Set();
-  function classes() {
-    const values = new Set();
-    return {
-      contains: name => values.has(name),
-      add: name => values.add(name),
-      remove: name => values.delete(name),
-      toggle(name, force) {
-        const enabled = force === undefined ? !values.has(name) : Boolean(force);
-        if (enabled) values.add(name);
-        else values.delete(name);
-        return enabled;
-      }
-    };
-  }
-  function element(tag) {
-    return {
-      tagName: tag, children: [], dataset: {}, classList: classes(),
-      attrs: {}, textContent: '', id: '', className: '', hidden: false,
-      append(...children) { this.children.push(...children); },
-      setAttribute(key, value) { this.attrs[key] = String(value); },
-      removeAttribute(key) { delete this.attrs[key]; },
-      querySelector(selector) {
-        return selector === '.np-next-context'
-          ? this.children.find(x => x.className === 'np-next-context') || null
-          : null;
-      }
-    };
-  }
-  const menu = element('div');
-  menu.addEventListener = () => {};
-  const parent = {insertBefore(node) { changed.add(node); }};
-  menu.parentNode = parent;
-  let style;
-  const body = element('body');
-  body.dataset.npView = 'today';
-  body.appendChild = () => {};
-  const document = {
-    readyState: 'loading', body,
-    head: {appendChild(node) { style = node; }},
-    createElement: element,
-    querySelector(selector) {
-      if (selector === '.tabs') return menu;
-      return null;
-    },
-    getElementById() {return null;},
-    addEventListener(event, cb) { callbacks.set(event, cb); }
-  };
-  const window = {
-    matchMedia() {return {matches:!!options.mobile};},
-    NPNextPersonalStorage: {
-      getItem(key) {return pref.get(key) || null;},
-      setItem(key, value) {pref.set(key, value);}
-    },
-    addEventListener(event, callback) {windowCallbacks.set(event,callback);}
-  };
-  vm.runInNewContext(code, {window,document,navigator:{onLine:false},
-    setTimeout() {},clearTimeout() {},console});
-  assert.ok(callbacks.has('DOMContentLoaded'));
-  callbacks.get('DOMContentLoaded')();
-  const toolbar = [...changed].find(node => node.id === 'np-next-toolbar');
-  assert.ok(toolbar, 'navigation is mounted');
-  return {toolbar, body, style, menu, api:window.NPMiniappNext, pref, windowCallbacks};
+const {JSDOM}=require('jsdom');
+const testWindows=[];
+test.afterEach(()=>{while(testWindows.length)testWindows.pop().close()});
+function navigationDOM(markup, options={}) {
+  const dom=new JSDOM('<!doctype html><html id="npcore-miniapp"><head></head><body data-np-view="today">'+markup+'</body></html>',
+    {url:'https://miniapp.test',runScripts:'outside-only'});
+  const w=dom.window, pref=new Map();
+  testWindows.push(w);
+  if(options.legacyExpanded)pref.set('np-next-compact-v1','0');
+  w.NPNextPersonalStorage={getItem:k=>pref.get(k)??null,setItem:(k,v)=>pref.set(k,String(v))};
+  w.matchMedia=()=>({matches:!!options.mobile});
+  Object.defineProperty(w.navigator,'onLine',{value:false});
+  w.setInterval=()=>0;
+  // These cases inspect local suggestions only; remote searches remain pending.
+  w.fetch=()=>new Promise(()=>{});
+  if(options.actions)w.NPMiniappOverview={listActions:()=>options.actions,action:id=>{options.actionsUsed.push(id);return true;}};
+  w.eval(code);
+  w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
+  return {w,pref,api:w.NPMiniappNext};
 }
-
+function mountNavigation(options={}) {
+  const {w,pref,api}=navigationDOM('<div class="tabs"></div>',options);
+  const doc=w.document, toolbar=doc.getElementById('np-next-toolbar');
+  assert.ok(toolbar,'navigation is mounted');
+  const windowCallbacks=new Map([['pageshow',data=>w.dispatchEvent(new w.PageTransitionEvent('pageshow',data))]]);
+  return {toolbar,body:doc.body,style:doc.getElementById('np-next-style'),menu:doc.querySelector('.tabs'),api,pref,windowCallbacks};
+}
 test('main navigation has three equal, large, bold buttons', () => {
   const {toolbar, style} = mountNavigation();
   assert.equal(toolbar.children.length, 3);
-  assert.deepEqual(toolbar.children.map(button => button.textContent),
+  assert.deepEqual(Array.from(toolbar.children,button => button.textContent),
     ['☰ Разделы', '🔎 Поиск', '＋ Добавить']);
   assert.match(style.textContent, /flex:1 1 0/);
   assert.match(style.textContent, /min-height:56px/);
@@ -183,20 +140,20 @@ test('one Sections button expands and collapses the menu', () => {
   const {toolbar, body, menu, api} = mountNavigation({legacyExpanded:true});
   const [sections] = toolbar.children;
   assert.equal(menu.id, 'np-next-tab-menu');
-  assert.equal(sections.attrs['aria-controls'], menu.id);
-  assert.equal(sections.attrs['aria-expanded'], 'false');
+  assert.equal(sections.getAttribute('aria-controls'), menu.id);
+  assert.equal(sections.getAttribute('aria-expanded'), 'false');
   sections.onclick();
   assert.equal(body.classList.contains('np-next-nav-open'), true);
-  assert.equal(sections.attrs['aria-expanded'], 'true');
+  assert.equal(sections.getAttribute('aria-expanded'), 'true');
   assert.equal(sections.textContent, '✕ Свернуть');
   sections.onclick();
   assert.equal(body.classList.contains('np-next-nav-open'), false);
-  assert.equal(sections.attrs['aria-expanded'], 'false');
+  assert.equal(sections.getAttribute('aria-expanded'), 'false');
   assert.equal(sections.textContent, '☰ Разделы');
   sections.onclick();
   api.onTab('notes');
   assert.equal(body.classList.contains('np-next-nav-open'), false);
-  assert.equal(sections.attrs['aria-expanded'], 'false');
+  assert.equal(sections.getAttribute('aria-expanded'), 'false');
   assert.equal(body.classList.contains('np-next-compact'),true);
   assert.equal(sections.textContent,'☰ Разделы');
 });
@@ -221,121 +178,24 @@ test('search dialog reserves independent space for tab matches, filters and scro
   assert.match(css, /#np-next-tabs\[hidden\]\{display:none!important\}/);
 });
 
-function tabSearchFixture(options = {}) {
-  const listeners = {};
-  const opened = [], actionsUsed = [];
-  const byId = new Map();
-  const tabButtons = [];
-  const makeElement = tag => {
-    const node = {
-      tagName: tag.toUpperCase(), children:[], attrs:{}, dataset:{}, style:{}, hidden:false,
-      id:'', className:'', textContent:'', value:'', _classes:new Set(),
-      append(...nodes){this.children.push(...nodes);},
-      replaceChildren(...nodes){this.children=[...nodes];},
-      setAttribute(key,value){this.attrs[key]=String(value);},
-      removeAttribute(key){delete this.attrs[key];},
-      getAttribute(key){return this.attrs[key]??null;},
-      addEventListener(event,handler){this._events ||= {};this._events[event]=handler;},
-      focus(){}, blur(){}, click(){this.onclick?.();},
-      querySelector(selector){
-        if(selector==='.tab-label')return this.children.find(x=>x.className==='tab-label')||null;
-        if(selector==='.tab-icon')return this.children.find(x=>x.className==='tab-icon')||null;
-        if(selector==='.np-next-context')return this.children.find(x=>x.className==='np-next-context')||null;
-        if(selector==='button[data-np-nav-tab]'||selector==='button[data-np-action]'){
-          const key=selector==='button[data-np-action]'?'npAction':'npNavTab';
-          const queue=[...this.children];
-          while(queue.length){
-            const item=queue.shift();
-            if(item.dataset[key])return item;
-            queue.push(...item.children);
-          }
-        }
-        return null;
-      },
-      querySelectorAll(selector){
-        if(selector==='button')return this.children.filter(x=>x.tagName==='BUTTON');
-        return [];
-      }
-    };
-    node.classList={
-      add(key){node._classes.add(key);},
-      remove(key){node._classes.delete(key);},
-      contains(key){return node._classes.has(key);},
-      toggle(key,force){
-        const active=force===undefined?!node._classes.has(key):!!force;
-        if(active)node._classes.add(key);else node._classes.delete(key);
-        return active;
-      }
-    };
-    Object.defineProperty(node,'id',{get(){return this._id||'';},set(id){
-      this._id=id;
-      if(id)byId.set(id,this);
-    }});
-    return node;
-  };
-  const menu=makeElement('div');
-  menu.querySelectorAll=selector=>selector===':scope > .tab'?tabButtons:[];
-  function addTab(tab,name,icon,opts={}) {
-    const b=makeElement('button');
-    b.dataset.tab=tab;
-    b.classList.add('tab');
-    b.hidden=!!opts.hidden;
-    if(opts.hiddenClass)b.classList.add('np-tab-hidden');
-    if(opts.displayNone)b.style.display='none';
-    if(opts.ariaHidden)b.setAttribute('aria-hidden','true');
-    const iconEl=makeElement('span');iconEl.className='tab-icon';iconEl.textContent=icon;
-    const label=makeElement('span');label.className='tab-label';label.textContent=name;
-    b.append(iconEl,label);
-    b.click=()=>opened.push(tab);
-    tabButtons.push(b);
-    return b;
-  }
-  addTab('calendar','Календарь','📅');
-  addTab('expenses','Расходы','💸');
-  addTab('gpt','GPT','💬');
-  addTab('secret','Скрытая вкладка','🔐',{hiddenClass:true});
-  addTab('other-hidden','Скрытая заметка','📝',{displayNone:true});
-  const inserts=[];
-  menu.parentNode={insertBefore(node){inserts.push(node);}};
-  const body=makeElement('body');
-  body.dataset.npView='today';
-  body.appendChild=node=>inserts.push(node);
-  const document={
-    readyState:'loading',body,
-    head:{appendChild(node){inserts.push(node);}},
-    createElement:makeElement,
-    createTextNode:text=>({textContent:String(text),children:[]}),
-    querySelector(sel){
-      if(sel==='.tabs')return menu;
-      return null;
-    },
-    getElementById(id){return byId.get(id)||null;},
-    addEventListener(type,handler){listeners[type]=handler;}
-  };
-  const window={
-    NPNextPersonalStorage:{getItem(){return null;},setItem(){}},
-    matchMedia:()=>({matches:true}),
-    addEventListener(){}
-  };
-  if (options.actions) window.NPMiniappOverview = {
-    listActions:()=>options.actions,
-    action:id=>{actionsUsed.push(id);return true;}
-  };
-  vm.runInNewContext(code,{window,document,navigator:{onLine:false},
-    setTimeout(){return 1;},clearTimeout(){},console,
-    fetch:async()=>({ok:true,json:async()=>({groups:{}})}),
-    AbortController,URLSearchParams});
-  listeners.DOMContentLoaded();
-  const api=window.NPMiniappNext;
+function tabSearchFixture(options={}) {
+  const opened=[], actionsUsed=[];
+  const data=[['calendar','Календарь','📅',''],['expenses','Расходы','💸',''],
+    ['gpt','GPT','💬',''],['secret','Скрытая вкладка','🔐','class-hidden'],
+    ['other-hidden','Скрытая заметка','📝','display-hidden']];
+  const markup='<div class="tabs">'+data.map(([id,label,icon,state])=>
+    '<button data-tab="'+id+'" class="tab'+(state==='class-hidden'?' np-tab-hidden':'')+'"'+
+    (state==='display-hidden'?' style="display:none"':'')+'><span class="tab-icon">'+icon+
+    '</span><span class="tab-label">'+label+'</span></button>').join('')+'</div>';
+  const {w,api}=navigationDOM(markup,{...options,actionsUsed});
+  const doc=w.document, tabButtons=Array.from(doc.querySelectorAll('.tab'));
+  for(const tab of tabButtons)tab.onclick=()=>opened.push(tab.dataset.tab);
   api.openSearch();
-  const field=byId.get('np-next-query');
-  const suggestions=byId.get('np-next-tabs');
-  const commands=byId.get('np-next-commands');
-  const results=byId.get('np-next-results');
-  function change(value){field.value=value;field.oninput();}
-  return {api,field,suggestions,commands,results,change,opened,actionsUsed,tabs:tabButtons};
+  const field=doc.getElementById('np-next-query');
+  const change=value=>{field.value=value;field.dispatchEvent(new w.Event('input',{bubbles:true}));};
+  return {w,api,field,suggestions:doc.getElementById('np-next-tabs'),commands:doc.getElementById('np-next-commands'),
+    results:doc.getElementById('np-next-results'),change,opened,actionsUsed,tabs:tabButtons};
 }
-
 test('unified search suggests real Calendar tab without matching records',()=>{
   const f=tabSearchFixture();
   f.change('Календарь');
@@ -396,9 +256,9 @@ test('unified search respects hidden tabs and native navigation actions',()=>{
 test('Enter opens the first suggested tab without submitting search',()=>{
   const f=tabSearchFixture();
   f.change('кален');
-  let prevented=false;
-  f.field._events.keydown({key:'Enter',preventDefault(){prevented=true;}});
-  assert.equal(prevented,true);
+  const event=new f.w.KeyboardEvent('keydown',{key:'Enter',cancelable:true,bubbles:true});
+  f.field.dispatchEvent(event);
+  assert.equal(event.defaultPrevented,true);
   assert.deepEqual(f.opened,['calendar']);
 });
 
@@ -427,7 +287,7 @@ test('only unified search is offered, legacy field and handlers are absent', () 
   assert.doesNotMatch(html, /id="np-tab-search-input"|class="np-tab-search"|npcore-tab-search-script/);
   assert.doesNotMatch(html, /np-tab-search-empty|npcore-tab-search-style|NPTabSearch/);
   assert.match(html, /<div class="tabs">/);
-  assert.ok(html.includes('src="/miniapp/next.js?v=20261211-ux-suite1"'), 'current versioned unified search asset is loaded');
+  assert.match(html,/src="\/miniapp\/next\.js\?v=[a-zA-Z0-9-]+"/);
   const {toolbar,api} = mountNavigation();
   assert.equal(toolbar.children.length, 3);
   assert.equal(toolbar.children[1].textContent,'🔎 Поиск');
@@ -446,14 +306,14 @@ test('first paint hides tabs before deferred scripts and toolbar initialization'
   const style = html.slice(critical,closeHead);
   assert.match(style,/body\.np-next-compact:not\(\.np-next-nav-open\) \.tabs/);
   assert.match(style,/display:\s*none\s*!important/);
-  assert.ok(html.includes('src="/miniapp/next.js?v=20261211-ux-suite1"'), 'current versioned unified search asset is loaded');
+  assert.match(html,/src="\/miniapp\/next\.js\?v=[a-zA-Z0-9-]+"/);
 });
 
 test('desktop and old expanded preference cannot open menu on startup', () => {
   const fixture = mountNavigation({mobile:false,legacyExpanded:true});
   assert.equal(fixture.body.classList.contains('np-next-compact'),true);
   assert.equal(fixture.body.classList.contains('np-next-nav-open'),false);
-  assert.equal(fixture.toolbar.children[0].attrs['aria-expanded'],'false');
+  assert.equal(fixture.toolbar.children[0].getAttribute('aria-expanded'),'false');
   assert.equal(fixture.toolbar.children[0].textContent,'☰ Разделы');
   assert.equal(fixture.pref.get('np-next-compact-v1'),'0');
 });
@@ -466,7 +326,7 @@ test('restored page begins with collapsed menu after pageshow', () => {
   assert.ok(fixture.windowCallbacks.has('pageshow'));
   fixture.windowCallbacks.get('pageshow')({persisted:true});
   assert.equal(fixture.body.classList.contains('np-next-nav-open'),false);
-  assert.equal(toggle.attrs['aria-expanded'],'false');
+  assert.equal(toggle.getAttribute('aria-expanded'),'false');
   assert.equal(toggle.textContent,'☰ Разделы');
 });
 
@@ -558,13 +418,13 @@ test('empty search shows recent sections in visit order and a tap on the name na
   } finally { f.w.close(); }
 });
 
-test('recent sections persist per account, omit unavailable tabs and keep the latest six', () => {
+test('recent sections persist per account, omit unavailable tabs and keep the latest eight', () => {
   const f = recentSearchPage(101);
   let reopened, other;
   try {
-    for (const id of ['notes','calendar','expenses','todos','checks2','calculator','map']) f.tab(id).click();
+    for (const id of ['today','shop','notes','calendar','expenses','todos','checks2','calculator','map']) f.tab(id).click();
     reopened = recentSearchPage(101, f.w.localStorage);
-    assert.deepEqual(reopened.suggestions(), ['map','calculator','checks2','todos','expenses','calendar']);
+    assert.deepEqual(reopened.suggestions(), ['map','calculator','checks2','todos','expenses','calendar','notes','shop']);
     reopened.tab('calculator').setAttribute('aria-hidden', 'true');
     reopened.tab('checks2').classList.add('np-tab-hidden');
     reopened.tab('todos').disabled = true;
@@ -572,7 +432,7 @@ test('recent sections persist per account, omit unavailable tabs and keep the la
     reopened.suggestion('calculator').click();
     assert.equal(reopened.w.document.body.dataset.npView, 'today');
     assert.equal(reopened.find('#np-next-panel').hidden, false);
-    assert.deepEqual(reopened.suggestions(), ['map','calendar','notes']);
+    assert.deepEqual(reopened.suggestions(), ['map','calendar','notes','shop','today']);
     other = recentSearchPage(102, f.w.localStorage);
     assert.deepEqual(other.suggestions(), []);
     other.tab('notes').click();

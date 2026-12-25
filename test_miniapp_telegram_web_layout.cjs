@@ -54,7 +54,7 @@ test('MiniApp scrollbars use the active theme instead of a white browser track',
 test('unified navigation stays in document flow below the Telegram safe inset', () => {
   assert.match(html, /body\s*\{[^}]*padding:\s*max\(12px,\s*var\(--safe-top,\s*env\(safe-area-inset-top\)\)\)/s);
   assert.match(html, /<div class="tabs">/);
-  assert.match(html, /src="\/miniapp\/next\.js\?v=20261211-ux-suite1"/);
+  assert.match(html, /src="\/miniapp\/next\.js\?v=[a-zA-Z0-9-]+"/);
   assert.doesNotMatch(html, /<div class="np-tab-search" role="search"|id="np-tab-search-input"|npcore-tab-search-script/);
 });
 

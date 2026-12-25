@@ -20,6 +20,15 @@ def workspace(attachment_client, monkeypatch, tmp_path):  # noqa: F811
     shop.write_text('[]')
     monkeypatch.setattr(D, '_UI_PREFS_PATH', str(preferences))
     monkeypatch.setattr(D, '_SHOP_PATH', str(shop))
+    # Revision also fingerprints bot-owned auxiliary data. Never stat live
+    # /root paths (non-root CI cannot traverse them either).
+    for setting, filename in (
+        ('_BDAYS_PATH', 'birthdays.json'), ('_BIRTHDAYS_PATH', 'birthdays.json'),
+        ('_CHECKS_PATH', 'checklists.json'), ('_WORDS_PATH', 'words.json'),
+        ('_EXP_DB_PATH', 'expenses.db'), ('_CD_PATH', 'countdowns.json'),
+    ):
+        if hasattr(D, setting):
+            monkeypatch.setattr(D, setting, str(tmp_path / filename))
     return attachment_client, preferences, shop
 
 
@@ -188,15 +197,15 @@ def test_public_modules_have_etags_and_gzip(workspace,name):
 
 def test_module_hash_is_part_of_html_version(monkeypatch):
     root = Path(__file__).parent
-    value = hashlib.sha256()
-    for name in ('miniapp_workspace.js','miniapp_records.js','miniapp_devtools.js','miniapp_qa_tools.js','miniapp_receipts.js','miniapp_shared_images.js','miniapp_calculator.js','miniapp_today_shared_widget.js'):
-        value.update(name.encode()); value.update((root/name).read_bytes())
+    from miniapp_asset_manifest import asset_digest, asset_paths
+    value = asset_digest(asset_paths(root))
     html_path = str(root/'miniapp.html')
     monkeypatch.setattr(D, '_MINIAPP_HTML', html_path)
     # The served page, not the static source, carries the current module hash.
     entry = D._app_html_entry(html_path)
     html = entry['raw'].decode('utf-8')
-    assert 'WORKSPACE-ASSETS:'+value.hexdigest() in html
+    assert 'WORKSPACE-ASSETS:'+value in html
+    assert '/miniapp/records.js?v='+value[:16] in html
     assert '/miniapp/today-shared-widget.js' in html
 
 

@@ -110,11 +110,12 @@ test('colleague refresh preserves search, untouched cards and binds selection to
 test('remaining previously whole-list renderers explicitly use the incremental helper',()=>{
   for(const [src,start,end] of [
     [html,'async function loadReminders() {','\nfunction _localNowDatetime('],
-    [html,'function renderBirthdays() {','\nfunction openBdayModal('],
     [html,'function _wtRender(box, d) {','\nfunction wtUrlChanged('],
     [html,'function _wdRender() {','\nwindow.wdToggle'],
     [finance,'function _mtrRender(box, d) {','\nfunction _mtrCard(']
   ]) assert.match(section(src,start,end),/_npPatchList\(/,start);
+  assert.match(section(html,'function renderBirthdays() {','\nfunction openBdayModal('),/_bdayPatch\(/);
+  assert.match(section(html,'function _bdayPatch(el, html) {','\nfunction renderBirthdays() {'),/_npPatchList\(/);
 });
 
 test('shared detail never detaches a retained input or an unchanged nested item during a refresh',()=>{

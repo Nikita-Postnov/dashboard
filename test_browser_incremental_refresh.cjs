@@ -81,7 +81,7 @@ async function verify(page,selectors,{geometry=false,scroll=false}={}){
  return data;
 }
 async function main(){
- const browser=await chromium.launch({headless:true,channel:'chrome'});
+ const browser=await chromium.launch({headless:true,...(process.env.NPCORE_CHROMIUM_PATH ? {executablePath:process.env.NPCORE_CHROMIUM_PATH} : {channel:'chrome'})});
  try {
  for(const [name,opts] of [['mobile',{...devices['Pixel 7']}],['desktop',{viewport:{width:1280,height:800}}]]){
   const context=await browser.newContext(opts);

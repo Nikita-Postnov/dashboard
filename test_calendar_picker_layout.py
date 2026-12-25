@@ -129,7 +129,12 @@ def browser_check():
                 }""")
                 field.dispatch_event("click")
                 assert hours.input_value() == "19" and minutes.input_value() == "37"
-                wheel.hover()
+                # Desktop opens in compact mode; explicitly expand the wheel
+                # before testing physical mouse-wheel interaction.
+                assert wheel.is_hidden()
+                panel.get_by_role("button", name="Показать прокрутку").click()
+                wheel.wait_for(state="visible", timeout=5000)
+                wheel.hover(timeout=5000)
                 page.mouse.wheel(0, 1440)
                 page.wait_for_function("document.querySelector('[aria-label=\"Ввести минуты\"]').value === '38'")
                 page.wait_for_timeout(120)

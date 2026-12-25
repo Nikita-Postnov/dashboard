@@ -259,7 +259,7 @@ def test_gift_ideas_ai(env, monkeypatch):
 
 # ── ✨: трата ──
 def test_quick_expense(env, monkeypatch):
-    monkeypatch.setattr(D, "_quick_llm", lambda p: json.dumps({"items": [
+    monkeypatch.setattr(D, "_quick_llm", lambda p, validator=None: json.dumps({"items": [
         {"type": "expense", "text": "Такси", "amount": 450, "category": "transport", "when": None},
         {"type": "expense", "text": "кофе 220", "amount": None, "category": "zzz", "when": "2026-10-05"},
         {"type": "shop", "text": "Молоко", "when": None}]}))

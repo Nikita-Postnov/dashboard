@@ -157,6 +157,7 @@ def test_all_private_api_routes_reject_unsigned_requests(checks):
     import android_widget
     import browser_watch
     import desk_link
+    import android_app_api
     for route in D.app.routes:
         if (not route.path.startswith('/api/') or route.path.startswith(public)
                 or route.path == '/api/memes/intro-image'):
@@ -166,7 +167,7 @@ def test_all_private_api_routes_reject_unsigned_requests(checks):
             path = path.replace('{' + parameter + '}', '1')
         for method in route.methods:
             if (android_widget.native_route(method, path) or browser_watch.native_route(method, path)
-                    or desk_link.native_route(method, path)):
+                    or desk_link.native_route(method, path) or android_app_api.native_route(method, path)):
                 continue  # These routes have scoped-token authentication tests.
             with TestClient(D.app) as client:
                 assert client.request(method, path, json={}).status_code == 403, (method, path)

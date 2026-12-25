@@ -7,6 +7,7 @@ const {JSDOM,VirtualConsole} = require('jsdom');
 const {IDBFactory} = require('fake-indexeddb');
 const moduleSource = fs.readFileSync(__dirname+'/miniapp_workspace.js','utf8');
 const recordsSource = fs.readFileSync(__dirname+'/miniapp_records.js','utf8');
+const vaultToolsSource = fs.readFileSync(__dirname+'/miniapp_vault_tools.js','utf8');
 const financeSource = fs.readFileSync(__dirname+'/miniapp_finance.js','utf8');
 const htmlSource = fs.readFileSync(__dirname+'/miniapp.html','utf8');
 const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
@@ -67,6 +68,14 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
     : htmlSource;
   const html = fixtureHtmlSource.replace(/<script\b[^>]*\bsrc=[^>]*>\s*<\/script>/g,'').replace('</body>','<script>'+recordsSource+'</script><script>'+moduleSource+'</script></body>');
   const dom = new JSDOM(html,{url:'https://miniapp.test/miniapp',runScripts:'dangerously',pretendToBeVisual:true,virtualConsole:vc,beforeParse(w) {
+    const append = w.Node.prototype.appendChild;
+    w.Node.prototype.appendChild = function(node) {
+      const result = append.call(this,node);
+      if(node.tagName==='SCRIPT' && node.src.includes('/miniapp/vault-tools.js?')) {
+        w.queueMicrotask(()=>{ w.eval(vaultToolsSource);node.dispatchEvent(new w.Event('load')); });
+      }
+      return result;
+    };
     Object.entries(storage).forEach(([k,v]) => w.localStorage.setItem(k,v));
     w.indexedDB=db; w.structuredClone=structuredClone; w.Response=Response; w.Headers=Headers; w.AbortController=AbortController; w.Blob=Blob; w.File=File; w.FormData=FormData;
     w.URL.createObjectURL=()=> 'blob:test'; w.URL.revokeObjectURL=()=>{};

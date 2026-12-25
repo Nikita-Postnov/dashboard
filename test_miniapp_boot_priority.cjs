@@ -105,7 +105,8 @@ function makeTodayFixture() {
   };
   w._todayLoadRequest=d;
   w.eval([
-    'var _todayFxSequence=0;',
+     'var _todayFxSequence=0,_todayLoadSequence=0;',
+    'function _todayIdentity(){return "synthetic-owner";}',
     'function _todaySharedWidgetBoot() {}',
     'function _cachedJson(){return window._todayLoadRequest.promise;}',
     'function _renderToday(){return \'<div class="today-sec">Загружено</div>\';}',

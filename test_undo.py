@@ -2,6 +2,7 @@
 import sys, os, json, tempfile, shutil, asyncio, sqlite3
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dashboard as D
+from audit_test_helpers import expire_trash, cleanup_after_grace
 
 OWNER = str(D._ADMIN_USER_ID)
 
@@ -84,6 +85,9 @@ def test_orphan_cleanup_on_next_delete():
         asyncio.run(D.api_note_delete(1))
         assert os.path.isdir(d1), "undo-pending folder must survive"
         asyncio.run(D.api_note_delete(2))
+        assert os.path.isdir(d1), "old undo must remain recoverable in the trash"
+        expire_trash(D.DB_PATH, "note", 1)
+        cleanup_after_grace(D)
         assert not os.path.isdir(d1), "orphan not cleaned"
         assert os.path.isdir(d2), "undo-pending folder killed"
     finally:

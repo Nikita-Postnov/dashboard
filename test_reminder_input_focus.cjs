@@ -48,7 +48,7 @@ function fixture(sheetId) {
     requests.push({url,options});
     return {ok:true,status:200,json:async()=>({ok:true,id:42})};
   };
-  w.eval('var editingRemId=null;');
+  w.eval('var editingRemId=null, _remNewFiles=[];');
   w.eval(focus + '\n' + open + '\n' + save);
   return {w,requests,messages,close:()=>w.close()};
 }
