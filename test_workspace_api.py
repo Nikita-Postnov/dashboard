@@ -20,6 +20,15 @@ def workspace(attachment_client, monkeypatch, tmp_path):  # noqa: F811
     shop.write_text('[]')
     monkeypatch.setattr(D, '_UI_PREFS_PATH', str(preferences))
     monkeypatch.setattr(D, '_SHOP_PATH', str(shop))
+    # Revision also fingerprints bot-owned auxiliary data. Never stat live
+    # /root paths (non-root CI cannot traverse them either).
+    for setting, filename in (
+        ('_BDAYS_PATH', 'birthdays.json'), ('_BIRTHDAYS_PATH', 'birthdays.json'),
+        ('_CHECKS_PATH', 'checklists.json'), ('_WORDS_PATH', 'words.json'),
+        ('_EXP_DB_PATH', 'expenses.db'), ('_CD_PATH', 'countdowns.json'),
+    ):
+        if hasattr(D, setting):
+            monkeypatch.setattr(D, setting, str(tmp_path / filename))
     return attachment_client, preferences, shop
 
 
