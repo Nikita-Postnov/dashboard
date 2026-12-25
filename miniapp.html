@@ -2325,7 +2325,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=9d6d7f32c4fd6400" defer></script>
+<script src="/miniapp/records.js?v=6c5cde462f5ec78a" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2573,7 +2573,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:9d6d7f32c4fd6400859b435cef8cc59aeae8690b885b54fb4cfbe8aa5ab9b65c -->
+<!-- WORKSPACE-ASSETS:6c5cde462f5ec78ae5055957997b5d21ebe1347d32c2f79264cb811523cac2a6 -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -3585,7 +3585,15 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
     <div id="qc-planning" hidden>
       <label for="qc-priority">Важность</label>
       <select id="qc-priority"><option value="normal">Обычная</option><option value="high">Высокая</option><option value="low">Низкая</option></select>
-      <label for="qc-deadline-wheel">Срок (МСК)</label><input id="qc-deadline" type="datetime-local" hidden style="display:none"><button type="button" id="qc-deadline-wheel" class="sys-btn" style="width:100%" aria-haspopup="dialog">Выбрать дату и время</button>
+      <label for="qc-deadline-wheel">Срок (МСК)</label>
+      <input id="qc-deadline" type="datetime-local" hidden style="display:none">
+      <div id="qc-deadline-presets" role="group" aria-label="Быстрый выбор срока по Москве">
+        <button type="button" data-qc-deadline="today" aria-pressed="false">Сегодня <small>23:59</small></button>
+        <button type="button" data-qc-deadline="tomorrow" aria-pressed="false">Завтра <small>09:00</small></button>
+        <button type="button" data-qc-deadline="week" aria-pressed="false">Через неделю <small>09:00</small></button>
+        <button type="button" data-qc-deadline="clear" aria-pressed="false">Без срока</button>
+      </div>
+      <button type="button" id="qc-deadline-wheel" class="sys-btn" style="width:100%" aria-haspopup="dialog">Выбрать дату и время</button>
       <details id="qc-subtasks-details"><summary>Шаги</summary><textarea id="qc-subtasks" aria-label="Шаги задачи" placeholder="Каждый шаг с новой строки" rows="4"></textarea></details>
     </div>
     <div class="np-editor-actions" style="display:flex; gap:8px; margin-top:12px; justify-content:flex-end">
@@ -13150,16 +13158,20 @@ async function _todayAction(kind,id,path) {
 window.todayDoneRem = id => _todayAction('reminder',id,'/api/reminders/'+id+'/done');
 window.todaySkipRem = id => _todayAction('reminder',id,'/api/reminders/'+id+'/skip');
 window.todayDoneTodo = id => _todayAction('todo',id,'/api/todo_done/'+id);
-window.todayEditTodo = async function(id) {
+window.todayEditTodo = async function(id, deadlineOnly=false) {
   if (!Number.isSafeInteger(id) || id < 1) return;
   const owner = _todayIdentity();
   const overlay = document.getElementById('qc-overlay');
-  if (overlay?.classList.contains('show')) { toast('Сначала закрыть текущую форму'); return; }
+  const blocked=()=>overlay?.classList.contains('show') || (deadlineOnly===true &&
+    (document.body.classList.contains('sel-mode') || document.querySelector('.modal-overlay.show,.workspace-sheet,dialog[open],#np-task-wheel:not([hidden]),#rec-overlay[style*="display: flex"]')));
+  if (blocked()) { toast('Сначала закрыть текущую форму'); return; }
   try {
-    await showTab('todos');
-    if (owner !== _todayIdentity() || overlay?.classList.contains('show')) return;
-    if (!(window._todosCache || []).some(t => t.id === id)) await loadTodos();
-    if (owner === _todayIdentity() && !overlay?.classList.contains('show')) editTodo(id);
+    const cached=()=>(window._todosCache || []).some(t => t.id === id);
+    if (!(deadlineOnly===true && typeof currentTab!=='undefined' && currentTab==='todos' && cached())) await showTab('todos');
+    if (owner !== _todayIdentity() || blocked()) return;
+    if (!cached()) await loadTodos();
+    if (deadlineOnly===true && typeof currentTab!=='undefined' && currentTab!=='todos') return;
+    if (owner === _todayIdentity() && !blocked()) editTodo(id,deadlineOnly===true?{deadline:true}:undefined);
   } catch(e) { if (owner === _todayIdentity()) toast('Не удалось открыть задачу'); }
 };
 
@@ -17859,7 +17871,7 @@ window._qcResetFs = function () {
   if (btn) { btn.textContent = '\u2922'; btn.title = '\u041d\u0430 \u0432\u0435\u0441\u044c \u044d\u043a\u0440\u0430\u043d'; }
 };
 
-function editTodo(id) {
+function editTodo(id, options) {
   if (window._qcSaving || window._qcAttachBusy || window._voiceBusy || (window._mediaRec && window._mediaRec.state === 'recording')) return;
   if (window._qcCaptureDraft) window._qcCaptureDraft();
   const todos = window._todosCache || [];
@@ -17880,7 +17892,14 @@ function editTodo(id) {
   loadTodoListsIntoSelect(todo.list || 'default');
   document.getElementById('qc-overlay').classList.add('show'); window.NPWorkspace?.formOpened("qc-overlay");
   _kbReset();
-  _focusField('qc-text');
+  if (options?.deadline) {
+    // Open the existing task editor, directly at the deadline controls.
+    // No API write happens until the normal Save action is selected.
+    const modal=document.querySelector('#qc-overlay .modal'),presets=document.getElementById('qc-deadline-presets');
+    const trigger=document.getElementById('qc-deadline-wheel');
+    if (modal&&presets) modal.scrollTop+=presets.getBoundingClientRect().top-modal.getBoundingClientRect().top-12;
+    trigger?.focus({preventScroll:true});
+  } else _focusField('qc-text');
   if (window._stHide) window._stHide();
 
 }
@@ -22132,7 +22151,7 @@ window.wdOwnSave = async function () {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    vault: {url:'/miniapp/vault-tools.js?v=9d6d7f32c4fd6400',tab:'vault',label:'Пароли',
+    vault: {url:'/miniapp/vault-tools.js?v=6c5cde462f5ec78a',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry) {
@@ -23008,6 +23027,27 @@ window.loadDev = async function _devLazy () {
 
 
 <style>
+#npcore-miniapp body #qc-deadline-presets {
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:6px 0 8px;
+}
+#npcore-miniapp body #qc-deadline-presets > button {
+  min-height:44px;min-width:0;padding:7px 4px!important;display:flex;
+  align-items:center;justify-content:center;flex-wrap:wrap;column-gap:5px;
+  background:var(--bg);color:var(--text);border:1px solid var(--border);
+}
+#npcore-miniapp body #qc-deadline-presets > button[aria-pressed=true] {
+  border-color:var(--btn);background:var(--secondary);color:var(--text);
+}
+#qc-deadline-presets small {font-variant-numeric:tabular-nums;font-size:12px;color:var(--hint);}
+#qc-deadline-presets button[aria-pressed=true] small {color:inherit;opacity:.9;}
+#npcore-miniapp body button.record-deadline-btn {
+  display:inline-flex;align-items:center;min-height:44px;padding:5px 8px!important;
+  max-width:100%;font-size:12px!important;font-weight:500;line-height:1.3;
+  color:var(--link)!important;background:var(--secondary)!important;
+  border:1px solid var(--border)!important;border-radius:8px;
+}
+#npcore-miniapp body .record-overdue button.record-deadline-btn {color:#ff6b6b!important;}
+#npcore-miniapp body.sel-mode button.record-deadline-btn {pointer-events:none;opacity:.5;}
 #np-task-wheel {position:fixed;inset:0;z-index:100002;background:#0007;display:flex;align-items:center;justify-content:center;padding:12px;box-sizing:border-box}
 #np-task-wheel[hidden]{display:none!important}
 #np-task-wheel .np-wheel-panel{width:min(100%,440px);background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:18px;padding:12px;box-sizing:border-box;max-height:calc(100dvh - 24px);overflow:auto;overscroll-behavior:contain}
@@ -23039,6 +23079,7 @@ window.loadDev = async function _devLazy () {
   var months=['Янв','Фев','Мар','Апр','Май','Июн','Июл','Авг','Сен','Окт','Ноя','Дек'];
   var names=['Часы','Минуты'];
   var taskSource=document.getElementById('qc-deadline'), taskTrigger=document.getElementById('qc-deadline-wheel');
+  var taskPresets=document.getElementById('qc-deadline-presets');
   var source=taskSource, trigger=taskTrigger, mode='datetime-local', heading, columns, clearButton, error;
   var panel, calendar, lists=[], inputs=[], drafts=[], wheelAt=[], state=[], values=[], syncing=false, compactTime=false, wheelToggle;
   function pad(v){return String(v).padStart(2,'0');}
@@ -23051,11 +23092,25 @@ window.loadDev = async function _devLazy () {
     var date=/^(\d{4})-(\d{2})-(\d{2})$/.exec(source.value), time=/^(\d{2}):(\d{2})/.exec(source.value);
     return [date?+date[3]:now.getUTCDate(),date?+date[2]:now.getUTCMonth()+1,date?+date[1]:now.getUTCFullYear(),time?+time[1]:now.getUTCHours(),time?+time[2]:now.getUTCMinutes()];
   }
+  function quickDeadline(choice){
+    if(choice==='clear')return '';
+    var now=new Date(Date.now()+3*3600000);
+    var amount=choice==='today'?0:choice==='tomorrow'?1:choice==='week'?7:null;
+    if(amount===null)return null;
+    var day=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()+amount));
+    var value=day.toISOString().slice(0,10)+'T'+(amount===0?'23:59':'09:00');
+    return Date.parse(value+'+03:00')>Date.now()?value:null;
+  }
   function refresh(){
     if(!taskSource || !taskTrigger)return;
     var m=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(taskSource.value);
     taskTrigger.textContent=m?m[3]+'.'+m[2]+'.'+m[1]+'  '+m[4]+':'+m[5]:'Выбрать дату и время';
     taskTrigger.disabled=taskSource.disabled;
+    taskPresets?.querySelectorAll('[data-qc-deadline]').forEach(function(button){
+      var value=quickDeadline(button.dataset.qcDeadline);
+      button.disabled=taskSource.disabled||taskSource.readOnly||value===null;
+      button.setAttribute('aria-pressed',String(value!==null&&taskSource.value===value));
+    });
   }
   function renderColumn(i){
     var list=lists[i]; list.replaceChildren();
@@ -23222,8 +23277,20 @@ window.loadDev = async function _devLazy () {
   if(taskTrigger && taskSource){
     taskTrigger.addEventListener('click',function(){open(taskSource,taskTrigger);});
     taskSource.addEventListener('input',refresh);taskSource.addEventListener('change',refresh);
+    taskPresets?.addEventListener('click',function(e){
+      var button=e.target.closest?.('[data-qc-deadline]');
+      if(!button||button.disabled||taskSource.disabled||taskSource.readOnly||!overlay?.classList.contains('show')||document.getElementById('qc-planning')?.hidden)return;
+      var next=quickDeadline(button.dataset.qcDeadline),old=taskSource.value;
+      if(next===null){refresh();return;}
+      taskSource.value=next;
+      if(taskSource.value!==next||!taskSource.validity.valid){taskSource.value=old;refresh();return;}
+      if(old!==next){taskSource.dispatchEvent(new Event('input',{bubbles:true}));taskSource.dispatchEvent(new Event('change',{bubbles:true}));}
+      refresh();
+    });
+    taskPresets?.addEventListener('focusin',refresh);
     var overlay=document.getElementById('qc-overlay');
     if(overlay && typeof MutationObserver==='function')new MutationObserver(function(){refresh();if(panel&&source===taskSource&&!overlay.classList.contains('show'))panel.hidden=true;}).observe(overlay,{attributes:true,attributeFilter:['class']});
+    if(typeof MutationObserver==='function')new MutationObserver(refresh).observe(taskSource,{attributes:true,attributeFilter:['disabled','readonly']});
     taskTrigger.addEventListener('focus',refresh);refresh();
   }
 })();

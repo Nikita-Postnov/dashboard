@@ -47,3 +47,17 @@ test('Today discards out of order refreshes and previous account payloads',async
  assert.equal(w.document.getElementById('today-list').textContent,'new');
  }finally{dom.window.close();}
 });
+
+test('deadline shortcut opens the existing editor directly and rejects stale or obstructed requests',async()=>{
+ const {dom,w}=setup();try{
+   const calls=[];w.editTodo=(id,opt)=>calls.push([id,opt?.deadline===true]);w._todosCache=[{id:4}];
+   w.currentTab='todos';w.showTab=async()=>{calls.push('navigate')};
+   await w.todayEditTodo(4,true);assert.deepEqual(calls,[[4,true]]);
+   const sheet=w.document.createElement('div');sheet.className='workspace-sheet';w.document.body.append(sheet);
+   await w.todayEditTodo(4,true);assert.deepEqual(calls,[[4,true]]);
+   sheet.remove();w.currentTab='today';
+   let resume;w.showTab=()=>new Promise(r=>resume=r);
+   const request=w.todayEditTodo(4,true);w.Telegram.WebApp.initDataUnsafe.user.id=22;resume();await request;
+   assert.deepEqual(calls,[[4,true]],'A different profile must not open the editor');
+ }finally{dom.window.close();}
+});

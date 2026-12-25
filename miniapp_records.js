@@ -63,10 +63,26 @@
   R.taskMeta=function(item) {
     const deadline=stamp(item.deadline_at),overdue=!item.done && Number.isFinite(deadline) && deadline<Date.now();
     const label=Number.isFinite(deadline)?new Date(deadline).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):'';
+    const id=Number(item.id),active=!item.done&&Number.isSafeInteger(id)&&id>0;
+    const caption=label?'📅 '+label+(overdue?' · Просрочено':''):'📅 Назначить срок';
+    const due=active?'<button type="button" class="record-deadline-btn" title="Изменить срок задачи" aria-label="'+
+      esc(label?'Изменить срок задачи: '+label+(overdue?' · Просрочено':''):'Назначить срок задачи')+'" data-task-deadline="'+id+'">'+esc(caption)+'</button>':
+      (label?'<span>'+esc(caption)+'</span>':'');
     return '<div class="record-planning'+(overdue?' record-overdue':'')+'">'+
       (item.priority && item.priority!=='normal'?esc((item.priority==='high'?'🔴 ':'🟢 ')+PRIORITY[item.priority]):'')+
-      (label?'<span>📅 '+esc(label)+(overdue?' · Просрочено':'')+'</span>':'')+'</div>';
+      due+'</div>';
   };
+  // Cards are incrementally patched through inert template fragments.
+  // Delegate the deadline action once, before a Today card's navigation can
+  // consume the same click. No mutation is performed by this shortcut.
+  document.addEventListener('click',function(event){
+    const target=event.target?.closest?.('button[data-task-deadline]');
+    if(!target||target.disabled||!target.closest('#todos-list,#today-list'))return;
+    const id=Number(target.dataset.taskDeadline);
+    if(!Number.isSafeInteger(id)||id<1)return;
+    event.preventDefault();event.stopPropagation();
+    void window.todayEditTodo?.(id,true);
+  },true);
   R.sortTasks=function(items) {
     return items.slice().sort((a,b)=>{
       if(!!a.done!==!!b.done)return a.done?1:-1;

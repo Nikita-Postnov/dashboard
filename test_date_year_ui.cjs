@@ -139,3 +139,29 @@ test('shared picker handles dynamic date and time fields, constraints and existi
     dynamic.disabled=true;dynamic.click();assert.equal(panel.hidden,true);
   } finally {dom.window.close();}
 });
+
+test('task deadline presets use explicit Moscow times, preserve the wheel and never select a past preset',()=>{
+  const {JSDOM}=require('jsdom');
+  const dom=new JSDOM('<body><div id="qc-overlay" class="show"><div id="qc-planning"><input id="qc-deadline" type="datetime-local"><div id="qc-deadline-presets">'+['today','tomorrow','week','clear'].map(x=>'<button data-qc-deadline="'+x+'">'+x+'</button>').join('')+'</div><button id="qc-deadline-wheel"></button></div></div></body>',{runScripts:'outside-only'});
+  try{
+    const w=dom.window,d=w.document,field=d.getElementById('qc-deadline');
+    let now=Date.parse('2026-12-31T20:30:00Z'),changes=0;w.Date.now=()=>now;
+    const tag='<script id="np-task-date-wheel-script">',at=html.indexOf(tag);
+    w.eval(html.slice(at+tag.length,html.indexOf('</script>',at)));
+    const b=name=>d.querySelector('[data-qc-deadline="'+name+'"]');
+    field.addEventListener('change',()=>changes++);
+    b('today').click();assert.equal(field.value,'2026-12-31T23:59');
+    assert.equal(b('today').getAttribute('aria-pressed'),'true');
+    b('tomorrow').click();assert.equal(field.value,'2027-01-01T09:00');
+    b('week').click();assert.equal(field.value,'2027-01-07T09:00');
+    assert.equal(d.getElementById('qc-deadline-wheel').textContent,'07.01.2027  09:00');
+    // Stale visible button is revalidated at click time.
+    now=Date.parse('2026-12-31T20:59:30Z');b('today').click();
+    assert.equal(field.value,'2027-01-07T09:00');assert.equal(b('today').disabled,true);
+    now=Date.parse('2026-12-31T21:00:00Z');b('week').click();
+    assert.equal(field.value,'2027-01-08T09:00','Moscow midnight changes the day');
+    b('clear').click();assert.equal(field.value,'');
+    assert.equal(changes,5);
+    field.disabled=true;b('tomorrow').click();assert.equal(field.value,'');
+  }finally{dom.window.close();}
+});
