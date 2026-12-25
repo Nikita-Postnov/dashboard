@@ -557,3 +557,72 @@ test('day plans: weekly overview uses Moscow dates, live counts, no writes and p
     assert.ok(requests.every(x=>x.method==='GET'&&x.url==='/api/todos'));
   }finally{dom.window.close();}
 });
+
+test('day plans: compact editor and carryover preserve draft, reminder and explicit save',async()=>{
+  const dom=new JSDOM('<!doctype html><html><head></head><body data-np-view="dayplans"><div id="dayplans-list"></div></body></html>',{
+    url:'https://npcore.test/miniapp',runScripts:'outside-only'
+  });
+  const w=dom.window,d=w.document,requests=[];
+  const now=Date.parse('2026-12-25T18:00:00Z'),NativeDate=w.Date;
+  w.Date=class extends NativeDate{constructor(...a){super(...(a.length?a:[now]));}static now(){return now;}};
+  const reminder=Date.parse('2026-12-24T11:15:00+03:00')/1000;
+  const items=[
+    {id:1,text:'Незавершённый план',list:'Планы на день',plan_day:'2026-12-24',plan_time:'13:00',deadline_at:reminder,priority:'high',done:false},
+    {id:2,text:'Готовый план',plan_day:'2026-12-23',done:true},
+    {id:3,text:'Ждёт синхронизации',plan_day:'2026-12-23',done:false,pending_sync:true},
+    {id:4,text:'Будущий план',plan_day:'2026-12-26',done:false}
+  ];
+  let conflict=true;
+  w.Telegram={WebApp:{initDataUnsafe:{user:{id:10}}}};
+  w.fetch=async (url,opt={})=>{
+    const method=opt.method||'GET',body=opt.body?JSON.parse(opt.body):null;
+    requests.push({url,method,body});
+    if(method==='GET')return {ok:true,json:async()=>items.map(x=>({...x}))};
+    if(conflict)return {ok:false,json:async()=>({ok:false,error:'План изменён на другом устройстве'})};
+    if(method==='PUT')Object.assign(items.find(x=>x.id===Number(url.split('/').pop())),body);
+    return {ok:true,json:async()=>({ok:true})};
+  };
+  const settle=async()=>{await tick();await tick();await tick();};
+  const get=id=>d.getElementById('np-dayplans-'+id),open=()=>get('open').click();
+  const form=()=>get('form'),submit=()=>form().dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  const move=()=>d.querySelector('[aria-label="Перенести на сегодня: Незавершённый план"]');
+  const controls=name=>[...form().querySelectorAll('button')].find(x=>x.textContent===name);
+  try{
+    const index=source.lastIndexOf("  const zone = 'Europe/Moscow';");
+    w.eval(source.slice(source.lastIndexOf('(function () {',index)));await settle();
+    assert.equal(form().hidden,true);assert.equal(get('open').hidden,false);
+    const previous=d.querySelector('.np-dayplans-carryover');
+    assert.equal(previous.hidden,false);assert.equal(previous.open,false);
+    assert.match(previous.querySelector('summary').textContent,/\(2\)/);
+    assert.equal(d.querySelector('[aria-label="Перенести на сегодня: Ждёт синхронизации"]').disabled,true);
+    assert.doesNotMatch(previous.textContent,/Готовый план|Будущий план/);
+    previous.open=true;
+    open();get('title').value='Мой новый черновик';
+    move().click();assert.equal(get('title').value,'Мой новый черновик');
+    assert.match(d.querySelector('.np-dayplans-status').textContent,/Сначала сохрани/);
+    controls('Отмена').click();assert.equal(form().hidden,true);
+    move().click();assert.equal(form().hidden,false);
+    assert.equal(get('title').value,'Незавершённый план');
+    assert.equal(get('date').value,'2026-12-25');assert.equal(get('time').value,'13:00');
+    assert.equal(get('reminder-date').value,'2026-12-24');assert.equal(get('reminder-time').value,'11:15');
+    assert.equal(d.querySelector('.np-dayplans-reminder-hint').hidden,false);
+    controls('Завтра').click();assert.equal(get('date').value,'2026-12-26');assert.equal(get('reminder-date').value,'2026-12-24');
+    controls('Сегодня').click();assert.equal(get('date').value,'2026-12-25');
+    assert.equal(requests.filter(x=>x.method!=='GET').length,0);
+    submit();await settle();
+    assert.match(d.querySelector('.np-dayplans-status').textContent,/изменён на другом устройстве/);
+    assert.equal(form().hidden,false);assert.equal(get('title').value,'Незавершённый план');
+    assert.equal(items[0].plan_day,'2026-12-24');
+    const sent=requests.filter(x=>x.method==='PUT');
+    conflict=false;submit();await settle();
+    assert.equal(items[0].plan_day,'2026-12-25');assert.equal(items[0].deadline_at,reminder);
+    assert.equal(sent[0].body.expected_plan.plan_day,'2026-12-24');
+    assert.equal(sent[0].body.expected_planning.deadline_at,reminder);
+    assert.equal(form().hidden,true);assert.equal(w.NPDayPlans.hasDraft(),false);
+    assert.equal(move(),null);
+    assert.match(previous.querySelector('summary').textContent,/\(1\)/);
+    assert.equal(requests.filter(x=>x.method==='POST').length,0);
+    w.Telegram.WebApp.initDataUnsafe.user.id=20;await w.loadDayPlans();
+    assert.equal(form().hidden,true);assert.equal(get('title').value,'');
+  }finally{dom.window.close();}
+});
