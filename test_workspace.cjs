@@ -2597,3 +2597,46 @@ test('Today resumes the latest actual draft without microphone and never confuse
    assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
+
+test('manual recurring editor starts clean, restores selected weekdays and queues only one submission',async()=>{
+ const f=await fixture();try {
+   f.w.openRecurringModal();
+   assert.equal(f.$('rec-kind').value,'daily');
+   assert.equal(f.$('rec-f-yearly').style.display,'none','Daily must not show year fields');
+   f.type('rec-text','Синтетическое повторение');
+   f.$('rec-kind').value='multi_weekly';f.$('rec-kind').dispatchEvent(new f.w.Event('change',{bubbles:true}));
+   for(const id of ['rec-mwd-0','rec-mwd-2']){f.$(id).checked=true;f.$(id).dispatchEvent(new f.w.Event('change',{bubbles:true}));}
+   f.W.captureAll();f.w.closeRecurringModal();f.w.openRecurringModal();
+   assert.equal(f.$('rec-kind').value,'multi_weekly');
+   assert.equal(f.$('rec-mwd-0').checked,true);assert.equal(f.$('rec-mwd-2').checked,true);
+   assert.equal(f.$('rec-mwd-1').checked,false);
+   f.w.navigator.onLine=false;
+   await Promise.all([f.w.saveRecurring(),f.w.saveRecurring()]);
+   const operations=await f.W.operations();assert.equal(operations.length,1);
+   assert.deepEqual(Array.from(operations[0].body.weekdays),[0,2]);
+   assert.equal(f.$('rec-overlay').style.display,'none');
+   assert.equal(f.W.drafts()['rec-overlay'],undefined);
+   assert.ok(f.toasts.includes('Сохранено на устройстве · ждёт отправки'));
+   assert.deepEqual(f.errors,[]);
+ }finally{await f.close();}
+});
+test('manual recurring submission blocks reopening or switching during save and retains fields on rejection',async()=>{
+ const f=await fixture();try{
+   f.w.openRecurringModal();f.type('rec-text','Тестовый черновик');
+   let resolve,calls=0;const alerts=[],original=f.w.fetch;f.w.alert=msg=>alerts.push(msg);
+   f.w.fetch=(path,opt)=>{if(path==='/api/reminders/recurring'){calls++;return new Promise(r=>resolve=r);}return original(path,opt);};
+   const pending=f.w.saveRecurring();
+   assert.equal(f.$('rec-save').disabled,true);assert.equal(f.$('rec-save').textContent,'Создаю…');
+   assert.equal(f.$('rec-cancel').disabled,true);assert.equal(f.$('rec-switch-once').disabled,true);
+   f.w.closeRecurringModalToOnce();f.w.openRecurringModal();await f.w.saveRecurring();
+   assert.equal(f.$('rec-overlay').style.display,'flex');
+   assert.equal(f.$('modal-overlay').classList.contains('show'),false);assert.equal(calls,1);
+   resolve(new Response(JSON.stringify({ok:false,error:'fixture'}),{status:422}));
+   await pending;
+   assert.equal(f.$('rec-save').disabled,false);assert.equal(f.$('rec-save').textContent,'Создать');
+   assert.equal(f.$('rec-text').value,'Тестовый черновик');
+   assert.equal(f.$('rec-text').disabled,false);
+   assert.equal(f.$('rec-overlay').style.display,'flex');assert.match(alerts.at(-1),/fixture/);
+   assert.deepEqual(f.errors,[]);
+ }finally{await f.close();}
+});
