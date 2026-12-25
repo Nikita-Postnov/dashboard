@@ -5938,6 +5938,17 @@ async def api_assistant_plan(body: dict, request: Request):
 async def api_quick_parse(body: dict, request: Request = None):
     import quick_notes
     original = str((body or {}).get("text") or "").strip()
+    import quick_recurring_creation
+    try:
+        recurring = quick_recurring_creation.parse(original)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    if recurring is not None:
+        # Older clients only understand a one-off 'when'. Refuse to silently
+        # downgrade an explicitly repeating reminder in such a client.
+        if (body or {}).get("recurrence_preview") is not True:
+            return {"ok": False, "error": "Обнови MiniApp для создания повторяющегося напоминания"}
+        return {"ok": True, "ai": False, "direct": True, "items": [recurring]}
 
     assistant_enabled = (body or {}).get("assistant_queries") is True
     import quick_intent_router
@@ -11103,10 +11114,17 @@ async def api_reminder_recurring(body: dict):
     except ValueError as error:
         return {"ok": False, "error": str(error)}
     kind = body.get("kind")
-    params = {"hhmm": body.get("hhmm", "09:00")}
-    for key in ("month", "day", "weekday", "weekdays"):
-        if key in body:
-            params[key] = body[key]
+    if body.get("quick_recurrence") is True:
+        import quick_recurring_creation
+        try:
+            params = quick_recurring_creation.validate_body(body)
+        except (ValueError, KeyError, TypeError) as error:
+            return {"ok": False, "error": str(error)}
+    else:
+        params = {"hhmm": body.get("hhmm", "09:00")}
+        for key in ("month", "day", "weekday", "weekdays"):
+            if key in body:
+                params[key] = body[key]
     ok, res = _create_recurring_reminder(body.get("text", ""), kind, params)
     if not ok:
         return {"ok": False, "error": res}

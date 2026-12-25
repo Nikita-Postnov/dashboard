@@ -2221,7 +2221,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=02c48209eeff58af" defer></script>
+<script src="/miniapp/records.js?v=4db238aa3af16317" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2469,7 +2469,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:02c48209eeff58afd36548d91a4082396066b422b4c791e26757056c6aedfadf -->
+<!-- WORKSPACE-ASSETS:4db238aa3af1631790a92c1d2e917ab6b3eb85236bc03fff103f3f31fbd79ab8 -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -20952,7 +20952,7 @@ function _qaRender() {
     var opts = Object.keys(_QA_T).map(function (k) {
       return '<option value="' + k + '"' + (k === it.type ? ' selected' : '') + '>' + _QA_T[k] + '</option>';
     }).join('');
-    return '<div class="qadd-it' + (it.type === 'reminder' && !it.when ? ' need' : '') + '">' +
+    return '<div class="qadd-it' + (it.type === 'reminder' && !(it.recurrence ? window.NPQuickRecurring?.complete(it) : it.when) ? ' need' : '') + '">' +
       '<div class="top"><select' + disabled + ' onchange="_qaSet(' + i + ',\'type\',this.value)">' + opts + '</select>' +
       '<button class="x" title="Убрать"' + disabled + ' onclick="_qaDel(' + i + ')">✕</button></div>' +
       (it.type === 'note_append' ? '<textarea id="qa-text-' + i + '" aria-label="Добавляемый текст"' + disabled + ' oninput="_qaSet(' + i + ',\'text\',this.value,1)">' + escHtml(it.text) + '</textarea>' :
@@ -20961,7 +20961,7 @@ function _qaRender() {
       (['note', 'todo', 'reminder'].indexOf(it.type) >= 0 ? '<div class="qadd-destination"><button type="button"' + disabled + ' onclick="document.getElementById(\'qa-files-' + i + '\').click()">📎 Добавить файлы</button>' +
         '<input id="qa-files-' + i + '" type="file" multiple style="display:none"' + disabled + ' onchange="_qaChooseFiles(this,' + i + ')"></div>' : '') +
       (it.files && it.files.length ? _draftFilesMarkup(it.files, '_qaRemoveFile.bind(null,' + i + ')') + '<div class="qadd-note">Файлы сохранятся вместе с этой записью</div>' : '') +
-      (it.type === 'reminder' ? '<input type="datetime-local"' + disabled + ' value="' + escHtml(it.when || '') + '" onchange="_qaSet(' + i + ',\'when\',this.value)">' : '') +
+      (it.type === 'reminder' ? (it.recurrence ? (window.NPQuickRecurring?.markup(it,i,disabled)||'Обнови MiniApp') : '<input type="datetime-local"' + disabled + ' value="' + escHtml(it.when || '') + '" onchange="_qaSet(' + i + ',\'when\',this.value)">') : '') +
       (it.type === 'expense' ? '<div class="qadd-exp"><input inputmode="decimal" placeholder="Сумма, ₽" value="' + escHtml(it.amount == null ? '' : String(it.amount).replace('.', ',')) +
         '"' + disabled + ' oninput="_qaSet(' + i + ',\'amount\',this.value,1)"><select' + disabled + ' onchange="_qaSet(' + i + ',\'category\',this.value,1)">' +
         (typeof _expCatOpts === 'function' ? _expCatOpts(it.category || 'other') : '') + '</select></div>' : '') +
@@ -21018,6 +21018,7 @@ window._qaSet = function (i, k, v, quiet) {
   it[k] = v; it.err = '';
   if (k === 'type') {
     delete it.needs_review; delete it.review_reason; delete it.alternatives;
+    if(v!=='reminder') delete it.recurrence;
   }
   if (it.shared_title !== undefined &&
       (k === 'type' || k === 'text' || k === 'shared_id')) {
@@ -21093,7 +21094,7 @@ window.qaddGo = async function (options) {
       }
     }
     var r = await fetch('/api/quick_parse', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                              body: JSON.stringify({ text: text, source: options && options.source === 'voice' ? 'voice' : 'text', assistant_queries: !_qaFiles.length, ...(_qaAssistantMode && !_qaFiles.length ? {assistant_bulk:true} : {}) }) });
+                                              body: JSON.stringify({ text: text, source: options && options.source === 'voice' ? 'voice' : 'text', recurrence_preview: true, assistant_queries: !_qaFiles.length, ...(_qaAssistantMode && !_qaFiles.length ? {assistant_bulk:true} : {}) }) });
     var d = await r.json();
     if (!_qaGuardOwner()) return;
     if (!d.ok) { toast(d.error || 'Не вышло'); return; }
@@ -21213,7 +21214,8 @@ async function _qaSave() {
     try {
       if (it.type === 'colleague' && !text) throw new Error('Укажи имя коллеги');
       if (!text && !(it.files && it.files.length)) throw new Error('Добавить текст или вложение');
-      if ((it.files && it.files.length) || it.attachment_request_id) {
+      if (it.type === 'reminder' && it.recurrence) await window.NPQuickRecurring.save(it,text);
+      else if ((it.files && it.files.length) || it.attachment_request_id) {
         if (['note', 'todo', 'reminder'].indexOf(it.type) < 0) throw new Error('Вложения доступны для новой заметки, задачи или напоминания');
         if (!it.files || !it.files.length) throw new Error('Вернуть вложения исходного запроса или убери этот черновик');
         var record = { type: it.type, text: text, tags: it.tags || [], list: it.list || 'default' };
@@ -21963,7 +21965,7 @@ window.wdOwnSave = async function () {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    vault: {url:'/miniapp/vault-tools.js?v=02c48209eeff58af',tab:'vault',label:'Пароли',
+    vault: {url:'/miniapp/vault-tools.js?v=4db238aa3af16317',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry) {
