@@ -2557,3 +2557,43 @@ test('workspace keyboard shortcuts do not steal focus from an open note editor',
     assert.deepEqual(f.errors,[]);
   }finally{await f.close();}
 });
+
+test('Today resumes the latest actual draft without microphone and never confuses an outbox item',async()=>{
+ const server=state();server.quickParse={ok:true,direct:true,ai:false,items:[{type:'reminder',text:'Проверить фильтр',when:null,at_ts:null,recurrence:{kind:'monthly',day:null,hhmm:null}}]};
+ const f=await fixture({server});
+ try{
+   f.w.eval(fs.readFileSync(__dirname+'/miniapp_next.js','utf8'));
+   f.w.showTab('notes');await f.w.qcOpen('note');f.type('qc-text','Синтетический старый черновик');f.w.qcClose();
+   await delay(15);
+   f.w.showTab('today');f.w.qaddOpen({autoVoice:false});f.type('qadd-in','Напомни каждый месяц проверять фильтр');
+   await f.w.qaddGo();
+   f.$('qa-rec-day-0').value='15';f.$('qa-rec-day-0').dispatchEvent(new f.w.Event('change',{bubbles:true}));
+   f.$('qa-rec-hhmm-0').value='09:30';f.$('qa-rec-hhmm-0').dispatchEvent(new f.w.Event('change',{bubbles:true}));
+   f.W.captureAll();f.w.qaddClose();
+   await waitFor(()=>f.$('np-next-continue')?.textContent==='Продолжить черновик','Missing resume shortcut');
+   assert.equal(f.W.latestResumableDraft(),'qadd-ov');
+   assert.equal(f.$('np-next-continue').hidden,false);
+   let microphones=0;f.w.qaddMic=()=>microphones++;
+   const original=f.w.Telegram.WebApp.initDataUnsafe.user.id;
+   const stale=f.$('np-next-continue').onclick;
+   f.w.Telegram.WebApp.initDataUnsafe.user.id=999;
+   stale();
+   assert.equal(f.$('qadd-ov').classList.contains('show'),false,'Stale shortcut cannot open another account');
+   f.w.Telegram.WebApp.initDataUnsafe.user.id=original;
+   f.w.NPMiniappNext.refreshContinue();
+   f.$('np-next-continue').click();
+   await waitFor(()=>f.$('qadd-ov').classList.contains('show'),'Did not open latest draft');
+   assert.equal(microphones,0);
+   assert.equal(f.$('qa-rec-day-0').value,'15');assert.equal(f.$('qa-rec-hhmm-0').value,'09:30');
+   f.w.navigator.onLine=false;await f.w.qaddGo();
+   const ops=await f.W.operations();assert.equal(ops.length,1);assert.equal(ops[0].body.kind,'monthly');
+   assert.equal(f.W.latestResumableDraft(),'qc-overlay:note:new','Queue is not a draft');
+   await f.W.deleteDraft('qc-overlay:note:new');f.$('workspace-sheet')?.remove();
+   await waitFor(()=>f.$('np-next-continue')?.textContent!=='Продолжить черновик','Queue must not remain a draft shortcut');
+   assert.equal(f.W.latestResumableDraft(),null);
+   assert.equal((await f.W.operations()).length,1);
+   f.w.localStorage.setItem('npcore_workspace_v1:999:drafts',JSON.stringify({'qadd-ov':{root:'qadd-ov',fields:{'qadd-in':'other fixture'},updated:Date.now()+10000}}));
+   assert.equal(f.W.latestResumableDraft(),null);
+   assert.deepEqual(f.errors,[]);
+ }finally{await f.close();}
+});

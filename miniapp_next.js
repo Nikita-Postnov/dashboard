@@ -801,9 +801,22 @@
     const host=document.getElementById('today-quick-entry');if(!host)return;
     let button=document.getElementById('np-next-continue');
     if(!button){button=make('button');button.id='np-next-continue';button.type='button';button.style.gridColumn='1 / -1';host.append(button);}
+    const workspace=window.NPWorkspace;
+    const draft=workspace?.latestResumableDraft?.();
     const previous=matchingTabs('').find(tab=>!['today','game'].includes(tab.dataset.tab));
-    button.hidden=activeTab!=='today'||!previous||!appearance().continue;
-    if(previous){button.textContent='Продолжить: '+previous.querySelector('.tab-label').textContent;button.onclick=()=>{if(searchableTabs().includes(previous))previous.click();};}
+    button.hidden=activeTab!=='today'||(!draft&&!previous)||!appearance().continue;
+    const label=draft?'Продолжить черновик':previous?'Продолжить: '+previous.querySelector('.tab-label').textContent:'';
+    if(button.textContent!==label)button.textContent=label;
+    // The label never exposes draft content, and a stale button must not
+    // reopen another account's draft or a draft that is now in the outbox.
+    const uid=ownerId();
+    if(draft) button.onclick=()=>{
+      if(activeTab!=='today'||ownerId()!==uid||window.NPWorkspace!==workspace||
+          workspace.latestResumableDraft()!==draft){N.refreshContinue();return;}
+      void workspace.openDraft(draft);
+    };
+    else if(previous)button.onclick=()=>{if(ownerId()===uid&&searchableTabs().includes(previous))previous.click();};
+    else button.onclick=null;
   };
   function actionDialog(title){
     document.getElementById('np-ux-sheet')?.remove();document.getElementById('np-trash-sheet')?.remove();
