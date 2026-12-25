@@ -1050,6 +1050,7 @@
   let host, owner, viewDay, form, title, date, time, notify, reminderDate, reminderTime, reminderField, save, cancel, status, rows, summary;
   let editing=null, busy=false, requestSeq=0;
   let nav, week, weekDays, weekSummary, viewedDay, loadState='loading';
+  let openButton, editorHeading, carryover, carryRows, carryLabel, reminderHint, carryLimit=12;
   const weekdays=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
   function shiftDay(day, delta) {
     const dt=new Date(day+'T12:00:00+03:00');
@@ -1069,14 +1070,36 @@
     status.textContent=value; status.dataset.error=String(error);
   }
   function resetEditor() {
+    const hadFocus=form.contains(document.activeElement);
     editing=null; title.value=''; date.value=viewDay.value; time.value='';
     notify.checked=false; reminderDate.value=''; reminderTime.value=''; reminderField.hidden=true;
-    save.textContent='Добавить план'; cancel.hidden=true;
+    save.textContent='Добавить план';
+    editorHeading.textContent='Новый план';reminderHint.hidden=true;
+    form.hidden=true;openButton.hidden=false;
+    openButton.setAttribute('aria-expanded','false');
+    if(hadFocus&&onTab()&&!openButton.disabled)openButton.focus({preventScroll:true});
+  }
+  function revealEditor(focusTitle=true) {
+    if(!sameOwner()||!onTab()||busy)return;
+    form.hidden=false;openButton.hidden=true;openButton.setAttribute('aria-expanded','true');
+    form.scrollIntoView?.({block:'start',behavior:'smooth'});
+    if(focusTitle)title.focus({preventScroll:true});
+    else form.focus({preventScroll:true});
+  }
+  function updateReminderHint() {
+    reminderHint.hidden=!(notify.checked&&reminderDate.value&&reminderDate.value!==date.value);
+  }
+  function setPlanDate(value) {
+    if(!sameOwner()||!onTab()||busy||!value)return;
+    date.value=value;
+    updateReminderHint();
   }
   function setBusy(value) {
     busy=value;
     if(!form)return;
     for(const control of form.elements)control.disabled=value;
+    openButton.disabled=value;
+    for(const control of carryRows.querySelectorAll('button'))control.disabled=value||control.dataset.pending==='true';
     for(const control of nav.querySelectorAll('button,input'))control.disabled=value;
     for(const control of week.querySelectorAll('button'))control.disabled=value;
     for(const control of rows.querySelectorAll('button'))control.disabled=value||control.dataset.pending==='true';
@@ -1128,9 +1151,38 @@
       loadState==='error'?'Не удалось загрузить итоги недели':'Загрузка планов недели…';
     if(focus)buttons.find(b=>b.dataset.planWeekDay===focus)?.focus({preventScroll:true});
   }
+  function drawCarryover() {
+    const today=dayOf(new Date());
+    const previous=loadState==='ready'?items.filter(item=>item&&Number.isSafeInteger(item.id)&&item.id>0&&
+      !item.done&&typeof item.plan_day==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(item.plan_day)&&item.plan_day<today)
+      .sort((a,b)=>a.plan_day.localeCompare(b.plan_day)||a.id-b.id):[];
+    carryover.hidden=!previous.length||viewDay.value<today;
+    if(carryover.hidden){carryRows.replaceChildren();return;}
+    carryLabel.textContent='Незавершённые планы прошлых дней ('+previous.length+')';
+    carryRows.replaceChildren();
+    const account=owner,mounted=carryover;
+    for(const item of previous.slice(0,carryLimit)){
+      const row=node('article',null,'np-dayplans-carry-card');
+      const detail=node('div',null,'np-dayplans-carry-text');
+      detail.append(node('strong',item.text||'Без названия'),
+        node('small',item.plan_day.slice(8)+'.'+item.plan_day.slice(5,7)+'.'+item.plan_day.slice(0,4)+
+          (item.plan_time?' · '+item.plan_time:'')+(item.pending_sync?' · Ждёт синхронизации':''),'np-dayplans-muted'));
+      const move=button('На сегодня',()=>{
+        if(!sameOwner()||!onTab()||account!==owner||carryover!==mounted||!move.isConnected||busy)return;
+        const latest=items.find(r=>r.id===item.id&&!r.done&&!r.pending_sync&&r.plan_day===item.plan_day);
+        if(!latest)return;
+        editItem(latest,dayOf(new Date()));
+      });
+      move.setAttribute('aria-label','Перенести на сегодня: '+String(item.text||'Без названия').slice(0,120));
+      move.dataset.pending=String(!!item.pending_sync);move.disabled=busy||!!item.pending_sync;
+      row.append(detail,move);carryRows.append(row);
+    }
+    if(previous.length>carryLimit)carryRows.append(button('Показать ещё',()=>{carryLimit+=12;drawCarryover();}));
+  }
   function draw() {
     if(!sameOwner())return;
     drawWeek();
+    drawCarryover();
     const plans=selected(viewDay.value);
     const completed=plans.filter(item=>item.done).length;
     summary.textContent='Выполнено '+completed+' из '+plans.length;
@@ -1183,24 +1235,27 @@
       items=data; loadState='ready'; draw();
     }catch(error){
       if(sameOwner()&&account===owner&&seq===requestSeq){
-        items=[]; loadState='error'; drawWeek();
+        items=[]; loadState='error'; drawWeek(); drawCarryover();
         rows.replaceChildren(node('p','Не удалось загрузить планы. Повтори обновление.','np-dayplans-muted'));
         summary.textContent=''; textStatus(error.message,true);
         window.NPWorkspace?.refreshFailed?.();
       }
     }
   }
-  function editItem(item) {
-    if(busy||!sameOwner())return;
+  function editItem(item,moveTo=null) {
+    if(busy||!sameOwner()||!onTab()||item.pending_sync)return;
+    if(hasEditorDraft()){textStatus('Сначала сохрани или отмени открытый черновик',true);revealEditor(false);return;}
     editing=item;
-    title.value=item.text||''; date.value=item.plan_day; time.value=item.plan_time||'';
+    title.value=item.text||''; date.value=moveTo||item.plan_day; time.value=item.plan_time||'';
     const dt=new Date(Number(item.deadline_at)*1000);
     notify.checked=!!item.deadline_at&&Number.isFinite(dt.getTime());
     reminderDate.value=notify.checked?dayOf(dt):'';
     reminderTime.value=notify.checked?clockOf(dt):'';
     reminderField.hidden=!notify.checked;
-    cancel.hidden=false; save.textContent='Сохранить';
-    title.focus();
+    editorHeading.textContent=moveTo?'Перенос плана':'Изменить план';
+    save.textContent='Сохранить';updateReminderHint();
+    textStatus(moveTo?'Проверь новую дату и напоминание. Сохранение — только по кнопке.':'');
+    revealEditor(!moveTo);
   }
   async function mutate(fn,after) {
     if(busy||!sameOwner())return;
@@ -1230,7 +1285,7 @@
   }
   function submit(event) {
     event.preventDefault();
-    if(busy||!sameOwner())return;
+    if(busy||!sameOwner()||!onTab())return;
     const text=title.value.trim(), day=date.value, planned=time.value||null;
     if(!text||!day){textStatus('Укажи название и дату плана',true);return;}
     const original=editing;
@@ -1263,14 +1318,14 @@
     const draft=hasEditorDraft();
     viewDay.value=day;
     if(!viewDay.value)return;
-    if(!draft)date.value=day;
+    if(!draft){date.value=day;updateReminderHint();}
     viewedDay=viewDay.value;
     if(loadState==='ready')draw();
     else drawWeek();
     refresh();
   }
   function mount(el) {
-    host=el; owner=uid(); items=[]; requestSeq++; busy=false;loadState='loading';
+    host=el; owner=uid(); items=[]; requestSeq++; busy=false;loadState='loading';carryLimit=12;
     host.replaceChildren();
     if(!owner)return;
     const heading=node('h3','Планы на день');
@@ -1298,7 +1353,10 @@
     weekSummary.setAttribute('aria-live','polite');
     week.append(node('h4','Неделя'),weekHeader,weekDays,weekSummary,
       node('p','Число — осталось планов, ✓ — все выполнены, — нет планов.','np-dayplans-muted np-dayplans-week-legend'));
-    form=node('form',null,'np-dayplans-form'); form.addEventListener('submit',submit);
+    openButton=button('+ Новый план',()=>{if(!sameOwner()||busy)return;textStatus('');revealEditor();});
+    openButton.id='np-dayplans-open';openButton.classList.add('primary');openButton.setAttribute('aria-controls','np-dayplans-form');
+    form=node('form',null,'np-dayplans-form');form.id='np-dayplans-form';form.tabIndex=-1;form.addEventListener('submit',submit);
+    editorHeading=node('h4','Новый план');editorHeading.id='np-dayplans-editor-heading';form.setAttribute('aria-labelledby',editorHeading.id);
     title=input('text');title.id='np-dayplans-title';title.placeholder='Что нужно сделать?';title.maxLength=2000;title.required=true;
     date=input('date');date.id='np-dayplans-date';date.required=true;
     time=input('time');time.id='np-dayplans-time';
@@ -1307,21 +1365,33 @@
     reminderTime=input('time');reminderTime.id='np-dayplans-reminder-time';
     reminderField=node('div',null,'np-dayplans-row');
     reminderField.append(field('Дата напоминания',reminderDate),field('Время напоминания (МСК)',reminderTime));
+    reminderHint=node('p','Дата напоминания отличается от даты плана. При переносе она не изменяется автоматически.','np-dayplans-reminder-hint');
+    reminderHint.setAttribute('role','status');
+    date.addEventListener('change',updateReminderHint);reminderDate.addEventListener('change',updateReminderHint);
     notify.addEventListener('change',()=>{
       reminderField.hidden=!notify.checked;
       if(notify.checked&&!reminderDate.value)reminderDate.value=date.value;
       if(notify.checked&&!reminderTime.value&&time.value)reminderTime.value=time.value;
+      updateReminderHint();
     });
     const dates=node('div',null,'np-dayplans-row');dates.append(field('Дата',date),field('Время (необязательно, МСК)',time));
+    const presets=node('div',null,'np-dayplans-date-presets');
+    presets.setAttribute('role','group');presets.setAttribute('aria-label','Быстро выбрать дату плана');
+    presets.append(button('Сегодня',()=>setPlanDate(dayOf(new Date()))),
+      button('Завтра',()=>setPlanDate(shiftDay(dayOf(new Date()),1))),
+      button('+1 день',()=>setPlanDate(shiftDay(date.value,1))));
     const checkbox=node('label',null,'np-dayplans-check');checkbox.append(notify,node('span','Установить напоминание'));
     const controls=node('div',null,'np-dayplans-row');
     save=button('Добавить план',()=>{});save.type='submit';save.classList.add('primary');
-    cancel=button('Отмена',resetEditor);controls.append(save,cancel);
-    form.append(field('План',title),dates,checkbox,reminderField,controls);
+    cancel=button('Отмена',()=>{resetEditor();textStatus('');openButton.focus({preventScroll:true});});controls.append(save,cancel);
+    form.append(editorHeading,field('План',title),dates,presets,checkbox,reminderField,reminderHint,controls);
     status=node('p','', 'np-dayplans-status');status.setAttribute('role','status');
     summary=node('p','','np-dayplans-muted');
     rows=node('div');
-    host.append(heading,nav,week,form,status,summary,rows);
+    carryover=node('details',null,'np-dayplans-carryover');carryover.hidden=true;
+    carryLabel=node('summary','Незавершённые планы прошлых дней');
+    carryRows=node('div',null,'np-dayplans-carry-rows');carryover.append(carryLabel,carryRows);
+    host.append(heading,nav,week,openButton,form,status,carryover,summary,rows);
     resetEditor();drawWeek();
   }
   api.hasDraft=()=>sameOwner()&&!!(busy||hasEditorDraft());
@@ -1349,6 +1419,18 @@
       .np-dayplans-week-day:focus-visible{outline:2px solid var(--link);outline-offset:2px}
       .np-dayplans-week-summary{margin:9px 0 0;overflow-wrap:anywhere}
       .np-dayplans-week-legend{font-size:11px;margin:6px 0 0;overflow-wrap:anywhere}
+      #dayplans-list #np-dayplans-open{width:100%;min-height:44px;margin:6px 0}
+      #dayplans-list .np-dayplans-form{scroll-margin-top:96px}
+      #dayplans-list .np-dayplans-form h4{margin:0 0 3px}
+      #dayplans-list .np-dayplans-date-presets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+      #npcore-miniapp body #dayplans-list .np-dayplans-date-presets button{--np-control-padding:6px 4px;min-width:0;min-height:44px}
+      .np-dayplans-reminder-hint{margin:0;color:var(--hint);font-size:13px;border-left:3px solid var(--btn);padding-left:8px;overflow-wrap:anywhere}
+      #dayplans-list .np-dayplans-carryover{margin:10px 0;padding:10px;border:1px solid var(--border);border-radius:11px}
+      .np-dayplans-carryover>summary{cursor:pointer;min-height:44px;display:list-item;padding:8px 0;box-sizing:border-box;overflow-wrap:anywhere}
+      .np-dayplans-carry-card{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;border-top:1px solid var(--border);padding:9px 0}
+      .np-dayplans-carry-text{display:grid;gap:5px;min-width:0;overflow-wrap:anywhere}
+      #dayplans-list .np-dayplans-carry-card button{min-height:44px;min-width:0}
+      @media(max-width:350px){.np-dayplans-carry-card{grid-template-columns:minmax(0,1fr)}}
       @media(max-width:350px){.np-dayplans-week-days{grid-template-columns:repeat(4,minmax(0,1fr))}}
     `;
     document.head.append(style);

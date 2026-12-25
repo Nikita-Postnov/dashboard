@@ -404,12 +404,16 @@ const fs = require('node:fs');
       document.getElementById('todos-list').style.display='none';
       document.getElementById('dayplans-list').style.display='';
       document.body.dataset.npView='dayplans';
-      window.fetch=async()=>({ok:true,json:async()=>[
+      const fixed=Date.parse('2026-12-25T18:00:00Z'),NativeDate=window.Date;
+      window.Date=class extends NativeDate{constructor(...a){super(...(a.length?a:[fixed]));}static now(){return fixed;}};
+      window.planRequests=[];
+      window.fetch=async(url,opt={})=>{window.planRequests.push([url,opt.method||'GET']);return {ok:true,json:async()=>[
+        {id:20,plan_day:'2026-12-24',text:'Забрать заказ',done:false,plan_time:'16:00',deadline_at:Date.parse('2026-12-24T11:00:00+03:00')/1000},
         {id:21,plan_day:'2026-12-28',text:'Подвести итоги месяца',done:true},
         {id:22,plan_day:'2026-12-30',text:'Подготовить документы',done:false,plan_time:'11:00'},
         {id:23,plan_day:'2026-12-30',text:'Обновить список покупок',done:false,plan_time:'18:00'},
         {id:24,plan_day:'2027-01-02',text:'Запланировать прогулку',done:false}
-      ]});
+      ]};};
       window.eval(code);
     },productivity.slice(productivity.lastIndexOf('(function () {',dayMarker)));
     const dayView=layout.getByLabel('Дата просмотра');
@@ -431,12 +435,44 @@ const fs = require('node:fs');
     await overview.locator('[data-plan-week-day="2027-01-02"]').click();
     assert.equal(await dayView.inputValue(),'2027-01-02');
     await layout.getByText('Запланировать прогулку',{exact:true}).waitFor();
+    assert.equal(await layout.locator('#np-dayplans-form').isVisible(),false);
+    await layout.locator('#np-dayplans-open').click();
     await layout.locator('#np-dayplans-title').fill('Новый черновик');
     await overview.locator('[data-plan-week-day="2026-12-30"]').click();
     assert.equal(await layout.locator('#np-dayplans-title').inputValue(),'Новый черновик');
     assert.equal(await layout.locator('#np-dayplans-date').inputValue(),'2027-01-02');
     await layout.locator('#np-dayplans-title').fill('');
     await layout.locator('#np-dayplans-date').fill('2026-12-30');
+    await layout.locator('#np-dayplans-form').getByRole('button',{name:'Отмена',exact:true}).click();
+    const carry=layout.locator('.np-dayplans-carryover');
+    await carry.locator('summary').click();
+    const transfer=carry.getByRole('button',{name:'Перенести на сегодня: Забрать заказ'});
+    await transfer.waitFor();
+    for(const width of [320,360,400,768]){
+      await layout.setViewportSize({width,height:800});
+      assert.ok(await transfer.evaluate(b=>{const r=b.getBoundingClientRect();return r.height>=44&&r.left>=0&&r.right<=innerWidth;}));
+    }
+    await layout.setViewportSize({width:400,height:850});
+    await layout.evaluate(()=>{document.activeElement?.blur();for(const id of ['qadd-fab','fab','scroll-top']){const el=document.getElementById(id);if(el)el.style.setProperty('display','none','important');}});
+    if(process.env.NPCORE_CARRYOVER_SCREENSHOT)await layout.locator('#dayplans-list').screenshot({path:process.env.NPCORE_CARRYOVER_SCREENSHOT});
+    await transfer.click();
+    assert.equal(await layout.locator('#np-dayplans-date').inputValue(),'2026-12-25');
+    assert.equal(await layout.locator('#np-dayplans-reminder-date').inputValue(),'2026-12-24');
+    assert.equal(await layout.locator('.np-dayplans-reminder-hint').isVisible(),true);
+    for(const width of [320,360,400,768]){
+      await layout.setViewportSize({width,height:800});
+      assert.ok(await layout.locator('.np-dayplans-date-presets').evaluate(n=>{const bounds=n.getBoundingClientRect();return Array.from(n.querySelectorAll('button')).every(b=>{const r=b.getBoundingClientRect();return r.height>=44&&r.left>=bounds.left&&r.right<=bounds.right;})}));
+    }
+    await layout.setViewportSize({width:400,height:850});
+    await layout.locator('.np-dayplans-date-presets').getByRole('button',{name:'Завтра',exact:true}).click();
+    assert.equal(await layout.locator('#np-dayplans-date').inputValue(),'2026-12-26');
+    assert.equal(await layout.locator('#np-dayplans-reminder-date').inputValue(),'2026-12-24');
+    assert.equal(await layout.evaluate(()=>window.planRequests.every(x=>x[1]==='GET')),true);
+    if(process.env.NPCORE_TRANSFER_SCREENSHOT){
+      await layout.evaluate(()=>document.activeElement?.blur());
+      await layout.locator('#np-dayplans-form').screenshot({path:process.env.NPCORE_TRANSFER_SCREENSHOT});
+    }
+    await layout.locator('#np-dayplans-form').getByRole('button',{name:'Отмена',exact:true}).click();
     if(process.env.NPCORE_WEEK_SCREENSHOT){
       await layout.evaluate(()=>{document.activeElement?.blur();for(const id of ['sel-bar','qadd-fab','fab','scroll-top','undo-bar']){const el=document.getElementById(id);if(el)el.style.setProperty('display','none','important');}});
       await layout.locator('#dayplans-list').screenshot({path:process.env.NPCORE_WEEK_SCREENSHOT});
