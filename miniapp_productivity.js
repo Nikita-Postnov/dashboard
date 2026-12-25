@@ -1395,6 +1395,17 @@
     resetEditor();drawWeek();
   }
   api.hasDraft=()=>sameOwner()&&!!(busy||hasEditorDraft());
+  api.openDate=function(day){
+    if(!onTab()||typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day))return false;
+    const parsed=new Date(day+'T12:00:00+03:00');
+    if(!Number.isFinite(parsed.getTime())||dayOf(parsed)!==day)return false;
+    const el=document.getElementById('dayplans-list');
+    if(!el)return false;
+    if(el!==host||owner!==uid())mount(el);
+    if(!sameOwner()||busy)return false;
+    chooseDay(day);
+    return true;
+  };
   window.loadDayPlans=function () {
     const el=document.getElementById('dayplans-list');
     if(!el||!onTab())return;

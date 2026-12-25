@@ -477,6 +477,46 @@ const fs = require('node:fs');
       await layout.evaluate(()=>{document.activeElement?.blur();for(const id of ['sel-bar','qadd-fab','fab','scroll-top','undo-bar']){const el=document.getElementById(id);if(el)el.style.setProperty('display','none','important');}});
       await layout.locator('#dayplans-list').screenshot({path:process.env.NPCORE_WEEK_SCREENSHOT});
     }
+    // Upcoming plans render in Today independently of reminder settings.
+    const planOpenStart=source.indexOf('window.openTodayPlanDay = async function');
+    const planOpenEnd=source.indexOf('window.todayEditTodo = async function',planOpenStart);
+    assert.ok(planOpenStart>=0&&planOpenEnd>planOpenStart);
+    await layout.evaluate(code=>{
+      window.currentTab='today';document.body.dataset.npView='today';
+      document.getElementById('dayplans-list').style.display='none';
+      const host=document.getElementById('today-list');host.style.display='';
+      window.showTab=tab=>{
+        window.currentTab=tab;document.body.dataset.npView=tab;
+        host.style.display=tab==='today'?'':'none';
+        document.getElementById('dayplans-list').style.display=tab==='dayplans'?'':'none';
+        if(tab==='dayplans')window.loadDayPlans();
+      };
+      window.toast=()=>{};
+      window.eval(code);
+      host.innerHTML=_renderToday({date:'2026-12-25',upcoming_plans:[
+        {id:101,text:'Встреча сегодня',plan_day:'2026-12-25',plan_time:'21:00'},
+        {id:102,text:'Посмотреть билеты',plan_day:'2026-12-26'},
+        {id:22,text:'Подготовить документы',plan_day:'2026-12-30',plan_time:'11:00'},
+        {id:103,text:'Новогодний план',plan_day:'2027-01-01'}
+      ]});
+    },source.slice(planOpenStart,planOpenEnd));
+    const agenda=layout.locator('[data-workspace-block="upcoming_plans"]');
+    assert.equal(await agenda.locator('.today-plan-row').count(),4);
+    await agenda.getByText('Завтра · 26.12.2026 · без времени',{exact:true}).waitFor();
+    for(const width of [320,360,400,768]){
+      await layout.setViewportSize({width,height:800});
+      assert.ok(await agenda.evaluate(n=>{
+        const bounds=n.getBoundingClientRect();
+        return Array.from(n.querySelectorAll('.today-plan-row')).every(row=>{const r=row.getBoundingClientRect();return r.height>=44&&r.left>=bounds.left&&r.right<=bounds.right;})&&document.documentElement.scrollWidth<=innerWidth+1;
+      }));
+    }
+    await layout.setViewportSize({width:400,height:850});
+    if(process.env.NPCORE_AGENDA_SCREENSHOT)await layout.locator('#today-list').screenshot({path:process.env.NPCORE_AGENDA_SCREENSHOT});
+    await agenda.locator('[data-today-plan-id="22"]').click();
+    await layout.locator('#dayplans-list').waitFor();
+    assert.equal(await dayView.inputValue(),'2026-12-30');
+    await layout.locator('#dayplans-list').getByText('Подготовить документы',{exact:true}).waitFor();
+    assert.equal(await layout.evaluate(()=>window.planRequests.every(x=>x[1]==='GET')),true);
     assert.deepEqual(layoutErrors,[]);
     await layout.close();
     console.log('UX_BROWSER_PASS');

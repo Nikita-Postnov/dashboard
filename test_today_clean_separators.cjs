@@ -119,3 +119,20 @@ test('Разделители доступны в настройках и не у
     assert.ok(source.includes('line.dataset.workspaceBlock = id'));
   } finally {f.close();}
 });
+
+test('new upcoming plans are inserted near reminders without reordering saved blocks',()=>{
+  const f=fixture(['shared','reminders','ocr'],[]);
+  try{
+    f.window.BLOCKS.push('upcoming_plans');
+    const agenda=f.add('upcoming_plans');
+    f.apply();
+    assert.equal(agenda.hidden,false);
+    assert.deepEqual(Array.from(f.window._workspaceTodayOrder(f.window.prefs.today.order)).slice(0,4),
+      ['shared','reminders','upcoming_plans','ocr']);
+    f.window.prefs.today.order=['upcoming_plans','shared','reminders','ocr'];
+    f.window.prefs.today.hidden=['upcoming_plans'];f.apply();
+    assert.equal(agenda.hidden,true);
+    assert.deepEqual(Array.from(f.window._workspaceTodayOrder(f.window.prefs.today.order)).slice(0,4),
+      ['upcoming_plans','shared','reminders','ocr']);
+  }finally{f.close();}
+});

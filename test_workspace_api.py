@@ -309,3 +309,9 @@ def test_dayplans_reminder_lifecycle_and_isolation(workspace):
     data = json.loads(todos.read_text())
     assert data["333"]["default"][0]["text"] == "Чужая задача"
     assert any(item["id"] == other["id"] for item in data["111"]["Планы на день"])
+
+
+def test_upcoming_plans_is_a_configurable_workspace_block():
+    from workspace_api import preferences
+    value={'order':['upcoming_plans','todos','reminders','since'],'hidden':['upcoming_plans'],'compact':True}
+    assert preferences(value)==value
