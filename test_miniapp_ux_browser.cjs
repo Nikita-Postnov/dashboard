@@ -333,6 +333,52 @@ const fs = require('node:fs');
     await layout.setViewportSize({width:360,height:800});
     await layout.evaluate(()=>document.documentElement.classList.remove('np-todo-menu-ready'));
     assert.equal(await more.isVisible(),false);assert.equal(await secondary.evaluateAll(nodes=>nodes.every(n=>getComputedStyle(n).display!=='none')),true);
+    // Weekly overview uses the real day plans module and its actual styles,
+    // with an isolated account and synthetic task data (no live requests).
+    const productivity=fs.readFileSync('miniapp_productivity.js','utf8');
+    const dayMarker=productivity.lastIndexOf("  const zone = 'Europe/Moscow';");
+    assert.ok(dayMarker>0);
+    await layout.evaluate(code=>{
+      document.getElementById('todos-list').style.display='none';
+      document.getElementById('dayplans-list').style.display='';
+      document.body.dataset.npView='dayplans';
+      window.fetch=async()=>({ok:true,json:async()=>[
+        {id:21,plan_day:'2026-12-28',text:'Подвести итоги месяца',done:true},
+        {id:22,plan_day:'2026-12-30',text:'Подготовить документы',done:false,plan_time:'11:00'},
+        {id:23,plan_day:'2026-12-30',text:'Обновить список покупок',done:false,plan_time:'18:00'},
+        {id:24,plan_day:'2027-01-02',text:'Запланировать прогулку',done:false}
+      ]});
+      window.eval(code);
+    },productivity.slice(productivity.lastIndexOf('(function () {',dayMarker)));
+    const dayView=layout.getByLabel('Дата просмотра');
+    await dayView.fill('2026-12-30');
+    const overview=layout.locator('.np-dayplans-week');
+    await overview.getByText('За неделю: выполнено 1 из 4 · осталось 3',{exact:true}).waitFor();
+    assert.equal(await overview.locator('[aria-pressed=true]').getAttribute('data-plan-week-day'),'2026-12-30');
+    for(const width of [320,360,400,768]){
+      await layout.setViewportSize({width,height:800});
+      assert.ok(await overview.evaluate(n=>{
+        const cells=[...n.querySelectorAll('[data-plan-week-day]')].map(b=>b.getBoundingClientRect());
+        const outer=n.getBoundingClientRect();
+        const digits=[...n.querySelectorAll('[data-plan-week-day] strong')];
+        return digits.every(d=>{const range=document.createRange();range.selectNodeContents(d);return range.getClientRects().length===1&&range.getBoundingClientRect().width<=d.parentElement.clientWidth;})&&cells.length===7&&cells.every(c=>c.height>=44&&c.left>=outer.left&&c.right<=outer.right)&&
+          n.scrollWidth<=n.clientWidth+1&&document.documentElement.scrollWidth<=innerWidth+1;
+      }),'Week overview geometry '+width);
+    }
+    await layout.setViewportSize({width:400,height:850});
+    await overview.locator('[data-plan-week-day="2027-01-02"]').click();
+    assert.equal(await dayView.inputValue(),'2027-01-02');
+    await layout.getByText('Запланировать прогулку',{exact:true}).waitFor();
+    await layout.locator('#np-dayplans-title').fill('Новый черновик');
+    await overview.locator('[data-plan-week-day="2026-12-30"]').click();
+    assert.equal(await layout.locator('#np-dayplans-title').inputValue(),'Новый черновик');
+    assert.equal(await layout.locator('#np-dayplans-date').inputValue(),'2027-01-02');
+    await layout.locator('#np-dayplans-title').fill('');
+    await layout.locator('#np-dayplans-date').fill('2026-12-30');
+    if(process.env.NPCORE_WEEK_SCREENSHOT){
+      await layout.evaluate(()=>{document.activeElement?.blur();for(const id of ['sel-bar','qadd-fab','fab','scroll-top','undo-bar']){const el=document.getElementById(id);if(el)el.style.setProperty('display','none','important');}});
+      await layout.locator('#dayplans-list').screenshot({path:process.env.NPCORE_WEEK_SCREENSHOT});
+    }
     assert.deepEqual(layoutErrors,[]);
     await layout.close();
     console.log('UX_BROWSER_PASS');
