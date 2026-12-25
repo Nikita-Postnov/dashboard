@@ -485,3 +485,75 @@ test('day plans: separate tab, optional reminders, edits and explicit completion
     assert.equal(get('title').value,'');
   }finally{dom.window.close();}
 });
+
+test('day plans: weekly overview uses Moscow dates, live counts, no writes and preserves draft',async()=>{
+  const dom=new JSDOM('<!doctype html><html><head></head><body data-np-view="dayplans"><div id="dayplans-list"></div></body></html>',{
+    url:'https://npcore.test/miniapp',runScripts:'outside-only'
+  });
+  const w=dom.window,d=w.document,requests=[];
+  const data=[
+    {id:1,plan_day:'2026-12-28',text:'Monday',done:true},
+    {id:2,plan_day:'2026-12-30',text:'Wednesday',done:false},
+    {id:3,plan_day:'2027-01-03',text:'Sunday',done:false},
+    {id:4,plan_day:'2027-01-03',text:'Done Sunday',done:true},
+    {id:5,plan_day:'2027-01-04',text:'Next week',done:false},
+    {id:6,plan_day:null,text:'Unscheduled',done:false}
+  ];
+  let fail=false,held=null;
+  w.Telegram={WebApp:{initDataUnsafe:{user:{id:10}}}};
+  w.fetch=async (url,opts)=>{
+    requests.push({url,method:opts.method});
+    if(fail)throw Error('offline');
+    const snapshot=w.Telegram.WebApp.initDataUnsafe.user.id===10?data.map(x=>({...x})): [];
+    if(held){const hold=held;held=null;await hold;}
+    return {ok:true,json:async()=>snapshot};
+  };
+  const settle=async()=>{await tick();await tick();await tick();};
+  const get=id=>d.getElementById('np-dayplans-'+id);
+  const view=()=>d.querySelector('[aria-label="Дата просмотра"]');
+  const select=day=>{view().value=day;view().dispatchEvent(new w.Event('change'));};
+  const cell=day=>d.querySelector('[data-plan-week-day="'+day+'"]');
+  const stats=()=>d.querySelector('.np-dayplans-week-summary').textContent;
+  const click=name=>d.querySelector('[aria-label="'+name+'"]').click();
+  try{
+    const index=source.lastIndexOf("  const zone = 'Europe/Moscow';");
+    w.eval(source.slice(source.lastIndexOf('(function () {',index)));
+    await settle();select('2026-12-30');await settle();
+    assert.equal(d.querySelectorAll('[data-plan-week-day]').length,7);
+    assert.ok(cell('2026-12-28'));assert.ok(cell('2027-01-03'));assert.equal(cell('2027-01-04'),null);
+    assert.match(d.querySelector('.np-dayplans-week-range').textContent,/28\.12\.2026 – 03\.01\.2027/);
+    assert.equal(stats(),'За неделю: выполнено 2 из 4 · осталось 2');
+    assert.equal(cell('2026-12-28').querySelector('.np-dayplans-week-count').textContent,'✓');
+    assert.equal(cell('2026-12-29').querySelector('.np-dayplans-week-count').textContent,'—');
+    assert.equal(cell('2027-01-03').querySelector('.np-dayplans-week-count').textContent,'1');
+    assert.equal(cell('2026-12-30').getAttribute('aria-pressed'),'true');
+    assert.equal(get('date').value,'2026-12-30');
+    cell('2027-01-03').focus();cell('2027-01-03').click();await settle();
+    assert.equal(view().value,'2027-01-03');assert.equal(get('date').value,'2027-01-03');
+    assert.equal(d.activeElement.dataset.planWeekDay,'2027-01-03');
+    assert.match(d.getElementById('dayplans-list').textContent,/Sunday/);
+    assert.doesNotMatch(d.getElementById('dayplans-list').textContent,/Next week/);
+    // Date-only and time-only drafts also survive navigation.
+    get('time').value='14:20';
+    assert.equal(w.NPDayPlans.hasDraft(),true);
+    click('Следующая неделя');await settle();
+    assert.equal(view().value,'2027-01-10');assert.equal(get('date').value,'2027-01-03');
+    assert.equal(get('time').value,'14:20');assert.equal(stats(),'За неделю: выполнено 0 из 1 · осталось 1');
+    get('title').value='Черновик';
+    select('2026-12-30');await settle();
+    assert.equal(get('title').value,'Черновик');assert.equal(get('date').value,'2027-01-03');
+    // Failed read must not claim there are no plans, nor show a previous snapshot as current.
+    fail=true;await w.loadDayPlans();
+    assert.match(stats(),/Не удалось/);assert.equal(cell('2026-12-30').querySelector('.np-dayplans-week-count').textContent,'…');
+    fail=false;await w.loadDayPlans();assert.match(stats(),/2 из 4/);
+    // Delayed old owner response cannot fill a newly mounted view.
+    let release;held=new Promise(resolve=>{release=resolve;});
+    const old=w.loadDayPlans();
+    w.Telegram.WebApp.initDataUnsafe.user.id=20;await w.loadDayPlans();release();await old;
+    assert.equal(get('title').value,'');assert.equal(stats(),'За неделю: выполнено 0 из 0 · осталось 0');
+    // Mismatched Android identity clears the view without fetching.
+    const n=requests.length;w.NPCoreAndroidUid=10;await w.loadDayPlans();
+    assert.equal(requests.length,n);assert.equal(d.querySelector('.np-dayplans-week'),null);
+    assert.ok(requests.every(x=>x.method==='GET'&&x.url==='/api/todos'));
+  }finally{dom.window.close();}
+});

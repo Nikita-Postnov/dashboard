@@ -1019,7 +1019,11 @@
   'use strict';
   const zone = 'Europe/Moscow';
   const listName = 'Планы на день';
-  const uid = () => String(window.Telegram?.WebApp?.initDataUnsafe?.user?.id || '');
+  const uid = () => {
+    const tg = Number(window.Telegram?.WebApp?.initDataUnsafe?.user?.id)||0;
+    const android = Number(window.NPCoreAndroidUid)||0;
+    return Number.isSafeInteger(tg)&&tg>0&&(!android||android===tg)?String(tg):'';
+  };
   const dayOf = date => new Intl.DateTimeFormat('sv-SE', {
     timeZone:zone, year:'numeric', month:'2-digit', day:'2-digit'
   }).format(date);
@@ -1045,6 +1049,18 @@
   const api=window.NPDayPlans={hasDraft:()=>false};
   let host, owner, viewDay, form, title, date, time, notify, reminderDate, reminderTime, reminderField, save, cancel, status, rows, summary;
   let editing=null, busy=false, requestSeq=0;
+  let nav, week, weekDays, weekSummary, viewedDay, loadState='loading';
+  const weekdays=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+  function shiftDay(day, delta) {
+    const dt=new Date(day+'T12:00:00+03:00');
+    if(!Number.isFinite(dt.getTime()))return '';
+    dt.setUTCDate(dt.getUTCDate()+delta);
+    return dayOf(dt);
+  }
+  function hasEditorDraft() {
+    return !!(editing||title?.value.trim()||time?.value||notify?.checked||
+      (date?.value&&date.value!==viewDay?.value));
+  }
   let items=[];
   const onTab=()=>document.body.dataset.npView==='dayplans';
   function sameOwner() { return !!owner && owner===uid(); }
@@ -1061,6 +1077,8 @@
     busy=value;
     if(!form)return;
     for(const control of form.elements)control.disabled=value;
+    for(const control of nav.querySelectorAll('button,input'))control.disabled=value;
+    for(const control of week.querySelectorAll('button'))control.disabled=value;
     for(const control of rows.querySelectorAll('button'))control.disabled=value||control.dataset.pending==='true';
   }
   function selected(day) {
@@ -1068,8 +1086,51 @@
       .sort((a,b)=>Number(!!a.done)-Number(!!b.done)||
         (a.plan_time||'99:99').localeCompare(b.plan_time||'99:99')||a.id-b.id);
   }
+  function drawWeek() {
+    if(!sameOwner()||!viewDay.value)return;
+    const selectedDay=viewDay.value, selectedDate=new Date(selectedDay+'T12:00:00+03:00');
+    if(!Number.isFinite(selectedDate.getTime()))return;
+    const monday=shiftDay(selectedDay,-((selectedDate.getUTCDay()+6)%7));
+    const days=Array.from({length:7},(_,i)=>shiftDay(monday,i));
+    const counts=new Map(days.map(day=>[day,{total:0,done:0}]));
+    for(const item of items){
+      const count=item&&counts.get(item.plan_day);
+      if(!count||!Number.isSafeInteger(item.id))continue;
+      count.total++; if(item.done)count.done++;
+    }
+    const currentDay=dayOf(new Date()), focus=document.activeElement?.dataset?.planWeekDay;
+    const account=owner, mounted=host, mountedWeek=week;
+    const shortDay=day=>day.slice(8)+'.'+day.slice(5,7);
+    const range=shortDay(days[0])+(days[0].slice(0,4)!==days[6].slice(0,4)?'.'+days[0].slice(0,4):'')+
+      ' – '+shortDay(days[6])+'.'+days[6].slice(0,4);
+    week.querySelector('.np-dayplans-week-range').textContent=range;
+    let total=0,done=0;
+    const buttons=days.map((day,i)=>{
+      const count=counts.get(day);total+=count.total;done+=count.done;
+      const left=count.total-count.done;
+      const mark=loadState!=='ready'?'…':!count.total?'—':left?String(left):'✓';
+      const cell=button('',()=>{
+        if(!sameOwner()||owner!==account||host!==mounted||week!==mountedWeek||!onTab()||busy||!cell.isConnected)return;
+        chooseDay(day);
+      });
+      cell.classList.add('np-dayplans-week-day');cell.dataset.planWeekDay=day;
+      cell.setAttribute('aria-pressed',String(day===selectedDay));
+      if(day===currentDay)cell.setAttribute('aria-current','date');
+      const detail=loadState!=='ready'?'данные пока недоступны':count.total?('выполнено '+count.done+' из '+count.total+', осталось '+left):'нет планов';
+      cell.setAttribute('aria-label',day+', '+detail);
+      cell.append(node('span',weekdays[i],'np-dayplans-week-weekday'),node('strong',String(Number(day.slice(8)))),
+        node('span',mark,'np-dayplans-week-count'));
+      cell.disabled=busy;
+      return cell;
+    });
+    weekDays.replaceChildren(...buttons);
+    weekSummary.textContent=loadState==='ready'?'За неделю: выполнено '+done+' из '+total+' · осталось '+(total-done):
+      loadState==='error'?'Не удалось загрузить итоги недели':'Загрузка планов недели…';
+    if(focus)buttons.find(b=>b.dataset.planWeekDay===focus)?.focus({preventScroll:true});
+  }
   function draw() {
     if(!sameOwner())return;
+    drawWeek();
     const plans=selected(viewDay.value);
     const completed=plans.filter(item=>item.done).length;
     summary.textContent='Выполнено '+completed+' из '+plans.length;
@@ -1108,6 +1169,7 @@
     return data;
   }
   async function refresh() {
+    if(!sameOwner()||!onTab())return;
     const seq=++requestSeq, account=owner;
     try{
       const data=window.NPWorkspace?.readJson
@@ -1118,9 +1180,10 @@
         : await request('/api/todos');
       if(!sameOwner()||account!==owner||seq!==requestSeq)return;
       if(!Array.isArray(data))throw Error('Неверный ответ сервера');
-      items=data; draw();
+      items=data; loadState='ready'; draw();
     }catch(error){
       if(sameOwner()&&account===owner&&seq===requestSeq){
+        items=[]; loadState='error'; drawWeek();
         rows.replaceChildren(node('p','Не удалось загрузить планы. Повтори обновление.','np-dayplans-muted'));
         summary.textContent=''; textStatus(error.message,true);
         window.NPWorkspace?.refreshFailed?.();
@@ -1192,26 +1255,49 @@
       body.expected_plan={plan_day:original.plan_day,plan_time:original.plan_time??null};
     }
     return mutate(()=>request(original?'/api/todos/'+original.id:'/api/todos',original?'PUT':'POST',body),()=>{
-      viewDay.value=day; resetEditor();
+      viewedDay=viewDay.value=day; resetEditor();
     });
   }
+  function chooseDay(day) {
+    if(!sameOwner()||!onTab()||busy||!day)return;
+    const draft=hasEditorDraft();
+    viewDay.value=day;
+    if(!viewDay.value)return;
+    if(!draft)date.value=day;
+    viewedDay=viewDay.value;
+    if(loadState==='ready')draw();
+    else drawWeek();
+    refresh();
+  }
   function mount(el) {
-    host=el; owner=uid(); items=[]; requestSeq++; busy=false;
+    host=el; owner=uid(); items=[]; requestSeq++; busy=false;loadState='loading';
     host.replaceChildren();
     if(!owner)return;
     const heading=node('h3','Планы на день');
-    const nav=node('div',null,'np-dayplans-row');
+    nav=node('div',null,'np-dayplans-row');
     viewDay=input('date'); viewDay.value=dayOf(new Date()); viewDay.setAttribute('aria-label','Дата просмотра');
-    viewDay.addEventListener('change',()=>{if(!viewDay.value)return;if(!editing&&!title.value.trim())date.value=viewDay.value;draw();refresh();});
-    function move(delta){
-      const dt=new Date(viewDay.value+'T12:00:00+03:00');
-      if(!Number.isFinite(dt.getTime()))return;
-      dt.setUTCDate(dt.getUTCDate()+delta);
-      viewDay.value=dayOf(dt);viewDay.dispatchEvent(new Event('change'));
-    }
-    nav.append(button('‹',()=>move(-1)),viewDay,button('›',()=>move(1)),button('Сегодня',()=>{
-      viewDay.value=dayOf(new Date());viewDay.dispatchEvent(new Event('change'));
-    }),button('Обновить',refresh));
+    viewedDay=viewDay.value;
+    viewDay.addEventListener('change',()=>{
+      const next=viewDay.value;
+      viewDay.value=viewedDay;
+      chooseDay(next);
+    });
+    function move(delta){chooseDay(shiftDay(viewDay.value,delta));}
+    const previous=button('‹',()=>move(-1)),next=button('›',()=>move(1));
+    previous.setAttribute('aria-label','Предыдущий день');next.setAttribute('aria-label','Следующий день');
+    nav.append(previous,viewDay,next,button('Сегодня',()=>chooseDay(dayOf(new Date()))),button('Обновить',refresh));
+    week=node('section',null,'np-dayplans-week');
+    week.setAttribute('aria-label','Обзор недели');
+    const weekHeader=node('div',null,'np-dayplans-week-head');
+    const previousWeek=button('‹',()=>move(-7)),nextWeek=button('›',()=>move(7));
+    previousWeek.setAttribute('aria-label','Предыдущая неделя');nextWeek.setAttribute('aria-label','Следующая неделя');
+    const range=node('strong','','np-dayplans-week-range');
+    weekHeader.append(previousWeek,range,nextWeek);
+    weekDays=node('div',null,'np-dayplans-week-days');
+    weekSummary=node('p','','np-dayplans-muted np-dayplans-week-summary');
+    weekSummary.setAttribute('aria-live','polite');
+    week.append(node('h4','Неделя'),weekHeader,weekDays,weekSummary,
+      node('p','Число — осталось планов, ✓ — все выполнены, — нет планов.','np-dayplans-muted np-dayplans-week-legend'));
     form=node('form',null,'np-dayplans-form'); form.addEventListener('submit',submit);
     title=input('text');title.id='np-dayplans-title';title.placeholder='Что нужно сделать?';title.maxLength=2000;title.required=true;
     date=input('date');date.id='np-dayplans-date';date.required=true;
@@ -1235,10 +1321,10 @@
     status=node('p','', 'np-dayplans-status');status.setAttribute('role','status');
     summary=node('p','','np-dayplans-muted');
     rows=node('div');
-    host.append(heading,nav,form,status,summary,rows);
-    resetEditor();
+    host.append(heading,nav,week,form,status,summary,rows);
+    resetEditor();drawWeek();
   }
-  api.hasDraft=()=>sameOwner()&&!!(busy||editing||title?.value.trim());
+  api.hasDraft=()=>sameOwner()&&!!(busy||hasEditorDraft());
   window.loadDayPlans=function () {
     const el=document.getElementById('dayplans-list');
     if(!el||!onTab())return;
@@ -1249,6 +1335,22 @@
   if(document.getElementById('dayplans-list')){
     const style=node('style');
     style.textContent='#dayplans-list{max-width:850px;margin:auto}#dayplans-list h3{margin:12px 0}.np-dayplans-row,.np-dayplans-actions{display:flex;flex-wrap:wrap;gap:7px;align-items:end}.np-dayplans-row{margin:6px 0}.np-dayplans-field{display:flex;flex-direction:column;gap:5px;flex:1 1 155px;min-width:0;font-size:13px}.np-dayplans-form{display:grid;gap:9px;padding:12px;margin:12px 0;border:1px solid var(--border);border-radius:11px}.np-dayplans-form input:not([type=checkbox]),#dayplans-list input[type=date]{box-sizing:border-box;min-width:0;width:100%;min-height:40px;padding:7px;border:1px solid var(--border);border-radius:8px;color:var(--text);background:var(--secondary);font:inherit}#dayplans-list .np-dayplans-row>input{width:auto;flex:1 1 125px}.np-dayplans-check{display:flex;gap:9px;align-items:center;font-size:14px}.np-dayplans-check input{width:20px;height:20px}.np-dayplans-btn{min-height:38px;padding:7px 10px;border:1px solid var(--border);border-radius:8px;background:var(--secondary);color:var(--text);font:inherit;cursor:pointer}.np-dayplans-btn.primary{background:var(--btn);color:var(--btn-text)}.np-dayplans-card{border:1px solid var(--border);border-radius:10px;padding:11px;margin:7px 0;overflow-wrap:anywhere;display:grid;gap:9px}.np-dayplans-title{display:grid;gap:4px}.np-dayplans-card.completed strong{text-decoration:line-through;opacity:.7}.np-dayplans-muted{font-size:13px;color:var(--hint)}.np-dayplans-status[data-error=true]{color:var(--danger,#d55)}#dayplans-list [hidden]{display:none!important}';
+    style.textContent+=`
+      #dayplans-list .np-dayplans-week{box-sizing:border-box;margin:12px 0;padding:10px;border:1px solid var(--border);border-radius:11px;min-width:0}
+      #dayplans-list .np-dayplans-week h4{margin:0 0 7px}
+      .np-dayplans-week-head{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;text-align:center;gap:4px;margin-bottom:8px}
+      .np-dayplans-week-head .np-dayplans-btn{min-height:44px;padding:4px}
+      .np-dayplans-week-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px}
+      #npcore-miniapp body #dayplans-list .np-dayplans-week-day{display:grid;justify-items:center;align-content:center;gap:3px;min-width:0;min-height:66px;padding:4px 1px!important;line-height:1.15;overflow:hidden;white-space:nowrap!important;overflow-wrap:normal!important;word-break:normal!important}
+      .np-dayplans-week-day>strong{white-space:nowrap;overflow-wrap:normal;word-break:normal;font-variant-numeric:tabular-nums}
+      .np-dayplans-week-weekday,.np-dayplans-week-count{white-space:nowrap;font-size:12px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+      .np-dayplans-week-day[aria-current=date] strong{text-decoration:underline;text-underline-offset:3px}
+      .np-dayplans-week-day[aria-pressed=true]{background:var(--btn);color:var(--btn-text);border-color:var(--btn)}
+      .np-dayplans-week-day:focus-visible{outline:2px solid var(--link);outline-offset:2px}
+      .np-dayplans-week-summary{margin:9px 0 0;overflow-wrap:anywhere}
+      .np-dayplans-week-legend{font-size:11px;margin:6px 0 0;overflow-wrap:anywhere}
+      @media(max-width:350px){.np-dayplans-week-days{grid-template-columns:repeat(4,minmax(0,1fr))}}
+    `;
     document.head.append(style);
     if(onTab())window.loadDayPlans();
   }
