@@ -175,3 +175,42 @@ def test_today_includes_existing_image_attachments():
         assert result["todos"][0]["attachments"] == [todo_image]
     finally:
         e.teardown()
+
+
+def test_upcoming_plans_projection_is_read_only_scoped_and_crosses_new_year(monkeypatch):
+    from types import SimpleNamespace
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            value = cls(2026, 12, 30, 18, 30, tzinfo=D.MSK)
+            return value.astimezone(tz) if tz else value.replace(tzinfo=None)
+    monkeypatch.setattr(D, "datetime", FixedDateTime)
+    other = UID + 123
+    e = Env(todos={str(UID): {"Планы на день": [
+        {"id": 1, "text": "Today", "plan_day": "2026-12-30", "plan_time": "21:00", "done": False},
+        {"id": 2, "text": "Tomorrow", "plan_day": "2026-12-31", "done": False},
+        {"id": 3, "text": "New year", "plan_day": "2027-01-01", "plan_time": "10:00", "done": False},
+        {"id": 4, "text": "End of range", "plan_day": "2027-01-06", "done": False},
+        {"id": 5, "text": "Outside", "plan_day": "2027-01-07"},
+        {"id": 6, "text": "Old", "plan_day": "2026-12-29"},
+        {"id": 7, "text": "Done", "plan_day": "2026-12-31", "done": True},
+        {"id": 8, "text": "Invalid", "plan_day": "2026-12-32"},
+        {"id": 9, "text": "Ordinary task", "deadline_at": 1798732800},
+        {"id": 10, "text": "New year early", "plan_day": "2027-01-01", "plan_time": "08:00"},
+        {"id": 12, "text": "Legacy time", "plan_day": "2027-01-01", "plan_time": "bad"},
+    ]}, str(other): {"Планы": [{"id": 11, "text": "Other owner", "plan_day": "2026-12-30"}]}})
+    try:
+        from pathlib import Path
+        before=Path(e.todos).read_bytes()
+        result=T()
+        assert result["date"]=="2026-12-30"
+        assert [x["id"] for x in result["upcoming_plans"]]==[1,2,10,3,12,4]
+        assert result["upcoming_plans"][1]["plan_time"] is None
+        assert result["upcoming_plans"][4]["plan_time"] is None
+        assert len(result["todos"])==10
+        assert "deadline_at" not in result["upcoming_plans"][0]
+        second=asyncio.run(D.api_today(SimpleNamespace(state=SimpleNamespace(uid=other))))
+        assert [x["id"] for x in second["upcoming_plans"]]==[11]
+        assert Path(e.todos).read_bytes()==before
+    finally:
+        e.teardown()

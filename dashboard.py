@@ -12117,7 +12117,7 @@ async def api_today(request: Request = None):
     ts_start = int(day_start.timestamp())
     ts_end = int(day_end.timestamp())
 
-    res = {"date": today.strftime("%Y-%m-%d"), "reminders": [], "todos": [], "birthdays": []}
+    res = {"date": today.strftime("%Y-%m-%d"), "reminders": [], "todos": [], "birthdays": [], "upcoming_plans": []}
     try:
         res["weather"] = _fetch_weather()
     except Exception:
@@ -12173,6 +12173,27 @@ async def api_today(request: Request = None):
                         "deadline_at": it.get("deadline_at"),
                         "attachments": it.get("attachments") or [],
                     })
+                    # Plan dates are independent of reminder/deadline timestamps.
+                    # Project the same owner's existing incomplete records only.
+                    day, clock = it.get("plan_day"), it.get("plan_time")
+                    if not day:
+                        continue
+                    try:
+                        plan = task_fields.normalize({"plan_day": day, "plan_time": clock}, partial=True)
+                    except (ValueError, TypeError):
+                        # A legacy malformed time must not conceal a valid day.
+                        try:
+                            plan = task_fields.normalize({"plan_day": day}, partial=True)
+                        except (ValueError, TypeError):
+                            continue
+                    rid = it.get("id")
+                    if (type(rid) is int and 0 < rid <= 2**53-1
+                            and today.isoformat() <= plan["plan_day"] <= (today + timedelta(days=7)).isoformat()):
+                        res["upcoming_plans"].append({
+                            "id": rid, "text": it.get("text", ""),
+                            "plan_day": plan["plan_day"], "plan_time": plan["plan_time"],
+                        })
+            res["upcoming_plans"].sort(key=lambda row: (row["plan_day"], row["plan_time"] or "99:99", row["id"]))
     except Exception:
         pass
 

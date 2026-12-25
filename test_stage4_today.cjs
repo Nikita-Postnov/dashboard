@@ -121,3 +121,38 @@ test('Today filters use Moscow date boundaries, preserve overdue and refresh wit
    w.NPTodayTasks.choose(chip('all'));assert.equal(group().dataset.todayTaskMode,'all');
  }finally{dom.window.close();}
 });
+
+test('Today agenda shows plans in date/time order, escapes data and opens the correct date',async()=>{
+ const {dom,w}=setup();try{
+   w.currentTab='today';w.escHtml=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+   w._todayHuman=x=>x;w._todayFxData=null;w._ratesLine=()=>'';w._noteAttachPreview=()=>'';w._todayCardBody=s=>w.escHtml(s);
+   w.eval(section('function _patchTodayCardChildren(','async function loadToday()')+section('function _renderToday(d)','function _todayHuman('));
+   const box=w.document.getElementById('today-list');
+   const plans=[
+     {id:2,text:'Second',plan_day:'2027-01-01',plan_time:'10:00'},
+     {id:1,text:'<img src=x>',plan_day:'2026-12-31',plan_time:'08:00'},
+     {id:3,text:'First',plan_day:'2027-01-01',plan_time:'09:00'},
+     {id:4,text:'Today',plan_day:'2026-12-30'},
+     {id:5,text:'Out of range',plan_day:'2027-01-07'},
+     {id:6,text:'Bad date',plan_day:'2026-12-32'}
+   ];
+   const render=items=>w._patchTodayDOM(box,w._renderToday({date:'2026-12-30',upcoming_plans:items}));
+   render(plans);
+   const group=box.querySelector('[data-workspace-block="upcoming_plans"]');
+   assert.ok(group);assert.equal(box.querySelector('.today-empty'),null);
+   assert.deepEqual([...group.querySelectorAll('[data-today-plan-id]')].map(n=>Number(n.dataset.todayPlanId)),[4,1,3,2]);
+   assert.match(group.textContent,/Сегодня · 30\.12\.2026 · без времени/);
+   assert.match(group.textContent,/Завтра · 31\.12\.2026 · 08:00 МСК/);
+   assert.equal(group.querySelector('img'),null);assert.match(group.textContent,/<img src=x>/);
+   const second=group.querySelector('[data-today-plan-id="2"]');
+   render(plans.filter(p=>p.id!==3));
+   assert.equal(group.querySelector('[data-today-plan-id="2"]'),second);
+   let opened=[];w.showTab=tab=>{w.currentTab=tab;};w.NPDayPlans={openDate:day=>{opened.push(day);return true;}};
+   await w.openTodayPlanDay('2027-01-01');assert.deepEqual(opened,['2027-01-01']);
+   await w.openTodayPlanDay('2026-12-32');assert.equal(opened.length,1);
+   let release;w.showTab=tab=>new Promise(r=>{release=()=>{w.currentTab=tab;r();};});
+   const pending=w.openTodayPlanDay('2027-01-01');w.Telegram.WebApp.initDataUnsafe.user.id=99;release();await pending;
+   assert.equal(opened.length,1);
+   render([]);assert.equal(box.querySelector('[data-workspace-block="upcoming_plans"]'),null);
+ }finally{dom.window.close();}
+});

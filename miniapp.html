@@ -645,6 +645,11 @@ html.npcore-android-compact #checks-list input { min-width:0; }
 }
 
 .today-sec-hd { font-size: 14px; font-weight: 500; opacity: 0.7; margin-bottom: 8px; }
+#today-list .today-plan-row{width:100%;text-align:left;align-items:flex-start;min-height:44px}
+#today-list .today-plan-main{display:grid;min-width:0;gap:4px;flex:1}
+#today-list .today-plan-date{font-size:12px;color:var(--hint);overflow-wrap:anywhere}
+#today-list .today-plan-arrow{flex:0 0 auto;align-self:center;color:var(--hint)}
+
 /* The Today task filters never change the separate overdue block or records. */
 #today-list .today-task-filter{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin:0 0 8px}
 #today-list .today-task-filter[hidden]{display:none!important}
@@ -2369,7 +2374,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=f1b3622da3b0ff2f" defer></script>
+<script src="/miniapp/records.js?v=4bb828761ec9c843" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2617,7 +2622,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:f1b3622da3b0ff2f690dd5e43873bd9b9236938a838ef99ee5407a529f0672b0 -->
+<!-- WORKSPACE-ASSETS:4bb828761ec9c8433898e6a2d1f6829ce9d3365ce769d995cb6effeef13b8ee1 -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -12991,11 +12996,12 @@ function _todayFxApply(data, sequence) {
 // Сохраняем неизменившиеся карточки по идентификатору записи.
 function _patchTodayCardChildren(oldSection, newSection) {
   const old=Array.from(oldSection.children),used=new Set();
+  const cardKey=node=>node.matches('.today-card')&&(node.hasAttribute('data-today-plan-id')?'plan:'+node.dataset.todayPlanId:node.getAttribute('onclick'));
   const result=Array.from(newSection.children).map(wanted=>{
-    const key=wanted.matches('.today-card') && wanted.getAttribute('onclick');
+    const key=cardKey(wanted);
     const filterPart=wanted.matches('.today-task-filter,.today-task-filter-status');
     const source=wanted.outerHTML;
-    const prev=old.find(node=>!used.has(node) && (key ? node.matches('.today-card')&&node.getAttribute('onclick')===key :
+    const prev=old.find(node=>!used.has(node) && (key ? cardKey(node)===key :
       !node.matches('.today-card')&&(filterPart?(node._npcoreFilterSource||node.outerHTML):node.outerHTML)===source));
     if(prev)used.add(prev);
     const node=prev && (key ? (prev._npcoreCardSource || prev.outerHTML)===source :
@@ -13033,7 +13039,7 @@ function _patchTodayDOM(container, html) {
     ) ? old : desired;
     // Keep the existing section mounted while its cards are patched.
     if (node === desired && old &&
-        (key === 'todos' || key === 'reminders' || key === 'overdue' || key === 'calendar_events' || key === 'upcoming_subscriptions') &&
+        (key === 'todos' || key === 'reminders' || key === 'overdue' || key === 'calendar_events' || key === 'upcoming_subscriptions' || key === 'upcoming_plans') &&
         (old.querySelector('.today-card') || desired.querySelector('.today-card'))) {
       node = _patchTodayCardChildren(old, desired);
     }
@@ -13041,7 +13047,7 @@ function _patchTodayDOM(container, html) {
 
     // Постнов Никита
     // Запоминаем серверную разметку новых карточек.
-    if (key === 'todos' || key === 'reminders' || key === 'overdue' || key === 'calendar_events' || key === 'upcoming_subscriptions') {
+    if (key === 'todos' || key === 'reminders' || key === 'overdue' || key === 'calendar_events' || key === 'upcoming_subscriptions' || key === 'upcoming_plans') {
       for (const card of node.querySelectorAll(':scope > .today-card')) {
         if (!card._npcoreCardSource) {
           card._npcoreCardSource = card.outerHTML;
@@ -13251,6 +13257,16 @@ async function _todayAction(kind,id,path) {
 window.todayDoneRem = id => _todayAction('reminder',id,'/api/reminders/'+id+'/done');
 window.todaySkipRem = id => _todayAction('reminder',id,'/api/reminders/'+id+'/skip');
 window.todayDoneTodo = id => _todayAction('todo',id,'/api/todo_done/'+id);
+window.openTodayPlanDay = async function(day){
+  if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day))return;
+  const parsed=new Date(day+'T12:00:00Z');
+  if(!Number.isFinite(parsed.getTime())||parsed.toISOString().slice(0,10)!==day)return;
+  if(window._selMode||document.querySelector('.modal-overlay.show,.workspace-sheet,dialog[open]'))return;
+  const owner=_todayIdentity();
+  await showTab('dayplans');
+  if(owner===_todayIdentity()&&currentTab==='dayplans'&&!window.NPDayPlans?.openDate?.(day))
+    toast('Не удалось открыть выбранную дату. Выбери её в планах.');
+};
 window.todayEditTodo = async function(id, deadlineOnly=false) {
   if (!Number.isSafeInteger(id) || id < 1) return;
   const owner = _todayIdentity();
@@ -13358,6 +13374,31 @@ function _wxForecastHtml(w) {
       + '<div data-today-rates>' + ratesHtml + '</div></div>';
   }
 
+  // Today's agenda is read-only and uses the server's Moscow date.
+  const validPlanDay=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&
+    Number.isFinite(Date.parse(value+'T12:00:00Z'))&&new Date(value+'T12:00:00Z').toISOString().slice(0,10)===value;
+  const agendaToday=validPlanDay(d.date)?d.date:null;
+  const agendaEnd=agendaToday?new Date(Date.parse(agendaToday+'T12:00:00Z')+7*86400000).toISOString().slice(0,10):'';
+  const agendaTomorrow=agendaToday?new Date(Date.parse(agendaToday+'T12:00:00Z')+86400000).toISOString().slice(0,10):'';
+  const planClock=plan=>typeof plan.plan_time==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(plan.plan_time)?plan.plan_time:'';
+  const seenPlans=new Set();
+  const upcoming=(Array.isArray(d.upcoming_plans)&&agendaToday?d.upcoming_plans:[]).filter(plan=>{
+    if(!plan||!Number.isSafeInteger(plan.id)||plan.id<1||seenPlans.has(plan.id)||!validPlanDay(plan.plan_day)||
+      plan.plan_day<agendaToday||plan.plan_day>agendaEnd)return false;
+    seenPlans.add(plan.id);return true;
+  }).sort((a,b)=>a.plan_day.localeCompare(b.plan_day)||(planClock(a)||'99:99').localeCompare(planClock(b)||'99:99')||a.id-b.id);
+  if(upcoming.length){
+    html+='<div class="today-sec" data-workspace-block="upcoming_plans"><div class="today-sec-hd">🗓 Ближайшие планы · сегодня и 7 дней вперёд ('+upcoming.length+')</div>';
+    for(const plan of upcoming){
+      const day=plan.plan_day;
+      const dateLabel=(day===agendaToday?'Сегодня · ':day===agendaTomorrow?'Завтра · ':'')+day.slice(8)+'.'+day.slice(5,7)+'.'+day.slice(0,4);
+      const clock=planClock(plan);
+      html+='<div class="today-card today-plan-row" data-today-plan-id="'+plan.id+'" role="button" tabindex="0" onkeydown="if(event.target===this&&(event.key===\'Enter\'||event.key===\' \')){event.preventDefault();this.click()}" onclick="openTodayPlanDay(\''+day+'\')">'+
+        '<div class="today-plan-main"><span class="today-plan-date">'+escHtml(dateLabel+(clock?' · '+clock+' МСК':' · без времени'))+'</span>'+
+        '<span class="text">'+escHtml(String(plan.text||'Без названия'))+'</span></div><span class="today-plan-arrow" aria-hidden="true">›</span></div>';
+    }
+    html+='</div>';
+  }
   var events = Array.isArray(d.calendar_events) ? d.calendar_events : [];
   var payments = Array.isArray(d.upcoming_subscriptions) ? d.upcoming_subscriptions : [];
   if (events.length) {
@@ -13374,7 +13415,7 @@ function _wxForecastHtml(w) {
       _todayCardBody(String(p.name || ''), '', escHtml(String(p.amount_label || '')), '') + '<span class="today-time">' + escHtml(String(p.next_charge || '')) + '</span></div>').join('');
     html += '</div>';
   }
-  if (!total && !events.length && !payments.length) {
+  if (!total && !events.length && !payments.length && !upcoming.length) {
     html += '<div class="today-empty">🎉 \u041d\u0430 \u0441\u0435\u0433\u043e\u0434\u043d\u044f \u043d\u0438\u0447\u0435\u0433\u043e \u043d\u0435 \u0437\u0430\u043f\u043b\u0430\u043d\u0438\u0440\u043e\u0432\u0430\u043d\u043e</div>';
     return html;
   }
@@ -22263,7 +22304,7 @@ window.wdOwnSave = async function () {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    vault: {url:'/miniapp/vault-tools.js?v=f1b3622da3b0ff2f',tab:'vault',label:'Пароли',
+    vault: {url:'/miniapp/vault-tools.js?v=4bb828761ec9c843',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry) {
@@ -23636,7 +23677,7 @@ window.loadDev = async function _devLazy () {
 <script src="/miniapp/record-edit.js" defer></script>
 <script src="/miniapp/resilience.js" defer></script>
 <script src="/miniapp/overview.js?v=20261211-assistant-top1" defer></script>
-<script src="/miniapp/productivity.js?v=20261225-carryover" defer></script> <script src="/miniapp/next.js?v=20261225-mobile1" defer></script>
+<script src="/miniapp/productivity.js?v=20261225-agenda" defer></script> <script src="/miniapp/next.js?v=20261225-mobile1" defer></script>
 </body>
 </html>
 

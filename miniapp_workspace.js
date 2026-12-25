@@ -2,8 +2,8 @@
 (function () {
   'use strict';
   const W = window.NPWorkspace = {};
-  const BLOCKS = ['reminders','todos','birthdays','weather','shared','countdown','since','fx','time','qr','ocr','overdue','calendar_events','upcoming_subscriptions','separator1','separator2','separator3','separator4','separator5','separator6','separator7','separator8','separator9','separator10','separator11','separator12','separator13'];
-  const LABELS = ['Напоминания','Задачи','Дни рождения','Погода','Общий список','Отсчёты','С даты прошло','Валюты','Расчёт времени','QR','Текст с изображения','Просроченные задачи','Ближайшие события','Ближайшие платежи','Разделитель 1','Разделитель 2','Разделитель 3','Разделитель 4','Разделитель 5','Разделитель 6','Разделитель 7','Разделитель 8','Разделитель 9','Разделитель 10','Разделитель 11','Разделитель 12','Разделитель 13'];
+  const BLOCKS = ['reminders','upcoming_plans','todos','birthdays','weather','shared','countdown','since','fx','time','qr','ocr','overdue','calendar_events','upcoming_subscriptions','separator1','separator2','separator3','separator4','separator5','separator6','separator7','separator8','separator9','separator10','separator11','separator12','separator13'];
+  const LABELS = ['Напоминания','Ближайшие планы','Задачи','Дни рождения','Погода','Общий список','Отсчёты','С даты прошло','Валюты','Расчёт времени','QR','Текст с изображения','Просроченные задачи','Ближайшие события','Ближайшие платежи','Разделитель 1','Разделитель 2','Разделитель 3','Разделитель 4','Разделитель 5','Разделитель 6','Разделитель 7','Разделитель 8','Разделитель 9','Разделитель 10','Разделитель 11','Разделитель 12','Разделитель 13'];
   const ROOTS = ['shared-quantity-sheet','shared-template-sheet','shared-group-sheet','colleagues-sheet','colleague-import-sheet','qc-overlay','modal-overlay','rec-overlay','bday-overlay','subs-overlay','exp-overlay','mtr-add-overlay','mtr-overlay','shop-edit-overlay','wd-ed-ov','qadd-ov','notes-list','todos-list','shop-list','shared-list','cd-box','watch-list','expenses-list','subs-list','birthdays-list','checks-list','checks2-list','translator-list','gpt-list','recall-list','words-list','qa-list','dev-list'];
   const ROOT_IDS = new Set(ROOTS);
   const ROOT_SELECTOR = ROOTS.map(id => '#' + id).join(',');
@@ -636,6 +636,13 @@
   // "since" belongs to the default tail, not before the user's first block.
   function _workspaceTodayOrder(items) {
     items = items.filter(id => BLOCKS.includes(id));
+    // Insert the new optional agenda beside reminders for existing layouts,
+    // without changing relative order or overriding an explicit saved position.
+    if(BLOCKS.includes('upcoming_plans')&&!items.includes('upcoming_plans')){
+      const reminders=items.indexOf('reminders'),todos=items.indexOf('todos');
+      if(reminders>=0)items.splice(reminders+1,0,'upcoming_plans');
+      else if(todos>=0)items.splice(todos,0,'upcoming_plans');
+    }
     const anchor = items.indexOf('countdown');
     if (anchor < 0) return Array.from(new Set([...items, ...BLOCKS]));
     return Array.from(new Set([

@@ -540,7 +540,9 @@ test('day plans: weekly overview uses Moscow dates, live counts, no writes and p
     assert.equal(view().value,'2027-01-10');assert.equal(get('date').value,'2027-01-03');
     assert.equal(get('time').value,'14:20');assert.equal(stats(),'За неделю: выполнено 0 из 1 · осталось 1');
     get('title').value='Черновик';
-    select('2026-12-30');await settle();
+    assert.equal(w.NPDayPlans.openDate('2026-12-32'),false);
+    assert.equal(w.NPDayPlans.openDate('2026-12-30'),true);await settle();
+    assert.equal(view().value,'2026-12-30');
     assert.equal(get('title').value,'Черновик');assert.equal(get('date').value,'2027-01-03');
     // Failed read must not claim there are no plans, nor show a previous snapshot as current.
     fail=true;await w.loadDayPlans();
