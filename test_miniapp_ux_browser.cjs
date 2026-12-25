@@ -333,6 +333,68 @@ const fs = require('node:fs');
     await layout.setViewportSize({width:360,height:800});
     await layout.evaluate(()=>document.documentElement.classList.remove('np-todo-menu-ready'));
     assert.equal(await more.isVisible(),false);assert.equal(await secondary.evaluateAll(nodes=>nodes.every(n=>getComputedStyle(n).display!=='none')),true);
+    // On narrow screens the old negative-bottom selection offset could
+    // expose a wrapped action button even when selection was inactive.
+    await layout.evaluate(()=>{
+      document.getElementById('sel-actions').innerHTML='<button>Готово</button><button>Изменить…</button><button>Удалить выбранное</button>';
+      document.getElementById('undo-text').textContent='Очень длинное сообщение об отмене повторяется '.repeat(5);
+      for(const id of ['sel-bar','undo-bar'])document.getElementById(id).classList.remove('show');
+    });
+    for(const width of [320,360,400,768]){
+      await layout.setViewportSize({width,height:800});
+      for(const id of ['sel-bar','undo-bar']){
+        const bar=layout.locator('#'+id);
+        assert.equal(await bar.isVisible(),false);
+        await bar.evaluate(n=>n.classList.add('show'));assert.equal(await bar.isVisible(),true);
+        await bar.evaluate(n=>n.classList.remove('show'));assert.equal(await bar.isVisible(),false);
+      }
+    }
+    // Real Today markup: quick filters retain overdue and all other widgets.
+    const todayIdentityStart=source.indexOf('function _todayIdentity()');
+    const todayIdentityEnd=source.indexOf('async function loadToday()',todayIdentityStart);
+    const todayRenderStart=source.indexOf('function _renderToday(d)');
+    const todayRenderEnd=source.indexOf('function _todayHuman(iso)',todayRenderStart);
+    assert.ok(todayIdentityStart>=0&&todayIdentityEnd>todayIdentityStart&&todayRenderStart>=0&&todayRenderEnd>todayRenderStart);
+    await layout.evaluate(code=>{
+      document.getElementById('todos-list').style.display='none';
+      document.getElementById('today-list').style.display='';
+      document.body.dataset.npView='today';window.currentTab='today';
+      window.NPRecords={sortTasks:items=>items.slice(),taskMeta:()=>''};
+      window._todayFxData=null;window._ratesLine=()=>'';window._todayHuman=x=>x;
+      window._todayCardBody=(x)=>'<div class="text">'+x+'</div>';
+      window.Date.now=()=>Date.parse('2026-12-25T18:00:00Z');
+      window.eval(code);
+      const ts=x=>Date.parse(x)/1000;
+      const host=document.getElementById('today-list');
+      host.innerHTML=_renderToday({date:'2026-12-25',todos:[
+        {id:51,text:'Оплатить счёт',deadline_at:ts('2026-12-25T17:00:00Z')},
+        {id:52,text:'Позвонить вечером',deadline_at:ts('2026-12-25T20:00:00Z')},
+        {id:53,text:'Подготовить отчёт',priority:'high',deadline_at:ts('2026-12-26T14:00:00Z')},
+        {id:54,text:'Купить новый блокнот'}
+      ]});
+      NPTodayTasks.apply(host,_todayIdentity());
+    },source.slice(todayIdentityStart,todayIdentityEnd)+source.slice(todayRenderStart,todayRenderEnd));
+    const filters=layout.locator('.today-task-filter');
+    const taskCards=layout.locator('[data-workspace-block="todos"]>.today-card');
+    for(const width of [320,360,400,768]){
+      await layout.setViewportSize({width,height:800});
+      assert.ok(await filters.evaluate(n=>{
+        const bounds=n.getBoundingClientRect();
+        return Array.from(n.querySelectorAll('button')).every(b=>{const r=b.getBoundingClientRect();return r.height>=44&&r.left>=bounds.left&&r.right<=bounds.right;})&&document.documentElement.scrollWidth<=innerWidth+1;
+      }));
+      for(const [mode,count] of [['today',1],['high',1],['none',1],['all',3]]){
+        await filters.locator('[data-today-task-filter="'+mode+'"]').click();
+        assert.equal(await taskCards.evaluateAll(nodes=>nodes.filter(n=>getComputedStyle(n).display!=='none').length),count);
+        assert.equal(await layout.getByText('Оплатить счёт',{exact:true}).isVisible(),true);
+      }
+    }
+    await layout.setViewportSize({width:400,height:850});
+    await filters.locator('[data-today-task-filter="today"]').click();
+    if(process.env.NPCORE_TODAY_FILTER_SCREENSHOT){
+      await layout.evaluate(()=>{document.activeElement?.blur();for(const id of ['qadd-fab','fab','scroll-top']){const el=document.getElementById(id);if(el)el.style.setProperty('display','none','important');}});
+      await layout.locator('#today-list').screenshot({path:process.env.NPCORE_TODAY_FILTER_SCREENSHOT});
+    }
+    await layout.evaluate(()=>document.getElementById('today-list').style.display='none');
     // Weekly overview uses the real day plans module and its actual styles,
     // with an isolated account and synthetic task data (no live requests).
     const productivity=fs.readFileSync('miniapp_productivity.js','utf8');

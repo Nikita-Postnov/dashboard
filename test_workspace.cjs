@@ -2713,3 +2713,20 @@ test('task menu checks live account, filtered order and deletion still uses the 
    assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
+
+test('leaving a selection tab cancels its pending press and hides the batch bar',async()=>{
+ const server=state();server.todos=[{id:1,text:'Task',list:'default',done:false,_revision:'r1'}];const writes=[];
+ server.managementTransport=(path,opt,json)=>{writes.push(path);return json({ok:true});};
+ const f=await fixture({server});try{
+   f.w.showTab('todos');await f.w.loadTodos();
+   f.w.enterSelMode('todo',1);assert.equal(f.w._selMode,true);
+   assert.ok(f.$('sel-bar').classList.contains('show'));
+   f.w.showTab('todos');assert.equal(f.w._selMode,true);
+   let fired=false;f.w._lpTimer=f.w.setTimeout(()=>{fired=true;},100);
+   f.w.showTab('dayplans');await delay(150);
+   assert.equal(f.w._selMode,false);assert.equal(f.w._selIds.size,0);
+   assert.equal(f.$('sel-bar').classList.contains('show'),false);
+   assert.equal(fired,false);assert.equal(f.w._lpTimer,null);
+   assert.deepEqual(writes,[]);assert.deepEqual(f.errors,[]);
+ }finally{await f.close();}
+});
