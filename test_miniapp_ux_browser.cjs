@@ -227,6 +227,55 @@ const fs = require('node:fs');
       document.querySelector('#qc-overlay .modal').classList.remove('qc-fs');
     });
     await layout.waitForFunction(()=>getComputedStyle(document.querySelector('#qc-overlay .np-editor-actions')).position!=='sticky');
+    // Real quick-deadline markup and its existing date picker event code.
+    const dateTag='<script id="np-task-date-wheel-script">';
+    const dateAt=source.indexOf(dateTag);
+    assert.ok(dateAt>=0);
+    await layout.evaluate(code=>{
+      window.Date.now=()=>Date.parse('2026-12-31T20:30:00Z');
+      document.getElementById('qc-planning').hidden=false;
+      window.eval(code);
+    },source.slice(dateAt+dateTag.length,source.indexOf('</script>',dateAt)));
+    for(const width of [320,360,400,768]){
+      await layout.setViewportSize({width,height:800});
+      await layout.locator('#qc-text').focus();
+      await layout.setViewportSize({width,height:300});
+      await layout.waitForFunction(()=>document.getElementById('qc-overlay').classList.contains('kb-open'));
+      const button=layout.locator('#qc-deadline-presets [data-qc-deadline="tomorrow"]');
+      await button.click();
+      assert.equal(await layout.locator('#qc-deadline').inputValue(),'2027-01-01T09:00');
+      assert.equal(await button.getAttribute('aria-pressed'),'true');
+      const bounds=await button.boundingBox();
+      assert.ok(bounds && bounds.height>=44 && bounds.x>=0 && bounds.x+bounds.width<=width+1,'Deadline preset must be tappable at '+width);
+      await layout.locator('#qc-deadline-presets [data-qc-deadline="clear"]').click();
+      assert.equal(await layout.locator('#qc-deadline').inputValue(),'');
+      await layout.setViewportSize({width,height:800});
+    }
+    await layout.evaluate(()=>{
+      document.getElementById('qc-overlay').classList.remove('show');
+      document.getElementById('today-list').style.display='';
+    });
+    const records=fs.readFileSync('miniapp_records.js','utf8');
+    const startMeta=records.indexOf('  R.taskMeta=function(item)');
+    const endMeta=records.indexOf('  R.sortTasks=',startMeta);
+    const startStamp=records.indexOf('  function stamp(value)');
+    const endStamp=records.indexOf('  let summary=',startStamp);
+    const escLine=records.split('\n').find(line=>line.includes('const esc = value'));
+    assert.ok(startMeta>=0&&endMeta>startMeta&&startStamp>=0&&endStamp>startStamp&&escLine);
+    await layout.evaluate(code=>{
+      const R=window.NPRecords={};const PRIORITY={low:'Низкая',normal:'Обычная',high:'Высокая'};
+      eval(code);
+      window.deadlineClicks=[];window.todayEditTodo=(id,deadline)=>window.deadlineClicks.push([id,deadline]);
+      const parent=document.createElement('div');parent.className='today-card';parent.id='synthetic-deadline-card';
+      parent.addEventListener('click',()=>window.deadlineClicks.push('parent'));
+      parent.innerHTML=R.taskMeta({id:42,text:'Synthetic',done:false});
+      document.getElementById('today-list').replaceChildren(parent);
+    },escLine+'\n'+records.slice(startStamp,endStamp)+records.slice(startMeta,endMeta));
+    await layout.setViewportSize({width:320,height:800});
+    const chip=layout.locator('#synthetic-deadline-card .record-deadline-btn');
+    await chip.click();
+    assert.deepEqual(await layout.evaluate(()=>window.deadlineClicks),[[42,true]]);
+    assert.ok(await layout.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Task chip overflow');
     assert.deepEqual(layoutErrors,[]);
     await layout.close();
     console.log('UX_BROWSER_PASS');

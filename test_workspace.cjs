@@ -2640,3 +2640,34 @@ test('manual recurring submission blocks reopening or switching during save and 
    assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
+
+test('quick task deadline is a draft field, survives reopening, and queues the exact Moscow time',async()=>{
+ const f=await fixture({offline:true});try{
+   await f.w.qcOpen('todo');f.type('qc-text','Синтетическая задача');
+   const original=f.w.Date.now;f.w.Date.now=()=>Date.parse('2026-12-31T20:30:00Z');
+   try{
+     f.$('qc-deadline-presets').querySelector('[data-qc-deadline="tomorrow"]').click();
+     assert.equal(f.$('qc-deadline').value,'2027-01-01T09:00');
+     assert.equal((await f.W.operations()).length,0,'Preset never submits');
+     f.W.captureAll();f.w.qcClose();await f.w.qcOpen('todo');
+     assert.equal(f.$('qc-deadline').value,'2027-01-01T09:00');
+     assert.equal(f.$('qc-text').value,'Синтетическая задача');
+     await f.w.qcSave();
+     const ops=await f.W.operations();assert.equal(ops.length,1);assert.equal(ops[0].body.deadline_at,'2027-01-01T09:00');
+   }finally{f.w.Date.now=original;}
+   assert.deepEqual(f.errors,[]);
+ }finally{await f.close();}
+});
+test('task card deadline chip opens the existing record without mutating it or focusing the text keyboard',async()=>{
+ const server=state();server.todos=[{id:4,text:'Синтетическая карточка',done:false,priority:'normal',list:'default'}];const f=await fixture({server});
+ try{
+   await f.w.showTab('todos');await f.w.loadTodos();
+   const chip=f.$('todo-4')?.querySelector('.record-deadline-btn');assert.ok(chip);assert.match(chip.textContent,/Назначить срок/);
+   chip.click();await waitFor(()=>f.$('qc-overlay').classList.contains('show'),'Existing editor was not opened');
+   assert.equal(f.$('qc-text').value,'Синтетическая карточка');
+   assert.equal(f.w.document.activeElement.id,'qc-deadline-wheel');
+   assert.equal((await f.W.operations()).length,0);
+   assert.equal(server.todos[0].deadline_at,undefined);
+   f.w.qcClose();assert.deepEqual(f.errors,[]);
+ }finally{await f.close();}
+});
