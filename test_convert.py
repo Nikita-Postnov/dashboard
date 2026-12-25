@@ -378,3 +378,38 @@ if __name__ == "__main__":
             failed += 1
     print(f"\nИтог: {passed} passed, {failed} failed")
     sys.exit(1 if failed else 0)
+
+
+def test_note_to_confirmed_day_plan_preserves_date_and_does_not_create_reminder():
+    original="02. 01.2027 - Мероприятие"
+    e=Env().setup(notes=[{"id":5,"text":original,"user_id":OWNER}])
+    try:
+        r=convert(from_type="note",id=5,to_type="todo",plan_day="2027-01-02",
+                  plan_time="18:30",plan_text="Мероприятие",expected_text=original)
+        assert r["ok"] is True,r
+        assert e.read_notes()==[]
+        saved=e.visible_todos()[0]
+        assert saved["list"]=="Планы на день"
+        assert saved["text"]=="Мероприятие"
+        assert saved["plan_day"]=="2027-01-02"
+        assert saved["plan_time"]=="18:30"
+        assert e.reminders()==[]
+    finally:
+        e.teardown()
+
+
+def test_note_to_plan_invalid_date_or_stale_text_preserves_original():
+    original="02.01.2027 - Встреча"
+    e=Env().setup(notes=[{"id":5,"text":original,"user_id":OWNER}])
+    try:
+        r=convert(from_type="note",id=5,to_type="todo",plan_day="2027-02-30",
+                  plan_text="Встреча",expected_text=original)
+        assert not r["ok"]
+        stale=convert(from_type="note",id=5,to_type="todo",plan_day="2027-01-02",
+                      plan_text="Встреча",expected_text="Испорченный текст")
+        assert stale.status_code==409
+        assert e.read_notes()==[{"id":5,"text":original,"user_id":OWNER}]
+        assert e.visible_todos()==[]
+        assert e.reminders()==[]
+    finally:
+        e.teardown()

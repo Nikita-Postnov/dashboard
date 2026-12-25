@@ -207,6 +207,10 @@ def test_upcoming_plans_projection_is_read_only_scoped_and_crosses_new_year(monk
         assert [x["id"] for x in result["upcoming_plans"]]==[1,2,10,3,12,4]
         assert result["upcoming_plans"][1]["plan_time"] is None
         assert result["upcoming_plans"][4]["plan_time"] is None
+        by_id={row["id"]:row for row in result["todos"]}
+        assert by_id[1]["plan_day"]=="2026-12-30"
+        assert by_id[1]["plan_time"]=="21:00"
+        assert "plan_day" not in by_id[9]
         assert len(result["todos"])==10
         assert "deadline_at" not in result["upcoming_plans"][0]
         second=asyncio.run(D.api_today(SimpleNamespace(state=SimpleNamespace(uid=other))))

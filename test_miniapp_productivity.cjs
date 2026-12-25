@@ -593,7 +593,7 @@ test('day plans: compact editor and carryover preserve draft, reminder and expli
     const index=source.lastIndexOf("  const zone = 'Europe/Moscow';");
     w.eval(source.slice(source.lastIndexOf('(function () {',index)));await settle();
     assert.equal(form().hidden,true);assert.equal(get('open').hidden,false);
-    const previous=d.querySelector('.np-dayplans-carryover');
+    const previous=d.querySelector('.np-dayplans-carryover:not(.np-dayplans-undated)');
     assert.equal(previous.hidden,false);assert.equal(previous.open,false);
     assert.match(previous.querySelector('summary').textContent,/\(2\)/);
     assert.equal(d.querySelector('[aria-label="Перенести на сегодня: Ждёт синхронизации"]').disabled,true);
@@ -626,5 +626,55 @@ test('day plans: compact editor and carryover preserve draft, reminder and expli
     assert.equal(requests.filter(x=>x.method==='POST').length,0);
     w.Telegram.WebApp.initDataUnsafe.user.id=20;await w.loadDayPlans();
     assert.equal(form().hidden,true);assert.equal(get('title').value,'');
+  }finally{dom.window.close();}
+});
+
+test('day plans: repair legacy list task with an explicit date and preserve original until save',async()=>{
+  const dom=new JSDOM('<!doctype html><html><head></head><body data-np-view="dayplans"><div id="dayplans-list"></div></body></html>',{url:'https://npcore.test/miniapp',runScripts:'outside-only'});
+  const w=dom.window,d=w.document,requests=[];
+  const oldText='02. 01.2027 - Мероприятие';
+  const items=[
+    {id:1,text:oldText,list:'Планы на день',done:false,priority:'normal'},
+    {id:2,text:'Без даты',list:'Планы на день',done:false},
+    {id:3,text:'Чужой список',list:'default',done:false}
+  ];
+  w.Telegram={WebApp:{initDataUnsafe:{user:{id:10}}}};
+  w.fetch=async (url,opt={})=>{
+    const method=opt.method||'GET',body=opt.body?JSON.parse(opt.body):null;requests.push({url,method,body});
+    if(method==='GET')return {ok:true,json:async()=>items.map(x=>({...x}))};
+    if(method==='PUT')Object.assign(items.find(x=>x.id===Number(url.split('/').pop())),body);
+    return {ok:true,json:async()=>({ok:true})};
+  };
+  const settle=async()=>{await tick();await tick();await tick();};
+  const get=id=>d.getElementById('np-dayplans-'+id);
+  try{
+    const index=source.lastIndexOf("  const zone = 'Europe/Moscow';");
+    w.eval(source.slice(source.lastIndexOf('(function () {',index)));await settle();
+    const suggestions=w.NPDayPlans.suggestDate;
+    assert.equal(suggestions(oldText).day,'2027-01-02');
+    assert.equal(suggestions(oldText).text,'Мероприятие');
+    assert.equal(suggestions('05.01.2027 19:30 — Встреча').time,'19:30');
+    assert.equal(suggestions('30.02.2027 - Ошибка'),null);
+    assert.equal(suggestions('План на 02.01.2027'),null);
+    const undated=d.querySelector('.np-dayplans-undated');
+    assert.match(undated.querySelector('summary').textContent,/\(2\)/);
+    assert.doesNotMatch(undated.textContent,/Чужой список/);
+    const button=undated.querySelector('[aria-label="Указать дату плана: '+oldText+'"]');
+    button.click();
+    assert.equal(get('date').value,'2027-01-02');assert.equal(get('title').value,'Мероприятие');
+    assert.equal(items[0].text,oldText);assert.ok(requests.every(x=>x.method==='GET'));
+    get('form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await settle();
+    const write=requests.find(x=>x.method==='PUT');
+    assert.deepEqual(write.body.expected_plan,{plan_day:null,plan_time:null});
+    assert.equal(write.body.expected_text,oldText);assert.equal(write.body.expected_list,'Планы на день');
+    assert.equal(write.body.plan_day,'2027-01-02');assert.equal(write.body.text,'Мероприятие');
+    assert.equal(items[0].deadline_at,null);
+    assert.match(undated.querySelector('summary').textContent,/\(1\)/);
+    assert.equal(await w.NPDayPlans.openEditor(3,true),true);
+    assert.equal(get('title').value,'Чужой список');
+    get('date').value='2027-01-03';
+    get('form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await settle();
+    assert.equal(items[2].list,'Планы на день');
+    assert.equal(items[2].plan_day,'2027-01-03');
   }finally{dom.window.close();}
 });

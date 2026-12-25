@@ -10853,6 +10853,10 @@ class _ConvertBody(_RemBaseModel):
     datetime: _RemOptional[str] = None   # для to_type="reminder": локальная строка времени
     list: _RemOptional[str] = None       # для to_type="todo": имя списка (опц.)
     recurring: _RemOptional[dict] = None  # для to_type="reminder": повторяющееся
+    plan_day: _RemOptional[str] = None   # explicit note-to-plan conversion
+    plan_time: _RemOptional[str] = None
+    plan_text: _RemOptional[str] = None
+    expected_text: _RemOptional[str] = None
 
 
 def _extract_text(from_type: str, rec_id: int) -> str | None:
@@ -11009,7 +11013,7 @@ def _delete_source(from_type: str, rec_id: int, expected_version=None) -> bool:
     return False
 
 
-def _create_target(to_type: str, text: str, when: str | None, list_name: str | None, recurring: dict | None = None):
+def _create_target(to_type: str, text: str, when: str | None, list_name: str | None, recurring: dict | None = None, planning: dict | None = None):
     """Создать запись в целевом типе. Возвращает (ok, error_or_id)."""
     if to_type == "note":
         notes = _read_json(_NOTES_PATH)
@@ -11042,6 +11046,7 @@ def _create_target(to_type: str, text: str, when: str | None, list_name: str | N
         container[lname].append({
             "id": tid, "text": text, "done": False,
             "created_at": datetime.now(MSK).strftime("%Y-%m-%d %H:%M"),
+            **(planning or {}),
         })
         _write_json(_TODOS_PATH, data)
         return True, tid
@@ -11146,6 +11151,21 @@ async def api_convert(body: _ConvertBody):
     if source is None:
         return {"ok": False, "error": "source not found or empty"}
     text = str(source.get("text") or "").strip()
+    planning = None
+    target_list = body.list
+    if any(v is not None for v in (body.plan_day, body.plan_time, body.plan_text, body.expected_text)):
+        if body.from_type != "note" or body.to_type != "todo" or body.plan_day is None:
+            return {"ok": False, "error": "Для переноса заметки в планы нужна подтверждённая дата"}
+        if body.expected_text is None or body.expected_text != source.get("text", ""):
+            return JSONResponse({"ok": False, "error": "Заметка изменилась. Открой перенос заново"}, status_code=409)
+        try:
+            planning = task_fields.normalize({"plan_day": body.plan_day, "plan_time": body.plan_time}, partial=True)
+        except (ValueError, TypeError) as error:
+            return {"ok": False, "error": str(error)}
+        text = (body.plan_text if body.plan_text is not None else text).strip()
+        if not text or len(text) > 2000:
+            return {"ok": False, "error": "Укажи название плана до 2000 символов"}
+        target_list = "Планы на день"
     attachments = source.get("attachments") or []
     if isinstance(attachments, str):
         try:
@@ -11161,7 +11181,10 @@ async def api_convert(body: _ConvertBody):
     version = _convert_version(source)
 
     # 1) создаём цель
-    ok, res = _create_target(body.to_type, text, body.datetime, body.list, body.recurring)
+    if planning is not None:
+        ok, res = _create_target(body.to_type, text, body.datetime, target_list, body.recurring, planning)
+    else:
+        ok, res = _create_target(body.to_type, text, body.datetime, target_list, body.recurring)
     if not ok:
         return {"ok": False, "error": res}
 
@@ -12186,6 +12209,7 @@ async def api_today(request: Request = None):
                             plan = task_fields.normalize({"plan_day": day}, partial=True)
                         except (ValueError, TypeError):
                             continue
+                    res["todos"][-1].update(plan_day=plan["plan_day"], plan_time=plan["plan_time"])
                     rid = it.get("id")
                     if (type(rid) is int and 0 < rid <= 2**53-1
                             and today.isoformat() <= plan["plan_day"] <= (today + timedelta(days=7)).isoformat()):
