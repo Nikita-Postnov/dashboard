@@ -1082,6 +1082,48 @@ html.npcore-android-compact #checks-list input { min-width:0; }
   box-shadow:0 4px 14px rgba(0,0,0,.4); touch-action:none; -webkit-user-select:none; user-select:none; }
 #qadd-fab.dragging { transform:scale(1.12); box-shadow:0 8px 22px rgba(0,0,0,.5); opacity:.92; transition:none; }
 #qadd-ov .modal textarea { min-height:84px; margin-bottom:8px; }
+/* QuickAdd has a separate scrollable content area and a reachable action
+   footer, including when a long preview or the soft keyboard is open. */
+#npcore-miniapp body #qadd-ov .modal {
+  display:flex;flex-direction:column;flex-wrap:nowrap!important;
+  box-sizing:border-box;padding:0;gap:0;overflow:hidden;min-height:0;
+}
+#qadd-ov .qadd-scroll-body {
+  flex:1 1 auto;min-height:0;min-width:0;overflow-y:auto;
+  overscroll-behavior:contain;padding:16px;box-sizing:border-box;
+}
+#npcore-miniapp body #qadd-ov .qadd-footer {
+  flex:0 0 auto;min-width:0;display:flex;align-items:center;gap:6px;
+  padding:10px 12px;box-sizing:border-box;border-top:1px solid var(--border);
+  background:var(--secondary);
+}
+#npcore-miniapp body #qadd-ov .qadd-footer :is(.qadd-mic,#qadd-close) {
+  flex:0 0 44px!important;width:44px;min-width:44px;height:44px;
+  padding:0!important;line-height:1.15;
+}
+#npcore-miniapp body #qadd-ov .qadd-footer #qadd-go {
+  flex:1 1 98px!important;min-width:98px;min-height:44px;
+  padding:8px 6px!important;
+}
+#qadd-ov .qadd-footer .grow {display:none;}
+@media (max-width:600px) {
+  #qadd-ov {padding:8px;align-items:flex-end;box-sizing:border-box;}
+  #npcore-miniapp body #qadd-ov .modal {max-width:100%;max-height:calc(100dvh - 16px);}
+  #qadd-ov .qadd-scroll-body {padding:10px;}
+  #npcore-miniapp body #qadd-ov .qadd-footer {
+    padding:6px 8px max(6px,env(safe-area-inset-bottom));gap:4px;
+  }
+}
+#npcore-miniapp body #qadd-ov.kb-open {
+  top:var(--np-visible-top,0px);bottom:auto;align-items:flex-start;
+  overflow:hidden;padding:4px 8px;
+}
+#npcore-miniapp body #qadd-ov.kb-open .modal {
+  max-height:calc(var(--np-visible-height,100dvh) - 8px);margin:0;
+}
+#qadd-ov.kb-open .qadd-scroll-body {padding:8px;}
+#npcore-miniapp body #qadd-ov.kb-open .qadd-footer {padding:4px 8px;gap:4px;}
+
 .qadd-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
 .qadd-row .grow { flex:1; }
 .qadd-mic { background:var(--overlay); color:var(--text); border:none; border-radius:8px; padding:9px 12px; font-size:16px; cursor:pointer; }
@@ -2221,7 +2263,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=4db238aa3af16317" defer></script>
+<script src="/miniapp/records.js?v=9d6d7f32c4fd6400" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2469,7 +2511,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:4db238aa3af1631790a92c1d2e917ab6b3eb85236bc03fff103f3f31fbd79ab8 -->
+<!-- WORKSPACE-ASSETS:9d6d7f32c4fd6400859b435cef8cc59aeae8690b885b54fb4cfbe8aa5ab9b65c -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -3710,6 +3752,9 @@ const tg = window.Telegram?.WebApp;
     var height = vv ? vv.height : window.innerHeight;
     document.documentElement.style.setProperty(
       '--np-visible-height', Math.max(120, Math.round(height)) + 'px'
+    );
+    document.documentElement.style.setProperty(
+      '--np-visible-top', Math.max(0, Math.round(vv?.offsetTop || 0)) + 'px'
     );
     document.querySelectorAll('.modal-overlay').forEach(function (m) {
       m.classList.toggle('kb-open', open);
@@ -20283,7 +20328,8 @@ window._storagePreview=function(rel,name,kind){
 <script src="/miniapp/voice-silence.js"></script>
 <button id="qadd-fab" title="Быстро распознать" onclick="_qaddFabClick()">✨</button>
 <div id="qadd-ov" class="modal-overlay">
-  <div class="modal">
+  <div class="modal" role="dialog" aria-modal="true" aria-label="Быстрый ввод">
+    <div class="qadd-scroll-body">
     <details id="qadd-examples" style="margin-bottom:12px;">
   <summary style="cursor:pointer;user-select:none;padding:8px 0;font-weight:600;">💡 Примеры команд</summary>
   <div style="display:grid;gap:8px;margin:5px 0 10px;">
@@ -20340,18 +20386,19 @@ window._storagePreview=function(rel,name,kind){
     </div>
     <div id="qadd-voice-error" role="status" aria-live="polite" style="display:none;margin-bottom:8px;font-weight:600;">Не удалось распознать речь</div>
     <div id="qadd-assistant-plan" hidden style="margin-bottom:10px;overflow-wrap:anywhere"></div>
-    <textarea id="qadd-in" placeholder="Что записать?" spellcheck="true" lang="ru" oninput="_qaVoiceError(false);_qaResetParsed()"></textarea>
-    <div class="qadd-row">
-      <button class="qadd-mic" id="qadd-mic" onclick="qaddMic()" title="Голосом">🎤</button>
-      <button class="qadd-mic" id="qadd-qr" onclick="qaddQr()" title="Сканировать QR-код" style="display:none;font-size:14px">📷 QR</button>
-      <button class="qadd-mic" id="qadd-files-button" onclick="document.getElementById('qadd-files-input').click()" title="Добавить вложения">📎</button>
-      <input id="qadd-files-input" type="file" multiple style="display:none" onchange="_qaChooseFiles(this)">
-      <span class="grow"></span>
-      <button class="btn-secondary" style="padding:9px 14px;border:none;border-radius:8px;font-weight:600;cursor:pointer" onclick="qaddClose()">✕</button>
-      <button class="btn-primary" id="qadd-go" style="padding:9px 16px;border:none;border-radius:8px;font-weight:600;cursor:pointer" onclick="qaddGo()">Разобрать</button>
-    </div>
+    <textarea id="qadd-in" aria-label="Что записать" placeholder="Что записать?" spellcheck="true" lang="ru" oninput="_qaVoiceError(false);_qaResetParsed()"></textarea>
     <div id="qadd-items"></div>
     <div id="qadd-files-list"></div>
+    </div>
+    <div class="qadd-row qadd-footer">
+      <button class="qadd-mic" id="qadd-mic" aria-label="Голосом" onclick="qaddMic()" title="Голосом">🎤</button>
+      <button class="qadd-mic" id="qadd-qr" aria-label="Сканировать QR-код" onclick="qaddQr()" title="Сканировать QR-код" style="display:none;font-size:14px">📷 QR</button>
+      <button class="qadd-mic" id="qadd-files-button" aria-label="Добавить вложения" onclick="document.getElementById('qadd-files-input').click()" title="Добавить вложения">📎</button>
+      <input id="qadd-files-input" type="file" multiple style="display:none" onchange="_qaChooseFiles(this)">
+      <span class="grow"></span>
+      <button type="button" class="btn-secondary" id="qadd-close" aria-label="Закрыть, оставить черновик" title="Закрыть, оставить черновик" style="padding:9px 14px;border:none;border-radius:8px;font-weight:600;cursor:pointer" onclick="qaddClose()">✕</button>
+      <button class="btn-primary" id="qadd-go" style="padding:9px 16px;border:none;border-radius:8px;font-weight:600;cursor:pointer" onclick="qaddGo()">Разобрать</button>
+    </div>
   </div>
 </div>
 <button id="scroll-top" onclick="window.scrollTo({top:0,behavior:'smooth'})"
@@ -20874,6 +20921,11 @@ window.qaddOpen = function (options) {
   var qb = document.getElementById('qadd-qr'); if (qb) qb.style.display = _qrAny() ? '' : 'none';
   ov.classList.add('show'); window.NPWorkspace?.formOpened('qadd-ov');
   if (!document.getElementById('qadd-go').disabled) _qaRender();
+  // Returning to a parsed draft opens its preview, not the microphone or
+  // a keyboard which would cover the fields the user needs to check.
+  if (options && options.resume && (_qaItems.length || _qaAnswer)) {
+    _qaRevealResult(); return;
+  }
   var input = document.getElementById('qadd-in');
   if (!alreadyOpen && !input.disabled) _focusField(input);
   if (autoVoice && !alreadyOpen) {
@@ -20915,6 +20967,14 @@ document.addEventListener('keydown', function (e) {
   var ov = document.getElementById('qadd-ov');
   if (!ov || !ov.classList.contains('show')) return;
   if (e.key === 'Escape' && e.target.tagName !== 'SELECT') qaddClose();
+  if (e.key === 'Tab' && ov.contains?.(e.target)) {
+    const controls = Array.from(ov.querySelectorAll('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),summary,[tabindex="0"]'))
+      .filter(el => el.tabIndex >= 0 && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+    const index = controls.indexOf(document.activeElement);
+    if (controls.length && (e.shiftKey ? index <= 0 : index === controls.length-1)) {
+      e.preventDefault(); controls[e.shiftKey ? controls.length-1 : 0].focus();
+    }
+  }
   if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'qadd-in' && window.matchMedia('(pointer: fine)').matches) {
     e.preventDefault(); qaddGo();
   }
@@ -21035,6 +21095,16 @@ window._qaSet = function (i, k, v, quiet) {
   if (k === 'type' && v === 'shared' && !_qaSharedLists) return _qaLoadShared();
 };
 window._qaDel = function (i) { if (!document.getElementById('qadd-go').disabled) { _draftReleaseFiles(_qaItems[i].files); _qaItems.splice(i, 1); _qaBusy(false); _qaRender(); } };
+function _qaRevealResult() {
+  var ov = document.getElementById('qadd-ov');
+  if (!ov || !ov.classList.contains('show')) return;
+  var scroller = ov.querySelector?.('.qadd-scroll-body');
+  var preview = document.getElementById(_qaItems.length || _qaAnswer ? 'qadd-items' : 'qadd-assistant-plan');
+  if (!scroller || !preview || preview.hidden || !preview.getBoundingClientRect) return;
+  if (!_qaItems.length && !_qaAnswer && !_qaPlan) return;
+  // Scroll within the form only. The footer and underlying screen do not move.
+  scroller.scrollTop = Math.max(0, scroller.scrollTop + preview.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 8);
+}
 window.qaddGo = async function (options) {
   if (!_qaGuardOwner()) { _qaRender(); return; }
   var go = document.getElementById('qadd-go');
@@ -21071,10 +21141,10 @@ window.qaddGo = async function (options) {
       return { type: 'shared', text: line, shared_id: listId };
     });
     window._qaNoAi = false;
-    _qaRender();
+    _qaRender(); _qaRevealResult();
     return;
   }
-  if (!text && _qaFiles.length) { _qaItems = [{ type: 'note', text: '', files: _qaFiles }]; _qaFiles = []; _qaRender(); return; }
+  if (!text && _qaFiles.length) { _qaItems = [{ type: 'note', text: '', files: _qaFiles }]; _qaFiles = []; _qaRender(); _qaRevealResult(); return; }
   if (!text) { document.getElementById('qadd-in').focus(); return; }
   _qaBusy(true); go.textContent = '⏳';
   try {
@@ -21118,7 +21188,7 @@ window.qaddGo = async function (options) {
       _qaItems = [{type:'note',text:text,files:_qaFiles}]; _qaFiles = []; window._qaNoAi = true; toast('Нет связи. Выбрать раздел вручную');
     }
   }
-  finally { _qaBusy(false); _qaRender(); }
+  finally { _qaBusy(false); _qaRender(); _qaRevealResult(); }
 };
 async function _qaPost(url, body) {
   var r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -21965,7 +22035,7 @@ window.wdOwnSave = async function () {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    vault: {url:'/miniapp/vault-tools.js?v=4db238aa3af16317',tab:'vault',label:'Пароли',
+    vault: {url:'/miniapp/vault-tools.js?v=9d6d7f32c4fd6400',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry) {
@@ -23290,7 +23360,7 @@ window.loadDev = async function _devLazy () {
 <script src="/miniapp/record-edit.js" defer></script>
 <script src="/miniapp/resilience.js" defer></script>
 <script src="/miniapp/overview.js?v=20261211-assistant-top1" defer></script>
-<script src="/miniapp/productivity.js?v=20261215-dayplans2" defer></script> <script src="/miniapp/next.js?v=20261216-recent8-fit" defer></script>
+<script src="/miniapp/productivity.js?v=20261215-dayplans2" defer></script> <script src="/miniapp/next.js?v=20261225-mobile1" defer></script>
 </body>
 </html>
 

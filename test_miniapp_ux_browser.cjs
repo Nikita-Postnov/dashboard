@@ -101,6 +101,65 @@ const fs = require('node:fs');
     assert.equal(await page.locator('[data-workspace-block="calendar_events"] .today-card').count(),1);
     assert.equal(await page.locator('[data-workspace-block="upcoming_subscriptions"] .today-card').count(),1);
     assert.deepEqual(errors,[]);
+    // Actual app CSS and markup, not a separately styled mockup. No live
+    // API calls or boot code; isolate the existing viewport event handler.
+    const layout=await browser.newPage({viewport:{width:360,height:800},isMobile:true,hasTouch:true});
+    const layoutErrors=[];layout.on('pageerror',e=>layoutErrors.push(e.message));
+    const fixture=source.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi,'');
+    await layout.route('**/*',route=>route.abort());
+    await layout.setContent(fixture,{waitUntil:'domcontentloaded'});
+    const kbStart=source.indexOf('(function _kbFix() {');
+    const kbEnd=source.indexOf('// Глобальная обёртка fetch',kbStart);
+    assert.ok(kbStart>0&&kbEnd>kbStart);
+    await layout.evaluate(code=>{window.tg=undefined;window.eval(code);},source.slice(kbStart,kbEnd));
+    const keyStart=source.indexOf("document.addEventListener('keydown', function (e) {\n  var ov = document.getElementById('qadd-ov');");
+    const keyEnd=source.indexOf('function _qaRender()',keyStart);
+    const revealStart=source.indexOf('function _qaRevealResult() {');
+    const revealEnd=source.indexOf('window.qaddGo = async function',revealStart);
+    assert.ok(keyStart>=0&&keyEnd>keyStart&&revealStart>=0&&revealEnd>revealStart);
+    await layout.evaluate(code=>{window._qaItems=[{}];window._qaAnswer=null;window._qaPlan=null;window.eval(code);},source.slice(keyStart,keyEnd)+'\n'+source.slice(revealStart,revealEnd));
+    await layout.evaluate(()=>{
+      // Scripts were removed above, including the normal first-frame unlock.
+      document.documentElement.classList.remove('np-first-frame-pending');
+      document.getElementById('qadd-ov').classList.add('show');
+      document.getElementById('qadd-qr').style.display='';
+      document.getElementById('qadd-examples').open=true;
+      const body=document.getElementById('qadd-items');
+      for(let i=0;i<8;i++){const div=document.createElement('div');div.className='qadd-it';div.textContent='Синтетическая запись '+i;div.style.minHeight='95px';body.append(div);}
+      document.getElementById('qadd-go').textContent='Сохранить';
+    });
+    for(const width of [320,360,400,768]){
+      await layout.setViewportSize({width,height:800});
+      await layout.locator('#qadd-in').focus();
+      await layout.setViewportSize({width,height:300});
+      await layout.waitForFunction(()=>document.querySelector('#qadd-ov').classList.contains('kb-open'));
+      const metrics=await layout.evaluate(()=>{
+        const footer=document.querySelector('.qadd-footer'),scroll=document.querySelector('.qadd-scroll-body');
+        scroll.scrollTop=0;window._qaRevealResult();
+        const revealed=scroll.scrollTop>0;
+        const rect=footer.getBoundingClientRect();
+        const before=document.getElementById('qadd-go').getBoundingClientRect();
+        scroll.scrollTop=scroll.scrollHeight;
+        const after=document.getElementById('qadd-go').getBoundingClientRect();
+        return {width:document.documentElement.clientWidth,footer:[rect.top,rect.bottom,rect.left,rect.right],viewport:visualViewport.height,scroll:scroll.scrollHeight>scroll.clientHeight,revealed,button:[after.top,after.bottom,after.left,after.right,after.height],stationary:Math.abs(before.top-after.top)<1};
+      });
+      assert.ok(metrics.scroll,'QuickAdd needs an internal scroll area '+width);
+      assert.ok(metrics.revealed,'Parsed result should scroll into view '+width);
+      assert.ok(metrics.stationary,'Save button moved when scrolling '+width);
+      assert.ok(metrics.footer[0]>=0&&metrics.footer[1]<=metrics.viewport+1,'Footer outside keyboard viewport '+width+': '+JSON.stringify(metrics));
+      assert.ok(metrics.button[2]>=0&&metrics.button[3]<=metrics.width+1&&metrics.button[4]>=44,'Save control clipped or too small '+width);
+      await layout.locator('#qadd-go').evaluate(node=>{node.onclick=()=>window.clicked=true;});
+      await layout.locator('#qadd-go').click();
+      assert.equal(await layout.evaluate(()=>window.clicked),true);
+      await layout.setViewportSize({width,height:800});
+    }
+    await layout.locator('#qadd-go').focus();
+    await layout.keyboard.press('Tab');
+    assert.equal(await layout.evaluate(()=>document.activeElement===document.querySelector('#qadd-examples summary')),true);
+    await layout.keyboard.press('Shift+Tab');
+    assert.equal(await layout.evaluate(()=>document.activeElement.id),'qadd-go');
+    assert.deepEqual(layoutErrors,[]);
+    await layout.close();
     console.log('UX_BROWSER_PASS');
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exit(1);});

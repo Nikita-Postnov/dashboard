@@ -144,6 +144,19 @@
     if (cleaned) { try { write('drafts',all); } catch (_) {} }
     return all;
   };
+  // The Today shortcut points to an actual unsent draft, not an outbox
+  // operation or an import whose result is still being reconciled.
+  W.latestResumableDraft = function () {
+    if (!owned() || !filesReady) return null;
+    let entries;
+    try { entries=Object.entries(W.drafts()); } catch (_) { return null; }
+    return entries.filter(([id,draft]) => {
+      if (!draft || !ROOTS.includes(id.split(':')[0]) || draft.root !== id.split(':')[0]) return false;
+      if (draft.importData?.recognitionJob || draft.groupIntent?.uncertain ||
+          draft.quantityIntent?.uncertain || draft.manualCreateIntent?.uncertain) return false;
+      return Number.isFinite(draft.updated);
+    }).sort((a,b) => b[1].updated-a[1].updated)[0]?.[0] || null;
+  };
   function context(root) {
     if (root.id === 'shared-quantity-sheet') return root.id + ':' + root.dataset.list + ':' + root.dataset.record;
     if (root.id === 'shared-group-sheet') return root.id + ':' + root.dataset.list + ':' + root.dataset.record;
@@ -329,6 +342,7 @@
     if (button) button.textContent = 'Мои черновики' + (n ? ' · '+n : '') + (ops.length ? ' · очередь '+ops.length : '');
     const bar = $('workspace-bar'); if (bar) bar.dataset.pending = n || ops.length ? '1' : '0';
     refreshDraftBar();
+    window.NPMiniappNext?.refreshContinue?.();
     const sheet = $('workspace-sheet');
     if (sheet?.dataset.queue === '1') sheet.querySelectorAll('[data-operation-id]').forEach(row => {
       const op = ops.find(x => x.id === row.dataset.operationId);
@@ -705,7 +719,7 @@
           await (parts[1] === 'todo' ? editTodo(Number(record)) : editNote(Number(record)));
         } else await qcOpen(parts[1]);
       }
-      else if (rootID === 'qadd-ov') qaddOpen();
+      else if (rootID === 'qadd-ov') qaddOpen({autoVoice:false,resume:true});
       else if (rootID === 'modal-overlay') { showTab('reminders'); if (editing) { await loadReminders(); const item = (window._remsCache || []).find(x => x.id === Number(record)); if (!item) throw Error('Напоминание удалено. Черновик можно скопировать'); openEditModal(item); } else openCreateModal(); }
       else if (rootID === 'bday-overlay') { showTab('birthdays'); await loadBirthdays(); if (editing) { if (!_bdayCache.some(x => x.idx === Number(record))) throw Error('Запись удалена'); editBirthday(Number(record)); } else openBdayModal(); }
       else if (rootID === 'subs-overlay') { showTab('subs'); if (editing) { const response = await nativeFetch('/api/subs'); const data = await response.json(); if (!response.ok || !data.items?.some(x => x.id === Number(record))) throw Error('Подписка удалена. Черновик можно скопировать'); await subsEdit(Number(record)); } else subsOpenForm(); }
