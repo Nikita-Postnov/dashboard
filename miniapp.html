@@ -649,6 +649,12 @@ html.npcore-android-compact #checks-list input { min-width:0; }
 #today-list .today-plan-main{display:grid;min-width:0;gap:4px;flex:1}
 #today-list .today-plan-date{font-size:12px;color:var(--hint);overflow-wrap:anywhere}
 #today-list .today-plan-arrow{flex:0 0 auto;align-self:center;color:var(--hint)}
+#conv-modal>div{max-height:85dvh;overflow:auto;box-sizing:border-box}
+#conv-modal .np-plan-convert-form{display:grid;gap:8px}
+#conv-modal .np-plan-convert-form label{display:grid;gap:5px;font-size:13px}
+#conv-modal .np-plan-convert-form :is(input,textarea){width:100%;min-width:0;box-sizing:border-box;padding:8px;color:var(--text);background:var(--secondary);border:1px solid var(--border);border-radius:8px;font:inherit;min-height:44px}
+#conv-modal .np-plan-convert-form button{min-height:44px}
+
 
 /* The Today task filters never change the separate overdue block or records. */
 #today-list .today-task-filter{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin:0 0 8px}
@@ -661,6 +667,17 @@ html.npcore-android-compact #checks-list input { min-width:0; }
 #today-list [data-workspace-block="todos"][data-today-task-mode="high"]>.today-card:not([data-today-task-high]),
 #today-list [data-workspace-block="todos"][data-today-task-mode="none"]>.today-card:not([data-today-task-none]){display:none!important}
 @media(max-width:600px){#today-list .today-task-filter{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){
+  #npcore-miniapp body #today-list :is([data-workspace-block="todos"],[data-workspace-block="overdue"])>.today-card{
+    display:grid;grid-template-columns:44px 44px minmax(0,1fr);align-items:center;gap:7px
+  }
+  #today-list :is([data-workspace-block="todos"],[data-workspace-block="overdue"])>.today-card>:first-child{grid-column:1/-1;min-width:0}
+  #npcore-miniapp body #today-list :is([data-workspace-block="todos"],[data-workspace-block="overdue"])>.today-card>.today-act{
+    --np-control-padding:0;min-width:44px;min-height:44px;width:44px
+  }
+  #today-list :is([data-workspace-block="todos"],[data-workspace-block="overdue"])>.today-card>.today-list-label{min-width:0;white-space:normal;overflow-wrap:anywhere}
+}
+
 
 .today-card { background: var(--secondary); border-radius: 10px; padding: 11px 13px; margin-bottom: 7px;
   cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -2374,7 +2391,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=4bb828761ec9c843" defer></script>
+<script src="/miniapp/records.js?v=795c4f568aba5849" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2622,7 +2639,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:4bb828761ec9c8433898e6a2d1f6829ce9d3365ce769d995cb6effeef13b8ee1 -->
+<!-- WORKSPACE-ASSETS:795c4f568aba584997ac9c0160d4cc601f214bbb53eb8a2aa97c3476bf1ec772 -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -13257,6 +13274,14 @@ async function _todayAction(kind,id,path) {
 window.todayDoneRem = id => _todayAction('reminder',id,'/api/reminders/'+id+'/done');
 window.todaySkipRem = id => _todayAction('reminder',id,'/api/reminders/'+id+'/skip');
 window.todayDoneTodo = id => _todayAction('todo',id,'/api/todo_done/'+id);
+window.openTodayPlanEditor = async function(id,assign=false){
+  if(!Number.isSafeInteger(id)||id<1||window._selMode||document.querySelector('.modal-overlay.show,.workspace-sheet,dialog[open]'))return;
+  const owner=_todayIdentity();
+  await showTab('dayplans');
+  if(owner!==_todayIdentity()||currentTab!=='dayplans')return;
+  const ok=await window.NPDayPlans?.openEditor?.(id,assign===true);
+  if(!ok&&owner===_todayIdentity()&&currentTab==='dayplans')toast('Не удалось открыть план. Обнови список.');
+};
 window.openTodayPlanDay = async function(day){
   if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day))return;
   const parsed=new Date(day+'T12:00:00Z');
@@ -13459,11 +13484,18 @@ function _wxForecastHtml(w) {
         (hasDue&&due>=dayStart&&due<dayEnd?' data-today-task-due':'')+
         (t.priority==='high'?' data-today-task-high':'')+
         (!hasDue?' data-today-task-none':''):'';
-      return '<div class="today-card"'+flags+' onclick="showTab(\'todos\',' + t.id + ')">' +
-        _todayCardBody(String(t.text || ''), pr, window.NPRecords?.taskMeta(t) || '', _noteAttachPreview(t, '/api/todos')) +
+      const planId=Number(t.id),hasPlan=validPlanDay(t.plan_day),legacyPlan=!hasPlan&&t.list==='Планы на день';
+      const planRecord=(hasPlan||legacyPlan)&&Number.isSafeInteger(planId)&&planId>0;
+      const planDate=hasPlan?t.plan_day.slice(8)+'.'+t.plan_day.slice(5,7)+'.'+t.plan_day.slice(0,4):'';
+      const planMeta=planRecord?'<div class="record-planning"><button type="button" class="record-deadline-btn" onclick="event.stopPropagation();openTodayPlanEditor('+planId+','+legacyPlan+')" aria-label="Изменить дату плана">'+
+        (hasPlan?'🗓 План: '+escHtml(planDate+(planClock(t)?' · '+planClock(t)+' МСК':'')):'🗓 Указать дату плана')+'</button></div>':window.NPRecords?.taskMeta(t)||'';
+      const openAction=planRecord?'openTodayPlanEditor('+planId+','+legacyPlan+')':"showTab('todos',"+t.id+")";
+      const editAction=planRecord?'openTodayPlanEditor('+planId+','+legacyPlan+')':'todayEditTodo('+t.id+')';
+      return '<div class="today-card"'+flags+' onclick="'+openAction+'">' +
+        _todayCardBody(String(t.text || ''), pr, planMeta, _noteAttachPreview(t, '/api/todos')) +
         '<button class="today-act" title="Сделано" ' +
           'onclick="event.stopPropagation();todayDoneTodo(' + t.id + ')">\u2705</button>' +
-        '<button class="today-act" title="Изменить задачу" aria-label="Изменить задачу" onclick="event.stopPropagation();todayEditTodo(' + t.id + ')">✏️</button>' +
+        '<button class="today-act" title="'+(planRecord?'Изменить план':'Изменить задачу')+'" aria-label="'+(planRecord?'Изменить план':'Изменить задачу')+'" onclick="event.stopPropagation();'+editAction+'">✏️</button>' +
         '<span class="today-list-label">' + escHtml(String(t.list || '')) + '</span></div>';
     }).join('');
     html += '</div>';
@@ -19786,15 +19818,18 @@ const _CONV_LABELS = { note: '📝 Заметка', todo: '✅ Задача', re
 function convertRecord(fromType, id) {
   // закрыть прежний попап, если был
   const prev = document.getElementById('conv-modal');
+  if (prev?._npPlanBusy) return;
   if (prev) prev.remove();
 
   const targets = ['note', 'todo', 'reminder'].filter(t => t !== fromType);
-  const btns = targets.map(t =>
+  let btns = targets.map(t =>
     `<button onclick="doConvert('${fromType}', ${id}, '${t}')"
        style="display:block;width:100%;margin:6px 0;padding:12px;border:none;border-radius:8px;
               background:rgba(98,163,255,0.15);color:var(--text);font-size:16px;cursor:pointer;">
        ${_CONV_LABELS[t]}</button>`
   ).join('');
+  if(['note','todo'].includes(fromType)&&Number.isSafeInteger(Number(id))&&Number(id)>0)
+    btns+=`<button type="button" class="btn-primary" onclick="showPlanConversion('${fromType}',${Number(id)})" style="display:block;width:100%;margin:6px 0;min-height:44px">🗓️ В план на день</button>`;
 
   const modal = document.createElement('div');
   modal.id = 'conv-modal';
@@ -19813,10 +19848,61 @@ function convertRecord(fromType, id) {
 
 function closeConvModal() {
   const m = document.getElementById('conv-modal');
-  if (m) m.remove();
+  if (m&&!m._npPlanBusy) m.remove();
 }
 
 // выполнить перенос; для напоминания сначала спросить дату/время
+async function showPlanConversion(fromType,id){
+  const modal=document.getElementById('conv-modal'),inner=modal?.firstElementChild,owner=_todayIdentity();
+  if(!inner||!['note','todo'].includes(fromType)||!Number.isSafeInteger(id)||id<1||modal._npPlanBusy)return;
+  if(fromType==='todo'){closeConvModal();await openTodayPlanEditor(id,true);return;}
+  const el=(tag,text)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;};
+  const status=el('p','Загружаю заметку…');status.setAttribute('role','status');
+  inner.replaceChildren(el('h3','Перенести заметку в план'),status);
+  const close=el('button','Отмена');close.type='button';close.onclick=closeConvModal;inner.append(close);
+  const active=()=>{if(owner!==_todayIdentity()){modal.remove();return false;}return modal.isConnected;};
+  try{
+    const response=await fetch('/api/records/note/'+id,{cache:'no-store'});
+    const data=await response.json();
+    if(!active())return;
+    if(!response.ok||data.ok!==true||!data.record||data.record.id!==id||data.record.type!=='note'||typeof data.record.text!=='string')throw Error('Не удалось получить заметку');
+    const original=data.record.text,suggested=window.NPDayPlans?.suggestDate?.(original);
+    const form=el('form');form.className='np-plan-convert-form';
+    const title=el('textarea');title.required=true;title.maxLength=2000;title.rows=3;title.value=suggested?.text||original;
+    const date=el('input');date.type='date';date.required=true;date.value=suggested?.day||'';
+    const time=el('input');time.type='time';time.value=suggested?.time||'';
+    const field=(name,input)=>{const label=el('label',name);label.append(input);return label;};
+    const save=el('button','Перенести в план');save.type='submit';save.className='btn-primary';
+    const note=el('p',suggested?'Дата предложена из начала текста. Проверь название и дату.':'Укажи дату плана. Напоминание не создаётся автоматически.');
+    note.className='meta';
+    form.append(field('Название плана',title),field('Дата',date),field('Время (необязательно, МСК)',time),note,save,close,status);
+    inner.append(form);status.textContent='';
+    form.addEventListener('submit',async event=>{
+      event.preventDefault();
+      if(!active()||modal._npPlanBusy||save.disabled||!title.value.trim()||!date.value)return;
+      modal._npPlanBusy=true;const controls=[...form.elements];controls.forEach(b=>b.disabled=true);
+      status.textContent='Переношу…';
+      let uncertain=false;
+      try{
+        const result=await fetch('/api/convert',{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({from_type:'note',id,to_type:'todo',plan_day:date.value,plan_time:time.value||null,plan_text:title.value.trim(),expected_text:original})});
+        const payload=await result.json();
+        if(!active())return;
+        if(!result.ok||payload.ok!==true){status.textContent=payload.error||payload.detail||'Не удалось перенести';return;}
+        modal._npPlanBusy=false;closeConvModal();
+        if(payload.warning)toast('План создан, но исходная заметка могла остаться. Проверь записи.');
+        else toast('План сохранён');
+        _reloadType('note');_reloadType('todo');
+        await openTodayPlanDay(date.value);
+      }catch(_){
+        if(active()){uncertain=true;status.textContent='Ответ не подтверждён. Закрой окно и проверь планы и заметки, прежде чем повторить.';}
+      }finally{
+        modal._npPlanBusy=false;
+        if(active()){controls.forEach(b=>b.disabled=false);if(uncertain)save.disabled=true;}
+      }
+    });
+  }catch(e){if(active())status.textContent=e.message||'Ошибка загрузки';}
+}
 function doConvert(fromType, id, toType) {
   if (toType === 'reminder') {
     _showDatetimePicker(fromType, id);
@@ -22304,7 +22390,7 @@ window.wdOwnSave = async function () {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    vault: {url:'/miniapp/vault-tools.js?v=4bb828761ec9c843',tab:'vault',label:'Пароли',
+    vault: {url:'/miniapp/vault-tools.js?v=795c4f568aba5849',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry) {
@@ -23677,7 +23763,7 @@ window.loadDev = async function _devLazy () {
 <script src="/miniapp/record-edit.js" defer></script>
 <script src="/miniapp/resilience.js" defer></script>
 <script src="/miniapp/overview.js?v=20261211-assistant-top1" defer></script>
-<script src="/miniapp/productivity.js?v=20261225-agenda" defer></script> <script src="/miniapp/next.js?v=20261225-mobile1" defer></script>
+<script src="/miniapp/productivity.js?v=20261225-plan-repair" defer></script> <script src="/miniapp/next.js?v=20261225-mobile1" defer></script>
 </body>
 </html>
 

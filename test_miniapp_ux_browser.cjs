@@ -412,7 +412,8 @@ const fs = require('node:fs');
         {id:21,plan_day:'2026-12-28',text:'Подвести итоги месяца',done:true},
         {id:22,plan_day:'2026-12-30',text:'Подготовить документы',done:false,plan_time:'11:00'},
         {id:23,plan_day:'2026-12-30',text:'Обновить список покупок',done:false,plan_time:'18:00'},
-        {id:24,plan_day:'2027-01-02',text:'Запланировать прогулку',done:false}
+        {id:24,plan_day:'2027-01-02',text:'Запланировать прогулку',done:false},
+        {id:25,list:'Планы на день',text:'02. 01.2027 - Культурное событие',done:false}
       ]};};
       window.eval(code);
     },productivity.slice(productivity.lastIndexOf('(function () {',dayMarker)));
@@ -444,7 +445,7 @@ const fs = require('node:fs');
     await layout.locator('#np-dayplans-title').fill('');
     await layout.locator('#np-dayplans-date').fill('2026-12-30');
     await layout.locator('#np-dayplans-form').getByRole('button',{name:'Отмена',exact:true}).click();
-    const carry=layout.locator('.np-dayplans-carryover');
+    const carry=layout.locator('.np-dayplans-carryover:not(.np-dayplans-undated)');
     await carry.locator('summary').click();
     const transfer=carry.getByRole('button',{name:'Перенести на сегодня: Забрать заказ'});
     await transfer.waitFor();
@@ -517,6 +518,58 @@ const fs = require('node:fs');
     assert.equal(await dayView.inputValue(),'2026-12-30');
     await layout.locator('#dayplans-list').getByText('Подготовить документы',{exact:true}).waitFor();
     assert.equal(await layout.evaluate(()=>window.planRequests.every(x=>x[1]==='GET')),true);
+    // Existing tasks in the named list without a structured date are repairable.
+    const undated=layout.locator('.np-dayplans-undated');
+    await undated.locator('summary').click();
+    await undated.getByRole('button',{name:'Указать дату плана: 02. 01.2027 - Культурное событие'}).click();
+    assert.equal(await layout.locator('#np-dayplans-date').inputValue(),'2027-01-02');
+    assert.equal(await layout.locator('#np-dayplans-title').inputValue(),'Культурное событие');
+    assert.equal(await layout.evaluate(()=>window.planRequests.every(x=>x[1]==='GET')),true);
+    if(process.env.NPCORE_PLAN_REPAIR_SCREENSHOT)await layout.locator('#np-dayplans-form').screenshot({path:process.env.NPCORE_PLAN_REPAIR_SCREENSHOT});
+    await layout.locator('#np-dayplans-form').getByRole('button',{name:'Отмена',exact:true}).click();
+    // In Today, planned and legacy records get the actual plan editor, not the deadline editor.
+    await layout.evaluate(code=>{
+      window.showTab('today');window._todayText=x=>window.escHtml(x);window.eval(code);
+      document.getElementById('today-list').innerHTML=_renderToday({date:'2026-12-25',todos:[
+        {id:25,text:'02. 01.2027 - Культурное событие',list:'Планы на день'},
+        {id:22,text:'Подготовить документы',list:'Планы на день',plan_day:'2026-12-30',plan_time:'11:00'}
+      ]});
+      NPTodayTasks.apply(document.getElementById('today-list'),_todayIdentity());
+      NPTodayTasks.choose(document.querySelector('[data-today-task-filter="all"]'));
+    },source.slice(source.indexOf('function _todayCardBody('),source.indexOf('function _renderToday(d)')));
+    const planned=layout.locator('[data-workspace-block="todos"]>.today-card');
+    assert.equal(await planned.count(),2);
+    await planned.getByText('🗓 Указать дату плана',{exact:true}).waitFor();
+    await planned.getByText('🗓 План: 30.12.2026 · 11:00 МСК',{exact:true}).waitFor();
+    for(const width of [320,360,400]){
+      await layout.setViewportSize({width,height:800});
+      assert.ok(await planned.evaluateAll(cards=>cards.every(c=>{const box=c.getBoundingClientRect(),main=c.firstElementChild.getBoundingClientRect();return main.width>=box.width-40&&c.scrollWidth<=c.clientWidth+1;})));
+    }
+    await layout.setViewportSize({width:400,height:850});
+    if(process.env.NPCORE_PLAN_CARDS_SCREENSHOT)await layout.locator('#today-list').screenshot({path:process.env.NPCORE_PLAN_CARDS_SCREENSHOT});
+    // An explicit conversion uses the structured date rather than a list name.
+    const convStart=source.indexOf('const _CONV_LABELS =');
+    const convEnd=source.indexOf('function doConvert(fromType, id, toType)',convStart);
+    assert.ok(convStart>=0&&convEnd>convStart);
+    await layout.evaluate(code=>{
+      window._reloadType=()=>{};
+      const readPlans=window.fetch;
+      window.fetch=async(url,opt={})=>{
+        if(url==='/api/records/note/91')return {ok:true,json:async()=>({ok:true,record:{id:91,type:'note',text:'05.01.2027 - Посетить выставку'}})};
+        if(url==='/api/convert'){window.planConversion=JSON.parse(opt.body);return {ok:true,json:async()=>({ok:true,id:99})};}
+        return readPlans(url,opt);
+      };
+      window.eval(code);window.convertRecord('note',91);
+    },source.slice(convStart,convEnd));
+    await layout.getByRole('button',{name:'🗓️ В план на день'}).click();
+    const conversion=layout.locator('.np-plan-convert-form');
+    await conversion.waitFor();
+    assert.equal(await conversion.locator('input[type=date]').inputValue(),'2027-01-05');
+    assert.equal(await conversion.locator('textarea').inputValue(),'Посетить выставку');
+    assert.equal(await layout.evaluate(()=>!!window.planConversion),false);
+    await conversion.getByRole('button',{name:'Перенести в план'}).click();
+    await layout.waitForFunction(()=>!!window.planConversion);
+    assert.deepEqual(await layout.evaluate(()=>window.planConversion),{from_type:'note',id:91,to_type:'todo',plan_day:'2027-01-05',plan_time:null,plan_text:'Посетить выставку',expected_text:'05.01.2027 - Посетить выставку'});
     assert.deepEqual(layoutErrors,[]);
     await layout.close();
     console.log('UX_BROWSER_PASS');
