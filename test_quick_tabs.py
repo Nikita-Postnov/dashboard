@@ -47,7 +47,7 @@ def cl(monkeypatch, tmp_path):
 def _ai(monkeypatch, payload):
     seen = {}
 
-    def fake(prompt):
+    def fake(prompt, validator=None):
         seen["prompt"] = prompt
         return payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
     monkeypatch.setattr(D, "_quick_llm", fake)
@@ -60,8 +60,7 @@ def test_parse_splits_and_converts_time(cl, monkeypatch):
     seen = _ai(monkeypatch, {"items": [
         {"type": "reminder", "text": "Позвонить в банк", "when": when.strftime("%Y-%m-%d %H:%M")},
         {"type": "shop", "text": "Молоко"}, {"type": "shop", "text": "Хлеб"},
-        {"type": "todo", "text": "Починить кран", "when": "2020-01-01 10:00"},
-        {"type": "мусор", "text": "x"}, {"type": "note", "text": "   "}]})
+        {"type": "todo", "text": "Починить кран", "when": "2020-01-01 10:00"}]})
     st, d = cl(O, "POST", "/api/quick_parse", {"text": "завтра в 9 позвонить в банк, купить молоко и хлеб, починить кран"})
     assert st == 200 and d["ok"] and d["ai"]
     assert [(i["type"], i["text"]) for i in d["items"]] == [
@@ -82,18 +81,21 @@ def test_reminder_time_in_users_own_timezone(cl, monkeypatch):
 
 
 def test_past_or_garbage_time_left_for_user(cl, monkeypatch):
-    _ai(monkeypatch, 'Вот ответ: {"items": [{"type": "reminder", "text": "Старое", "when": "2001-01-01 10:00"},'
+    _ai(monkeypatch, '{"items": [{"type": "reminder", "text": "Старое", "when": "2001-01-01 10:00"},'
                      ' {"type": "reminder", "text": "Непонятно", "when": "когда-нибудь"}]} ')
     st, d = cl(O, "POST", "/api/quick_parse", {"text": "что-то"})
     assert d["ai"] and [i["when"] for i in d["items"]] == [None, None]
 
 
 def test_ai_down_falls_back_to_note(cl, monkeypatch):
-    def boom(p):
+    def boom(p, validator=None):
         raise ValueError("Groq ответил 403")
     monkeypatch.setattr(D, "_quick_llm", boom)
     st, d = cl(O, "POST", "/api/quick_parse", {"text": "идея: бот для чеков"})
-    assert d["ok"] and not d["ai"] and d["items"] == [{"type": "note", "text": "идея: бот для чеков", "when": None, "at_ts": None}]
+    assert d["ok"] and not d["ai"] and len(d["items"]) == 1
+    item = d["items"][0]
+    assert {k:item[k] for k in ("type","text","when","at_ts")} == {"type": "note", "text": "идея: бот для чеков", "when": None, "at_ts": None}
+    assert item["needs_review"] is True
     assert not cl(O, "POST", "/api/quick_parse", {"text": "  "})[1]["ok"]
 
 
@@ -176,3 +178,10 @@ def test_two_real_reminders_not_merged(cl, monkeypatch):
                                 {"type": "reminder", "text": "Пойти на тест", "when": t2.strftime("%Y-%m-%d %H:%M")}]})
     d = cl(O, "POST", "/api/quick_parse", {"text": "купи молоко, а завтра в 18 напомни пойти на тест"})[1]
     assert [i["type"] for i in d["items"]] == ["shop", "reminder"]
+
+
+def test_invalid_ai_output_is_not_partially_committed(cl, monkeypatch):
+    _ai(monkeypatch, {"items":[{"type":"shop","text":"milk"},{"type":"unknown","text":"x"}]})
+    status, data = cl(O, "POST", "/api/quick_parse", {"text":"milk"})
+    assert status == 200 and not data["ai"]
+    assert data["items"][0]["needs_review"] and data["items"][0]["text"] == "milk"

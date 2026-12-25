@@ -9,6 +9,30 @@ import pytest
 def shared_module_paths(monkeypatch, tmp_path):
     import dashboard as D
     monkeypatch.setattr(D, "_NOTE_SEQ_PATH", str(tmp_path / "notes_seq.txt"))
+    # Startup migrations must never open the live reminders DB during tests.
+    monkeypatch.setattr(D, "DB_PATH", str(tmp_path / "reminders.sqlite3"))
+    for setting, filename, content in (
+        ("_NOTES_PATH", "notes.json", "[]"),
+        ("_TODOS_PATH", "todos.json", "{}"),
+    ):
+        fixture_file = tmp_path / filename
+        fixture_file.write_text(content, encoding="utf-8")
+        monkeypatch.setattr(D, setting, str(fixture_file))
+
+    # Some older test helpers use mkstemp() rather than the canonical
+    # notes.json/todos.json basename. Recognise only the configured fixture
+    # files; retain the production kind resolver for everything else.
+    import record_history
+    real_kind = record_history.kind_for
+    def fixture_kind(path):
+        source = Path(path).absolute()
+        if source == Path(D._NOTES_PATH).absolute():
+            return "note"
+        if source == Path(D._TODOS_PATH).absolute():
+            return "todo"
+        return real_kind(path)
+    monkeypatch.setattr(record_history, "kind_for", fixture_kind)
+
     candidates = [Path(os.environ["NPCORE_BOT_DIR"])] if os.environ.get("NPCORE_BOT_DIR") else [
         Path(__file__).resolve().parent.parent / "telegram-bot", Path("/root/telegram_bot")]
     bot = None

@@ -327,7 +327,10 @@ test('each tab centers its emoji above a single-line title while keeping counter
  const d=new JSDOM('<html id="npcore-miniapp"><head><style>'+css+'</style></head><body>'+htmlTabs+'</body></html>');
  try{
   const w=d.window,buttons=[...w.document.querySelectorAll('.tabs > .tab')];
-  assert.equal(buttons.length,30);
+  const tabIds = buttons.map(button => button.dataset.tab);
+  assert.equal(new Set(tabIds).size,tabIds.length,'each tab must have a unique ID');
+  assert.equal(buttons.length,32);
+  assert.ok(tabIds.includes('dayplans') && tabIds.includes('calculator'));
   for(const button of buttons){
    const icon=button.querySelector(':scope > .tab-icon');
    const label=button.querySelector(':scope > .tab-label');

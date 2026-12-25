@@ -42,7 +42,7 @@ test('переключение вкладок сразу обновляет от
   const switchEnd=html.indexOf('var _translatorState',switchStart);
   assert.ok(switchStart>0 && switchEnd>switchStart);
   const showTab=html.slice(switchStart,switchEnd);
-  assert.match(showTab,/currentTab = tab;[\s\S]*?\['today', 'reminders',[\s\S]*?window\.NPWorkspace\?\.applyToday\?\.\(\)/);
+  assert.match(showTab,/currentTab = tab;[\s\S]*?\['today', 'dayplans', 'reminders',[\s\S]*?window\.NPWorkspace\?\.applyToday\?\.\(\)/);
   const first=showTab.indexOf('currentTab = tab;');
   const update=showTab.indexOf('window.NPWorkspace?.applyToday?.();');
   const system=showTab.indexOf("else if (tab === 'system') loadSystem();");

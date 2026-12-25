@@ -3,7 +3,7 @@ const { chromium } = require('playwright');
 const fs = require('node:fs');
 
 (async()=>{
-  const browser=await chromium.launch({headless:true});
+  const browser=await chromium.launch({headless:true,...(process.env.NPCORE_CHROMIUM_PATH ? {executablePath:process.env.NPCORE_CHROMIUM_PATH} : {})});
   try {
     const page=await browser.newPage({viewport:{width:360,height:800}});
     const errors=[];

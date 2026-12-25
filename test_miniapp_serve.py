@@ -80,8 +80,9 @@ def test_liveupdate_client():
 
 
 
-def test_today_shared_widget_asset():
+def test_today_shared_widget_asset(monkeypatch):
     """Модуль нескольких общих списков действительно доступен MiniApp."""
+    monkeypatch.setattr(D, "_MINIAPP_HTML", os.path.join(HERE, "miniapp.html"))
     with TestClient(D.app) as client:
         page = client.get("/miniapp", headers={"Accept-Encoding": "identity"})
         assert page.status_code == 200
@@ -154,3 +155,41 @@ def test_aiops_status_asset_injected_into_miniapp(monkeypatch):
         )
         assert cached.status_code == 304
         assert client.get("/api/aiops/status").status_code == 403
+
+
+def test_module_only_change_invalidates_version_and_records_url(monkeypatch, tmp_path):
+    import re
+    from miniapp_asset_manifest import asset_paths
+    page = tmp_path / "miniapp.html"
+    page.write_bytes(open(os.path.join(HERE, "miniapp.html"), "rb").read())
+    for module in asset_paths(HERE):
+        shutil.copy(module, tmp_path / module.name)
+    monkeypatch.setattr(D, "_MINIAPP_HTML", str(page))
+    monkeypatch.setattr(D, "__file__", str(tmp_path / "dashboard.py"))
+    client = TestClient(D.app)
+    first = client.get("/miniapp")
+    first_version = client.get("/miniapp/version").json()["v"]
+    first_url = re.search(rb'/miniapp/records\.js\?v=[a-f0-9]+', first.content).group()
+    # Previously only eight modules were tracked; Next was not among them.
+    module = tmp_path / "miniapp_next.js"
+    module.write_bytes(module.read_bytes() + b"\n// synthetic module-only deployment\n")
+    second = client.get("/miniapp", headers={"If-None-Match": first.headers["etag"]})
+    second_url = re.search(rb'/miniapp/records\.js\?v=[a-f0-9]+', second.content).group()
+    assert second.status_code == 200 and second.headers["etag"] != first.headers["etag"]
+    assert client.get("/miniapp/version").json()["v"] != first_version
+    assert second_url != first_url
+    assert client.get("/miniapp", headers={"If-None-Match": second.headers["etag"]}).status_code == 304
+
+
+def test_vault_tools_is_static_but_vault_api_is_private(monkeypatch):
+    import re
+    monkeypatch.setattr(D, "_MINIAPP_HTML", os.path.join(HERE, "miniapp.html"))
+    with TestClient(D.app) as client:
+        page = client.get("/miniapp")
+        url = re.search(rb'/miniapp/vault-tools\.js\?v=[a-f0-9]{16}', page.content).group().decode()
+        assert b"TOTP2FA v1:" not in page.content
+        module = client.get(url)
+        assert module.status_code == 200 and "javascript" in module.headers["content-type"]
+        assert module.content == open(os.path.join(HERE, "miniapp_vault_tools.js"), "rb").read()
+        assert client.get(url, headers={"If-None-Match": module.headers["etag"]}).status_code == 304
+        assert client.get("/api/vault/meta").status_code == 403

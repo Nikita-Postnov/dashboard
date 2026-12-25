@@ -8,6 +8,8 @@ import pytest
 
 import dashboard as D
 import json_storage
+import record_attachments
+from audit_test_helpers import expire_trash, cleanup_after_grace
 
 
 @pytest.fixture
@@ -82,6 +84,9 @@ def test_cleanup_preserves_other_users_pending_undo(env):
     assert all(path.exists() for path in paths)
     D._undo_slot(111)["ts"] -= D._UNDO_TTL + 1
     D._cleanup_orphan_attachments()
+    assert all(path.exists() for path in paths), "trash outlives the quick undo"
+    expire_trash(D.DB_PATH, "note", 1)
+    cleanup_after_grace(D)
     assert not paths[0].exists() and paths[1].exists()
 
 
@@ -97,13 +102,12 @@ def test_failed_undo_can_be_retried(env, monkeypatch):
     env["_NOTES_PATH"].write_text('[{"id":1,"text":"Keep me"}]')
     path = file(env, "1")
     assert run(D.api_note_delete(1))["ok"]
-    write = D._write_json
-    def fail(*args):
-        raise json_storage.StorageError("injected")
-    monkeypatch.setattr(D, "_write_json", fail)
-    with pytest.raises(json_storage.StorageError):
-        run(D.api_undo())
+    write = record_attachments._write
+    def fail(*args, **kwargs):
+        raise OSError("injected")
+    monkeypatch.setattr(record_attachments, "_write", fail)
+    assert not run(D.api_undo())["ok"]
     assert run(D.api_undo_peek())["available"] and path.exists()
-    monkeypatch.setattr(D, "_write_json", write)
+    monkeypatch.setattr(record_attachments, "_write", write)
     assert run(D.api_undo())["ok"]
     assert path.exists() and not run(D.api_undo_peek())["available"]

@@ -2221,7 +2221,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=20261212-stage1" defer></script>
+<script src="/miniapp/records.js?v=02c48209eeff58af" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2469,7 +2469,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:591780d54b45c7e9b65fc0072339280ed23098e37a5fc4e462f552aaefa7892a -->
+<!-- WORKSPACE-ASSETS:02c48209eeff58afd36548d91a4082396066b422b4c791e26757056c6aedfadf -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -3129,7 +3129,7 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
         <li>Выбрать весь список или один пункт, поставить дату и время. Время — как на моём устройстве.</li>
         <li>При желании дописать текст → <b>«Сохранить напоминание»</b>.</li>
       </ol>
-      <p>Сообщение приходит <b>только мне в ЛС</b>. Другие участники не видят мои напоминания. Чтобы отменить: снова открыть <b>«Напоминания» → «Личное напоминание»</b> → <b>«Удалить»</b>.</p>
+      <p>Владельцу бота напоминание приходит в тему общих списков, где его видят участники темы. Остальным — в личные сообщения. Чтобы отменить: снова открыть <b>«Напоминания» → «Личное напоминание»</b> → <b>«Удалить»</b>.</p>
       <p>Выполненный или удалённый пункт отменяет напоминание о нём. Выход из списка и архивирование тоже отменяют напоминания. Кнопка «Без уведомлений» отключает сводки и общие напоминания, а мои личные остаются.</p>
     </details>
     <details class="sh-help-topic">
@@ -7644,7 +7644,7 @@ window.shRemindAll = function (listId) {
   var box = document.createElement('div'); box.className = 'workspace-sheet-box';
   box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', 'Напомнить всем');
   var title = document.createElement('h2'); title.textContent = 'Напомнить всем?';
-  var caption = document.createElement('p'); caption.textContent = 'Бот сейчас напомнит о списке в ЛС участникам с включёнными уведомлениями. Мне тоже. Повторить можно через минуту.';
+  var caption = document.createElement('p'); caption.textContent = 'Бот сейчас напомнит о списке участникам с включёнными уведомлениями. Мне тоже. Владельцу бота напоминание приходит в тему общих списков, где его видят участники темы. Остальным — в личные сообщения. Повторить можно через минуту.';
   var error = document.createElement('p'); error.setAttribute('role', 'alert'); error.style.color = 'var(--danger,#e74c3c)';
   var send = document.createElement('button'); send.type = 'button'; send.textContent = 'Отправить всем';
   var close = document.createElement('button'); close.type = 'button'; close.textContent = 'Отмена';
@@ -7703,7 +7703,7 @@ window.shListSchedules = function (listId) {
   function button(text, action) { var x = node('button',text); x.type = 'button'; x.onclick = action; return x; }
   function alive() { return document.getElementById('records-sheet') === overlay; }
   var busy = false, ready = false, loaded = false;
-  var controls = [], recipients = node('fieldset'), legend = node('legend','Кому отправить в ЛС');
+  var controls = [], recipients = node('fieldset'), legend = node('legend','Кому отправить');
   recipients.append(legend);
   var date = node('input'); date.type = 'datetime-local'; date.required = true; date.id = 'sh-list-schedule-date';
   function mskDate(ts) { return new Date(ts + 3 * 3600000).toISOString().slice(0,16); }
@@ -7729,7 +7729,7 @@ window.shListSchedules = function (listId) {
   form.onsubmit=function(event){event.preventDefault();saveSchedule();};
   box.append(node('h2','Напоминания о списке'),close,quickActions,
     node('h3','Отправить список по расписанию'),
-    node('p','Бот пришлёт актуальный список выбранным участникам в личные сообщения. Получатель может отключить уведомления или отменить отправку.'),
+    node('p','Бот пришлёт актуальный список выбранным участникам. Владельцу бота — в тему общих списков, остальным — в личные сообщения. Получатель может отключить уведомления или отменить отправку.'),
     form,listHeading,refresh,rows);
   overlay.append(box); document.body.append(overlay);
   overlay.addEventListener('keydown',function(event){if(event.key==='Escape'){event.preventDefault();close.click();}});
@@ -7820,7 +7820,7 @@ window.shPersonalReminders = function (listId) {
   function node(tag, text) { var element = document.createElement(tag); if (text !== undefined) element.textContent = text; return element; }
   function button(text, action) { var element = node('button', text); element.type = 'button'; element.onclick = action; return element; }
   function close() { if (!busy) { overlay.remove(); if (typeof loadShared === 'function') loadShared(); } }
-  var title = node('h2', 'Напомнить мне'), caption = node('p', 'Получаю только я.');
+  var title = node('h2', 'Напомнить мне'), routeHint = 'Владельцу бота напоминание приходит в тему общих списков, где его видят участники темы. Остальным — в личные сообщения.', caption = node('p', routeHint);
   var closeButton = button('Закрыть', close);
   box.append(title, caption, closeButton);
   var form = node('form');
@@ -7872,7 +7872,7 @@ window.shPersonalReminders = function (listId) {
     try {
       var result = await request('GET');
       if (!alive() || number !== loadNumber) return;
-      caption.textContent = '«' + result.title + '» · получаю только я';
+      caption.textContent = '«' + result.title + '». ' + routeHint;
       var selected = target.value; target.replaceChildren(new Option('Весь список', ''));
       result.items.forEach(function (item) { target.append(new Option(item.text, String(item.id))); });
       if (Array.from(target.options).some(function (option) { return option.value === selected; })) target.value = selected;
@@ -9306,6 +9306,17 @@ async function loadVault() {
   if (!window.crypto || !crypto.subtle) {
     el.innerHTML = '<div class="empty">WebCrypto недоступен.<br>Нужен HTTPS.</div>';
     return;
+  }
+  if (typeof window._totp?.parse !== "function" || typeof window.vaultCodes !== "function") {
+    const owner = _todayIdentity();
+    el.innerHTML = '<div class="loading">Загрузка модуля паролей...</div>';
+    try { await window.NPLazyModules.ensure('vault'); }
+    catch (e) {
+      if (currentTab === 'vault' && owner === _todayIdentity())
+        el.innerHTML = '<div class="empty">Не удалось загрузить модуль паролей.<br><button class="btn-primary" onclick="loadVault()">Повторить загрузку</button></div>';
+      return;
+    }
+    if (currentTab !== 'vault' || owner !== _todayIdentity()) return;
   }
   _vaultFavSync();
   if (_vaultKey) { renderVault(); return; }
@@ -21951,7 +21962,9 @@ window.wdOwnSave = async function () {
   var jobs = Object.create(null);
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
-    finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'}
+    finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
+    vault: {url:'/miniapp/vault-tools.js?v=02c48209eeff58af',tab:'vault',label:'Пароли',
+      ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry) {
     var tab = which === 'spell' ? 'spell' : document.body.dataset.npView;
@@ -21975,6 +21988,7 @@ window.wdOwnSave = async function () {
       var script = document.createElement('script');
       script.src = item.url;
       script.onload = function () {
+        if (item.ready && !item.ready()) { script.remove(); reject(Error('Модуль не инициализирован')); return; }
         window.NPMiniappPerformance?.moduleLoaded(item.label,performance.now()-started);
         resolve();
       };
@@ -22017,6 +22031,7 @@ window.wdOwnSave = async function () {
 // [вкладка, заголовок, текст, только владельцу]. Добавил вкладку — добавить строку (иначе упадёт test_tab_help.py).
 window._TAB_HELP = [
   ['today', '☀️ Сегодня', 'Мой день: напоминания, задачи и дни рождения. В «Мой экран» выбираю блоки, порядок и компактный вид. Настройки запоминаются на всех устройствах. Погоду и курс смотрю здесь; в Конвертер валют ввожу сумму, валюту пересчитываю по курсу ЦБ, ⇅ меняю направление. QR беру камерой или из галереи («Галерея») — текст попадёт в ✨. Отсчёт помогает помнить об отпуске и праздниках, таймер и секундомер — следить за временем. Раскрыт блок или свёрнут — запоминается на всех устройствах. В «Все действия» → «Планирование и цели» находятся шесть инструментов: «План дня», «Проекты», «Бюджеты», «Финансовые цели», «Контроль и уведомления» и «Ответственные». «План дня» предлагает 30-минутные интервалы для просроченных задач, задач со сроком на выбранный день и задач с высоким приоритетом. Подбор не добавляет их в календарь автоматически — использую «Добавить в календарь».'],
+  ['dayplans', '🗓️ Планы на день', 'Составляю список дел на выбранную дату. Для каждого плана указываю время по МСК по желанию, могу добавить отдельное напоминание, отметить выполнение или изменить план.'],
   ['reminders', '🔔 Напоминания', 'Мои напоминания: записываю, что сделать, выбираю дату, время и повтор. Могу добавить второе время, вложение или надиктовать текст. ⭐ сохраняю шаблон, ✏️ правлю запись, ⧉ делаю копию, ⎘ копирую текст. +1ч, +3ч и «Завтра» переносят напоминание.'],
   ['notes', '📝 Заметки', 'Мои заметки: мысли, ссылки и материалы. 🕘 смотрю историю правок и возвращаю прежний текст. «Выбрать» — меняю теги или удаляю несколько заметок. Добавляю теги и вложения, надиктовываю текст. Markdown: Ж — жирный, К — курсив, код; «- [ ]» — чекбокс. ✏️ правлю, ⧉ делаю копию вместе с файлами. Длинный текст раскрываю и сворачиваю сверху или снизу.'],
   ['memes', '😂 Мемы', 'Ищу мемы в интернете: картинки, GIF и видео. Открываю крупно, копирую картинку или ссылку, скачиваю файл. Копирование GIF берёт один кадр; скачивание сохраняет анимацию. Для видео нужен прямой файл у источника; если он недоступен, открываю оригинал. Поиск и медиа не сохраняются на устройстве.'],
@@ -22025,7 +22040,7 @@ window._TAB_HELP = [
   ['shop', '🛒 Купить', 'Мои покупки. Записываю, что купить; нажатием отмечаю купленное. ✏️ меняю текст, 🧹 убираю отмеченные покупки.'],
   ['subs', '💳 Подписки', 'Мои регулярные платежи. Сверху вижу ближайшее списание и сумму за 30 дней. Могу написать «яндекс плюс 399 каждый месяц 15-го». «Оплачено до» заполняю, если заплатил наперёд. Выбираю, за сколько дней бот должен напомнить.'],
   ['colleagues', '👔 Коллеги', 'Импортирую XLSX, XLS, CSV, TSV, TXT, DOCX, PDF и фотографии через «Импорт списка · ИИ». Сверяю ФИО и контакты с существующими карточками. Вижу прежние и новые данные, выбираю добавление, обновление или пропуск. При нескольких совпадениях выбираю карточку вручную. Перед повторным сохранением могу нажать «Повторить сверку». Несохранённые поля и правки распознанных карточек остаются в «Мои черновики» на этом устройстве. Мои рабочие контакты. Добавляю имя, должность, контакт и заметку; редактирую и удаляю карточки. Список доступен только моему аккаунту.'],
-  ['shared', '👥 Общие', 'Мои списки вместе с другими. Через «📁 Создать группу» объединяю выбранные пункты под общим названием. Кнопкой ✎ у группы меняю название и состав; при удалении группы её пункты остаются в «Без группы». Стрелки ↑ и ↓ меняют порядок внутри группы. Название и выбранные пункты сохраняются в «Мои черновики» на этом устройстве. Создаю список, приглашаю участников, отмечаю выполненное; вижу, кто добавил запись. «🕘 История» показывает действия участников и время по МСК. На карточке списка вижу дату ближайшего моего напоминания. Через «Напоминания» настраиваю отправку списка по расписанию выбранным участникам (включая себя), дату и время по МСК и периодичность. «Личное напоминание» позволяет поставить или изменить личное напоминание на список или пункт с собственным текстом — сообщение приходит только мне в ЛС. «Отправить всем сейчас» отправляет участникам сообщение о списке после моего подтверждения; учитывает выключенные уведомления. Бот собирает чужие изменения в сводку после 5 секунд паузы; при непрерывных правках — за 30 секунд, плюс проверка очереди раз в 5 секунд и доставка Telegram. Нужный список вывожу на «Сегодня» или на рабочий стол Android: открываю список → «На рабочий стол Android», устанавливаю приложение и подключаю виджет по коду.'],
+  ['shared', '👥 Общие', 'Мои списки вместе с другими. Через «📁 Создать группу» объединяю выбранные пункты под общим названием. Кнопкой ✎ у группы меняю название и состав; при удалении группы её пункты остаются в «Без группы». Стрелки ↑ и ↓ меняют порядок внутри группы. Название и выбранные пункты сохраняются в «Мои черновики» на этом устройстве. Создаю список, приглашаю участников, отмечаю выполненное; вижу, кто добавил запись. «🕘 История» показывает действия участников и время по МСК. На карточке списка вижу дату ближайшего моего напоминания. Через «Напоминания» настраиваю отправку списка по расписанию выбранным участникам (включая себя), дату и время по МСК и периодичность. «Личное напоминание» позволяет поставить или изменить личное напоминание на список или пункт с собственным текстом. Владельцу бота напоминание приходит в тему общих списков, где его видят участники темы. Остальным — в личные сообщения. «Отправить всем сейчас» отправляет участникам сообщение о списке после моего подтверждения; учитывает выключенные уведомления. Бот собирает чужие изменения в сводку после 5 секунд паузы; при непрерывных правках — за 30 секунд, плюс проверка очереди раз в 5 секунд и доставка Telegram. Нужный список вывожу на «Сегодня» или на рабочий стол Android: открываю список → «На рабочий стол Android», устанавливаю приложение и подключаю виджет по коду.'],
   ['watch', '👁 Слежение', 'Мои наблюдения за ценой или текстом страницы. Задаю условие, например «ниже 5000», и частоту проверки. Бот сообщает об изменении. Ozon проверяю через расширение в моём браузере: выбираю цену с другими банками или с банками-партнёрами. Компьютер и браузер должны работать; кнопка «Проверить» ставит товар в очередь. Установка — в раскрывающемся пункте «Ozon через мой браузер». Яндекс Маркет — только цена. Ссылку могу взять из QR камерой или из галереи.'],
   ['words', '📚 Словарь', 'Мой словарь, общий с /word в боте. ＋ нахожу значение в Викисловаре: значения, пометы, пример, синонимы и источник 📚. Опечатки исправляются автоматически. Если слова нет в словаре, ответ ИИ помечен 🤖 — стоит проверить. 📖 сверяю старые слова; ✍️ записываю своё определение, 🎤 надиктовываю, ✏️ правлю. 🎯 проверяю себя.', 1],
   ['spell', '✍️ Правописание', 'Проверяю слово или короткую фразу, смотрю исправления и правило. Если написание зависит от смысла («в течение дня» / «в течении реки», «также» / «так же»), сравниваю варианты с примерами 📖. Мат тоже проверяется (🔞). Нажатием копирую вариант, в «Недавних» проверяю снова.'],
@@ -22042,6 +22057,7 @@ window._TAB_HELP = [
   ['dev', '🛠 Разработка', 'Мои инструменты разработки. 🚀 смотрю результат выкатки, откат и лог; 🧪 запускаю тесты бота, MiniApp и VK отдельным процессом. 🌿 проверяю коммиты и состояние репозиториев. 🧰 работаю с JSON, Regex, Base64 / URL, JWT, Unix-временем, хешами, Cron и UUID прямо на устройстве; «📋 Показать на примере» напоминает, как пользоваться. 📚 сохраняю конспекты и заметки по Python, 1С, Git, SQL и Linux.', 1],
   ['system', '🖥️ Система', 'Состояние моего сервера и бота: нагрузка, сервисы, пользователи и кэш. Здесь скрываю и показываю вкладки (Сегодня и Система всегда доступны), читаю актуальную справку по разделам и настраиваю вставку на ПК. Черновики и ожидающие отправки записи открываю через «Мои черновики».', 1],
   ['vault', '🔐 Пароли', 'Мой сейф. Мастер-пароль остаётся на устройстве. Вход по отпечатку или лицу включаю внутри сейфа на телефоне. 🔢 храню коды 2FA: ключ добавляю через ✏️ → «Ключ 2FA», вручную или из QR; 👁 смотрю текущий код. «⤓ Из Google Authenticator» переносит ключи из QR экспорта из галереи. ⋯ открывает запись или убирает 2FA.', 1],
+  ['gifts', '🎁 Идеи для подарков', 'Сохраняю идеи подарков отдельно от календаря и дней рождения. Можно связать идею с днём рождения и вернуться к сохранённым вариантам через эту вкладку.'],
   ['gpt', '💬 GPT', 'Мой чат с ИИ для общих вопросов. Выбираю модель, создаю новый разговор или возвращаюсь к сохранённому через «Чаты». Вопросы по моим записям задаю во вкладке «Поиск» → «Спросить ИИ».'],
   ['translator', '🌐 Переводчик', 'Перевожу с любого языка на нужный мне. Могу оставить автоопределение или выбрать исходный язык; «Другой язык…» позволяет указать название. Мат и сленг переводятся без смягчения. ⇄ меняю направление, ⎘ копирую результат, Ctrl/⌘ + Enter запускает перевод. Пара языков запоминается; до 8000 символов за запрос. Текст отправляется в Groq, при сбое — в OpenRouter; история перевода не сохраняется. Пароли и секреты сюда не вставляю.'],
   ['storage', '📁 Хранилище', 'Мои файлы на сервере. Создаю папки, загружаю и просматриваю материалы; изображения могу приблизить.', 1],
@@ -22085,537 +22101,7 @@ window._tabHelpHtml = function () {
   }).join('') + '</div>';
 };
 </script>
-<script>
-// ── TOTP2FA v1: коды 2FA (RFC 6238) — считаются на устройстве, ключ хранится зашифрованным в сейфе ──
-(function (G) {
-  var B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  function b32dec(s) {
-    s = String(s || '').toUpperCase().replace(/[\s=\-]/g, '');
-    if (!s || /[^A-Z2-7]/.test(s)) return null;
-    var bits = 0, val = 0, out = [];
-    for (var i = 0; i < s.length; i++) {
-      val = (val << 5) | B32.indexOf(s[i]); bits += 5;
-      if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; }
-    }
-    return out.length >= 5 ? new Uint8Array(out) : null;
-  }
-  function b32enc(bytes) {
-    var bits = 0, val = 0, out = '';
-    for (var i = 0; i < bytes.length; i++) {
-      val = (val << 8) | bytes[i]; bits += 8;
-      while (bits >= 5) { out += B32[(val >>> (bits - 5)) & 31]; bits -= 5; }
-    }
-    if (bits > 0) out += B32[(val << (5 - bits)) & 31];
-    return out;
-  }
-  var ALG = { 'SHA1': 'SHA-1', 'SHA-1': 'SHA-1', 'SHA256': 'SHA-256', 'SHA-256': 'SHA-256', 'SHA512': 'SHA-512', 'SHA-512': 'SHA-512' };
-  // строка из поля → {secret, issuer, account, digits, period, algo} | null
-  function parse(raw) {
-    var s = String(raw || '').trim();
-    if (!s) return null;
-    if (/^otpauth:\/\//i.test(s)) {
-      var m = s.match(/^otpauth:\/\/([a-z]+)\/([^?]*)\??(.*)$/i);
-      if (!m || m[1].toLowerCase() !== 'totp') return null;
-      var q = {};
-      m[3].split('&').forEach(function (kv) {
-        var i = kv.indexOf('='); if (i < 0) return;
-        try { q[kv.slice(0, i).toLowerCase()] = decodeURIComponent(kv.slice(i + 1).replace(/\+/g, ' ')); } catch (e) {}
-      });
-      var label = ''; try { label = decodeURIComponent(m[2]); } catch (e) { label = m[2]; }
-      var li = label.indexOf(':');
-      var r = { secret: (q.secret || '').toUpperCase().replace(/[\s=]/g, ''),
-                issuer: q.issuer || (li > 0 ? label.slice(0, li).trim() : ''),
-                account: li >= 0 ? label.slice(li + 1).trim() : label.trim(),
-                digits: parseInt(q.digits || '6', 10), period: parseInt(q.period || '30', 10),
-                algo: ALG[(q.algorithm || 'SHA1').toUpperCase()] || null };
-      if (!b32dec(r.secret) || !r.algo || [6, 7, 8].indexOf(r.digits) < 0 || !(r.period >= 10 && r.period <= 120)) return null;
-      return r;
-    }
-    var sec = s.toUpperCase().replace(/[\s=\-]/g, '');
-    if (!b32dec(sec)) return null;
-    return { secret: sec, issuer: '', account: '', digits: 6, period: 30, algo: 'SHA-1' };
-  }
-  // в сейф пишем ключ, а если есть особые параметры — полную ссылку otpauth
-  function store(p) {
-    if (p.digits === 6 && p.period === 30 && p.algo === 'SHA-1' && !p.issuer && !p.account) return p.secret;
-    var lab = encodeURIComponent((p.issuer ? p.issuer + ':' : '') + (p.account || ''));
-    var q = [['secret', p.secret]];   // параметры парами: строка 'secret=…' пугает скан секретов
-    if (p.issuer) q.push(['issuer', encodeURIComponent(p.issuer)]);
-    if (p.digits !== 6) q.push(['digits', p.digits]);
-    if (p.period !== 30) q.push(['period', p.period]);
-    if (p.algo !== 'SHA-1') q.push(['algorithm', p.algo.replace('-', '')]);
-    return 'otpauth://totp/' + lab + '?' + q.map(function (x) { return x[0] + '=' + x[1]; }).join('&');
-  }
-  async function code(p, nowMs) {
-    var key = b32dec(p.secret);
-    var ctr = Math.floor((nowMs == null ? Date.now() : nowMs) / 1000 / p.period);
-    var msg = new Uint8Array(8);
-    for (var i = 7, c = ctr; i >= 0; i--) { msg[i] = c & 255; c = Math.floor(c / 256); }
-    var k = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: p.algo }, false, ['sign']);
-    var h = new Uint8Array(await crypto.subtle.sign('HMAC', k, msg));
-    var o = h[h.length - 1] & 15;
-    var bin = ((h[o] & 127) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3];
-    return String(bin % Math.pow(10, p.digits)).padStart(p.digits, '0');
-  }
-  function left(p, nowMs) { var t = (nowMs == null ? Date.now() : nowMs) / 1000; return p.period - Math.floor(t % p.period); }
-  // Google Authenticator «Перенос аккаунтов»: otpauth-migration://offline?data=<base64 protobuf>
-  function migration(raw) {
-    var m = String(raw || '').match(/^otpauth-migration:\/\/offline\?(?:.*&)?data=([^&]+)/i);
-    if (!m) return null;
-    var b64; try { b64 = decodeURIComponent(m[1]); } catch (e) { return null; }
-    var bin; try { bin = atob(b64.replace(/-/g, '+').replace(/_/g, '/')); } catch (e) { return null; }
-    var buf = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
-    function rd(b, pos, end) {             // → [{f, wt, v}]
-      var out = [];
-      function varint() { var x = 0, sh = 0, by; do { by = b[pos++]; x += (by & 127) * Math.pow(2, sh); sh += 7; } while (by & 128 && pos < end); return x; }
-      while (pos < end) {
-        var tag = varint(), f = Math.floor(tag / 8), wt = tag & 7, v;
-        if (wt === 0) v = varint();
-        else if (wt === 2) { var n = varint(); v = b.subarray(pos, pos + n); pos += n; }
-        else if (wt === 5) { pos += 4; continue; } else if (wt === 1) { pos += 8; continue; } else break;
-        out.push({ f: f, wt: wt, v: v });
-      }
-      return out;
-    }
-    var dec = new TextDecoder();
-    var acc = [];
-    acc.batch = { size: 1, index: 0, id: 0 };             // экспорт бывает на нескольких QR
-    rd(buf, 0, buf.length).forEach(function (fld) {
-      if (fld.wt === 0 && fld.f === 3) acc.batch.size = fld.v || 1;
-      if (fld.wt === 0 && fld.f === 4) acc.batch.index = fld.v || 0;
-      if (fld.wt === 0 && fld.f === 5) acc.batch.id = fld.v || 0;
-      if (fld.f !== 1 || fld.wt !== 2) return;            // OtpParameters
-      var p = { secret: '', account: '', issuer: '', algo: 'SHA-1', digits: 6, period: 30, type: 2 };
-      rd(fld.v, 0, fld.v.length).forEach(function (x) {
-        if (x.f === 1) p.secret = b32enc(x.v);
-        else if (x.f === 2) p.account = dec.decode(x.v);
-        else if (x.f === 3) p.issuer = dec.decode(x.v);
-        else if (x.f === 4) p.algo = ({ 1: 'SHA-1', 2: 'SHA-256', 3: 'SHA-512' })[x.v] || 'SHA-1';
-        else if (x.f === 5) p.digits = x.v === 2 ? 8 : 6;
-        else if (x.f === 6) p.type = x.v;                   // 1 — HOTP (по счётчику), 2 — TOTP
-      });
-      // GA хранит имя как «Сервис:логин» — разделяем, иначе логин не совпадёт с записью
-      var li = p.account.indexOf(':');
-      if (li > 0) {
-        var pre = p.account.slice(0, li).trim();
-        if (!p.issuer || pre.toLowerCase() === p.issuer.toLowerCase()) { p.issuer = p.issuer || pre; p.account = p.account.slice(li + 1).trim(); }
-      }
-      acc.push(p);
-    });
-    return acc;
-  }
-  G._totp = { b32dec: b32dec, b32enc: b32enc, parse: parse, store: store, code: code, left: left, migration: migration };
-})(typeof window !== 'undefined' ? window : globalThis);
 
-// ── живые коды: один таймер на все видимые ──
-var _totpLive = {}, _totpSeq = 0, _totpTimer = null;
-function _totpWidget(p, who, itemId) {
-  var id = 'tl' + (++_totpSeq);
-  _totpLive[id] = { p: p, ctr: -1 };
-  return '<div class="totp-live" id="' + id + '" onclick="_totpCopy(this.id)" title="Нажать — скопировать">'
-    + '<div style="flex:1;min-width:0;">' + (who ? '<div class="totp-who">' + escHtml(who) + '</div>' : '')
-    + '<div class="totp-code">······</div></div><div class="totp-ring"></div>'
-    + (itemId != null ? '<button class="totp-more" data-id="' + itemId + '" onclick="event.stopPropagation();_totpMenu(' + (+itemId) + ')" title="Управление">⋯</button>' : '')
-    + '</div>';
-}
-window._totpCopy = function (id) {
-  var el = document.getElementById(id); if (!el) return;
-  var c = (el.querySelector('.totp-code').textContent || '').replace(/\s/g, '');
-  if (/^\d+$/.test(c)) copyNoteText(c);
-};
-function _fmtCode(c) { return c.length === 6 ? c.slice(0, 3) + ' ' + c.slice(3) : c.length === 8 ? c.slice(0, 4) + ' ' + c.slice(4) : c; }
-window._totpTick = async function () {
-  var ids = Object.keys(_totpLive), now = Date.now(), alive = 0;
-  for (var i = 0; i < ids.length; i++) {
-    var el = document.getElementById(ids[i]);
-    if (!el) { delete _totpLive[ids[i]]; continue; }
-    alive++;
-    var L = _totpLive[ids[i]], p = L.p, left = _totp.left(p, now), ctr = Math.floor(now / 1000 / p.period);
-    if (ctr !== L.ctr) {
-      L.ctr = ctr;
-      try { el.querySelector('.totp-code').textContent = _fmtCode(await _totp.code(p, now)); }
-      catch (e) { el.querySelector('.totp-code').textContent = 'ошибка'; }
-    }
-    var ring = el.querySelector('.totp-ring'), pc = Math.round(left / p.period * 100);
-    ring.textContent = left;
-    ring.className = 'totp-ring' + (left <= 5 ? ' low' : '');
-    ring.style.background = 'conic-gradient(' + (left <= 5 ? '#e74c3c' : 'var(--link)') + ' ' + pc + '%, var(--border) 0)';
-  }
-  clearTimeout(_totpTimer);
-  if (alive) _totpTimer = setTimeout(_totpTick, 1000 - (Date.now() % 1000) + 20);
-};
-// ── форма: предпросмотр и QR ──
-window.vfTotpPreview = function () {      // подписи нет — только ошибка, если ключ кривой
-  var el = document.getElementById('vf-totp'), pv = document.getElementById('vf-totp-prev');
-  if (!el || !pv) return;
-  var v = el.value.trim();
-  pv.textContent = v && !_totp.parse(v) ? 'Не похоже на ключ 2FA' : '';
-};
-window.vfTotpQr = function () {
-  qrScan(function (t) {
-    if (/^otpauth-migration:/i.test(t)) { vaultImportMigration(t); return; }
-    var p = _totp.parse(t);
-    if (!p) { toast(/^otpauth:\/\/hotp/i.test(t) ? 'Это код по счётчику (HOTP) — поддерживаются только коды по времени' : 'В QR-коде нет ключа 2FA'); return; }
-    var tf = document.getElementById('vf-totp'); tf.value = _totp.store(p);
-    var ti = document.getElementById('vf-title'), lg = document.getElementById('vf-login');
-    if (ti && !ti.value.trim() && (p.issuer || p.account)) ti.value = p.issuer || p.account;
-    if (lg && !lg.value.trim() && p.account) lg.value = p.account;
-    vfTotpPreview();
-    try { Telegram.WebApp.HapticFeedback.notificationOccurred('success'); } catch (e) {}
-  });
-};
-// ── все записи с 2FA ──
-async function _vaultTotpAll() {
-  var out = [];
-  await Promise.all(_vaultItems.map(async function (it) {
-    try {
-      var t = await _vaultDecrypt(_vaultKey, _b64ToBytes(it.nonce), _b64ToBytes(it.blob));
-      var a = String(t).split('|').map(function (x) { return x.trim(); });
-      for (var i = 2; i < a.length; i++) {
-        var f = _vfSplit(a[i]);
-        if (f.k === '2FA') { var p = _totp.parse(f.v); if (p) out.push({ it: it, p: p, login: a[0] || '' }); break; }
-      }
-    } catch (e) {}
-  }));
-  out.sort(function (x, y) { return (y.it.fav ? 1 : 0) - (x.it.fav ? 1 : 0) || String(x.it.title).localeCompare(String(y.it.title), 'ru'); });
-  return out;
-}
-window.vaultCodes = async function () {
-  if (!_vaultKey) { toast('Сначала разблокируй'); return; }
-  var el = document.getElementById('vault-list');
-  el.innerHTML = '<div class="loading">Расшифровываю…</div>';
-  var list = await _vaultTotpAll();
-  var h = '<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;">'
-    + '<button class="icon-btn" style="padding:9px 14px;border-radius:9px;background:var(--secondary);width:auto;" onclick="renderVault()">← Назад</button>'
-    + '<div style="font-size:15px;font-weight:600;flex:1;">🔢 Коды 2FA</div></div>'
-    + '<div class="totp-add-row"><button class="icon-btn ga-btn totp-add" onclick="vaultTotpAdd()">📷 Добавить по QR</button>'
-    + '<button class="icon-btn ga-btn" onclick="vaultGaImport()">⤓ Из Google Authenticator</button></div>';
-  if (!list.length) {
-    h += '<div class="empty">Пока ни у одной записи нет ключа 2FA.<br>Включаешь 2FA на сайте — нажать «📷 Добавить по QR»: '
-      + 'код сразу появится здесь, а ключ сам допишется в подходящую запись.<br><br>'
-      + 'Перенос сразу всех из Google Authenticator — вторая кнопка.</div>';
-  } else {
-    h += list.map(function (x) {
-      return _totpWidget(x.p, (x.it.fav ? '⭐ ' : '') + _vaultShortTitle(x.it.title) + (x.login ? ' · ' + x.login : ''), x.it.id);
-    }).join('');
-  }
-  el.innerHTML = h;
-  _totpTick();
-};
-// ── TOTPMANAGE v1: ⋯ у кода — открыть запись / убрать 2FA ──
-window._totpMenu = function (id) {
-  var it = _vaultItems.find(function (x) { return x.id === id; });
-  if (!it) return;
-  var old = document.getElementById('qr-sheet'); if (old) old.remove();
-  var ov = document.createElement('div');
-  ov.id = 'qr-sheet'; ov.className = 'qr-sheet-ov';
-  ov.innerHTML = '<div class="qr-sheet"><div class="t">' + escHtml(_vaultShortTitle(it.title)) + '</div>'
-    + '<button data-a="open">✏️ Открыть запись</button>'
-    + '<button class="danger" data-a="rm">🗑 Убрать 2FA</button>'
-    + '<button class="cancel" data-a="x">Отмена</button></div>';
-  ov.addEventListener('click', function (e) {
-    var a = e.target && e.target.getAttribute && e.target.getAttribute('data-a');
-    if (e.target !== ov && !a) return;
-    ov.remove();
-    if (a === 'open') vaultForm(id);
-    if (a === 'rm') _totpRemove(id);
-  });
-  document.body.appendChild(ov);
-};
-async function _totpRemove(id) {
-  var it = _vaultItems.find(function (x) { return x.id === id; });
-  if (!it) return;
-  var name = _vaultShortTitle(it.title), parts;
-  try {
-    parts = String(await _vaultDecrypt(_vaultKey, _b64ToBytes(it.nonce), _b64ToBytes(it.blob))).split('|').map(function (x) { return x.trim(); });
-  } catch (e) { toast('Не удалось расшифровать'); return; }
-  while (parts.length < 2) parts.push('');
-  var rest = parts.filter(function (x, i) { return i < 2 || _vfSplit(x).k !== '2FA'; });
-  try {
-    if (!rest[1] && rest.length <= 2) {
-      // кроме ключа в записи ничего нет (так бывает после переноса из GA) — пустую запись не оставляем
-      if (!confirm('В записи «' + name + '» нет ничего, кроме 2FA. Удалить запись целиком?')) return;
-      var r = await fetch('/api/vault/item/' + id, { method: 'DELETE' });
-      var d = await r.json();
-      toast(d.ok ? 'Запись удалена' : 'Не найдено');
-    } else {
-      if (!confirm('Убрать 2FA из «' + name + '»? Пароль и остальные поля останутся.')) return;
-      var enc = await _vaultEncrypt(_vaultKey, rest.join(' | '));
-      var r2 = await fetch('/api/vault/item/' + id, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: it.title, nonce: enc.nonce, blob: enc.blob }) });
-      var d2 = await r2.json();
-      toast(d2.ok ? '2FA убран' : 'Ошибка сохранения');
-    }
-  } catch (e) { toast('Ошибка'); return; }
-  _vaultDropSearchCache();
-  await vaultReload();
-  vaultCodes();
-}
-// ── TOTPSYNC v1: из Google Authenticator — ключи дописываются в подходящие записи ──
-var _ga = null;          // { acc: {secret: acc}, batches: {id: {size, seen:{}}}, bad: 0 }
-var _TR = {а:'a',б:'b',в:'v',г:'g',д:'d',е:'e',ё:'e',ж:'zh',з:'z',и:'i',й:'y',к:'k',л:'l',м:'m',н:'n',о:'o',п:'p',р:'r',с:'s',т:'t',у:'u',ф:'f',х:'h',ц:'c',ч:'ch',ш:'sh',щ:'sh',ъ:'',ы:'y',ь:'',э:'e',ю:'yu',я:'ya'};
-function _gaNorm(x) {
-  x = String(x || '').toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0];
-  x = x.replace(/\.(ru|com|net|org|io|рф|me|dev|app)$/, '');
-  return x.split('').map(function (c) { return _TR[c] !== undefined ? _TR[c] : c; }).join('').replace(/[^a-z0-9]+/g, '')
-    .replace(/x/g, 'ks');              // Яндекс = yandeks = yandex
-}
-function _gaScore(a, rec) {
-  var t = 0, l = 0, nt = _gaNorm(rec.title), ni = _gaNorm(a.issuer), na = String(a.account || '').trim().toLowerCase();
-  var lg = String(rec.login || '').trim().toLowerCase();
-  if (ni && nt) {
-    if (ni === nt) t = 3;
-    else if ((ni.length >= 3 && nt.indexOf(ni) >= 0) || (nt.length >= 3 && ni.indexOf(nt) >= 0)) t = 2;
-  }
-  if (na && lg && na === lg) l = 3;
-  else if (na && lg && na.length >= 4 && (na.split('@')[0] === lg.split('@')[0])) l = 1;
-  // сервис известен, а название не совпало — одна почта не повод: она бывает общей у многих записей
-  if (ni && !t) l = Math.min(l, 1);
-  return t + l;
-}
-function _gaAddText(t) {
-  var m = _totp.migration(t);
-  if (m) {
-    var b = m.batch || { size: 1, index: 0, id: 0 };
-    var bk = String(b.id || 'x');
-    _ga.batches[bk] = _ga.batches[bk] || { size: b.size, seen: {} };
-    _ga.batches[bk].seen[b.index] = 1;
-    m.forEach(function (a) { if (_totp.b32dec(a.secret)) _ga.acc[a.secret] = a; });
-    return m.length;
-  }
-  var p = _totp.parse(t);
-  if (p) { p.type = 2; _ga.acc[p.secret] = p; return 1; }
-  _ga.bad++;
-  return 0;
-}
-window.vaultGaImport = function () {
-  if (!_vaultKey) { toast('Сначала разблокируй'); return; }
-  _ga = { acc: {}, batches: {}, bad: 0 };
-  window._gaSingle = false;
-  _gaPick();
-};
-// ── TOTPADD v1: «📷 Добавить по QR» — как в Google Authenticator: QR со страницы включения 2FA → код сразу тут ──
-window.vaultTotpAdd = function () {
-  if (!_vaultKey) { toast('Сначала разблокируй'); return; }
-  var old = document.getElementById('qr-sheet'); if (old) old.remove();
-  var ov = document.createElement('div');
-  ov.id = 'qr-sheet'; ov.className = 'qr-sheet-ov';
-  ov.innerHTML = '<div class="qr-sheet"><div class="t">QR со страницы включения 2FA</div>'
-    + (_qrOk() ? '<button data-a="cam">📷 Сканировать камерой</button>' : '')
-    + '<button data-a="gal">🖼 Скриншот из галереи</button>'
-    + '<button data-a="key">⌨️ Ввести ключ вручную</button>'
-    + '<button class="cancel" data-a="x">Отмена</button></div>';
-  ov.addEventListener('click', function (e) {
-    var a = e.target && e.target.getAttribute && e.target.getAttribute('data-a');
-    if (e.target === ov || a === 'x') { ov.remove(); return; }
-    if (a === 'cam') { ov.remove(); _qrCamera(_totpAddText); }
-    if (a === 'gal') { ov.remove(); qrPickImage(_totpAddText); }
-    if (a === 'key') { ov.remove(); _totpAddKey(); }
-  });
-  document.body.appendChild(ov);
-};
-function _totpAddKey() {      // сайт показывает QR на этом же телефоне — тогда «не могу отсканировать» → ключ текстом
-  var old = document.getElementById('qr-sheet'); if (old) old.remove();
-  var ov = document.createElement('div');
-  ov.id = 'qr-sheet'; ov.className = 'qr-sheet-ov';
-  ov.innerHTML = '<div class="qr-sheet"><div class="t">Ключ 2FA (сайт показывает его под QR: «не получается отсканировать?»)</div>'
-    + '<input id="totp-key-in" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="JBSW Y3DP EHPK 3PXP" '
-    + 'style="width:100%;box-sizing:border-box;padding:10px;border-radius:9px;border:1px solid var(--border);background:var(--input-bg);color:var(--text);font-size:15px;margin-bottom:8px;">'
-    + '<button data-a="ok">Готово</button><button class="cancel" data-a="x">Отмена</button></div>';
-  ov.addEventListener('click', function (e) {
-    var a = e.target && e.target.getAttribute && e.target.getAttribute('data-a');
-    if (e.target === ov || a === 'x') { ov.remove(); return; }
-    if (a === 'ok') {
-      var v = document.getElementById('totp-key-in').value.trim();
-      if (!_totp.parse(v)) { toast('Не похоже на ключ 2FA'); return; }
-      ov.remove(); _totpAddText(v);
-    }
-  });
-  document.body.appendChild(ov);
-  _focusField('totp-key-in');
-}
-function _totpAddText(t) {
-  t = String(t || '').trim();
-  if (/^otpauth-migration:/i.test(t)) { window._gaSingle = false; vaultImportMigration(t); return; }
-  var p = _totp.parse(t);
-  if (!p) {
-    toast(/^otpauth:\/\/hotp/i.test(t) ? 'Это код по счётчику (HOTP) — поддерживаются только коды по времени'
-      : 'В QR-коде нет ключа 2FA');
-    return;
-  }
-  p.type = 2;
-  _ga = { acc: {}, batches: {}, bad: 0 };
-  _ga.acc[p.secret] = p;
-  window._gaSingle = true;
-  try { Telegram.WebApp.HapticFeedback.notificationOccurred('success'); } catch (e) {}
-  _gaReview();
-}
-window._totpAddText = _totpAddText;
-// выбор: камера (по одному QR) или галерея (сразу несколько картинок)
-function _gaPick() {
-  var old = document.getElementById('qr-sheet'); if (old) old.remove();
-  var ov = document.createElement('div');
-  ov.id = 'qr-sheet'; ov.className = 'qr-sheet-ov';
-  ov.innerHTML = '<div class="qr-sheet"><div class="t">QR экспорта из Google Authenticator<br>(☰ → Перенести аккаунты → Экспортировать)</div>'
-    + '<button data-a="gal">🖼 Из галереи — можно несколько</button>'
-    + (_qrOk() ? '<button data-a="cam">📷 Камерой</button>' : '')
-    + '<button class="cancel" data-a="x">Отмена</button></div>';
-  ov.addEventListener('click', function (e) {
-    var a = e.target && e.target.getAttribute && e.target.getAttribute('data-a');
-    if (e.target === ov || a === 'x') { ov.remove(); if (!Object.keys(_ga.acc).length) vaultCodes(); return; }
-    if (a === 'cam') { ov.remove(); _qrCamera(function (t) { _gaAddText(t); _gaReview(); }); }
-    if (a === 'gal') { ov.remove(); _gaGallery(); }
-  });
-  document.body.appendChild(ov);
-}
-function _gaGallery() {
-  var inp = document.createElement('input');
-  inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true; inp.id = 'ga-files';
-  inp.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
-  inp.onchange = async function () {
-    var fs = Array.prototype.slice.call(inp.files || []);
-    inp.remove();
-    if (!fs.length) return;
-    toast('Читаю QR-коды: ' + fs.length + '…');
-    for (var i = 0; i < fs.length; i++) {
-      try { var t = await qrFromFile(fs[i]); if (t) _gaAddText(String(t).trim()); else _ga.bad++; }
-      catch (e) { _ga.bad++; }
-    }
-    _gaReview();
-  };
-  var o = document.getElementById('ga-files'); if (o) o.remove();
-  document.body.appendChild(inp);
-  inp.click();
-}
-async function _gaRecords() {          // все записи: название, логин, есть ли 2FA и какой
-  var out = [];
-  await Promise.all(_vaultItems.map(async function (it) {
-    try {
-      var t = await _vaultDecrypt(_vaultKey, _b64ToBytes(it.nonce), _b64ToBytes(it.blob));
-      var a = String(t).split('|').map(function (x) { return x.trim(); }), sec = '';
-      for (var i = 2; i < a.length; i++) { var f = _vfSplit(a[i]); if (f.k === '2FA') { var p = _totp.parse(f.v); sec = p ? p.secret : '?'; break; } }
-      out.push({ id: it.id, title: it.title || '', login: a.length >= 2 ? a[0] : '', secret: sec });
-    } catch (e) {}
-  }));
-  out.sort(function (x, y) { return String(x.title).localeCompare(String(y.title), 'ru'); });
-  return out;
-}
-async function _gaReview() {
-  var el = document.getElementById('vault-list');
-  el.innerHTML = '<div class="loading">Сверяю с записями…</div>';
-  var recs = await _gaRecords(), bySecret = {};
-  recs.forEach(function (r) { if (r.secret) bySecret[r.secret] = r; });
-  var accs = Object.keys(_ga.acc).map(function (k) { return _ga.acc[k]; });
-  var miss = [];
-  Object.keys(_ga.batches).forEach(function (k) {
-    var b = _ga.batches[k], have = Object.keys(b.seen).length;
-    if (have < b.size) miss.push('загружено ' + have + ' из ' + b.size + ' QR');
-  });
-  var h = '<div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">'
-    + '<button class="icon-btn" style="padding:9px 14px;border-radius:9px;background:var(--secondary);width:auto;" onclick="vaultCodes()">← Назад</button>'
-    + '<div style="font-size:15px;font-weight:600;flex:1;">' + (window._gaSingle ? '📷 Новый код 2FA' : '⤓ Из Google Authenticator') + '</div></div>';
-  if (window._gaSingle && accs.length === 1 && accs[0].type === 2) {
-    var a0 = accs[0];
-    h += _totpWidget(a0, (a0.issuer || a0.account || 'Код') + (a0.issuer && a0.account ? ' · ' + a0.account : ''), null)
-      + '<div class="vault-warn" style="margin:-2px 0 10px;">Сайт просит код, чтобы включить 2FA, — вот он (нажать — скопируется). '
-      + 'Сохранить ключ, чтобы код был здесь всегда.</div>';
-  }
-  if (miss.length) h += '<div class="ga-warn">⚠️ Экспорт на нескольких QR — ' + miss.join(', ') + '. Добавить остальные кнопкой «＋ Ещё QR».</div>';
-  if (_ga.bad) h += '<div class="ga-warn">Не нашёл QR на картинках: ' + _ga.bad + '</div>';
-  if (!accs.length) {
-    h += '<div class="empty">Кодов не нашёл. Нужен QR из Google Authenticator: ☰ → «Перенести аккаунты» → «Экспортировать».</div>';
-  }
-  var used = {};
-  accs.forEach(function (a, i) {
-    var name = (a.issuer || a.account || 'без названия') + (a.issuer && a.account ? ' · ' + a.account : '');
-    if (a.type !== 2) {
-      h += '<div class="ga-row skip"><div class="n">' + escHtml(name) + '</div><div class="s">код по счётчику (HOTP) — не поддерживается</div></div>';
-      return;
-    }
-    var same = bySecret[a.secret];
-    if (same) {
-      h += '<div class="ga-row skip"><div class="n">' + escHtml(name) + '</div><div class="s">✓ уже есть в «' + escHtml(_vaultShortTitle(same.title)) + '»</div></div>';
-      return;
-    }
-    var scored = recs.map(function (r) { return { r: r, s: _gaScore(a, r) }; }).filter(function (x) { return x.s > 0; })
-      .sort(function (x, y) { return y.s - x.s; });
-    var best = scored[0] && scored[0].s >= 2 && !(scored[1] && scored[1].s === scored[0].s) && !used[scored[0].r.id] ? scored[0].r : null;
-    if (best) used[best.id] = 1;
-    var opts = '<option value="new"' + (best ? '' : ' selected') + '>➕ Новая запись</option><option value="skip">— Пропустить</option>';
-    var shown = {};
-    scored.concat(recs.map(function (r) { return { r: r, s: 0 }; })).forEach(function (x) {
-      if (shown[x.r.id]) return; shown[x.r.id] = 1;
-      opts += '<option value="' + x.r.id + '"' + (best && best.id === x.r.id ? ' selected' : '') + '>'
-        + (x.s >= 2 ? '★ ' : '') + escHtml(_vaultShortTitle(x.r.title)) + (x.r.login ? ' (' + escHtml(x.r.login) + ')' : '')
-        + (x.r.secret ? ' — заменит ключ' : '') + '</option>';
-    });
-    h += '<div class="ga-row"><div class="n">🔐 ' + escHtml(name) + '</div>'
-      + '<select class="ga-sel" data-i="' + i + '"' + (window._gaSingle ? ' onchange="_gaNameSync(this)"' : '') + '>' + opts + '</select>'
-      + (window._gaSingle ? '<input class="ga-name" data-i="' + i + '" maxlength="100" placeholder="Название новой записи" value="'
-        + escHtml(a.issuer || a.account || '') + '"' + (best ? ' style="display:none"' : '') + '>' : '')
-      + '</div>';
-  });
-  var todo = accs.filter(function (a) { return a.type === 2 && !bySecret[a.secret]; }).length;
-  h += '<div style="display:flex;gap:8px;margin-top:12px;">'
-    + (todo ? '<button class="btn-primary" style="flex:1;padding:11px;border-radius:9px;" onclick="vaultGaApply()">'
-        + (window._gaSingle ? '💾 Сохранить' : 'Применить') + '</button>' : '')
-    + (window._gaSingle ? '' : '<button class="icon-btn" style="flex:1;padding:11px;border-radius:9px;background:var(--secondary);" onclick="_gaPick()">＋ Ещё QR</button>')
-    + '</div>'
-    + '<div class="vault-warn">★ — найдено по названию или логину. Пароли и другие поля записей не меняются, дописывается только ключ 2FA.</div>';
-  window._gaList = accs;
-  el.innerHTML = h;
-  if (window._gaSingle) _totpTick();
-}
-window._gaPick = _gaPick;
-window.vaultGaApply = async function () {
-  var sels = Array.prototype.slice.call(document.querySelectorAll('.ga-sel'));
-  var add = 0, upd = 0, fail = 0;
-  for (var k = 0; k < sels.length; k++) {
-    var a = window._gaList[+sels[k].dataset.i], v = sels[k].value, f2 = '2FA: ' + _totp.store(Object.assign({}, a, { issuer: '', account: '' }));
-    try {
-      if (v === 'skip') continue;
-      if (v === 'new') {
-        var nmEl = document.querySelector('.ga-name[data-i="' + sels[k].dataset.i + '"]');
-        var nm = (nmEl && nmEl.value.trim()) || a.issuer || a.account || '2FA';
-        var enc = await _vaultEncrypt(_vaultKey, [a.account || '', '', f2].join(' | '));
-        var r = await fetch('/api/vault/item', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title: nm.slice(0, 100), nonce: enc.nonce, blob: enc.blob }) });
-        if ((await r.json()).ok) add++; else fail++;
-        continue;
-      }
-      var it = _vaultItems.find(function (x) { return String(x.id) === v; });
-      if (!it) { fail++; continue; }
-      var txt = await _vaultDecrypt(_vaultKey, _b64ToBytes(it.nonce), _b64ToBytes(it.blob));
-      var parts = String(txt).split('|').map(function (x) { return x.trim(); });
-      while (parts.length < 2) parts.push('');
-      parts = parts.filter(function (x, i) { return i < 2 || _vfSplit(x).k !== '2FA'; });   // старый ключ — заменяем
-      parts.push(f2);
-      var enc2 = await _vaultEncrypt(_vaultKey, parts.join(' | '));
-      var r2 = await fetch('/api/vault/item/' + it.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: it.title, nonce: enc2.nonce, blob: enc2.blob }) });
-      if ((await r2.json()).ok) upd++; else fail++;
-    } catch (e) { fail++; }
-  }
-  toast(window._gaSingle && !fail ? (upd ? '✅ Ключ 2FA добавлен в запись' : '✅ Сохранено новой записью')
-    : 'Готово: дописано в записи ' + upd + ', новых ' + add + (fail ? ', ошибок ' + fail : ''));
-  window._gaSingle = false;
-  try { Telegram.WebApp.HapticFeedback.notificationOccurred(fail ? 'warning' : 'success'); } catch (e) {}
-  _ga = null;
-  _vaultDropSearchCache();
-  await vaultReload();
-  vaultCodes();
-};
-window._gaNameSync = function (sel) {
-  var n = document.querySelector('.ga-name[data-i="' + sel.dataset.i + '"]');
-  if (n) n.style.display = sel.value === 'new' ? '' : 'none';
-};
-// QR экспорта, отсканированный в форме записи, — туда же, в сверку
-window.vaultImportMigration = function (url) {
-  _ga = { acc: {}, batches: {}, bad: 0 };
-  _gaAddText(url);
-  _gaReview();
-};
-</script>
 <script>
 // ─────── COUNTDOWN v1: «⏳ Обратный отсчёт» на «Сегодня» ───────
 (function () {

@@ -33,7 +33,8 @@ def api(tmp_path, monkeypatch):
     core.set_done(done, 1, True)
     app = FastAPI()
     monkeypatch.setitem(sys.modules, 'android_widget', SimpleNamespace(native_route=lambda *_: False))
-    ns = {'app': app, 'Request': Request, 'HTTPException': HTTPException, 'JSONResponse': JSONResponse,
+    import android_app_api
+    ns = {'android_app_api': android_app_api, 'app': app, 'Request': Request, 'HTTPException': HTTPException, 'JSONResponse': JSONResponse,
           'asyncio': asyncio, '_shared': lambda: core,
           'browser_watch': SimpleNamespace(native_route=lambda *_: False),
           '_ADMIN_USER_ID': 1, '_VK_ADMIN_ID': 10, '_REQ_UID': contextvars.ContextVar('reminder_uid'),

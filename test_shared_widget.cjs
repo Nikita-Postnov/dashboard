@@ -231,6 +231,18 @@ test('markup, source routing and Today integration are present',()=>{
   assert.match(html,/id="shared-widget-extra"/);
   assert.match(html,/id="shared-widget-add"/);
   assert.match(html,/miniapp\/today-shared-widget\.js/);
-  assert.match(html,/async function loadToday\(\) \{\s+_todaySharedWidgetBoot\(\)/);
   assert.match(html,/_sw\.style\.display = tab === 'today' \? '' : 'none'/);
+});
+
+test('Today starts the shared widget even before the list exists', async () => {
+  const match = html.match(/async function loadToday\(\) \{[\s\S]*?\n\}/);
+  assert.ok(match, 'loadToday function missing');
+  const events = [];
+  await vm.runInNewContext(match[0] + '\nloadToday()', {
+    _todayLoadSequence: 0,
+    _todayIdentity: () => 'fixture',
+    _todaySharedWidgetBoot: () => events.push('boot'),
+    document: {getElementById(id) { events.push(id); return null; }},
+  }, {timeout: 1000});
+  assert.deepEqual(events, ['boot', 'today-list']);
 });

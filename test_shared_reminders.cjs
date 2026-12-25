@@ -43,7 +43,10 @@ test('list offers a personal reminder and dialog focuses immediately without dis
     f.w.shPersonalReminders(42);
     assert.equal(f.w.document.activeElement,f.el('text'));
     await flush();
-    assert.match(f.w.document.body.textContent,/получаю только я/);
+    const copy = f.w.document.body.textContent;
+    assert.match(copy, /Владельцу бота.*в тему общих списков.*видят участники темы/);
+    assert.match(copy, /Остальным — в личные сообщения/);
+    assert.doesNotMatch(copy, /получаю только я/i);
     assert.equal(f.w.document.querySelectorAll('script,img').length,0);
     const sheet=f.w.document.getElementById('records-sheet');
     sheet.dispatchEvent(new f.w.MouseEvent('click',{bubbles:true}));

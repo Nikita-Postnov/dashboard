@@ -74,18 +74,21 @@ def test_countdown_ui_wired():
     assert "⏳ Обратный отсчёт" in HTML[HTML.index("window._TAB_HELP = ["):]
 
 
+VAULT_TOOLS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp_vault_tools.js"), encoding="utf-8").read()
+
+
 def test_totp_in_vault_client_side_only():
-    assert "TOTP2FA v1" in HTML and "crypto.subtle.sign('HMAC'" in HTML
+    assert "TOTP2FA v1" in VAULT_TOOLS and "crypto.subtle.sign('HMAC'" in VAULT_TOOLS
     assert "'2FA: ' + _totp.store(totpP)" in HTML                # ключ — полем внутри шифрованной записи
-    assert "title=\"Коды 2FA\"" in HTML and "window.vaultCodes" in HTML and "window.vaultImportMigration" in HTML
-    assert "2FA: ••••••" in HTML                                 # на экране ключ не показываем
+    assert "title=\"Коды 2FA\"" in HTML and "window.vaultCodes" in VAULT_TOOLS and "window.vaultImportMigration" in VAULT_TOOLS
+    assert "_field('2FA', '••••••')" in HTML                                 # на экране ключ не показываем
     # сервер про 2FA ничего не знает — ни одного нового эндпоинта
     assert "totp" not in open(D.__file__, encoding="utf-8").read().lower()
 
 
 def test_ga_sync_review_flow():
     """GA-экспорт из галереи: сверка с записями, ключ дописывается в существующие."""
-    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read() + VAULT_TOOLS
     for s in ("window.vaultGaImport", "window.vaultGaApply", "_gaScore", "_gaNorm", "multiple",
               "⤓ Из Google Authenticator", "уже есть в", "Новая запись"):
         assert s in h, s
@@ -101,7 +104,7 @@ def test_no_inline_secret_lookalikes():
     rx = re.compile(r'\b(?:password|passwd|secret|token|api_key)\s*[=:]\s*["\'][^"\']{8,}["\']', re.I)
     allow = ("placeholder", "example", "your_", "redacted", "xxx", "os.environ", "getenv", "dummy", "fake", "test")
     d = os.path.dirname(os.path.abspath(__file__))
-    for name in ("miniapp.html", "dashboard.py"):
+    for name in ("miniapp.html", "dashboard.py", "miniapp_vault_tools.js"):
         bad = [i for i, l in enumerate(open(os.path.join(d, name), encoding="utf-8"), 1)
                if rx.search(l) and not any(a in l.lower() for a in allow)]
         assert not bad, f"{name}: строки {bad}"
@@ -109,13 +112,13 @@ def test_no_inline_secret_lookalikes():
 
 def test_codes_screen_no_hint():
     """Подпись «Нажми на код — скопируется…» под кодами убрана по просьбе."""
-    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read() + VAULT_TOOLS
     assert "Нажми на код" not in h
 
 
 def test_totp_manage_menu():
     """⋯ у кода на экране 🔢: открыть запись / убрать 2FA (пустую запись — удалить целиком)."""
-    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read() + VAULT_TOOLS
     for s in ("TOTPMANAGE v1", "window._totpMenu", "async function _totpRemove", "🗑 Убрать 2FA", "✏️ Открыть запись",
               "Удалить запись целиком?", "⋯ открывает запись или убирает 2FA", "x.it.id);"):
         assert s in h, s
@@ -123,7 +126,7 @@ def test_totp_manage_menu():
 
 def test_totp_form_no_caption():
     """Под полем «Ключ 2FA» нет подписи «Сейчас код… сверь с сайтом» — только ошибка при кривом ключе."""
-    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read() + VAULT_TOOLS
     assert "сверь с сайтом" not in h and "QR со страницы включения 2FA или ключ вручную" not in h
     assert "Не похоже на ключ 2FA" in h
 
@@ -131,7 +134,7 @@ def test_totp_form_no_caption():
 def test_totp_add_by_qr():
     """«📷 Добавить по QR» на экране кодов — как в Google Authenticator: QR со страницы включения 2FA (камера,
     скриншот или ключ вручную) → код сразу на экране, ключ сохраняется в найденную запись или новую."""
-    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read()
+    h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read() + VAULT_TOOLS
     for s in ("TOTPADD v1", "window.vaultTotpAdd", "function _totpAddText", "function _totpAddKey",
               'onclick="vaultTotpAdd()">📷 Добавить по QR', "📷 Новый код 2FA", "💾 Сохранить", "class=\"ga-name\"",
               "window._gaNameSync", "✅ Ключ 2FA добавлен в запись", "✅ Сохранено новой записью",

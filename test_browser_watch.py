@@ -4,6 +4,7 @@ import concurrent.futures
 import contextvars
 import importlib.util
 import math
+import os
 import sys
 import types
 from pathlib import Path
@@ -12,13 +13,27 @@ import pytest
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 
+import android_app_api
 import browser_watch as B
 
 
 @pytest.fixture
 def W(tmp_path):
-    candidates = [Path('/root/telegram_bot/watch_core.py'), Path(__file__).parent.parent / 'telegram-bot/watch_core.py']
-    path = next((p for p in candidates if p.exists()), None)
+    root = Path(__file__).resolve().parent.parent
+    configured = os.environ.get("NPCORE_BOT_DIR")
+    dirs = [Path(configured)] if configured else [
+        root / "telegram_bot", root / "telegram-bot", Path("/root/telegram_bot")
+    ]
+    path = None
+    for directory in dirs:
+        candidate = directory / "watch_core.py"
+        try:
+            if candidate.is_file():
+                path = candidate
+                break
+        except PermissionError:
+            if configured:
+                raise
     assert path, 'watch_core.py is required alongside dashboard'
     spec = importlib.util.spec_from_file_location('browser_test_core', path)
     core = importlib.util.module_from_spec(spec)
@@ -194,7 +209,7 @@ def client(W, monkeypatch):
     app = FastAPI()
     widget = types.SimpleNamespace(native_route=lambda *_: False)
     monkeypatch.setitem(sys.modules, 'android_widget', widget)
-    ns = {'app': app, 'browser_watch': B, 'Request': Request, 'HTTPException': HTTPException,
+    ns = {'app': app, 'android_app_api': android_app_api, 'browser_watch': B, 'Request': Request, 'HTTPException': HTTPException,
           '_watch': lambda: W, '_ADMIN_USER_ID': 1, '_VK_ADMIN_ID': 10,
           '_REQ_UID': contextvars.ContextVar('test_browser_uid'), '_OWNER_ONLY_PREFIXES': ('/api/system',),
           '_verify_init_data': lambda s: {'owner': 1, 'guest': 2}.get(s),
