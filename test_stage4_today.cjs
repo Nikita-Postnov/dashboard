@@ -61,3 +61,63 @@ test('deadline shortcut opens the existing editor directly and rejects stale or 
    assert.deepEqual(calls,[[4,true]],'A different profile must not open the editor');
  }finally{dom.window.close();}
 });
+
+test('Today filters use Moscow date boundaries, preserve overdue and refresh without writes',()=>{
+ const {dom,w}=setup();try{
+   w.currentTab='today';
+   const now=Date.parse('2026-12-25T18:00:00Z');w.Date.now=()=>now;
+   const ts=value=>Date.parse(value)/1000;
+   const box=w.document.getElementById('today-list');
+   w.escHtml=s=>String(s);w._todayHuman=x=>x;w._todayFxData=null;w._ratesLine=()=>'';w._noteAttachPreview=()=>'';w._todayCardBody=s=>String(s);
+   w.fetch=()=>{throw Error('Filter must never make API requests');};
+   w.eval(section('function _patchTodayCardChildren(','async function loadToday()')+section('function _renderToday(d)','function _todayHuman('));
+   const todos=[
+     {id:1,text:'Overdue',deadline_at:ts('2026-12-25T17:59:59Z'),priority:'high'},
+     {id:2,text:'Tonight',deadline_at:ts('2026-12-25T20:59:59Z')},
+     {id:3,text:'Tomorrow',deadline_at:ts('2026-12-25T21:00:00Z'),priority:'high'},
+     {id:4,text:'Without deadline',deadline_at:null},
+     {id:5,text:'Important without deadline',priority:'high'},
+     {id:6,text:'Exactly now',deadline_at:ts('2026-12-25T18:00:00Z')}
+   ];
+   const render=(items)=>{w._patchTodayDOM(box,w._renderToday({date:'2026-12-25',todos:items,reminders:[{id:1,text:'Reminder'}]}));w.NPTodayTasks.apply(box,w._todayIdentity());};
+   const group=()=>box.querySelector('[data-workspace-block="todos"]');
+   const chip=value=>group().querySelector('[data-today-task-filter="'+value+'"]');
+   const counts=()=>['all','today','high','none'].map(k=>chip(k).querySelector('span').textContent);
+   render(todos);
+   assert.deepEqual(counts(),['5','2','2','2']);
+   assert.equal(group().dataset.todayTaskMode,'all');
+   assert.equal(chip('all').getAttribute('aria-pressed'),'true');
+   assert.equal(group().querySelectorAll('[data-today-task-due]').length,2);
+   const overdue=box.querySelector('[data-workspace-block="overdue"]');
+   assert.match(overdue.textContent,/Overdue/);assert.equal(overdue.querySelector('.today-task-filter'),null);
+   const reminder=box.querySelector('[data-workspace-block="reminders"]');
+   const toolbar=group().querySelector('.today-task-filter');
+   const tonight=group().querySelector('[onclick="showTab(\'todos\',2)"]');
+   tonight.dataset.localState='expanded';
+   chip('today').focus();w.NPTodayTasks.choose(chip('today'));
+   assert.equal(group().dataset.todayTaskMode,'today');
+   assert.match(group().querySelector('.today-task-filter-status').textContent,/2 из 5/);
+   render(todos.filter(x=>x.id!==4));
+   assert.equal(group().querySelector('.today-task-filter'),toolbar);
+   assert.equal(w.document.activeElement,chip('today'));
+   assert.equal(group().querySelector('[onclick="showTab(\'todos\',2)"]'),tonight);
+   assert.equal(tonight.dataset.localState,'expanded');
+   assert.equal(box.querySelector('[data-workspace-block="overdue"]'),overdue);
+   assert.equal(box.querySelector('[data-workspace-block="reminders"]'),reminder);
+   assert.deepEqual(counts(),['4','2','2','1']);
+   w.NPTodayTasks.choose(chip('high'));
+   assert.equal(group().dataset.todayTaskMode,'high');
+   render(todos.filter(x=>x.id===2||x.id===6));
+   assert.match(group().querySelector('.today-task-filter-status').textContent,/Нет задач по фильтру/);
+   // No action from a stale account, hidden section or modal.
+   w.Telegram.WebApp.initDataUnsafe.user.id=22;
+   w.NPTodayTasks.choose(chip('none'));assert.equal(group().dataset.todayTaskMode,'high');
+   render(todos);assert.equal(group().dataset.todayTaskMode,'all');
+   group().hidden=true;w.NPTodayTasks.choose(chip('none'));assert.equal(group().dataset.todayTaskMode,'all');group().hidden=false;
+   w.document.getElementById('qc-overlay').classList.add('modal-overlay','show');
+   w.NPTodayTasks.choose(chip('none'));assert.equal(group().dataset.todayTaskMode,'all');
+   w.document.getElementById('qc-overlay').classList.remove('show');
+   w.NPTodayTasks.choose(chip('none'));assert.equal(group().dataset.todayTaskMode,'none');
+   w.NPTodayTasks.choose(chip('all'));assert.equal(group().dataset.todayTaskMode,'all');
+ }finally{dom.window.close();}
+});

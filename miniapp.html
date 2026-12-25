@@ -645,6 +645,18 @@ html.npcore-android-compact #checks-list input { min-width:0; }
 }
 
 .today-sec-hd { font-size: 14px; font-weight: 500; opacity: 0.7; margin-bottom: 8px; }
+/* The Today task filters never change the separate overdue block or records. */
+#today-list .today-task-filter{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin:0 0 8px}
+#today-list .today-task-filter[hidden]{display:none!important}
+#npcore-miniapp body #today-list .today-task-filter button{--np-control-padding:6px 5px;min-height:44px;min-width:0;text-align:center;overflow-wrap:anywhere}
+#today-list .today-task-filter button span{display:inline-block;font-variant-numeric:tabular-nums;opacity:.8}
+#today-list .today-task-filter-status{font-size:12px;color:var(--hint);margin:0 0 8px}
+#today-list .today-task-filter-status:empty{display:none}
+#today-list [data-workspace-block="todos"][data-today-task-mode="today"]>.today-card:not([data-today-task-due]),
+#today-list [data-workspace-block="todos"][data-today-task-mode="high"]>.today-card:not([data-today-task-high]),
+#today-list [data-workspace-block="todos"][data-today-task-mode="none"]>.today-card:not([data-today-task-none]){display:none!important}
+@media(max-width:600px){#today-list .today-task-filter{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
 .today-card { background: var(--secondary); border-radius: 10px; padding: 11px 13px; margin-bottom: 7px;
   cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .today-card .text { flex: 1; min-width: 0; font-size: 14px; line-height: 1.4; word-break: break-word; overflow-wrap: anywhere; white-space: pre-line; }
@@ -821,6 +833,10 @@ html.npcore-android-compact #checks-list input { min-width:0; }
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
   box-shadow: 0 4px 20px rgba(0,0,0,0.4); transition: bottom 0.25s ease; font-size: 14px; }
 #sel-bar.show { bottom: 16px; }
+/* Wrapped action rows can be taller than a fixed negative bottom offset.
+   Hidden overlays must not participate in hit testing on mobile. */
+#sel-bar:not(.show),#undo-bar:not(.show){display:none!important;visibility:hidden!important;pointer-events:none!important}
+
 #sel-count { font-weight: 600; white-space: nowrap; }
 .vc-bar { margin: 6px 0 10px; display: flex; }
 .vc-btn { background: rgba(122,92,255,0.14); color: var(--btn); border: 1px solid var(--btn);
@@ -12977,11 +12993,15 @@ function _patchTodayCardChildren(oldSection, newSection) {
   const old=Array.from(oldSection.children),used=new Set();
   const result=Array.from(newSection.children).map(wanted=>{
     const key=wanted.matches('.today-card') && wanted.getAttribute('onclick');
+    const filterPart=wanted.matches('.today-task-filter,.today-task-filter-status');
     const source=wanted.outerHTML;
-    const prev=old.find(node=>!used.has(node) && (key ? node.matches('.today-card')&&node.getAttribute('onclick')===key : !node.matches('.today-card')&&node.outerHTML===source));
+    const prev=old.find(node=>!used.has(node) && (key ? node.matches('.today-card')&&node.getAttribute('onclick')===key :
+      !node.matches('.today-card')&&(filterPart?(node._npcoreFilterSource||node.outerHTML):node.outerHTML)===source));
     if(prev)used.add(prev);
-    const node=prev && (key ? (prev._npcoreCardSource || prev.outerHTML)===source : prev.outerHTML===source) ? prev : wanted;
+    const node=prev && (key ? (prev._npcoreCardSource || prev.outerHTML)===source :
+      (filterPart?(prev._npcoreFilterSource||prev.outerHTML):prev.outerHTML)===source) ? prev : wanted;
     if(key)node._npcoreCardSource=source;
+    if(filterPart)node._npcoreFilterSource=source;
     return node;
   });
   const retained=new Set(result);
@@ -13069,11 +13089,55 @@ function _todaySharedWidgetBoot() {
 }
 var _todayLoadSequence = 0;
 function _todayIdentity() { return String(window.Telegram?.WebApp?.initDataUnsafe?.user?.id || '') + ':' + String(window.NPCoreAndroidUid || ''); }
+// Account-scoped session-only filters. No API calls, storage or task mutations.
+window.NPTodayTasks = (function(){
+  const modes=['all','today','high','none'];
+  let owner=null,mode='all',ready=false;
+  const section=box=>box?.querySelector('[data-workspace-block="todos"]');
+  function prepare(box,identity){
+    if(identity===owner)return;
+    owner=identity;mode='all';ready=false;
+    const el=section(box);
+    if(el){delete el.dataset.todayTaskMode;const controls=el.querySelector('.today-task-filter');if(controls)controls.hidden=true;}
+  }
+  function apply(box,identity){
+    if(identity!==_todayIdentity())return;
+    prepare(box,identity);
+    ready=true;
+    const el=section(box),controls=el?.querySelector('.today-task-filter'),status=el?.querySelector('.today-task-filter-status');
+    if(!controls||!status)return;
+    if(!controls._npcoreFilterSource)controls._npcoreFilterSource=controls.outerHTML;
+    if(!status._npcoreFilterSource)status._npcoreFilterSource=status.outerHTML;
+    const cards=Array.from(el.querySelectorAll(':scope > .today-card'));
+    const matches=(card,value)=>value==='all'||card.hasAttribute('data-today-task-'+({today:'due',high:'high',none:'none'}[value]));
+    if(el.dataset.todayTaskMode!==mode)el.dataset.todayTaskMode=mode;
+    for(const button of controls.querySelectorAll('button[data-today-task-filter]')){
+      const value=button.dataset.todayTaskFilter,selected=String(value===mode);
+      if(button.getAttribute('aria-pressed')!==selected)button.setAttribute('aria-pressed',selected);
+      const count=button.querySelector('span'),text=String(cards.filter(c=>matches(c,value)).length);
+      if(count&&count.textContent!==text)count.textContent=text;
+    }
+    const shown=cards.filter(c=>matches(c,mode)).length;
+    const caption=mode==='all'?'':shown?'Показано '+shown+' из '+cards.length+' · просроченные отдельно':'Нет задач по фильтру · просроченные отдельно';
+    if(status.textContent!==caption)status.textContent=caption;
+    if(controls.hidden)controls.hidden=false;
+  }
+  function choose(button){
+    const value=button?.dataset.todayTaskFilter, box=document.getElementById('today-list'),el=section(box);
+    if(!ready||window._selMode||owner!==_todayIdentity()||!modes.includes(value)||!button.isConnected||!el||
+      !el.querySelector('.today-task-filter')?.contains(button)||el.hidden||
+      (typeof currentTab!=='undefined'&&currentTab!=='today')||document.querySelector('.modal-overlay.show,.workspace-sheet,dialog[open]'))return;
+    mode=value;apply(box,owner);
+  }
+  return {prepare,apply,choose};
+})();
+
 async function loadToday() {
   const sequence = ++_todayLoadSequence, owner = _todayIdentity();
   _todaySharedWidgetBoot();
   var box = document.getElementById('today-list');
   if (!box) return;
+  window.NPTodayTasks?.prepare(box,owner);
   if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.today-sec,.empty')) box.innerHTML = '<div class="loading">Загрузка...</div>';
   var fxSequence = ++_todayFxSequence;
   try {
@@ -13103,6 +13167,7 @@ async function loadToday() {
         }
       }
     }
+    window.NPTodayTasks?.apply(box,owner);
     window.NPWorkspace?.applyToday();
     // Постнов Никита
     // Восстанавливаем блок сразу, а не через секундный интервал.
@@ -13334,12 +13399,26 @@ function _wxForecastHtml(w) {
   // Задачи (невыполненные)
   var overdue = todos.filter(t => Number(t.deadline_at) > 0 && Number(t.deadline_at)*1000 < _nowMs);
   var lateIds = new Set(overdue.map(t => t.id));
+  // Dates follow the Moscow time convention already used for task deadlines.
+  const dayMs=86400000,offset=10800000,dayStart=Math.floor((_nowMs+offset)/dayMs)*dayMs-offset;
+  const dayEnd=dayStart+dayMs;
+  const todayTaskFilters=[['all','Все'],['today','Срок сегодня'],['high','Важные'],['none','Без срока']];
   for (const [key,label,items] of [['overdue','⚠ Просроченные задачи',overdue],['todos','✅ Задачи',todos.filter(t=>!lateIds.has(t.id))]]) {
     if (!items.length) continue;
     html += '<div class="today-sec" data-workspace-block="' + key + '"><div class="today-sec-hd">' + label + ' (' + items.length + ')</div>';
+    if(key==='todos'){
+      html+='<div class="today-task-filter" role="group" aria-label="Фильтры задач на сегодня" hidden>'+
+        todayTaskFilters.map(([value,name])=>'<button type="button" aria-pressed="false" data-today-task-filter="'+value+'" onclick="NPTodayTasks.choose(this)">'+name+' (<span></span>)</button>').join('')+
+        '</div><p class="today-task-filter-status" role="status"></p>';
+    }
     html += items.map(function(t) {
       var pr = t.priority === 'high' ? '\ud83d\udd34 ' : (t.priority === 'low' ? '\ud83d\udfe2 ' : '');
-      return '<div class="today-card" onclick="showTab(\'todos\',' + t.id + ')">' +
+      const due=Number(t.deadline_at)*1000,hasDue=Number.isFinite(due)&&due>0;
+      const flags=key==='todos'?
+        (hasDue&&due>=dayStart&&due<dayEnd?' data-today-task-due':'')+
+        (t.priority==='high'?' data-today-task-high':'')+
+        (!hasDue?' data-today-task-none':''):'';
+      return '<div class="today-card"'+flags+' onclick="showTab(\'todos\',' + t.id + ')">' +
         _todayCardBody(String(t.text || ''), pr, window.NPRecords?.taskMeta(t) || '', _noteAttachPreview(t, '/api/todos')) +
         '<button class="today-act" title="Сделано" ' +
           'onclick="event.stopPropagation();todayDoneTodo(' + t.id + ')">\u2705</button>' +
@@ -13486,7 +13565,11 @@ function showTab(tab, focusId) {
   _clearCardFocus();
   try { window.dispatchEvent(new Event('scroll')); } catch (e) {}
   window.NPBackNavigation?.visit(tab);
-  if (currentTab !== tab) window._npActiveScrollCleanup?.();
+  if (currentTab !== tab) {
+    window._npActiveScrollCleanup?.();
+    if(window._lpTimer){clearTimeout(window._lpTimer);window._lpTimer=null;}
+    if(window._selMode)window.exitSelMode?.();
+  }
   currentTab = tab;
   document.body.dataset.npView = tab;
   window.NPMiniappNext?.onTab(tab);
