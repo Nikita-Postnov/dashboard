@@ -1121,6 +1121,68 @@ html.npcore-android-compact #checks-list input { min-width:0; }
 #npcore-miniapp body #qadd-ov.kb-open .modal {
   max-height:calc(var(--np-visible-height,100dvh) - 8px);margin:0;
 }
+/* Manual editors keep the familiar desktop layout, while the mobile
+   scrollport and its action row stay inside the visible keyboard viewport.
+   Keep the existing direct children, including the fullscreen note editor. */
+@media (max-width:600px) {
+  #npcore-miniapp body :is(#qc-overlay,#modal-overlay,#rec-overlay) {
+    padding:8px;align-items:flex-end;box-sizing:border-box;
+  }
+  #npcore-miniapp body :is(#qc-overlay,#modal-overlay,#rec-overlay) .modal:not(.qc-fs) {
+    max-width:100%;max-height:calc(100dvh - 16px);box-sizing:border-box;
+    padding:12px 12px 0;scroll-padding-bottom:72px;
+  }
+  #npcore-miniapp body #qc-overlay .modal.qc-fs {padding-bottom:0;scroll-padding-bottom:72px;box-sizing:border-box;}
+  #npcore-miniapp body :is(#modal-overlay,#rec-overlay) .modal textarea {min-height:100px;}
+  #npcore-miniapp body #rec-f-multi > div {
+    display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;
+  }
+  #npcore-miniapp body #rec-f-multi > div > label {
+    display:flex!important;align-items:center;justify-content:center;gap:4px!important;
+    box-sizing:border-box;min-height:44px;margin:0!important;padding:4px;
+    background:var(--bg);border:1px solid var(--border);border-radius:8px;
+    color:var(--text);font-size:13px;
+  }
+  #npcore-miniapp body #rec-f-multi > div > label:has(input:checked) {border-color:var(--btn);}
+  #npcore-miniapp body #rec-f-multi input[type=checkbox] {width:18px!important;height:18px;flex:none;}
+  #npcore-miniapp body :is(#qc-overlay,#modal-overlay,#rec-overlay) .np-editor-actions {
+    position:sticky;bottom:0;z-index:3;flex:0 0 auto;
+    margin:10px 0 0!important;padding:8px 0 max(4px,env(safe-area-inset-bottom));
+    background:var(--secondary);border-top:1px solid var(--border);
+  }
+  #npcore-miniapp body :is(#qc-overlay,#modal-overlay,#rec-overlay) .np-editor-actions > button {
+    flex:1 1 0!important;min-width:0;min-height:44px;
+  }
+  #npcore-miniapp body :is(#qc-overlay,#modal-overlay,#rec-overlay) .np-editor-actions > .btn-primary {
+    flex:2 1 0!important;
+  }
+}
+#npcore-miniapp body :is(#qc-overlay,#modal-overlay,#rec-overlay).kb-open {
+  top:var(--np-visible-top,0px);bottom:auto;align-items:flex-start;
+  box-sizing:border-box;padding:4px 8px;overflow:hidden;
+}
+#npcore-miniapp body :is(#qc-overlay,#modal-overlay,#rec-overlay).kb-open .modal:not(.qc-fs) {
+  max-height:calc(var(--np-visible-height,100dvh) - 8px);box-sizing:border-box;
+  margin:0;padding:10px 10px 0;scroll-padding-bottom:64px;
+}
+#npcore-miniapp body :is(#qc-overlay,#modal-overlay,#rec-overlay).kb-open .np-editor-actions {
+  position:sticky;bottom:0;z-index:3;flex:0 0 auto;
+  margin:8px 0 0!important;padding:4px 0;
+  background:var(--secondary);border-top:1px solid var(--border);
+}
+#npcore-miniapp body :is(#qc-overlay,#modal-overlay,#rec-overlay).kb-open .np-editor-actions > button {
+  flex:1 1 0!important;min-width:0;min-height:44px;
+}
+#npcore-miniapp body :is(#qc-overlay,#modal-overlay,#rec-overlay).kb-open .np-editor-actions > .btn-primary {
+  flex:2 1 0!important;
+}
+#npcore-miniapp body #qc-overlay.kb-open .modal.qc-fs {
+  position:absolute;inset:0;height:var(--np-visible-height,100dvh);
+  max-height:var(--np-visible-height,100dvh);margin:0;box-sizing:border-box;
+  padding:8px 10px 0;scroll-padding-bottom:64px;flex-wrap:nowrap!important;
+}
+#npcore-miniapp body #qc-overlay .modal.qc-fs .np-editor-actions {flex-shrink:0;}
+#npcore-miniapp body #qc-overlay.kb-open .modal.qc-fs > :not(#qc-text) {flex:0 0 auto;}
 #qadd-ov.kb-open .qadd-scroll-body {padding:8px;}
 #npcore-miniapp body #qadd-ov.kb-open .qadd-footer {padding:4px 8px;gap:4px;}
 
@@ -3526,8 +3588,8 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
       <label for="qc-deadline-wheel">Срок (МСК)</label><input id="qc-deadline" type="datetime-local" hidden style="display:none"><button type="button" id="qc-deadline-wheel" class="sys-btn" style="width:100%" aria-haspopup="dialog">Выбрать дату и время</button>
       <details id="qc-subtasks-details"><summary>Шаги</summary><textarea id="qc-subtasks" aria-label="Шаги задачи" placeholder="Каждый шаг с новой строки" rows="4"></textarea></details>
     </div>
-    <div style="display:flex; gap:8px; margin-top:12px; justify-content:flex-end">
-      <button onclick="qcCancel()">Отмена</button>
+    <div class="np-editor-actions" style="display:flex; gap:8px; margin-top:12px; justify-content:flex-end">
+      <button type="button" class="btn-secondary" onclick="qcCancel()">Отмена</button>
       <button id="qc-save" class="btn-primary" onmousedown="event.preventDefault()" onclick="qcSave()">Сохранить</button>
     </div>
   </div>
@@ -3727,8 +3789,8 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
         <div id="rem-attach-list"></div>
       </div>
     </details>
-    <div class="modal-buttons">
-      <button class="btn-secondary" onclick="closeModal()">Отмена</button>
+    <div class="modal-buttons np-editor-actions">
+      <button type="button" class="btn-secondary" onclick="closeModal()">Отмена</button>
       <button class="btn-primary" id="modal-save" onmousedown="event.preventDefault()" onclick="saveReminder()">Сохранить</button>
     </div>
   </div>
@@ -3778,6 +3840,21 @@ const tg = window.Telegram?.WebApp;
       t.style.height = '';
     }
   }
+  function keepManualFieldVisible(t) {
+    // The pinned row takes part of the visible modal height. Adjust only
+    // this modal, never the Today screen or another editor underneath it.
+    if (!t?.isConnected || document.activeElement !== t ||
+        !['INPUT','TEXTAREA','SELECT'].includes(t.tagName)) return false;
+    var modal=t.closest?.('#qc-overlay.show .modal,#modal-overlay.show .modal,#rec-overlay .modal');
+    var footer=modal?.querySelector('.np-editor-actions');
+    if (!footer || !modal.getClientRects().length || getComputedStyle(footer).position!=='sticky') return false;
+    var r=t.getBoundingClientRect(), mr=modal.getBoundingClientRect(), fr=footer.getBoundingClientRect();
+    var top=mr.top+8,bottom=Math.min(mr.bottom,fr.top)-8;
+    if (bottom<=top) return true;
+    if (r.height>bottom-top || r.top<top) modal.scrollTop+=r.top-top;
+    else if(r.bottom>bottom) modal.scrollTop+=r.bottom-bottom;
+    return true;
+  }
   // Клавиатуру ловим по высоте вьюпорта: focusout не срабатывает,
   // когда пользователь просто сворачивает клавиатуру, оставляя фокус в поле.
   if (window.visualViewport) {
@@ -3791,6 +3868,7 @@ const tg = window.Telegram?.WebApp;
       // Фокус сам по себе не означает открытую экранную клавиатуру:
       // на ПК он не должен менять положение модалки под указателем.
       setKb(kbOpen);
+      if (kbOpen) window.requestAnimationFrame?.(() => keepManualFieldVisible(document.activeElement));
       if (kbOpen === false) _vvBase = Math.max(_vvBase, h);
     });
   }
@@ -3804,6 +3882,7 @@ const tg = window.Telegram?.WebApp;
           // Скроллим САМО поле по центру: раньше уезжала вся модалка
           // (block:'start') и поле пряталось под клавиатурой.
           if (!t.isConnected || document.activeElement !== t) return;
+          if (keepManualFieldVisible(t)) return;
           var _r = t.getBoundingClientRect();
           var _vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
           if (_r.top < 8 || _r.bottom > _vh - 8) {
@@ -19628,7 +19707,7 @@ function recurringFieldsHTML(prefix) {
   const wopts = _REC_WD.map((w,i)=>`<option value="${i}">${w}</option>`).join('');
   const wchecks = _REC_WD.map((w,i)=>
     `<label style="display:inline-flex;align-items:center;gap:4px;margin:2px 6px 2px 0;font-weight:normal;">
-       <input type="checkbox" class="${prefix}-mwd" value="${i}" style="width:auto;margin:0;">${w}</label>`).join('');
+       <input type="checkbox" id="${prefix}-mwd-${i}" class="${prefix}-mwd" value="${i}" style="width:auto;margin:0;">${w}</label>`).join('');
   return `
     <label for="${prefix}-kind">Повторение</label>
     <select id="${prefix}-kind" onchange="onRecurringKindChange('${prefix}')">
@@ -19639,7 +19718,7 @@ function recurringFieldsHTML(prefix) {
       <option value="multi_weekly">Несколько дней недели</option>
       <option value="weekdays">По будням (Пн–Пт)</option>
     </select>
-    <div id="${prefix}-f-yearly" class="${prefix}-fields" style="display:flex;gap:8px;margin-top:8px;">
+    <div id="${prefix}-f-yearly" class="${prefix}-fields" style="display:none;gap:8px;margin-top:8px;">
       <div style="flex:1"><label>День</label>
         <input id="${prefix}-y-day" type="number" min="1" max="31" inputmode="numeric" placeholder="ДД"></div>
       <div style="flex:2"><label>Месяц</label>
@@ -19706,6 +19785,8 @@ function readRecurring(prefix) {
 
 // ── Модалка «повторяющееся напоминание» (вкладка Напоминания) ──
 function openRecurringModal() {
+  const overlay = document.getElementById('rec-overlay');
+  if (overlay.style.display === 'flex' && document.getElementById('rec-save')?.disabled) return;
   const inner = document.querySelector('#rec-overlay > div');
   inner.innerHTML = `
     <h3>🔁 Повторяющееся напоминание</h3>
@@ -19713,32 +19794,48 @@ function openRecurringModal() {
     <input id="rec-link-kind" type="hidden"><input id="rec-link-id" type="hidden"><input id="rec-link-key" type="hidden"><div id="rec-link-caption" class="meta"></div>
   <textarea id="rec-text" rows="4" placeholder="Напомнить себе о…"></textarea>
     ${recurringFieldsHTML('rec')}
-    <button type="button" onclick="closeRecurringModalToOnce()" style="margin-top:8px;background:var(--overlay);color:var(--text);border:none;padding:8px 12px;border-radius:8px;cursor:pointer;font-size:14px;">⏰ Сделать разовым…</button>
-    <div style="display:flex; gap:8px; margin-top:12px; justify-content:flex-end">
-      <button onclick="closeRecurringModal()">Отмена</button>
-      <button class="btn-primary" onclick="saveRecurring()">Создать</button>
+    <button type="button" id="rec-switch-once" onclick="closeRecurringModalToOnce()" style="margin-top:8px;background:var(--overlay);color:var(--text);border:none;padding:8px 12px;border-radius:8px;cursor:pointer;font-size:14px;">⏰ Сделать разовым…</button>
+    <div class="np-editor-actions" style="display:flex; gap:8px; margin-top:12px; justify-content:flex-end">
+      <button type="button" class="btn-secondary" id="rec-cancel" onclick="closeRecurringModal()">Отмена</button>
+      <button type="button" class="btn-primary" id="rec-save" onmousedown="event.preventDefault()" onclick="saveRecurring()">Создать</button>
     </div>`;
   document.getElementById('rec-overlay').style.display = 'flex'; window.NPWorkspace?.formOpened('rec-overlay');
   _kbReset();
   _focusField('rec-text');
 }
-function closeRecurringModal() {
+function closeRecurringModal(completed) {
+  if (completed !== true && document.getElementById('rec-save')?.disabled) return false;
   document.getElementById('rec-overlay').style.display = 'none';
+  return true;
 }
 async function saveRecurring() {
+  const overlay = document.getElementById('rec-overlay');
+  const save = document.getElementById('rec-save');
+  if (!save || save.disabled || overlay.style.display !== 'flex') return;
   const text = (document.getElementById('rec-text').value || '').trim();
   if (!text) { alert('Нет текста'); return; }
   const rec = readRecurring('rec');
   if (!rec) return;
+  const controls = Array.from(overlay.querySelectorAll('input,textarea,select,button')).map(el=>[el,el.disabled]);
+  const label=save.textContent;
+  controls.forEach(([el])=>el.disabled=true);
+  save.textContent='Создаю…';
   try {
     const res = await fetch('/api/reminders/recurring', {
       method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify(Object.assign({text, ...rec}, window.NPRecords?.reminderLink('rec') ? {link_to:window.NPRecords.reminderLink('rec')} : {})),
     });
     const j = await res.json();
-    if (j.ok) { closeRecurringModal(); (typeof toast==='function'?toast('🔁 Создано'):0); loadReminders(); }
-    else alert('Ошибка: ' + (j.error||'?'));
+    if (res.ok && j.ok === true) {
+      closeRecurringModal(true);
+      if (typeof toast==='function') toast(j.queued ? 'Сохранено на устройстве · ждёт отправки' : '🔁 Создано');
+      loadReminders();
+    } else alert('Ошибка: ' + (j.error||j.detail||'?'));
   } catch(e) { alert('Сбой: '+e); }
+  finally {
+    controls.forEach(([el,disabled])=>{if(el.isConnected)el.disabled=disabled;});
+    if(save.isConnected)save.textContent=label;
+  }
 }
 
 // Расширённая convert-модалка: радио разовое/повторяющееся.
@@ -19825,7 +19922,7 @@ function closeRecurringModalToOnce() {
   var _link = window.NPRecords?.reminderLink('rec');
   var _t = '';
   try { _t = (document.getElementById('rec-text').value || '').trim(); } catch (e) {}
-  closeRecurringModal();
+  if (!closeRecurringModal()) return;
   openCreateModal();
   window.NPRecords?.setReminderLink('rem', _link);
   if (_t) {

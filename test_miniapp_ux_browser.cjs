@@ -158,6 +158,75 @@ const fs = require('node:fs');
     assert.equal(await layout.evaluate(()=>document.activeElement===document.querySelector('#qadd-examples summary')),true);
     await layout.keyboard.press('Shift+Tab');
     assert.equal(await layout.evaluate(()=>document.activeElement.id),'qadd-go');
+    // The three manual editors use their actual markup, including the
+    // generated recurrence form and fullscreen note mode.
+    const manualStart=source.indexOf('const _REC_WD =');
+    const manualEnd=source.indexOf('// Расширённая convert-модалка',manualStart);
+    assert.ok(manualStart>0&&manualEnd>manualStart);
+    await layout.evaluate(code=>{
+      document.getElementById('qadd-ov').classList.remove('show');
+      window._kbReset=()=>{};window._focusField=id=>document.getElementById(id).focus();
+      // This layout fixture deliberately omits the app's network/parser
+      // boot scripts; a reminder's normal blur hook is therefore inert.
+      window._remSmartApply=()=>{};window._remSmartPreview=()=>{};
+      window.eval(code);
+    },source.slice(manualStart,manualEnd));
+    for(const width of [320,360,400,768]){
+      for(const editor of ['qc-overlay','modal-overlay','rec-overlay','qc-fullscreen']){
+        await layout.setViewportSize({width,height:800});
+        const fullscreen=editor==='qc-fullscreen',id=fullscreen?'qc-overlay':editor;
+        const field=editor==='modal-overlay'?'rem-text':editor==='rec-overlay'?'rec-text':'qc-text';
+        const save=editor==='modal-overlay'?'modal-save':editor==='rec-overlay'?'rec-save':'qc-save';
+        await layout.evaluate(({id,fullscreen,field})=>{
+          for(const name of ['qc-overlay','modal-overlay','rec-overlay']){
+            const node=document.getElementById(name);node.classList.remove('show','kb-open');node.style.display='';
+          }
+          document.querySelector('#qc-overlay .modal').classList.toggle('qc-fs',fullscreen);
+          if(id==='rec-overlay'){
+            window.openRecurringModal();
+            document.getElementById('rec-kind').value='multi_weekly';window.onRecurringKindChange('rec');
+          }else{
+            document.getElementById(id).classList.add('show');
+            if(id==='qc-overlay'){
+              for(const key of ['qc-tags-wrap','qc-attach-sec','qc-list-wrap','qc-planning']) {
+                const target=document.getElementById(key);target.style.display='';target.hidden=false;
+              }
+              document.getElementById('qc-subtasks-details').open=true;
+            }
+            if(id==='modal-overlay')document.getElementById('rem-more-options').open=true;
+          }
+          const target=document.getElementById(field);target.value='Синтетический текст';target.focus();
+        },{id,fullscreen,field});
+        await layout.setViewportSize({width,height:300});
+        await layout.waitForFunction(id=>document.getElementById(id).classList.contains('kb-open'),id);
+        await layout.waitForFunction(({id,field})=>{
+          const el=document.getElementById(field),modal=document.querySelector('#'+id+' .modal'),footer=modal.querySelector('.np-editor-actions');
+          const r=el.getBoundingClientRect(),m=modal.getBoundingClientRect(),f=footer.getBoundingClientRect();
+          return r.top>=m.top-1&&r.bottom<=f.top+1;
+        },{id,field});
+        const metrics=await layout.evaluate(({id,save})=>{
+          const modal=document.querySelector('#'+id+' .modal'),button=document.getElementById(save);
+          modal.scrollTop=0;const first=button.getBoundingClientRect();
+          modal.scrollTop=modal.scrollHeight;const last=button.getBoundingClientRect(),footer=modal.querySelector('.np-editor-actions').getBoundingClientRect();
+          return {first:[first.top,first.bottom],last:[last.top,last.bottom,last.left,last.right,last.height],footer:[footer.top,footer.bottom],viewport:visualViewport.height,screen:document.documentElement.clientWidth,scroll:modal.scrollHeight>modal.clientHeight};
+        },{id,save});
+        assert.ok(metrics.scroll,'Fixture must need scrolling '+editor+' '+width);
+        assert.ok(metrics.first[0]>=0&&metrics.first[1]<=metrics.viewport+1,'Save must start visible: '+editor+' '+width+' '+JSON.stringify(metrics));
+        assert.ok(metrics.last[0]>=0&&metrics.last[1]<=metrics.viewport+1&&metrics.last[2]>=0&&metrics.last[3]<=metrics.screen+1&&metrics.last[4]>=44,'Save must stay reachable: '+editor+' '+width+' '+JSON.stringify(metrics));
+        await layout.locator('#'+save).evaluate(node=>{node.onclick=()=>window.manualClicked=true;});
+        await layout.evaluate(()=>window.manualClicked=false);
+        await layout.locator('#'+save).click();
+        assert.equal(await layout.evaluate(()=>window.manualClicked),true,'Save tap works: '+editor+' '+width);
+        await layout.setViewportSize({width,height:800});
+      }
+    }
+    await layout.setViewportSize({width:1280,height:800});
+    await layout.evaluate(()=>{
+      document.getElementById('rec-overlay').style.display='none';
+      document.getElementById('qc-overlay').classList.add('show');
+      document.querySelector('#qc-overlay .modal').classList.remove('qc-fs');
+    });
+    await layout.waitForFunction(()=>getComputedStyle(document.querySelector('#qc-overlay .np-editor-actions')).position!=='sticky');
     assert.deepEqual(layoutErrors,[]);
     await layout.close();
     console.log('UX_BROWSER_PASS');
