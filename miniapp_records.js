@@ -113,16 +113,92 @@
       try {localStorage.setItem('todos_plan_sort','manual');} catch(_) {}
       await window.loadTodos();
       // A slow save must not pull focus or scroll away from newly opened content.
-      if ((typeof currentTab!=='undefined' && currentTab!=='todos') || document.activeElement?.matches('input,textarea,[contenteditable="true"]')) return;
+      if ((typeof currentTab!=='undefined' && currentTab!=='todos') || document.activeElement?.matches('input,textarea,[contenteditable="true"]') ||
+          document.querySelector('.workspace-sheet,.modal-overlay.show,dialog[open]')) return;
       const card=$('todo-'+id);
       const preferred=card?.querySelector('.todo-move[data-direction="'+direction+'"]');
-      const focus=preferred && !preferred.disabled?preferred:card?.querySelector('.todo-move:not(:disabled)');
+      const visible=node=>node&&!node.disabled&&getComputedStyle(node).display!=='none';
+      const other=card?.querySelector('.todo-move:not(:disabled)'),more=card?.querySelector('.todo-more-button');
+      const focus=visible(preferred)?preferred:visible(other)?other:visible(more)?more:null;
       if(focus)focus.focus({preventScroll:true});
       else if(card){card.tabIndex=-1;card.focus({preventScroll:true});}
       card?.scrollIntoView?.({block:'nearest',behavior:'smooth'});
     } catch(error) {notify(error.message);await window.loadTodos();}
     finally {movingTask=false;}
   };
+
+  // The compact menu reuses the same actions as the visible desktop row.
+  // Validate the active profile and live card each time an action is chosen.
+  R.openTodoActions=function(id){
+    if(!Number.isSafeInteger(id)||id<1||window._selMode||
+       (typeof currentTab!=='undefined'&&currentTab!=='todos')||
+       document.querySelector('.modal-overlay.show,.workspace-sheet,dialog[open],#np-task-wheel:not([hidden]),#rec-overlay[style*="display: flex"]'))return;
+    const identity=()=>String(window.Telegram?.WebApp?.initDataUnsafe?.user?.id||'')+':'+String(window.NPCoreAndroidUid||'');
+    const owner=identity();
+    function current(){
+      if(owner===':'||owner!==identity()||window._selMode||
+         (typeof currentTab!=='undefined'&&currentTab!=='todos'))return null;
+      const card=$('todo-'+id),item=(window._todosCache||[]).find(t=>Number(t.id)===id);
+      return card?.isConnected&&card.closest('#todos-list')&&item?{card,item}:null;
+    }
+    if(!current())return;
+    const box=sheet('Действия задачи №'+id),overlay=box.parentElement;
+    overlay.classList.add('todo-actions-overlay');box.setAttribute('aria-label','Действия задачи №'+id);
+    const closeButton=box.querySelector('button');closeButton.classList.add('todo-menu-close');
+    function close(refocus){
+      overlay.remove();
+      if(refocus){const entry=current(),trigger=entry?.card.querySelector('.todo-more-button');if(trigger&&getComputedStyle(trigger).display!=='none')trigger.focus({preventScroll:true});}
+    }
+    closeButton.onclick=()=>close(true);
+    function canMove(entry,delta){
+      const target=entry?.card.querySelector('.todo-move[data-direction="'+delta+'"]');
+      return Boolean(target&&!target.disabled&&!movingTask&&!window.NPRecordQuick?.filtered('todo'));
+    }
+    const grid=document.createElement('div');grid.className='todo-action-menu';
+    const actions=[
+      ['up','↑ Вверх',()=>R.moveTask(id,-1),-1],
+      ['down','↓ Вниз',()=>R.moveTask(id,1),1],
+      ['history','🕘 История',()=>R.history('todo',id)],
+      ['links','🔗 Связанные записи',()=>R.open('todo',id)],
+      ['convert','↪ Перенести',()=>window.convertRecord?.('todo',id)],
+      ['copy','⎘ Копировать текст',entry=>window.copyNoteText?.(String(entry.item.text||''))],
+      ['delete','🗑 Удалить задачу',()=>window.delTodo?.(id)]
+    ];
+    for(const [key,label,action,direction] of actions){
+      const node=button(label,()=>{
+        if(!box.isConnected)return;
+        const live=current();
+        if(!live){close(false);notify('Задача сейчас недоступна');return;}
+        if(direction&&!canMove(live,direction)){node.disabled=true;notify('Перемещение сейчас недоступно');return;}
+        close(false);
+        try{Promise.resolve(action(live)).catch(error=>notify(error.message||'Не удалось выполнить действие'));}
+        catch(error){notify(error.message||'Не удалось выполнить действие');}
+      });
+      node.dataset.todoMenuAction=key;
+      if(direction)node.disabled=!canMove(current(),direction);
+      if(key==='delete')node.className='np-action-danger';
+      grid.append(node);
+    }
+    box.append(grid,closeButton);
+    overlay.addEventListener('keydown',event=>{
+      if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close(true);return;}
+      if(event.key==='Tab'){
+        const controls=[...box.querySelectorAll('button:not(:disabled)')],index=controls.indexOf(document.activeElement);
+        if(controls.length&&(event.shiftKey?index<=0:index===controls.length-1)){
+          event.preventDefault();controls[event.shiftKey?controls.length-1:0].focus();
+        }
+      }
+    });
+    overlay.addEventListener('click',event=>{if(event.target===overlay)close(true);});
+    closeButton.focus({preventScroll:true});
+  };
+  document.addEventListener('click',event=>{
+    const target=event.target?.closest?.('button[data-todo-more]');
+    if(!target||target.disabled||!target.closest('#todos-list'))return;
+    event.preventDefault();event.stopPropagation();
+    R.openTodoActions(Number(target.dataset.todoMore));
+  },true);
+  document.documentElement?.classList?.add('np-todo-menu-ready');
 
   function uuid() {
     if(window.crypto?.randomUUID)return crypto.randomUUID().replace(/-/g,'');
