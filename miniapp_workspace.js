@@ -428,7 +428,7 @@
   async function enqueueOnce(path,body,files,method,base) {
     if (!owned()) throw Error('Открыть Mini App заново');
     W.captureAll(); await W.persistFiles();
-    const contexts = {'/api/notes':['qadd-ov','qc-overlay','notes-list','qa-list','dev-list'],'/api/todos':['qadd-ov','qc-overlay','todos-list'],'/api/reminders':['qadd-ov','modal-overlay'],'/api/shop':['qadd-ov','shop-list'],'/api/expenses':['qadd-ov','exp-overlay','expenses-list'],'/api/subs':['subs-overlay','subs-list'],'/api/birthdays':['bday-overlay'],'/api/countdowns':['cd-box'],'/api/meters':['mtr-add-overlay'],'/api/watch':['watch-list'],'/api/words':['wd-ed-ov','words-list'],'/api/shared':['shared-list'],'/api/reminders/recurring':['rec-overlay']};
+    const contexts = {'/api/notes':['qadd-ov','qc-overlay','notes-list','qa-list','dev-list'],'/api/todos':['qadd-ov','qc-overlay','todos-list'],'/api/reminders':['qadd-ov','modal-overlay'],'/api/shop':['qadd-ov','shop-list'],'/api/expenses':['qadd-ov','exp-overlay','expenses-list'],'/api/subs':['subs-overlay','subs-list'],'/api/birthdays':['bday-overlay'],'/api/countdowns':['cd-box'],'/api/meters':['mtr-add-overlay'],'/api/watch':['watch-list'],'/api/words':['wd-ed-ov','words-list'],'/api/shared':['shared-list'],'/api/reminders/recurring':['qadd-ov','rec-overlay']};
     const allowed = method && method!=='POST' ? (path.startsWith('/api/shared/') ? ['shared-list'] : path.startsWith('/api/reminders/') ? ['modal-overlay'] : path.startsWith('/api/shop/') ? ['shop-edit-overlay'] : ['qc-overlay']) : path === '/api/records/with-attachments' ? ['qadd-ov','qc-overlay','modal-overlay'] : contexts[path] || (/^\/api\/shared\/\d+\/items$/.test(path) ? ['qadd-ov','shared-list'] : ['checks-list','checks2-list']);
     const source = allowed.map(id => $(id)).find(visible);
     const sourceContext = source?._workspaceContext, sourceFields = source ? JSON.stringify(fields(source)) : '';
@@ -1117,3 +1117,63 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded',init); else init();
 })();
 
+
+// Calendar-recurring QuickAdd drafts use the same validated creation API as
+// the standalone recurring reminder form, including durable offline receipts.
+window.NPQuickRecurring = (() => {
+  const kinds = {monthly:'Ежемесячно',daily:'Ежедневно',weekly:'Еженедельно',weekdays:'По будням',yearly:'Ежегодно'};
+  const weekdays = ['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье'];
+  const months = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
+  const validTime = v => typeof v === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v);
+  const number = (v,lo,hi) => Number.isInteger(v) && v>=lo && v<=hi;
+  function complete(item) {
+    const r=item.recurrence;
+    return !!r && Object.prototype.hasOwnProperty.call(kinds,r.kind) && validTime(r.hhmm) &&
+      (!(r.kind==='monthly'||r.kind==='yearly') || number(r.day,1,31)) &&
+      (r.kind!=='weekly'||number(r.weekday,0,6)) &&
+      (r.kind!=='yearly'||number(r.month,1,12) && r.day<=new Date(2024,r.month,0).getDate());
+  }
+  function set(i,key,value) {
+    const item=_qaItems[i];
+    if (!item || !item.recurrence || item.type!=='reminder') return;
+    if (key==='kind') {
+      if (value==='once') { _qaSet(i,'recurrence',null); return; }
+      if (!Object.prototype.hasOwnProperty.call(kinds,value)) return;
+      _qaSet(i,'recurrence',{kind:value,hhmm:item.recurrence.hhmm||null});
+    } else {
+      const updated={...item.recurrence,[key]:key==='hhmm'?value||null:value===''?null:Number(value)};
+      _qaSet(i,'recurrence',updated);
+    }
+  }
+  function markup(item,i,disabled) {
+    const r=item.recurrence;
+    const field=(key,label,options,lo,hi) => {
+      const id='qa-rec-'+key+'-'+i, action=' onchange="NPQuickRecurring.set('+i+',\''+key+'\',this.value)"';
+      if (options) return '<label for="'+id+'">'+label+'</label><select id="'+id+'"'+disabled+action+'><option value="">Выбрать</option>'+
+        options.map(([v,t])=>'<option value="'+v+'"'+(r[key]===v?' selected':'')+'>'+t+'</option>').join('')+'</select>';
+      const val=key==='hhmm'?(validTime(r[key])?r[key]:''):(number(r[key],lo,hi)?String(r[key]):'');
+      return '<label for="'+id+'">'+label+'</label><input id="'+id+'" type="'+(key==='hhmm'?'time':'number')+'" value="'+val+'"'+
+        (key==='hhmm'?'':' min="'+lo+'" max="'+hi+'" inputmode="numeric"')+disabled+action+'>';
+    };
+    return '<div class="qadd-destination"><label for="qa-rec-kind-'+i+'">🔁 Повторение</label><select id="qa-rec-kind-'+i+'"'+disabled+
+      ' onchange="NPQuickRecurring.set('+i+',\'kind\',this.value)"><option value="once">Однократно</option>'+
+      Object.entries(kinds).map(([v,label])=>'<option value="'+v+'"'+(r.kind===v?' selected':'')+'>'+label+'</option>').join('')+'</select>'+
+      (r.kind==='monthly'||r.kind==='yearly'?field('day','Число месяца (1–31)',null,1,31):'')+
+      (r.kind==='yearly'?field('month','Месяц',months.map((t,j)=>[j+1,t])):'')+
+      (r.kind==='weekly'?field('weekday','День недели',weekdays.map((t,j)=>[j,t])):'')+
+      field('hhmm','Время (МСК)',null)+
+      (!complete(item)?'<div class="qadd-note" role="status">Укажи расписание перед сохранением</div>':'')+
+      (r.kind==='monthly'&&r.day>28?'<div class="qadd-note">В коротком месяце — последний день</div>':'')+'</div>';
+  }
+  async function save(item,text) {
+    if (!complete(item)) throw Error('Укажи день и время повторения');
+    if ((item.files||[]).length||item.attachment_request_id) throw Error('Повторяющееся напоминание пока без вложений. Удали вложения или сохрани их отдельно.');
+    const r=item.recurrence, body={text,kind:r.kind,hhmm:r.hhmm,quick_recurrence:true};
+    if (r.kind==='daily') { body.kind='multi_weekly';body.weekdays=[0,1,2,3,4,5,6]; }
+    if (r.kind==='monthly'||r.kind==='yearly') body.day=r.day;
+    if (r.kind==='yearly') body.month=r.month;
+    if (r.kind==='weekly') body.weekday=r.weekday;
+    return _qaPost('/api/reminders/recurring',body);
+  }
+  return {markup,set,save,complete};
+})();

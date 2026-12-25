@@ -91,7 +91,7 @@ test('ordinary QuickAdd keeps the old request and never calls the planning endpo
   const s=fixture(()=>response({ok:true,ai:true,items:[{type:'note',text:'Текст'}]}));
   s.w.qaddOpen({autoVoice:false});s.input.value='Запиши текст';
   await s.w.qaddGo();assert.deepEqual(s.requests,[{url:'/api/quick_parse',
-    body:{text:'Запиши текст',source:'text',assistant_queries:true}}]);
+    body:{text:'Запиши текст',source:'text',recurrence_preview:true,assistant_queries:true}}]);
   assert.equal(s.panel.hidden,true);
 });
 test('provider ambiguity and network failure do not silently create a note in assistant mode',async()=>{

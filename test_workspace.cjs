@@ -195,7 +195,7 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
       if(path==='/miniapp/version')return json({v:'one'});
       if(path==='/api/fx')return json({ok:true,rates:{USD:80,EUR:90,RUB:1},names:{},date:'2026-10-10'});
       if(path==='/api/countdowns')return json({ok:true,items:[]});
-      if(path==='/api/quick_parse')throw Error('AI unavailable');
+      if(path==='/api/quick_parse'){if(server.quickParse)return json(server.quickParse);throw Error('AI unavailable');}
       if(path==='/api/subs')return json({ok:true,items:[]});
       if(path==='/api/expenses')return json({ok:true,days:[],categories:[],total:0});
       if(path==='/api/meters')return json({ok:true,meters:[]});
@@ -1313,6 +1313,23 @@ test('the actual ordinary reminder form queues offline even with null geo fields
 });
 test('own dictionary entry queues offline without expecting a server item in the local acknowledgement',async()=>{
  const f=await fixture();try{f.w.showTab('words');await f.w.loadWords();f.w.wdOwnOpen();await delay(10);f.type('wd-ed-w','слово');f.type('wd-ed-d','Моё определение');f.w.navigator.onLine=false;await f.w.wdOwnSave();assert.equal((await f.W.operations()).length,1);assert.equal(f.$('wd-ed-ov').classList.contains('show'),false);assert.equal(f.toasts.at(-1),'Сохранено на устройстве · ждёт отправки');}finally{await f.close();}
+});
+test('quick recurring reminder draft survives reopening and queues its calendar schedule offline',async()=>{
+ const server=state();server.quickParse={ok:true,direct:true,ai:false,items:[{type:'reminder',text:'Записаться',when:null,at_ts:null,recurrence:{kind:'monthly',day:null,hhmm:null}}]};
+ const f=await fixture({server});try{
+   f.w.qaddOpen({autoVoice:false});f.type('qadd-in','Напомни каждый месяц записаться');
+   await f.w.qaddGo();assert.equal(f.$('qa-rec-kind-0').value,'monthly');
+   f.$('qa-rec-day-0').value='15';f.$('qa-rec-day-0').dispatchEvent(new f.w.Event('change',{bubbles:true}));
+   f.$('qa-rec-hhmm-0').value='09:30';f.$('qa-rec-hhmm-0').dispatchEvent(new f.w.Event('change',{bubbles:true}));
+   f.W.captureAll();f.w.qaddClose();await f.W.openDraft('qadd-ov');
+   assert.equal(f.$('qa-rec-day-0').value,'15');assert.equal(f.$('qa-rec-hhmm-0').value,'09:30');
+   f.w.navigator.onLine=false;await f.w.qaddGo();
+   const operations=await f.W.operations();assert.equal(operations.length,1);
+   assert.equal(operations[0].path,'/api/reminders/recurring');
+   assert.equal(operations[0].body.kind,'monthly');assert.equal(operations[0].body.day,15);
+   assert.equal(operations[0].body.hhmm,'09:30');assert.equal(operations[0].body.quick_recurrence,true);
+   assert.deepEqual(f.errors,[]);
+ }finally{await f.close();}
 });
 test('recurring draft restores its fields and selected recurrence mode',async()=>{
  const f=await fixture();try{f.w.openRecurringModal();await delay(10);f.type('rec-text','Пить воду');f.$('rec-kind').value='weekly';f.$('rec-kind').dispatchEvent(new f.w.Event('change',{bubbles:true}));f.$('rec-time').value='12:35';f.W.captureAll();f.w.closeRecurringModal();await delay(10);await f.W.openDraft('rec-overlay');await delay(10);assert.equal(f.$('rec-text').value,'Пить воду');assert.equal(f.$('rec-kind').value,'weekly');assert.equal(f.$('rec-time').value,'12:35');assert.equal(f.$('rec-f-weekly').style.display,'block');}finally{await f.close();}
