@@ -1742,6 +1742,34 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
 }
 #npcore-miniapp body .card .actions{flex-wrap:wrap!important;gap:8px}
 #npcore-miniapp body .card .actions > button.icon-btn svg{width:19px;height:19px}
+/* Only the compact phone layout substitutes a labelled menu for secondary
+   task actions. The ready class means an older/failed script shows all
+   original controls rather than making them unreachable. */
+#npcore-miniapp body #todos-list .card .actions > .todo-more-button {display:none!important;}
+@media (max-width:600px) {
+  html#npcore-miniapp.np-todo-menu-ready body[data-np-ux="compact"] #todos-list .card .actions > .todo-secondary-action {display:none!important;}
+  html#npcore-miniapp.np-todo-menu-ready body[data-np-ux="compact"] #todos-list .card .actions > .todo-more-button {
+    display:inline-flex!important;align-items:center;justify-content:center;min-height:44px;
+    min-width:72px;padding:8px 10px!important;font-size:var(--np-nav-font,14px)!important;
+    color:var(--text);background:var(--overlay);border-radius:8px;
+  }
+  #npcore-miniapp body #records-sheet.todo-actions-overlay {align-items:flex-end;padding:8px;}
+  #npcore-miniapp body #records-sheet.todo-actions-overlay .workspace-sheet-box {padding:14px 14px max(14px,env(safe-area-inset-bottom));}
+}
+#npcore-miniapp body #records-sheet .todo-action-menu {
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;
+}
+#npcore-miniapp body #records-sheet .todo-action-menu button {
+  min-height:48px;min-width:0;margin:0;padding:8px 6px!important;font-size:var(--np-nav-font,14px)!important;
+}
+#npcore-miniapp body #records-sheet .todo-action-menu .np-action-danger {
+  grid-column:1/-1;
+}
+#npcore-miniapp body #records-sheet .todo-menu-close {
+  width:100%;margin:12px 0 0;
+}
+#npcore-miniapp body.sel-mode #todos-list .todo-more-button {pointer-events:none;opacity:.5;}
+
 #npcore-miniapp body .card > button.record-link-btn{
   display:inline-flex;
   align-self:flex-start;
@@ -2325,7 +2353,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=6c5cde462f5ec78a" defer></script>
+<script src="/miniapp/records.js?v=8fd5b57a0f605d9c" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2573,7 +2601,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:6c5cde462f5ec78ae5055957997b5d21ebe1347d32c2f79264cb811523cac2a6 -->
+<!-- WORKSPACE-ASSETS:8fd5b57a0f605d9cf77827a86731a97f2eb85e02e51e0097ed9935d8532aaf15 -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -18108,15 +18136,16 @@ async function loadTodos() {
       const ed = t.edited_at ? ' · ✏️ ' + t.edited_at.replace('T', ' ').slice(0, 16) : '';
       return `<div class="card ${pr}" id="todo-${t.id}">
         <div class="actions">
-          <button class="icon-btn todo-move" data-direction="-1" aria-label="Переместить задачу вверх" title="Вверх" ${_canMove(t,-1)?'':'disabled'} onclick="NPRecords.moveTask(${t.id},-1)">↑</button>
-          <button class="icon-btn todo-move" data-direction="1" aria-label="Переместить задачу вниз" title="Вниз" ${_canMove(t,1)?'':'disabled'} onclick="NPRecords.moveTask(${t.id},1)">↓</button>
-          <button class="icon-btn" title="История изменений" onclick="NPRecords.history('todo',${t.id})">🕘</button>
+          <button class="icon-btn todo-move todo-secondary-action" data-direction="-1" aria-label="Переместить задачу вверх" title="Вверх" ${_canMove(t,-1)?'':'disabled'} onclick="NPRecords.moveTask(${t.id},-1)">↑</button>
+          <button class="icon-btn todo-move todo-secondary-action" data-direction="1" aria-label="Переместить задачу вниз" title="Вниз" ${_canMove(t,1)?'':'disabled'} onclick="NPRecords.moveTask(${t.id},1)">↓</button>
+          <button class="icon-btn todo-secondary-action" title="История изменений" onclick="NPRecords.history('todo',${t.id})">🕘</button>
           <button class="icon-btn" title="Изменить" onclick="editTodo(${t.id})">${_icon('edit')}</button>
           <button class="icon-btn${(window.NPRecords ? NPRecords.hasReminder('todo',t.id) : _remTextsSync.has(String(t.text || "").trim())) ? ' bell-on' : ''}" title="Напомнить" onclick='remindAbout(${JSON.stringify(String(t.text || "")).replace(/'/g, "&#39;")},"todo",${t.id})'>${_icon('bell')}</button>
-          <button class="icon-btn" title="Перенести" onclick="convertRecord('todo',${t.id})">${_icon('convert')}</button>
-          <button class="icon-btn" title="\u041a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u0442\u044c" onclick="copyNoteText(this.dataset.t)" data-t="${escHtml(text)}">\u2398</button>
-          <button class="icon-btn" title="Связанные записи" onclick="NPRecords.open('todo',${t.id})">🔗</button>
-          <button class="icon-btn del" title="Удалить" onclick="delTodo(${t.id})">${_icon('trash')}</button>
+          <button class="icon-btn todo-secondary-action" title="Перенести" onclick="convertRecord('todo',${t.id})">${_icon('convert')}</button>
+          <button class="icon-btn todo-secondary-action" title="\u041a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u0442\u044c" onclick="copyNoteText(this.dataset.t)" data-t="${escHtml(text)}">\u2398</button>
+          <button class="icon-btn todo-secondary-action" title="Связанные записи" onclick="NPRecords.open('todo',${t.id})">🔗</button>
+          <button class="icon-btn del todo-secondary-action" title="Удалить" onclick="delTodo(${t.id})">${_icon('trash')}</button>
+          <button type="button" class="todo-more-button" data-todo-more="${Number(t.id)}" aria-label="Другие действия задачи" aria-haspopup="dialog">⋯ Ещё</button>
         </div>
         <div class="todo-item ${isDone ? 'done' : ''}">
           <div class="check ${isDone ? 'done' : ''}" onclick="doneTodo(${t.id})"></div>
@@ -22151,7 +22180,7 @@ window.wdOwnSave = async function () {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    vault: {url:'/miniapp/vault-tools.js?v=6c5cde462f5ec78a',tab:'vault',label:'Пароли',
+    vault: {url:'/miniapp/vault-tools.js?v=8fd5b57a0f605d9c',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry) {

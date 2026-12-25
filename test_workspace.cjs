@@ -2671,3 +2671,45 @@ test('task card deadline chip opens the existing record without mutating it or f
    f.w.qcClose();assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
+
+test('compact task menu retains every secondary action and dispatches exactly the chosen action',async()=>{
+ const server=state();server.todos=[{id:1,text:'Синтетическая первая',done:false,list:'default'},{id:2,text:'Синтетическая вторая',done:false,list:'default'}];const f=await fixture({server});
+ try{
+   await f.w.showTab('todos');await f.w.loadTodos();
+   const id=f.w._todosDisplayed[0].id,card=f.$('todo-'+id),trigger=card.querySelector('.todo-more-button');
+   assert.ok(trigger);assert.equal(card.querySelectorAll('.todo-secondary-action').length,7);
+   const actions=[],R=f.w.NPRecords;
+   R.moveTask=(i,d)=>actions.push(['move',i,d]);R.history=(k,i)=>actions.push(['history',k,i]);
+   R.open=(k,i)=>actions.push(['links',k,i]);f.w.convertRecord=(k,i)=>actions.push(['convert',k,i]);
+   f.w.copyNoteText=text=>actions.push(['copy',text]);f.w.delTodo=i=>actions.push(['delete',i]);
+   function open(){trigger.click();const box=f.$('records-sheet');assert.ok(box);return box;}
+   let box=open();const get=(key)=>box.querySelector('[data-todo-menu-action="'+key+'"]');
+   assert.deepEqual(Array.from(box.querySelectorAll('[data-todo-menu-action]'),b=>b.dataset.todoMenuAction),['up','down','history','links','convert','copy','delete']);
+   assert.equal(get('up').disabled,true);assert.equal(get('down').disabled,false);
+   assert.equal(actions.length,0);get('down').click();assert.equal(f.$('records-sheet'),null);
+   for(const kind of ['history','links','convert','copy','delete']){box=open();get(kind).click();assert.equal(f.$('records-sheet'),null);}
+   assert.deepEqual(actions,[['move',id,1],['history','todo',id],['links','todo',id],['convert','todo',id],['copy',f.w._todosCache.find(t=>t.id===id).text],['delete',id]]);
+   box=open();box.querySelector('.todo-menu-close').click();assert.equal(f.$('records-sheet'),null);
+   const filtered=f.w.NPRecordQuick.filtered;
+   try{f.w.NPRecordQuick.filtered=k=>k==='todo';box=open();assert.equal(get('up').disabled,true);assert.equal(get('down').disabled,true);box.querySelector('.todo-menu-close').click();}
+   finally{f.w.NPRecordQuick.filtered=filtered;}
+   assert.equal(actions.length,6);assert.deepEqual(f.errors,[]);
+ }finally{await f.close();}
+});
+test('task menu checks live account, filtered order and deletion still uses the original confirmation',async()=>{
+ const server=state();server.todos=[{id:1,text:'Фикстура задачи',done:false,list:'default'}];const f=await fixture({server});
+ try{
+   await f.w.showTab('todos');await f.w.loadTodos();const trigger=f.$('todo-1').querySelector('.todo-more-button');
+   trigger.click();let box=f.$('records-sheet');assert.ok(box);
+   assert.equal(box.querySelector('[data-todo-menu-action="up"]').disabled,true);assert.equal(box.querySelector('[data-todo-menu-action="down"]').disabled,true);
+   const original=f.w.Telegram.WebApp.initDataUnsafe.user.id;let deletes=0;const actual=f.w.delTodo;f.w.delTodo=()=>{deletes++;};
+   f.w.Telegram.WebApp.initDataUnsafe.user.id=999;box.querySelector('[data-todo-menu-action="delete"]').click();
+   assert.equal(deletes,0);assert.equal(f.$('records-sheet'),null);
+   f.w.Telegram.WebApp.initDataUnsafe.user.id=original;f.w.delTodo=actual;
+   let confirms=0;f.w.confirm=()=>{confirms++;return false;};
+   trigger.click();box=f.$('records-sheet');box.querySelector('[data-todo-menu-action="delete"]').click();
+   assert.equal(confirms,1);assert.equal(server.todos.length,1);assert.equal(f.$('records-sheet'),null);
+   f.w.editTodo(1);trigger.click();assert.equal(f.$('records-sheet'),null);assert.equal(f.$('qc-overlay').classList.contains('show'),true);
+   assert.deepEqual(f.errors,[]);
+ }finally{await f.close();}
+});
