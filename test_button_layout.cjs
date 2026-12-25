@@ -329,8 +329,8 @@ test('each tab centers its emoji above a single-line title while keeping counter
   const w=d.window,buttons=[...w.document.querySelectorAll('.tabs > .tab')];
   const tabIds = buttons.map(button => button.dataset.tab);
   assert.equal(new Set(tabIds).size,tabIds.length,'each tab must have a unique ID');
-  assert.equal(buttons.length,32);
-  assert.ok(tabIds.includes('dayplans') && tabIds.includes('calculator'));
+  assert.equal(buttons.length,33);
+  assert.ok(tabIds.includes('dayplans') && tabIds.includes('calculator') && tabIds.includes('inbox'));
   for(const button of buttons){
    const icon=button.querySelector(':scope > .tab-icon');
    const label=button.querySelector(':scope > .tab-label');

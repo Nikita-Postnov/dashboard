@@ -315,3 +315,31 @@ def test_upcoming_plans_is_a_configurable_workspace_block():
     from workspace_api import preferences
     value={'order':['upcoming_plans','todos','reminders','since'],'hidden':['upcoming_plans'],'compact':True}
     assert preferences(value)==value
+
+
+def test_inbox_is_private_complete_and_triage_keeps_original_note(workspace):
+    (client, notes, *_), _, _ = workspace
+    seed = [
+        {"id": 9, "user_id": 333, "text": "Other owner", "tags": ["входящие"]},
+        {"id": 10, "user_id": 111, "text": "Мем", "collection": "memes", "tags": ["входящие"]},
+        {"id": 11, "user_id": 111, "text": "Старая мысль", "tags": ["#Входящие", "other"]},
+        *[{"id": i, "user_id": 111, "text": "Обычная заметка", "tags": []} for i in range(12, 72)],
+    ]
+    notes.write_text(json.dumps(seed, ensure_ascii=False))
+    body={"text":"Новая мысль","tags":["входящие","project"]}
+    first=create(client,body=body,token="inbox-capture-0001").json()
+    assert first["ok"] and create(client,body=body,token="inbox-capture-0001").json()==first
+    items=client.get("/api/inbox").json()["items"]
+    assert [r["id"] for r in items]==[first["id"],11]
+    assert items[-1]["inbox_tags"]==["#Входящие"]
+    old=items[-1]
+    command={"type":"note","ids":[11],"expected":[{"id":11,"revision":old["_revision"]}],"action":"note_tags_remove","value":"входящие"}
+    assert client.post("/api/records/bulk",json=command).json()["ok"]
+    assert client.post("/api/records/bulk",json=command).status_code==409
+    note=next(r for r in json.loads(notes.read_text()) if r["id"]==11)
+    assert note["text"]=="Старая мысль" and note["tags"]==["other"]
+    assert [r["id"] for r in client.get("/api/inbox").json()["items"]]==[first["id"]]
+    client.headers["X-Telegram-Init-Data"]="uid:333"
+    assert [r["id"] for r in client.get("/api/inbox").json()["items"]]==[9]
+    client.headers.pop("X-Telegram-Init-Data")
+    assert client.get("/api/inbox").status_code in (401,403)

@@ -75,6 +75,11 @@ def register(app, env):
                                       for item in rows if isinstance(item, dict) and not item.get("done"))
         except Exception:
             pass
+        try:
+            if "_inbox_notes" in env:
+                counts["inbox"] = len(env["_inbox_notes"](uid))
+        except Exception:
+            pass
         def overdue():
             uri = Path(env["DB_PATH"]).resolve().as_uri() + "?mode=ro"
             with closing(sqlite3.connect(uri, uri=True, timeout=3)) as db:

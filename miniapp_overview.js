@@ -37,7 +37,7 @@
     ['system', 'Система и настройки']
   ];
   var tabGroups = {
-    today:'organize', reminders:'organize', notes:'organize',
+    today:'organize', reminders:'organize', notes:'organize', inbox:'organize',
     todos:'organize', shared:'organize', calendar:'organize',
     search:'tools', shop:'finance', subs:'finance',
     expenses:'finance', meters:'finance', calculator:'tools',
@@ -57,6 +57,7 @@
       tab:'reminders', handler:'openCreateModal'},
     {id:'todo', title:'✅ Новая задача', group:'create',
       tab:'todos', handler:'qcOpen'},
+    {id:'inbox-capture', title:'📥 Записать во входящие', group:'create', tab:'inbox', handler:'loadInbox', keywords:'идея разобрать позже'},
     {id:'note', title:'📝 Новая заметка', group:'create',
       tab:'notes', handler:'qcOpen'},
     {id:'expense', title:'💸 Новый расход', group:'create',
@@ -283,6 +284,9 @@
       closeActions();
       window.showTab('today');
       if (!window.NPProductivity.open()) return false;
+    } else if (type === 'inbox-capture') {
+      if (typeof window.showTab !== 'function' || typeof window.NPInbox?.focus !== 'function') return false;
+      closeActions();window.showTab('inbox');window.NPInbox.focus();
     } else if (type === 'voice' || type === 'text') {
       if (typeof window.qaddOpen !== 'function') return false;
       closeActions();

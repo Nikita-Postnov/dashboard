@@ -736,7 +736,7 @@
   function pinIds(){const shared=loadPref(SHARED_KEY,null);return syncPins()&&shared?.owner===ownerId()&&cleanPins(shared.pins)||localPins();}
   let countsOwner='',navCounts={},countsAt=0,chatCount=null,chatCountAt=0,countsBusy=false,lastCounts=0,countsSeq=0,syncBusyPins=false,lastPinsRead=0,pinReadSequence=0;
   function resetCounters(){const current=ownerId();if(countsOwner!==current){countsOwner=current;navCounts={};countsAt=0;chatCount=null;chatCountAt=0;lastCounts=0;lastPinsRead=0;countsSeq++;}}
-  const countTitles={todos:'Незавершённые задачи',reminders:'Просроченные активные напоминания',shared:'Оставшиеся покупки в общих списках','android-telegram':'Непрочитанные сообщения выбранных чатов (последняя загрузка)'};
+  const countTitles={inbox:'Неразобранные входящие',todos:'Незавершённые задачи',reminders:'Просроченные активные напоминания',shared:'Оставшиеся покупки в общих списках','android-telegram':'Непрочитанные сообщения выбранных чатов (последняя загрузка)'};
   function renderCounts(){
     if(!window.document)return;resetCounters();
     const enabled=appearance().counts;
@@ -760,7 +760,7 @@
     countsBusy=true;lastCounts=Date.now();const seq=++countsSeq;
     try{const {response:r,data:d}=await navFetch('/api/ui_prefs/navigation-counts');if(owner!==ownerId()||seq!==countsSeq)return;
       if(r.ok&&d.ok&&d.counts&&typeof d.counts==='object'){
-        navCounts={};countsAt=Date.now();for(const k of ['todos','reminders','shared'])if(Number.isSafeInteger(d.counts[k])&&d.counts[k]>=0)navCounts[k]=d.counts[k];renderCounts();
+        navCounts={};countsAt=Date.now();for(const k of ['todos','reminders','shared','inbox'])if(Number.isSafeInteger(d.counts[k])&&d.counts[k]>=0)navCounts[k]=d.counts[k];renderCounts();
       }
     }catch(_){}finally{countsBusy=false;renderCounts();}
   }
@@ -1007,7 +1007,7 @@
     const sheet=actionDialog('Быстрое добавление');
     const actions=window.NPMiniappOverview?.listActions?.()||[];
     const rows=actions.filter(a=>a.category==='create');
-    const preferred={todos:'todo',notes:'note',reminders:'reminder',expenses:'expense'}[activeTab];
+    const preferred={inbox:'inbox-capture',todos:'todo',notes:'note',reminders:'reminder',expenses:'expense'}[activeTab];
     rows.sort((a,b)=>Number(b.id===preferred)-Number(a.id===preferred));
     for(const a of rows){const b=make('button',a.title);b.type='button';b.onclick=()=>{sheet.close();window.NPMiniappOverview?.action(a.id);};sheet.append(b);}
     const shared=availableTabs().find(b=>b.dataset.tab==='shared');

@@ -25,6 +25,9 @@ def env(monkeypatch, tmp_path, keys):
                                  {"id": 2, "done": True}, {"id": 3, "done": False}]},
         str(OTHER): {"default": [{"id": 4, "done": False}]},
     }))
+    notes = tmp_path / "notes.json"
+    notes.write_text(json.dumps([{"id": 1, "user_id": OWNER, "text": "Private idea", "tags": ["входящие"]}, {"id": 2, "user_id": OTHER, "text": "Other", "tags": ["normal"]}]))
+    monkeypatch.setattr(D, "_NOTES_PATH", str(notes))
     db = tmp_path / "reminders.db"
     now = int(time.time())
     with sqlite3.connect(db) as con:
@@ -68,7 +71,7 @@ def test_navigation_isolation_and_no_other_preferences_overwritten(env):
     assert result.headers["cache-control"] == "no-store"
     other = client.get(NAV + "?uid=" + str(OWNER), headers=auth(OTHER)).json()
     assert other["revision"] == 0 and other["pins"] != owner
-    assert client.put(NAV, headers=auth(OTHER), json={"pins": ["notes"], "revision": 0}).status_code == 200
+    assert client.put(NAV, headers=auth(OTHER), json={"pins": ["notes", "inbox"], "revision": 0}).status_code == 200
     assert client.get(NAV, headers=auth(OWNER)).json()["pins"] == owner
     saved = json.loads(prefs.read_text())
     assert saved[str(OWNER)]["details"] == {"timer": True}
@@ -108,8 +111,8 @@ def test_counts_are_aggregate_only_and_scoped_to_signed_account(env):
     client, auth, _ = env
     assert client.get(COUNTS).status_code == 403
     assert client.get(COUNTS, headers=auth(OWNER)).json() == {
-        "ok": True, "counts": {"todos": 2, "reminders": 2, "shared": 5}}
+        "ok": True, "counts": {"todos": 2, "reminders": 2, "shared": 5, "inbox": 1}}
     response = client.get(COUNTS + "?uid=" + str(OWNER), headers=auth(OTHER))
-    assert response.json() == {"ok": True, "counts": {"todos": 1, "reminders": 1, "shared": 2}}
+    assert response.json() == {"ok": True, "counts": {"todos": 1, "reminders": 1, "shared": 2, "inbox": 0}}
     assert response.headers["cache-control"] == "no-store"
     assert "secret" not in response.text and "private" not in response.text

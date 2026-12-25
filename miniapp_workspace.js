@@ -4,7 +4,7 @@
   const W = window.NPWorkspace = {};
   const BLOCKS = ['reminders','upcoming_plans','todos','birthdays','weather','shared','countdown','since','fx','time','qr','ocr','overdue','calendar_events','upcoming_subscriptions','separator1','separator2','separator3','separator4','separator5','separator6','separator7','separator8','separator9','separator10','separator11','separator12','separator13'];
   const LABELS = ['Напоминания','Ближайшие планы','Задачи','Дни рождения','Погода','Общий список','Отсчёты','С даты прошло','Валюты','Расчёт времени','QR','Текст с изображения','Просроченные задачи','Ближайшие события','Ближайшие платежи','Разделитель 1','Разделитель 2','Разделитель 3','Разделитель 4','Разделитель 5','Разделитель 6','Разделитель 7','Разделитель 8','Разделитель 9','Разделитель 10','Разделитель 11','Разделитель 12','Разделитель 13'];
-  const ROOTS = ['shared-quantity-sheet','shared-template-sheet','shared-group-sheet','colleagues-sheet','colleague-import-sheet','qc-overlay','modal-overlay','rec-overlay','bday-overlay','subs-overlay','exp-overlay','mtr-add-overlay','mtr-overlay','shop-edit-overlay','wd-ed-ov','qadd-ov','notes-list','todos-list','shop-list','shared-list','cd-box','watch-list','expenses-list','subs-list','birthdays-list','checks-list','checks2-list','translator-list','gpt-list','recall-list','words-list','qa-list','dev-list'];
+  const ROOTS = ['shared-quantity-sheet','shared-template-sheet','shared-group-sheet','colleagues-sheet','colleague-import-sheet','qc-overlay','modal-overlay','rec-overlay','bday-overlay','subs-overlay','exp-overlay','mtr-add-overlay','mtr-overlay','shop-edit-overlay','wd-ed-ov','qadd-ov','inbox-list','notes-list','todos-list','shop-list','shared-list','cd-box','watch-list','expenses-list','subs-list','birthdays-list','checks-list','checks2-list','translator-list','gpt-list','recall-list','words-list','qa-list','dev-list'];
   const ROOT_IDS = new Set(ROOTS);
   const ROOT_SELECTOR = ROOTS.map(id => '#' + id).join(',');
   // Dates, currencies and other form defaults are not unfinished records.
@@ -25,11 +25,12 @@
     'wd-ed-ov': /^wd-ed-(w|d|e|s)$/,
     'cd-box': /^cd-(title|date)$/,
     'qadd-ov': /^qadd-in$/,
+    'inbox-list': /^inbox-text$/,
     'translator-list': /^translator-input$/
   };
   // Static identifiers also classify old drafts before their controls are in the DOM.
   const SETTINGS = /^(ym-playlist|sh-add-(quantity|unit|unit-custom)|sh-quantity-unit|ec-type|td-cat|dr-f|.*-(sort|filter)|todos-autoclean-(on|days)|subs-f-(id|cur|period|day|month|n|next|rb)|wt-(int|kind)|gpt-model|sh-new-kind|remind-(dt|daily)-[0-9]+)$/;
-  const DRAFT_TABS = new Set(['today','dayplans','reminders','notes','todos','shop','shared','colleagues','subs','expenses','birthdays','meters','watch','words','checks','checks2','translator','qa']);
+  const DRAFT_TABS = new Set(['today','dayplans','reminders','inbox','notes','todos','shop','shared','colleagues','subs','expenses','birthdays','meters','watch','words','checks','checks2','translator','qa']);
   const CREATE = new Set(['/api/notes','/api/todos','/api/reminders','/api/shop','/api/expenses','/api/subs','/api/birthdays','/api/countdowns','/api/meters','/api/shared','/api/watch','/api/words','/api/reminders/recurring','/api/checks/create','/api/checks/add','/api/checks/sub_add','/api/checks/set_kind']);
   let stopped = false;
   let bootUID, prefix, nativeFetch, dbPromise, writes = 0, flushing = false, restoreTimer, filesTimer, filePending = 0, filesScheduled = false, filesReady = false, filesRestored = false;
@@ -442,7 +443,7 @@
   async function enqueueOnce(path,body,files,method,base) {
     if (!owned()) throw Error('Открыть Mini App заново');
     W.captureAll(); await W.persistFiles();
-    const contexts = {'/api/notes':['qadd-ov','qc-overlay','notes-list','qa-list','dev-list'],'/api/todos':['qadd-ov','qc-overlay','todos-list'],'/api/reminders':['qadd-ov','modal-overlay'],'/api/shop':['qadd-ov','shop-list'],'/api/expenses':['qadd-ov','exp-overlay','expenses-list'],'/api/subs':['subs-overlay','subs-list'],'/api/birthdays':['bday-overlay'],'/api/countdowns':['cd-box'],'/api/meters':['mtr-add-overlay'],'/api/watch':['watch-list'],'/api/words':['wd-ed-ov','words-list'],'/api/shared':['shared-list'],'/api/reminders/recurring':['qadd-ov','rec-overlay']};
+    const contexts = {'/api/notes':['qadd-ov','qc-overlay','inbox-list','notes-list','qa-list','dev-list'],'/api/todos':['qadd-ov','qc-overlay','todos-list'],'/api/reminders':['qadd-ov','modal-overlay'],'/api/shop':['qadd-ov','shop-list'],'/api/expenses':['qadd-ov','exp-overlay','expenses-list'],'/api/subs':['subs-overlay','subs-list'],'/api/birthdays':['bday-overlay'],'/api/countdowns':['cd-box'],'/api/meters':['mtr-add-overlay'],'/api/watch':['watch-list'],'/api/words':['wd-ed-ov','words-list'],'/api/shared':['shared-list'],'/api/reminders/recurring':['qadd-ov','rec-overlay']};
     const allowed = method && method!=='POST' ? (path.startsWith('/api/shared/') ? ['shared-list'] : path.startsWith('/api/reminders/') ? ['modal-overlay'] : path.startsWith('/api/shop/') ? ['shop-edit-overlay'] : ['qc-overlay']) : path === '/api/records/with-attachments' ? ['qadd-ov','qc-overlay','modal-overlay'] : contexts[path] || (/^\/api\/shared\/\d+\/items$/.test(path) ? ['qadd-ov','shared-list'] : ['checks-list','checks2-list']);
     const source = allowed.map(id => $(id)).find(visible);
     const sourceContext = source?._workspaceContext, sourceFields = source ? JSON.stringify(fields(source)) : '';
@@ -505,7 +506,7 @@
   W.isRefreshing = () => refreshing;
   W.refreshFailed = () => { if (refreshing) { deferred = true; refreshSkipped = true; } };
   W.deferRender = function (tab) { if (!refreshing) return false; if (busy() || typeof currentTab !== 'undefined' && currentTab !== tab) { deferred = true; refreshSkipped = true; return true; } return false; };
-  const LOADERS = {today:'loadToday',dayplans:'loadDayPlans',notes:'loadNotes',todos:'loadTodos',reminders:'loadReminders',shop:'loadShop',birthdays:'loadBirthdays',shared:'loadShared',colleagues:'loadColleagues',subs:'loadSubs',expenses:'loadExpenses',meters:'loadMeters',watch:'loadWatch',words:'loadWords',checks:'loadChecks',checks2:'loadChecks',calendar:'loadCalendar'};
+  const LOADERS = {today:'loadToday',dayplans:'loadDayPlans',inbox:'loadInbox',notes:'loadNotes',todos:'loadTodos',reminders:'loadReminders',shop:'loadShop',birthdays:'loadBirthdays',shared:'loadShared',colleagues:'loadColleagues',subs:'loadSubs',expenses:'loadExpenses',meters:'loadMeters',watch:'loadWatch',words:'loadWords',checks:'loadChecks',checks2:'loadChecks',calendar:'loadCalendar'};
   async function sync() {
     if (!owned() || document.hidden) return;
     await W.flush(); if (!owned()) return;
@@ -824,7 +825,7 @@
       }); removeQueued.className='np-action-danger'; row.append(removeQueued); box.appendChild(row);
     }
   };
-  const READ_PATHS = new Set(['/api/shared/templates','/api/notes','/api/todos','/api/todos/lists','/api/reminders','/api/shop','/api/checks','/api/today','/api/counts','/api/records/candidates','/api/records/link-summary','/api/map/places']);
+  const READ_PATHS = new Set(['/api/shared/templates','/api/notes','/api/todos','/api/todos/lists','/api/reminders','/api/shop','/api/checks','/api/today','/api/counts','/api/inbox','/api/records/candidates','/api/records/link-summary','/api/map/places']);
   let readAuthBlocked = false;
   function cacheable(url) {
     return url.origin === location.origin && (READ_PATHS.has(url.pathname) || /^\/api\/shared(?:\/\d+(?:\/history)?)?$/.test(url.pathname) || /^\/api\/calendar\/\d{4}\/\d{1,2}$/.test(url.pathname) || /^\/api\/records\/(note|todo|reminder)\/\d+(?:\/links)?$/.test(url.pathname));
