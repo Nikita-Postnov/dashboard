@@ -1510,3 +1510,169 @@
     if(onTab())window.loadDayPlans();
   }
 })();
+
+/* NPCore Inbox: notes tagged "входящие", with guarded triage and durable note capture. */
+(function(){
+  'use strict';
+  const tag='входящие',api=window.NPInbox={};
+  let host,owner='',input,save,refresh,rows,status,queued,summary,items=[],seq=0,busy=false,cached=false,hasSnapshot=false,limit=30,intent=null;
+  const uid=()=>{
+    const tg=Number(window.Telegram?.WebApp?.initDataUnsafe?.user?.id)||0;
+    const android=Number(window.NPCoreAndroidUid)||0;
+    return Number.isSafeInteger(tg)&&tg>0&&(!android||android===tg)?String(tg):'';
+  };
+  const onTab=()=>document.body.dataset.npView==='inbox';
+  const own=()=>!!owner&&owner===uid()&&host?.isConnected;
+  const node=(name,text,cls)=>{const n=document.createElement(name);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
+  const button=(label,fn)=>{const b=node('button',label,'np-inbox-btn');b.type='button';b.addEventListener('click',fn);return b;};
+  const valid=item=>item&&Number.isSafeInteger(item.id)&&item.id>0&&typeof item.text==='string'&&
+    typeof item._revision==='string'&&/^[a-f0-9]{64}$/.test(item._revision)&&Array.isArray(item.inbox_tags)&&
+    item.inbox_tags.length&&item.inbox_tags.every(t=>typeof t==='string'&&t.trim().replace(/^#+/,'').trim().toLocaleLowerCase('ru')===tag);
+  function message(value,error=false){if(!own())return;status.textContent=value;status.dataset.error=String(error);}
+  function setBusy(value){
+    busy=value;if(!own())return;
+    input.disabled=save.disabled=refresh.disabled=value;
+    for(const b of rows.querySelectorAll('button'))b.disabled=value||b.dataset.inboxBlocked==='true';
+  }
+  async function request(url,method='GET',body){
+    const init={method,credentials:'same-origin',cache:'no-store'};
+    if(body!==undefined){init.headers={'Content-Type':'application/json'};init.body=JSON.stringify(body);}
+    const r=await fetch(url,init),data=await r.json();
+    if(!r.ok||data?.ok!==true)throw Error(data?.error||data?.detail||'Запрос не выполнен');
+    return data;
+  }
+  async function queueState(){
+    if(!own())return [];
+    try{
+      const data=await window.NPWorkspace?.operations?.();
+      return Array.isArray(data)?data:[];
+    }catch(_){return [];}
+  }
+  function tagMatches(tags){return Array.isArray(tags)&&tags.some(t=>typeof t==='string'&&t.trim().replace(/^#+/,'').trim().toLocaleLowerCase('ru')===tag);}
+  function draw(ops=[]){
+    if(!own())return;
+    const pending=ops.filter(op=>op.path==='/api/notes'&&(!op.method||op.method==='POST')&&tagMatches(op.body?.tags));
+    const pendingIds=new Set(ops.filter(op=>/^\/api\/notes\/\d+$/.test(op.path||'')).map(op=>Number(op.path.split('/').pop())));
+    queued.textContent=pending.length?'В очереди отправки: '+pending.length+' · проверь «Мои черновики», если требуется действие.':'';
+    summary.textContent=hasSnapshot?'Неразобранных записей: '+items.length+(cached?' · сохранённая копия':''):'Входящие не загружены';
+    const badge=document.getElementById('inbox-count');if(badge&&!cached)badge.textContent=items.length?String(items.length):'';
+    rows.replaceChildren();
+    if(!items.length){rows.append(node('p',!hasSnapshot?'Не удалось получить записи. Попробуй обновить.':cached?'В сохранённой копии записей нет.':'Пока нет входящих. Запиши любую мысль выше.','np-inbox-muted'));return;}
+    const account=owner,mounted=host;
+    for(const item of items.slice(0,limit)){
+      const card=node('article',null,'np-inbox-card'),text=node('p',item.text||'Запись с вложениями','np-inbox-text');
+      const detail=node('small',String(item.created_at||'')+(item.attachment_count?' · Вложений: '+item.attachment_count:''),'np-inbox-muted');
+      const blocked=cached||pendingIds.has(item.id)||!valid(item);
+      const keep=button('Оставить заметкой',()=>{if(own()&&owner===account&&host===mounted&&keep.isConnected&&!blocked)void resolve(item);});
+      const convert=button('Перенести…',()=>{if(own()&&owner===account&&host===mounted&&convert.isConnected&&!blocked)void transfer(item);});
+      for(const b of [keep,convert]){b.dataset.inboxBlocked=String(blocked);b.disabled=busy||blocked;}
+      convert.classList.add('primary');
+      const actions=node('div',null,'np-inbox-actions');actions.append(convert,keep);
+      card.append(text,detail,actions);
+      if(blocked)card.append(node('small',cached?'Для разбора обнови при подключении к сети':'Запись ждёт синхронизации или версии','np-inbox-muted'));
+      rows.append(card);
+    }
+    if(items.length>limit){const more=button('Показать ещё',()=>{if(own()&&!busy){limit+=30;draw(ops);}});rows.append(more);}
+  }
+  async function load(force=false){
+    if(!onTab())return;
+    const el=document.getElementById('inbox-list');if(!el)return;
+    if(el!==host||owner!==uid())mount(el);
+    if(!own()||busy&&!force)return;
+    if(!force&&window.NPWorkspace?.deferRender?.('inbox'))return;
+    const account=owner,mounted=host,run=++seq;let offline=false;
+    const alive=()=>own()&&account===owner&&mounted===host&&run===seq&&onTab();
+    try{
+      const data=window.NPWorkspace?.readJson?
+        await window.NPWorkspace.readJson('/api/inbox',{cache:'no-store'},()=>{offline=true;}):await request('/api/inbox');
+      const ops=await queueState();
+      if(!alive())return;
+      if(!data||data.ok!==true||!Array.isArray(data.items))throw Error('Неверный ответ сервера');
+      items=data.items.filter(valid);cached=offline;hasSnapshot=true;draw(ops);
+    }catch(error){
+      if(!alive())return;
+      const ops=await queueState();if(!alive())return;
+      cached=true;draw(ops);
+      message(error.message||'Не удалось загрузить входящие',true);
+      window.NPWorkspace?.refreshFailed?.();
+    }
+  }
+  async function capture(event){
+    event?.preventDefault();
+    if(!own()||!onTab()||busy)return;
+    const text=input.value.trim();if(!text){message('Напиши мысль или задачу',true);input.focus();return;}
+    const account=owner,mounted=host;let saved=false;setBusy(true);message('Сохраняю…');
+    try{
+      let result;
+      if(window.NPWorkspace?.canQueue&&window.NPWorkspace.canQueue('/api/notes',{text,tags:[tag]})){
+        result=await request('/api/notes','POST',{text,tags:[tag]});
+      }else{
+        if(intent?.text!==text){const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);intent={text,id:Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')};}
+        result=await request('/api/workspace/create','POST',{path:'/api/notes',body:{text,tags:[tag]},request_id:intent.id});
+      }
+      if(!own()||account!==owner||mounted!==host)return;
+      input.value='';intent=null;window.NPWorkspace?.clearContext?.('inbox-list');
+      message(result.queued?'Сохранено на устройстве · ждёт отправки':'Добавлено во входящие');
+      saved=true;await load(true);
+    }catch(error){if(own()&&account===owner&&mounted===host)message(error.message||'Сохранение не подтверждено; текст остался в форме',true);}
+    finally{if(own()&&account===owner&&mounted===host){setBusy(false);if(saved&&onTab())input.focus({preventScroll:true});}}
+  }
+  async function resolve(item){
+    if(!own()||!onTab()||busy||cached||!valid(item))return;
+    const account=owner,mounted=host;setBusy(true);message('Убираю из входящих…');
+    try{
+      await request('/api/records/bulk','POST',{type:'note',ids:[item.id],expected:[{id:item.id,revision:item._revision}],action:'note_tags_remove',value:tag});
+      if(!own()||account!==owner||mounted!==host)return;
+      message('Заметка сохранена в обычных заметках; тег «входящие» снят.');
+    }catch(error){if(own()&&account===owner&&mounted===host)message(error.message||'Не удалось разобрать запись',true);}
+    finally{if(own()&&account===owner&&mounted===host){await load(true);if(own()&&account===owner&&mounted===host)setBusy(false);}}
+  }
+  async function transfer(item){
+    if(!own()||!onTab()||busy||cached||!valid(item))return;
+    const account=owner,mounted=host;setBusy(true);
+    try{
+      const data=await request('/api/inbox');
+      if(!own()||account!==owner||mounted!==host||!onTab())return;
+      const latest=Array.isArray(data.items)?data.items.find(r=>r.id===item.id):null;
+      if(!valid(latest)||latest._revision!==item._revision){message('Запись изменилась. Проверь актуальный текст перед переносом.',true);await load(true);return;}
+      if(typeof window.convertRecord!=='function')throw Error('Перенос пока не загрузился');
+      window.convertRecord('note',item.id,{expectedRevision:item._revision});
+    }catch(error){if(own()&&account===owner&&mounted===host)message(error.message||'Не удалось открыть перенос',true);}
+    finally{if(own()&&account===owner&&mounted===host)setBusy(false);}
+  }
+  function mount(el){
+    host=el;owner=uid();seq++;busy=false;cached=false;hasSnapshot=false;items=[];limit=30;intent=null;el.replaceChildren();if(!owner)return;
+    const heading=node('h3','📥 Входящие');
+    const intro=node('p','Записывай всё, что пришло в голову. Потом оставь заметкой или перенеси в задачу, напоминание или план.','np-inbox-muted');
+    const form=node('form',null,'np-inbox-form');form.addEventListener('submit',capture);
+    input=node('textarea');input.id='inbox-text';input.rows=3;input.maxLength=20000;input.required=true;
+    input.placeholder='Записать мысль…';input.setAttribute('aria-label','Новая входящая запись');
+    save=button('Сохранить во входящие',()=>{});save.type='submit';save.classList.add('primary');form.append(input,save);
+    status=node('p','','np-inbox-status');status.setAttribute('role','status');
+    queued=node('p','','np-inbox-muted');queued.setAttribute('role','status');
+    const header=node('div',null,'np-inbox-head');summary=node('strong','Загрузка…');
+    refresh=button('Обновить',()=>{message('');void load();});header.append(summary,refresh);
+    rows=node('div',null,'np-inbox-rows');
+    el.append(heading,intro,form,status,queued,header,rows);
+  }
+  window.loadInbox=load;
+  api.focus=function(){if(!onTab())return false;if(!own())void load();if(own()&&!busy){input.focus({preventScroll:true});return true;}return false;};
+  const style=node('style');
+  style.textContent=`
+    #inbox-list{max-width:850px;margin:auto}#inbox-list h3{margin:12px 0}
+    .np-inbox-muted{font-size:13px;color:var(--hint);overflow-wrap:anywhere}
+    .np-inbox-form{display:grid;gap:8px;margin:12px 0}
+    #inbox-text{width:100%;min-height:84px;box-sizing:border-box;padding:10px;border:1px solid var(--border);border-radius:10px;color:var(--text);background:var(--secondary);font:inherit;resize:vertical}
+    #inbox-list .np-inbox-btn{min-height:44px;min-width:0;white-space:normal;overflow-wrap:anywhere}
+    .np-inbox-btn.primary{background:var(--btn);color:var(--btn-text)}
+    .np-inbox-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:10px 0}
+    .np-inbox-card{padding:10px;border:1px solid var(--border);border-radius:11px;margin:8px 0;min-width:0}
+    .np-inbox-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 8px}
+    .np-inbox-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:9px 0 0}
+    .np-inbox-status{font-size:13px;overflow-wrap:anywhere}.np-inbox-status[data-error=true]{color:var(--danger,#d55)}
+    .np-inbox-status:empty,.np-inbox-muted:empty{display:none}
+    #inbox-list [hidden]{display:none!important}
+  `;
+  document.head.append(style);
+  if(onTab())void load();
+})();

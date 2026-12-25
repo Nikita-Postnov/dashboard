@@ -678,3 +678,45 @@ test('day plans: repair legacy list task with an explicit date and preserve orig
     assert.equal(items[2].plan_day,'2027-01-03');
   }finally{dom.window.close();}
 });
+
+test('Inbox capture, cached guard, stale transfer and keep-as-note', async()=>{
+  const dom=new JSDOM('<body data-np-view="inbox"><div id="inbox-count"></div><div id="inbox-list"></div></body>',{url:'https://npcore.test',runScripts:'outside-only'});
+  const w=dom.window, d=w.document, writes=[], transfers=[];
+  const old={id:9,text:'<img onerror=alert(1)>',inbox_tags:['#Входящие'],_revision:'a'.repeat(64),attachment_count:1};
+  let items=[old],offline=false,ops=[],release;
+  w.Telegram={WebApp:{initDataUnsafe:{user:{id:10}}}};
+  w.NPWorkspace={canQueue:()=>true,operations:async()=>ops,clearContext:()=>{},readJson:async(url,opt,cache)=>{if(offline)cache();return {ok:true,items};}};
+  w.fetch=async(url,opt={})=>{
+    if(url==='/api/inbox')return {ok:true,json:async()=>({ok:true,items})};
+    writes.push({url,body:JSON.parse(opt.body)});
+    if(url==='/api/notes'){
+      await new Promise(r=>release=r);
+      items=[{id:10,text:writes.at(-1).body.text,inbox_tags:['входящие'],_revision:'b'.repeat(64)},...items];
+    }else if(url==='/api/records/bulk')items=items.filter(x=>x.id!==writes.at(-1).body.ids[0]);
+    return {ok:true,json:async()=>({ok:true,id:10})};
+  };
+  w.convertRecord=(...args)=>transfers.push(args);
+  const buttons=()=>Array.from(d.querySelectorAll('.np-inbox-card button'));
+  const flush=async()=>{await tick();await tick();};
+  try{
+    w.eval(source.slice(source.lastIndexOf('/* NPCore Inbox:')));
+    await flush();
+    assert.equal(d.querySelector('.np-inbox-text').textContent,old.text);
+    assert.equal(d.querySelector('.np-inbox-text img'),null);
+    assert.equal(d.getElementById('inbox-count').textContent,'1');
+    const input=d.getElementById('inbox-text'),form=input.form;
+    input.value='Новая мысль';assert.equal(writes.length,0);
+    form.dispatchEvent(new w.Event('submit',{cancelable:true}));
+    form.dispatchEvent(new w.Event('submit',{cancelable:true}));
+    assert.equal(writes.length,1);assert.deepEqual(writes[0].body,{text:'Новая мысль',tags:['входящие']});
+    release();await flush();assert.equal(input.value,'');assert.equal(d.querySelectorAll('.np-inbox-card').length,2);
+    offline=true;ops=[{path:'/api/notes',method:'POST',body:{tags:['входящие']}}];
+    await w.loadInbox();assert.ok(buttons().every(b=>b.disabled));assert.match(d.body.textContent,/В очереди отправки: 1/);
+    offline=false;ops=[];await w.loadInbox();
+    items=[items[0],{...old,_revision:'c'.repeat(64)}];
+    buttons()[2].click();await flush();assert.equal(transfers.length,0);assert.match(d.body.textContent,/Запись изменилась/);
+    buttons()[2].click();await flush();assert.equal(transfers.length,1);assert.equal(transfers[0][0],'note');assert.equal(transfers[0][1],9);assert.equal(transfers[0][2].expectedRevision,'c'.repeat(64));
+    buttons()[3].click();await flush();assert.equal(d.querySelectorAll('.np-inbox-card').length,1);
+    assert.deepEqual(writes.at(-1),{url:'/api/records/bulk',body:{type:'note',ids:[9],expected:[{id:9,revision:'c'.repeat(64)}],action:'note_tags_remove',value:'входящие'}});
+  }finally{w.close();}
+});

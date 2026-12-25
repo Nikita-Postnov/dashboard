@@ -570,6 +570,35 @@ const fs = require('node:fs');
     await conversion.getByRole('button',{name:'Перенести в план'}).click();
     await layout.waitForFunction(()=>!!window.planConversion);
     assert.deepEqual(await layout.evaluate(()=>window.planConversion),{from_type:'note',id:91,to_type:'todo',plan_day:'2027-01-05',plan_time:null,plan_text:'Посетить выставку',expected_text:'05.01.2027 - Посетить выставку'});
+    await layout.waitForFunction(()=>!document.getElementById('conv-modal'));
+    await layout.evaluate(code=>{
+      document.getElementById('dayplans-list').style.display='none';
+      document.getElementById('today-list').style.display='none';
+      document.getElementById('inbox-list').style.display='';
+      document.body.dataset.npView='inbox';
+      window.inboxDemo=[{id:7,text:'Идея: спланировать поездку на выходные',inbox_tags:['входящие'],_revision:'a'.repeat(64),attachment_count:0},{id:8,text:'Посмотреть варианты подарка',inbox_tags:['входящие'],_revision:'b'.repeat(64),attachment_count:1}];
+      window.inboxWrites=[];
+      window.NPWorkspace={canQueue:()=>true,operations:async()=>[],readJson:async()=>({ok:true,items:window.inboxDemo}),clearContext:()=>{}};
+      window.fetch=async(url,opt={})=>{
+        if(opt.method==='POST')window.inboxWrites.push(JSON.parse(opt.body));
+        if(url==='/api/notes')window.inboxDemo.unshift({id:9,text:JSON.parse(opt.body).text,inbox_tags:['входящие'],_revision:'c'.repeat(64)});
+        return {ok:true,json:async()=>({ok:true,items:window.inboxDemo})};
+      };
+      window.eval(code);
+    },productivity.slice(productivity.lastIndexOf('/* NPCore Inbox:')));
+    const inbox=layout.locator('#inbox-list');
+    await inbox.getByText('Неразобранных записей: 2',{exact:true}).waitFor();
+    for(const width of [320,360,400,768]){
+      await layout.setViewportSize({width,height:800});
+      assert.ok(await inbox.evaluate(n=>n.scrollWidth<=n.clientWidth+1&&[...n.querySelectorAll('button')].every(b=>b.getBoundingClientRect().height>=44&&b.scrollWidth<=b.clientWidth+1)));
+    }
+    await layout.setViewportSize({width:400,height:850});
+    await inbox.getByRole('textbox').fill('Новая идея');
+    assert.equal(await layout.evaluate(()=>window.inboxWrites.length),0);
+    await inbox.getByRole('button',{name:'Сохранить во входящие'}).click();
+    await inbox.getByText('Неразобранных записей: 3',{exact:true}).waitFor();
+    assert.deepEqual(await layout.evaluate(()=>window.inboxWrites),[{text:'Новая идея',tags:['входящие']}]);
+    if(process.env.NPCORE_INBOX_SCREENSHOT)await inbox.screenshot({path:process.env.NPCORE_INBOX_SCREENSHOT});
     assert.deepEqual(layoutErrors,[]);
     await layout.close();
     console.log('UX_BROWSER_PASS');

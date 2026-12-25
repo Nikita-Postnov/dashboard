@@ -2391,7 +2391,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=795c4f568aba5849" defer></script>
+<script src="/miniapp/records.js?v=8328c8f50420cdfe" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2639,7 +2639,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:795c4f568aba584997ac9c0160d4cc601f214bbb53eb8a2aa97c3476bf1ec772 -->
+<!-- WORKSPACE-ASSETS:8328c8f50420cdfe8b65dd143c8d2af1e8b6d5541e3351a2324de1b1951dccd1 -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -2776,6 +2776,8 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
     <span class="tab-label">Планы на день</span></button>
   <button class="tab" data-tab="reminders" onclick="showTab('reminders')"><span class="tab-icon" aria-hidden="true">🔔</span>
     <span class="tab-label">Напоминания</span><span class="counter" id="reminders-count"></span></button>
+  <button class="tab" data-tab="inbox" onclick="showTab('inbox')"><span class="tab-icon" aria-hidden="true">📥</span>
+    <span class="tab-label">Входящие</span><span class="counter" id="inbox-count"></span></button>
   <button class="tab" data-tab="notes" onclick="showTab('notes')"><span class="tab-icon" aria-hidden="true">📝</span>
     <span class="tab-label">Заметки</span><span class="counter" id="notes-count"></span></button>
   <button class="tab" data-tab="memes" onclick="showTab('memes')"><span class="tab-icon" aria-hidden="true">😂</span>
@@ -2975,6 +2977,7 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
 </section>
 <div class="vc-bar" id="vc-bar-todo" style="display:none"><button class="vc-btn" id="vc-btn-todo" onclick="toggleVoiceCreate('todo')">🎤 Голос</button></div>
 <div id="dayplans-list" style="display:none;padding-bottom:88px;"></div>
+<div id="inbox-list" style="display:none;padding-bottom:88px;"></div>
 <div id="todos-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <div id="checks-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
 <div id="checks2-list" style="display:none;padding-bottom:88px;"><div class="loading">Загрузка...</div></div>
@@ -13658,7 +13661,7 @@ function showTab(tab, focusId) {
   document.querySelectorAll('.tab').forEach(t => {
     t.classList.toggle('active', t.dataset.tab === tab);
   });
-  ['today', 'dayplans', 'reminders', 'notes', 'memes', 'todos', 'checks', 'checks2', 'calendar', 'search', 'birthdays', 'gifts', 'help', 'qa', 'dev', 'system', 'shop', 'subs', 'expenses', 'meters', 'shared', 'colleagues', 'watch', 'recall', 'words', 'spell', 'translator', 'vault', 'gpt', 'storage', 'map', 'calculator'].forEach(t => {
+  ['today', 'dayplans', 'reminders', 'notes', 'inbox', 'memes', 'todos', 'checks', 'checks2', 'calendar', 'search', 'birthdays', 'gifts', 'help', 'qa', 'dev', 'system', 'shop', 'subs', 'expenses', 'meters', 'shared', 'colleagues', 'watch', 'recall', 'words', 'spell', 'translator', 'vault', 'gpt', 'storage', 'map', 'calculator'].forEach(t => {
     var section = document.getElementById(t + '-list'), nextDisplay = tab === t ? '' : 'none';
     if (section.style.display !== nextDisplay) section.style.display = nextDisplay;
   });
@@ -13753,6 +13756,7 @@ function showTab(tab, focusId) {
   else if (tab === 'vault') loadVault();
   else if (tab === 'today') loadToday();
   else if (tab === 'dayplans') window.loadDayPlans?.();
+  else if (tab === 'inbox') recordLoad=window.loadInbox?.();
   else if (tab === 'reminders') recordLoad = loadReminders();
   else if (tab === 'notes') recordLoad = loadNotes();
   else if (tab === 'memes') {
@@ -14783,7 +14787,7 @@ async function loadCounts() {
   try {
     const r = await fetch('/api/counts');
     const d = await r.json();
-    const map = {reminders: 'reminders-count', notes: 'notes-count',
+    const map = {reminders: 'reminders-count', notes: 'notes-count', inbox: 'inbox-count',
                  todos: 'todos-count', checks: 'checks-count', checks2: 'checks2-count',
                  birthdays: 'birthdays-count', shop: 'shop-count', subs: 'subs-count', colleagues: 'colleagues-count', shared: 'shared-count'};
     Object.keys(map).forEach(function (k) {
@@ -19815,7 +19819,7 @@ window._qcSetBusy = function (busy) {
 const _CONV_LABELS = { note: '📝 Заметка', todo: '✅ Задача', reminder: '🔔 Напоминание' };
 
 // открыть попап выбора целевого типа (исключая текущий)
-function convertRecord(fromType, id) {
+function convertRecord(fromType, id, options={}) {
   // закрыть прежний попап, если был
   const prev = document.getElementById('conv-modal');
   if (prev?._npPlanBusy) return;
@@ -19833,6 +19837,8 @@ function convertRecord(fromType, id) {
 
   const modal = document.createElement('div');
   modal.id = 'conv-modal';
+  modal._npConvertOwner=_todayIdentity();
+  if(fromType==='note'&&typeof options.expectedRevision==='string')modal._npExpectedRevision=options.expectedRevision;
   modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:1000;display:flex;align-items:center;justify-content:center;';
   modal.innerHTML = `
     <div style="background:var(--bg,var(--input-bg));border-radius:14px;padding:20px;width:84%;max-width:360px;">
@@ -19855,6 +19861,7 @@ function closeConvModal() {
 async function showPlanConversion(fromType,id){
   const modal=document.getElementById('conv-modal'),inner=modal?.firstElementChild,owner=_todayIdentity();
   if(!inner||!['note','todo'].includes(fromType)||!Number.isSafeInteger(id)||id<1||modal._npPlanBusy)return;
+  if(modal._npConvertOwner!==owner){modal.remove();return;}
   if(fromType==='todo'){closeConvModal();await openTodayPlanEditor(id,true);return;}
   const el=(tag,text)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;};
   const status=el('p','Загружаю заметку…');status.setAttribute('role','status');
@@ -19885,10 +19892,13 @@ async function showPlanConversion(fromType,id){
       let uncertain=false;
       try{
         const result=await fetch('/api/convert',{method:'POST',headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({from_type:'note',id,to_type:'todo',plan_day:date.value,plan_time:time.value||null,plan_text:title.value.trim(),expected_text:original})});
+          body:JSON.stringify({from_type:'note',id,to_type:'todo',plan_day:date.value,plan_time:time.value||null,plan_text:title.value.trim(),expected_text:original,...(modal._npExpectedRevision?{expected_revision:modal._npExpectedRevision}:{})})});
         const payload=await result.json();
         if(!active())return;
-        if(!result.ok||payload.ok!==true){status.textContent=payload.error||payload.detail||'Не удалось перенести';return;}
+        if(!result.ok||payload.ok!==true){
+          if(result.status===409&&modal._npExpectedRevision){modal._npPlanBusy=false;closeConvModal();toast('Запись изменилась. Проверь входящие.');window.loadInbox?.();return;}
+          status.textContent=payload.error||payload.detail||'Не удалось перенести';return;
+        }
         modal._npPlanBusy=false;closeConvModal();
         if(payload.warning)toast('План создан, но исходная заметка могла остаться. Проверь записи.');
         else toast('План сохранён');
@@ -19919,27 +19929,32 @@ function _confirmDatetime(fromType, id) {
   _postConvert(fromType, id, 'reminder', val);
 }
 
-async function _postConvert(fromType, id, toType, datetime) {
-  try {
-    const resp = await fetch('/api/convert', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from_type: fromType, id: id, to_type: toType, datetime: datetime }),
-    });
-    const data = await resp.json();
-    closeConvModal();
-    if (!data.ok) {
-      alert('Не удалось перенести: ' + (data.error || 'ошибка'));
+async function _submitConversion(body){
+  const modal=document.getElementById('conv-modal'),owner=_todayIdentity();
+  if(!modal||modal._npPlanBusy||modal._npConvertOwner!==owner)return;
+  modal._npPlanBusy=true;
+  const controls=[...modal.querySelectorAll('button,input,select')].map(n=>[n,n.disabled]);
+  controls.forEach(([n])=>n.disabled=true);
+  try{
+    if(modal._npExpectedRevision)body.expected_revision=modal._npExpectedRevision;
+    const resp=await fetch('/api/convert',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const data=await resp.json();
+    if(owner!==_todayIdentity()){modal.remove();return;}
+    if(!resp.ok||data.ok!==true){
+      alert('Не удалось перенести: '+(data.error||data.detail||'ошибка'));
+      if(resp.status===409&&modal._npExpectedRevision){modal._npPlanBusy=false;closeConvModal();window.loadInbox?.();}
       return;
     }
-    if (data.warning) alert('Перенесено, но: ' + data.warning);
-    // перерисовать оба затронутых списка
-    _reloadType(fromType);
-    _reloadType(toType);
-  } catch (e) {
-    closeConvModal();
-    alert('Ошибка сети при переносе');
-  }
+    modal._npPlanBusy=false;closeConvModal();
+    if(data.warning)alert('Перенесено, но: '+data.warning);
+    _reloadType(body.from_type);_reloadType(body.to_type);window.loadInbox?.();
+  }catch(e){
+    if(owner===_todayIdentity()){modal._npPlanBusy=false;closeConvModal();alert('Ответ не подтверждён. Проверь исходную и целевую записи перед повтором.');window.loadInbox?.();}
+    else modal.remove();
+  }finally{modal._npPlanBusy=false;controls.forEach(([n,disabled])=>{if(n.isConnected)n.disabled=disabled;});}
+}
+async function _postConvert(fromType,id,toType,datetime){
+  return _submitConversion({from_type:fromType,id,to_type:toType,datetime});
 }
 
 // перерисовать список нужного типа (имена функций — из существующего кода)
@@ -20143,21 +20158,8 @@ function _confirmConvert(fromType, id) {
     _postConvertRecurring(fromType, id, rec);
   }
 }
-async function _postConvertRecurring(fromType, id, rec) {
-  try {
-    const resp = await fetch('/api/convert', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({from_type: fromType, id, to_type: 'reminder', recurring: rec}),
-    });
-    const j = await resp.json();
-    if (j.ok) {
-      closeConvModal();
-      (typeof toast==='function'?toast('🔁 Перенесено'):0);
-      if (typeof loadNotes==='function') loadNotes();
-      if (typeof loadTodos==='function') loadTodos();
-      if (typeof loadReminders==='function') loadReminders();
-    } else alert('Ошибка: ' + (j.error||'?'));
-  } catch(e) { alert('Сбой: '+e); }
+async function _postConvertRecurring(fromType,id,rec){
+  return _submitConversion({from_type:fromType,id,to_type:'reminder',recurring:rec});
 }
 
 // мост: из модалки Напоминания открыть повторяющееся
@@ -22390,7 +22392,7 @@ window.wdOwnSave = async function () {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    vault: {url:'/miniapp/vault-tools.js?v=795c4f568aba5849',tab:'vault',label:'Пароли',
+    vault: {url:'/miniapp/vault-tools.js?v=8328c8f50420cdfe',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry) {
@@ -22458,6 +22460,7 @@ window.wdOwnSave = async function () {
 // [вкладка, заголовок, текст, только владельцу]. Добавил вкладку — добавить строку (иначе упадёт test_tab_help.py).
 window._TAB_HELP = [
   ['today', '☀️ Сегодня', 'Мой день: напоминания, задачи и дни рождения. В «Мой экран» выбираю блоки, порядок и компактный вид. Настройки запоминаются на всех устройствах. Погоду и курс смотрю здесь; в Конвертер валют ввожу сумму, валюту пересчитываю по курсу ЦБ, ⇅ меняю направление. QR беру камерой или из галереи («Галерея») — текст попадёт в ✨. Отсчёт помогает помнить об отпуске и праздниках, таймер и секундомер — следить за временем. Раскрыт блок или свёрнут — запоминается на всех устройствах. В «Все действия» → «Планирование и цели» находятся шесть инструментов: «План дня», «Проекты», «Бюджеты», «Финансовые цели», «Контроль и уведомления» и «Ответственные». «План дня» предлагает 30-минутные интервалы для просроченных задач, задач со сроком на выбранный день и задач с высоким приоритетом. Подбор не добавляет их в календарь автоматически — использую «Добавить в календарь».'],
+  ['inbox', '📥 Входящие', 'Записываю идеи без сортировки. Оставляю заметкой или переношу в задачу, напоминание или план.'],
   ['dayplans', '🗓️ Планы на день', 'Составляю список дел на выбранную дату. Для каждого плана указываю время по МСК по желанию, могу добавить отдельное напоминание, отметить выполнение или изменить план.'],
   ['reminders', '🔔 Напоминания', 'Мои напоминания: записываю, что сделать, выбираю дату, время и повтор. Могу добавить второе время, вложение или надиктовать текст. ⭐ сохраняю шаблон, ✏️ правлю запись, ⧉ делаю копию, ⎘ копирую текст. +1ч, +3ч и «Завтра» переносят напоминание.'],
   ['notes', '📝 Заметки', 'Мои заметки: мысли, ссылки и материалы. 🕘 смотрю историю правок и возвращаю прежний текст. «Выбрать» — меняю теги или удаляю несколько заметок. Добавляю теги и вложения, надиктовываю текст. Markdown: Ж — жирный, К — курсив, код; «- [ ]» — чекбокс. ✏️ правлю, ⧉ делаю копию вместе с файлами. Длинный текст раскрываю и сворачиваю сверху или снизу.'],
@@ -23762,8 +23765,8 @@ window.loadDev = async function _devLazy () {
 <script src="/miniapp/performance.js?v=20261123-lazy1" defer></script>
 <script src="/miniapp/record-edit.js" defer></script>
 <script src="/miniapp/resilience.js" defer></script>
-<script src="/miniapp/overview.js?v=20261211-assistant-top1" defer></script>
-<script src="/miniapp/productivity.js?v=20261225-plan-repair" defer></script> <script src="/miniapp/next.js?v=20261225-mobile1" defer></script>
+<script src="/miniapp/overview.js?v=20261225-inbox" defer></script>
+<script src="/miniapp/productivity.js?v=20261225-inbox" defer></script> <script src="/miniapp/next.js?v=20261225-inbox" defer></script>
 </body>
 </html>
 

@@ -114,7 +114,7 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
         server.envelopes ||= [];server.envelopes.push(envelope);
         const token=uid+':'+envelope.request_id;
         if (envelope.body.text==='INVALID') return json({ok:false,error:'Invalid text'},422);
-        if (!server.receipts.has(token)) { const result={ok:true,id:++server.id};server.receipts.set(token,result);const item={...envelope.body,id:result.id,text:envelope.body.text,tags:[],user_id:uid}; if (envelope.path.includes('/shop')) server.shop.push(item); else if(envelope.path.includes('/todos')) server.todos.push(item);else server.notes.push(item); server.revision='r'+server.id; }
+        if (!server.receipts.has(token)) { const result={ok:true,id:++server.id};server.receipts.set(token,result);const item={...envelope.body,id:result.id,text:envelope.body.text,tags:envelope.body.tags||[],user_id:uid}; if (envelope.path.includes('/shop')) server.shop.push(item); else if(envelope.path.includes('/todos')) server.todos.push(item);else server.notes.push(item); server.revision='r'+server.id; }
         if (server.loseReply) { server.loseReply=false;throw Error('reply lost after commit'); }
         return json(server.receipts.get(token));
       }
@@ -132,6 +132,7 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
         server.uiPrefs.personal={...server.uiPrefs.personal,...patch};return json({ok:true,personal:server.uiPrefs.personal});
       }
       if(path==='/api/ui_prefs/details') {const patch=JSON.parse(opt.body);server.uiPrefs.details[patch.id]=patch.open;return json({ok:true});}
+      if(path==='/api/inbox')return json({ok:true,items:server.notes.filter(n=>n.user_id===uid&&n.tags?.includes('входящие')).map(n=>({id:n.id,text:n.text,inbox_tags:['входящие'],_revision:'a'.repeat(64)}))});
       if(path==='/api/workspace/revision')return json({ok:true,revision:server.revision});
       if(path==='/api/notes')return json(server.notes.filter(n=>n.collection!=='memes'));
       if(path==='/api/memes')return json(server.memes ? await server.memes() : server.notes.filter(n=>n.collection==='memes'));
@@ -2729,4 +2730,23 @@ test('leaving a selection tab cancels its pending press and hides the batch bar'
    assert.equal(fired,false);assert.equal(f.w._lpTimer,null);
    assert.deepEqual(writes,[]);assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
+});
+
+test('Inbox quick capture survives offline and syncs once',async()=>{
+  const f=await fixture();try{
+    const code=fs.readFileSync(__dirname+'/miniapp_productivity.js','utf8');
+    f.w.eval(code.slice(code.lastIndexOf('/* NPCore Inbox:')));
+    f.w.showTab('inbox');
+    await waitFor(()=>f.$('inbox-text'),'Inbox did not mount');
+    await f.w.loadInbox();
+    f.w.navigator.onLine=false;
+    f.type('inbox-text','Сохранить без интернета');
+    f.$('inbox-text').form.dispatchEvent(new f.w.Event('submit',{cancelable:true}));
+    await waitFor(()=>f.$('inbox-text').value==='','Inbox submission did not clear');
+    const ops=await f.W.operations();assert.equal(ops.length,1);assert.equal(ops[0].path,'/api/notes');assert.equal(ops[0].body.text,'Сохранить без интернета');assert.deepEqual(Array.from(ops[0].body.tags),['входящие']);
+    assert.equal(f.server.notes.length,0);
+    f.w.navigator.onLine=true;await f.W.flush();await f.w.loadInbox();
+    assert.equal(f.server.notes.length,1);assert.deepEqual(f.server.notes[0].tags,['входящие']);
+    assert.match(f.$('inbox-list').textContent,/Сохранить без интернета/);
+  }finally{await f.close();}
 });

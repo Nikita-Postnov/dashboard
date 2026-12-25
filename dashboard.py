@@ -1044,6 +1044,38 @@ async def api_notes(request: Request = None):
     return []
 
 
+def _inbox_tags(note):
+    tags = note.get("tags", []) if isinstance(note, dict) else []
+    if not isinstance(tags, list):
+        return []
+    return list(dict.fromkeys(t for t in tags if isinstance(t, str) and t.strip().lstrip("#").strip().casefold() == "входящие"))
+
+
+def _inbox_notes(uid):
+    notes = _read_json(_NOTES_PATH)
+    if not isinstance(notes, list):
+        raise HTTPException(500, "Хранилище заметок недоступно")
+    return [note for note in notes if isinstance(note, dict)
+            and type(note.get("id")) is int and 0 < note["id"] <= 2**53-1
+            and note.get("collection") != "memes" and _note_owned(note, uid) and _inbox_tags(note)]
+
+
+@app.get("/api/inbox")
+async def api_inbox(request: Request):
+    uid = getattr(request.state, "uid", None)
+    if type(uid) is not int or uid <= 0 or not _gate_uid_ok(uid):
+        raise HTTPException(403, "Нет подтверждённого пользователя")
+    rows = []
+    for note in sorted(_inbox_notes(uid), key=lambda n: n["id"], reverse=True):
+        attachments = note.get("attachments")
+        rows.append({"id": note["id"], "text": str(note.get("text") or ""),
+                     "created_at": str(note.get("created_at") or ""),
+                     "inbox_tags": _inbox_tags(note),
+                     "attachment_count": len(attachments) if isinstance(attachments, list) else 0,
+                     "_revision": record_history.revision(note, "note")})
+    return JSONResponse({"ok": True, "items": rows}, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/memes")
 async def api_memes(request: Request):
     uid = request.state.uid
@@ -3562,7 +3594,7 @@ async def api_radio(genre: str = "workout"):
 async def api_counts(request: Request = None):
     """Сводка для бейджей вкладок."""
     _uid = getattr(request.state, "uid", ADMIN_USER_ID_FOR_REMINDERS) if request is not None else ADMIN_USER_ID_FOR_REMINDERS
-    res = {"reminders": 0, "notes": 0, "memes": 0, "todos": 0,
+    res = {"reminders": 0, "notes": 0, "memes": 0, "todos": 0, "inbox": 0,
            "checks": 0, "birthdays": 0, "shop": 0, "colleagues": 0}
     try:
         res["colleagues"] = await asyncio.to_thread(colleagues.count_contacts, DB_PATH, _uid)
@@ -3586,6 +3618,9 @@ async def api_counts(request: Request = None):
         if isinstance(notes, list):
             res["notes"] = sum(1 for n in notes if _note_owned(n, _uid) and n.get("collection") != "memes")
             res["memes"] = sum(1 for n in notes if _note_owned(n, _uid) and n.get("collection") == "memes")
+            res["inbox"] = sum(1 for n in notes if isinstance(n, dict) and type(n.get("id")) is int
+                               and 0 < n["id"] <= 2**53-1 and n.get("collection") != "memes"
+                               and _note_owned(n, _uid) and _inbox_tags(n))
     except Exception:
         pass
     try:
@@ -5400,7 +5435,7 @@ def _ui_prefs_update(uid, key, value):
     _write_json(_UI_PREFS_PATH, d)
 
 
-_HIDEABLE_TABS = frozenset(("dayplans", "reminders", "notes", "memes", "todos", "map", "shop", "subs",
+_HIDEABLE_TABS = frozenset(("dayplans", "reminders", "notes", "inbox", "memes", "todos", "map", "shop", "subs",
                           "expenses", "meters", "calculator", "shared", "colleagues", "watch", "words", "spell", "translator", "checks",
                           "checks2", "calendar", "birthdays", "gifts", "search", "help", "qa", "dev", "vault", "gpt",
                           "storage", "game"))
@@ -10857,6 +10892,7 @@ class _ConvertBody(_RemBaseModel):
     plan_time: _RemOptional[str] = None
     plan_text: _RemOptional[str] = None
     expected_text: _RemOptional[str] = None
+    expected_revision: _RemOptional[str] = None  # optional reviewed inbox note fingerprint
 
 
 def _extract_text(from_type: str, rec_id: int) -> str | None:
@@ -11150,6 +11186,9 @@ async def api_convert(body: _ConvertBody):
     source = _convert_source(body.from_type, body.id)
     if source is None:
         return {"ok": False, "error": "source not found or empty"}
+    if body.expected_revision is not None and (body.from_type != "note" or
+            body.expected_revision != record_history.revision(source, "note")):
+        return JSONResponse({"ok": False, "error": "Исходная заметка изменилась. Обнови входящие"}, status_code=409)
     text = str(source.get("text") or "").strip()
     planning = None
     target_list = body.list

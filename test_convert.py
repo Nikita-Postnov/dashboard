@@ -413,3 +413,17 @@ def test_note_to_plan_invalid_date_or_stale_text_preserves_original():
         assert e.reminders()==[]
     finally:
         e.teardown()
+
+
+def test_inbox_conversion_checks_record_revision():
+    note={"id":5,"text":"Проверить проект","tags":["входящие"],"user_id":OWNER}
+    e=Env().setup(notes=[note])
+    try:
+        old=convert(from_type="note",id=5,to_type="todo",expected_revision="0"*64)
+        assert old.status_code==409
+        assert e.read_notes()==[note] and e.visible_todos()==[]
+        actual=D.record_history.revision(note,"note")
+        result=convert(from_type="note",id=5,to_type="todo",expected_revision=actual)
+        assert result["ok"] and e.read_notes()==[] and len(e.visible_todos())==1
+    finally:
+        e.teardown()
