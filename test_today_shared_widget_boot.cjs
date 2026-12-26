@@ -44,6 +44,7 @@ function setup(readyState = 'loading') {
   }
   const ctx = {
     window: win, document: doc, Event: BrowserEvent, _todayFxSequence: 0,
+    performance: require('node:perf_hooks').performance,
     async _cachedJson() { fetched++; return {todos: [], reminders: []}; },
     _renderToday() { return '<div class="today-sec">Готово</div>'; },
     _patchTodayDOM() { rendered++; box.firstElementChild = {classList: {contains: () => false}}; },
@@ -62,6 +63,8 @@ test('early Today boot keeps the actual Today API and rendering alive', async ()
   assert.equal(f.fetched(), 1);
   assert.equal(f.rendered(), 1);
   assert.deepEqual(f.events, ['npcore-today-settled']);
+  assert.ok(Number.isFinite(f.win._npcoreTodayPerf.settled));
+  assert.ok(f.win._npcoreTodayPerf.render >= 0);
   assert.equal(f.listeners.filter(x => x.name === 'DOMContentLoaded').length, 1);
   assert.match(f.box._npcoreTodayMarkup, /today-sec/);
 });

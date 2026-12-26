@@ -516,50 +516,8 @@ async def get_services() -> list[dict]:
 
 
 async def get_system() -> dict:
-    cpu = await _run(
-        "awk '/^cpu /{u=$2+$4; t=$2+$4+$5} END{}' /proc/stat >/dev/null; "
-        "S1=$(awk '/^cpu /{print $2+$4, $2+$4+$5}' /proc/stat); sleep 0.4; "
-        "S2=$(awk '/^cpu /{print $2+$4, $2+$4+$5}' /proc/stat); "
-        "echo $S1 $S2 | LC_ALL=C awk '{d=($3-$1); t=($4-$2); if (t>0) printf \"%.1f\", d*100/t; else printf \"0.0\"}'"
-    )
-    mem_raw = await _run("free -m | awk '/Mem:/{printf \"%s/%s\", $3, $2}'")
-    disk_raw = await _run("df -h / | awk 'NR==2{printf \"%s/%s (%s)\", $3, $2, $5}'")
-    uptime = await _run("uptime -p")
-    load = await _run("cat /proc/loadavg | awk '{print $1, $2, $3}'")
-    # короткий uptime: "up 8 weeks, 6 days, 15 hours, 50 minutes" -> "8н 6д 15ч"
-    up_short = ""
-    try:
-        import re as _re
-        _pairs = [("week", "н"), ("day", "д"), ("hour", "ч"), ("minute", "м")]
-        _parts = []
-        for _en, _ru in _pairs:
-            _m = _re.search(r"(\d+)\s+" + _en, uptime or "")
-            if _m:
-                _parts.append(_m.group(1) + _ru)
-        up_short = " ".join(_parts[:3])
-    except Exception:
-        up_short = ""
-    # числовые проценты для индикации
-    mem_pct = disk_pct = cpu_pct = None
-    try:
-        cpu_pct = float(str(cpu).strip())
-    except Exception:
-        pass
-    try:
-        _u, _t = str(mem_raw).split("/")
-        mem_pct = round(int(_u) * 100 / int(_t))
-    except Exception:
-        pass
-    try:
-        import re as _re2
-        _m = _re2.search(r"\((\d+)%\)", str(disk_raw))
-        if _m:
-            disk_pct = int(_m.group(1))
-    except Exception:
-        pass
-    return {"cpu": cpu, "mem": mem_raw, "disk": disk_raw, "uptime": uptime,
-            "uptime_short": up_short, "load": load,
-            "cpu_pct": cpu_pct, "mem_pct": mem_pct, "disk_pct": disk_pct}
+    from system_resources import get_system as resource_snapshot
+    return await resource_snapshot()
 
 
 @app.post("/api/doctor/fix")
@@ -932,9 +890,12 @@ def _render_services(svcs):
     return "\n".join(rows)
 
 def _render_system(sys):
-    items = [("CPU", f'{sys["cpu"]}%'), ("RAM", sys["mem"] + " MB"),
-             ("Диск", sys["disk"]), ("Load", sys["load"]),
-             ("Uptime", sys["uptime"].replace("up ", ""))]
+    cpu = f'{sys["cpu"]}%' if sys["cpu"] else "—"
+    if sys.get("cpu_sample_seconds") is not None:
+        cpu += f' · {sys["cpu_sample_seconds"]:.2f} с'
+    items = [("CPU", cpu), ("RAM", sys["mem"] + " MB" if sys["mem"] else "—"),
+             ("Диск", sys["disk"] or "—"), ("Load", sys["load"] or "—"),
+             ("Uptime", sys["uptime"].replace("up ", "") or "—")]
     return "\n".join(
         f'<div class="metric"><span class="metric-label">{k}</span>'
         f'<span class="metric-val">{v}</span></div>'

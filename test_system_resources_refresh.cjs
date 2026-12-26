@@ -66,3 +66,12 @@ test('failed update preserves existing metrics and unlocks button', async () => 
   assert.equal(o.button.disabled, false);
   assert.deepEqual(o.messages, ['Не удалось обновить ресурсы']);
 });
+
+test('CPU sample duration and steal are labeled and unavailable data does not show zero',()=>{
+  const {context}=setup(async()=>({ok:true}));
+  const sample=context._renderSystemResources({cpu:'91.2',cpu_pct:91.2,cpu_sample_seconds:1.027,cpu_steal_pct:2.4},'now');
+  assert.match(sample,/91\.2%/);assert.match(sample,/Среднее за 1\.0 с · steal 2\.4%/);
+  const unavailable=context._renderSystemResources({cpu:'',cpu_pct:null,cpu_sample_seconds:null,cpu_steal_pct:null},'now');
+  assert.match(unavailable,/<span class="sys-name">CPU<\/span><span class="sys-val" style="">—<\/span>/);assert.doesNotMatch(unavailable,/Среднее за|steal|0\.0%/);
+  const zero=context._renderSystemResources({cpu:'0.0',cpu_pct:0,cpu_sample_seconds:1,cpu_steal_pct:0},'now');assert.match(zero,/0\.0%/);
+});

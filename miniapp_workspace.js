@@ -517,6 +517,7 @@
   }
   async function enqueueOnce(path,body,files,method,base,explicitToken) {
     if (!owned()) throw Error('Открыть Mini App заново');
+    const saveStarted=performance.now();
     W.captureAll(); await W.persistFiles();
     const contexts = {'/api/notes':['qadd-ov','qc-overlay','inbox-list','notes-list','qa-list','dev-list'],'/api/todos':['qadd-ov','qc-overlay','todos-list'],'/api/reminders':['qadd-ov','modal-overlay'],'/api/shop':['qadd-ov','shop-list'],'/api/expenses':['qadd-ov','exp-overlay','expenses-list'],'/api/subs':['subs-overlay','subs-list'],'/api/birthdays':['bday-overlay'],'/api/countdowns':['cd-box'],'/api/meters':['mtr-add-overlay'],'/api/watch':['watch-list'],'/api/words':['wd-ed-ov','words-list'],'/api/shared':['shared-list'],'/api/reminders/recurring':['qadd-ov','rec-overlay']};
     const allowed = method && method!=='POST' ? (path.startsWith('/api/shared/') ? ['shared-list'] : path.startsWith('/api/reminders/') ? ['modal-overlay'] : path.startsWith('/api/shop/') ? ['shop-edit-overlay'] : ['qc-overlay']) : path === '/api/records/with-attachments' ? ['qadd-ov','qc-overlay','modal-overlay'] : contexts[path] || (/^\/api\/shared\/\d+\/items$/.test(path) ? ['qadd-ov','shared-list'] : ['checks-list','checks2-list']);
@@ -542,7 +543,9 @@
     if (value.ok === true) {
       if (sourceContext && source && source.id!=='qadd-ov' && source._workspaceContext===sourceContext && JSON.stringify(fields(source)) === sourceFields) await clearDraft(sourceContext);
     }
-    await badge(); return response;
+    await badge();
+    if(owned())window.NPMiniappPerformance?.saved?.(value.ok===true&&response.ok?(value.queued?'queued':'confirmed'):'failed',performance.now()-saveStarted);
+    return response;
   }
   function enqueue(path,body,files,method,base,explicitToken) {
     const signature = JSON.stringify([path,method,base,body,explicitToken,files?.map(f => [f.name,f.type,f.file.size])]);
@@ -1011,8 +1014,13 @@
       if(current())window._offlineBar?.(null, url.pathname + url.search);return previewRead(url.pathname,data);
     } catch(error) {
       if(error.noCache || !owned() || readAuthBlocked)throw error;
+      const cacheStarted=performance.now();
       const saved=await transaction('readonly',store=>store.get(prefix+'cache:'+cacheKey(url))).catch(()=>null);
       if(!owned() || !saved || saved.uid!==bootUID || saved.kind!=='read-cache')throw error;
+      if(current()){
+        if(window.NPMiniappPerformance?.localRead)window.NPMiniappPerformance.localRead(performance.now()-cacheStarted);
+        else window._npcoreEarlyCache=(window._npcoreEarlyCache||0)+1;
+      }
       if(current()){window._offlineBar?.(saved.updated, url.pathname + url.search);onCached?.(saved.updated);}return previewRead(url.pathname,saved.data);
     }
   }
