@@ -397,7 +397,7 @@ test('empty search shows recent sections in visit order and a tap on the name na
   const f = recentSearchPage(101);
   try {
     assert.deepEqual(f.suggestions(), []);
-    assert.equal(f.w.getComputedStyle(f.find('#np-next-filters')).display, 'none');
+    assert.notEqual(f.w.getComputedStyle(f.find('#np-next-filters')).display, 'none');
     f.api.closeSearch();
     for (const id of ['today','notes','expenses','colleagues','notes']) f.tab(id).click();
     f.api.openSearch();
@@ -477,8 +477,26 @@ test('clearing a record query restores recent links even if an old response arri
     }
     await new Promise(resolve=>setImmediate(resolve));
     assert.deepEqual(f.suggestions(), ['notes']);
-    assert.equal(f.find('#np-next-filters').hidden, true);
+    assert.equal(f.find('#np-next-filters').hidden, false);
     assert.doesNotMatch(f.find('#np-next-results').textContent, /Старая встреча/);
     assert.equal(pending.length, 2);
+    await new Promise(resolve=>setTimeout(resolve,350));
+    assert.equal(pending.length,3);
+    assert.match(pending[2].url,/q=&/);assert.match(pending[2].url,/kind=calendar/);
+    pending[2].resolve({ok:true,json:async()=>({groups:{calendar:[]}})});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.match(f.find('#np-next-results').textContent,/Совпадений в записях нет/);
   } finally { f.w.close(); }
+});
+
+test('global search rejects a late response from a changed account',async()=>{
+ const f=recentSearchPage(101);try{
+   let release;
+   f.w.fetch=()=>new Promise(resolve=>{release=resolve;});
+   f.api.openSearch('notes','встреча');
+   f.w.Telegram.WebApp.initDataUnsafe.user.id=102;
+   release({ok:true,json:async()=>({total:1,groups:{notes:[{text:'PRIVATE OLD ACCOUNT'}]}})});
+   await new Promise(resolve=>setImmediate(resolve));
+   assert.doesNotMatch(f.find('#np-next-results').textContent,/PRIVATE OLD ACCOUNT/);
+ } finally {f.w.close();}
 });

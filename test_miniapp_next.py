@@ -159,3 +159,43 @@ def test_unified_search_ranks_exact_above_fuzzy_and_disables_short_fuzz(tmp_path
     assert not N._near_word("да", "за")
     assert not N._near_word("1234", "1235")
     assert not N._near_word("заметки", "транспорт")
+
+
+def test_exact_tags_dates_task_steps_and_type_filter(tmp_path):
+    env, chats = _search_fixture(tmp_path)
+    calls = []
+    class Records:
+        def collection(self, uid, kind):
+            assert uid == 101
+            calls.append(kind)
+            return {
+                'note': [{'id': 1, 'text': 'Отчёт', 'tags': ['Работа'], 'created_at': '2026-12-20'},
+                         {'id': 2, 'text': 'Работа', 'tags': ['Работать']},
+                         {'id': 3, 'text': 'Другой #рабОта'}],
+                'todo': [{'id': 4, 'text': 'План', 'plan_day': '2026-12-26', 'created_at':'2026-12-20',
+                          'subtasks': [{'text': 'Проверить чертёж'}]}],
+                'check': [{'id': 'Список', 'text': 'Проверки', 'subtasks': [{'t': 'Сверить ГОСТ'}]}],
+            }.get(kind, [])
+    env['_record_features'] = Records()
+    result=N.unified_search(101,'#РАБОТА',env,path=chats,kind='notes')
+    assert [r['id'] for r in result['groups']['notes']]==[1,3] and calls==['note']
+    assert [r['id'] for r in N.unified_search(101,'чертеж проверить',env,path=chats)['groups']['todos']]==[4]
+    assert [r['id'] for r in N.unified_search(101,'ГОСТ',env,path=chats)['groups']['checks']]==['Список']
+    hit=N.unified_search(101,'26.12.2026',env,path=chats,kind='todos')['groups']['todos'][0]
+    assert hit['id']==4 and hit['date']=='2026-12-26' and hit['date_label']=='План'
+    assert N.unified_search(101,'',env,path=chats,kind='todos',after='2026-12-26',before='2026-12-26')['total']==1
+    assert N.unified_search(101,'#работа 2026-12-20',env,path=chats)['total']==1
+    with pytest.raises(ValueError,match='Неверная дата'):
+        N.unified_search(101,'31.02.2026',env,path=chats)
+    with pytest.raises(ValueError,match='тип записи'):
+        N.unified_search(101,'тест',env,path=chats,kind='other')
+
+
+def test_type_only_does_not_return_other_groups_with_same_text(tmp_path):
+    env, chats = _search_fixture(tmp_path)
+    results = N.unified_search(101,'',env,path=chats,kind='expenses')
+    assert results['total']==1 and [r['id'] for r in results['groups']['expenses']]==[1]
+    assert all(not items for group,items in results['groups'].items() if group!='expenses')
+    # Full numeric dates are filters; other numbers are still regular text.
+    assert N.unified_search(101,'100',env,path=chats,kind='expenses')['total']==1
+    assert N.unified_search(101,'19.11.2026',env,path=chats,kind='expenses')['total']==1

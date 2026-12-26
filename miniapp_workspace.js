@@ -964,20 +964,44 @@
     if(!owned() || readAuthBlocked)throw Error('Открыть приложение заново');
     const result={q:query,notes:[],todos:[],checks:[],reminders:[],offline:true}, map={note:'notes',todo:'todos',reminder:'reminders',check:'checks'};
     let found=false,updated=Infinity;
-    const normalize=value=>String(value || '').toLocaleLowerCase().replace(/ё/g,'е');
+    const normalize=value=>String(value || '').normalize('NFC').toLocaleLowerCase().replace(/ё/g,'е').trim().replace(/\s+/g,' ');
+    const tagPattern=/(?<![\p{L}\p{N}_])#([\p{L}\p{N}_-]+)/gu;
+    const tagMatches=value=>Array.from(normalize(value).matchAll(tagPattern),m=>m[1]);
+    const tags=tagMatches(query), days=new Set();
+    const words=normalize(String(query||'').replace(tagPattern,' ').replace(/(?<!\S)(\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4})(?!\S)/g,value=>{
+      const day=value.includes('.')?value.split('.').reverse().join('-'):value;
+      const d=new Date(day+'T00:00:00Z');
+      if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==day)throw Error('Неверная дата в запросе');
+      days.add(day);return ' ';
+    }));
+    if(days.size>1)throw Error('Для периода используй фильтр по датам');
+    const day=[...days][0]||'';
+    if(options.after&&options.before&&options.after>options.before)throw Error('Начальная дата позже конечной');
+    const msk=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
     for(const type of Object.keys(map)) {
       if(options.kind && options.kind!=='all' && options.kind!==type)continue;
       const path='/api/'+map[type],cached=await transaction('readonly',store=>store.get(prefix+'cache:'+path));
       if(!owned())throw Error('Пользователь изменился');if(!cached)continue;found=true;updated=Math.min(updated,cached.updated);
       let items=Array.isArray(cached.data)?cached.data:cached.data.items || [];
-      if(type==='check')items=items.flatMap(list=>(list.items || []).map(item=>({list:list.name,text:item.t,done:!!item.d})));
-      result[map[type]]=items.filter(item=>{
-        const date=String(type==='reminder'?item.datetime_local || '':item.created_at || '').slice(0,10);
-        return (!query || normalize((item.text || '')+' '+(type==='check'?item.list:'')+' '+(item.tags || []).join(' ')+' '+(item.attachments || []).map(a=>a.name).join(' ')).includes(normalize(query))) &&
-          (!options.list || item.list===options.list) && (!options.after || date && date>=options.after) && (!options.before || date && date<=options.before) &&
-          (!options.attachments || options.attachments==='any' || (options.attachments==='yes')===!!item.attachments?.length) &&
-          (!['todo','check'].includes(type) || !options.status || options.status==='any' || (options.status==='done')===!!item.done);
-      }).slice(0,50);
+      if(type==='check')items=items.flatMap(list=>(list.items || []).map(item=>({list:list.name,text:item.t,done:!!item.d,subtasks:item.s||[]})));
+      result[map[type]]=items.flatMap(item=>{
+        const itemTags=Array.isArray(item.tags)?item.tags:String(item.tags||'').split(',');
+        const exactTags=new Set([...itemTags.map(t=>normalize(t).replace(/^#/,'')),...tagMatches(item.text)]);
+        if(tags.some(tag=>!exactTags.has(tag)))return [];
+        const dates=type==='reminder'?[['Напоминание',item.datetime_local]]:[['Создано',item.created_at]];
+        if(type==='todo'){
+          dates.push(['План',item.plan_day]);
+          if(Number.isFinite(item.deadline_at)&&item.deadline_at>0)dates.push(['Срок',msk.format(new Date(item.deadline_at*1000)).replace(' ','T')]);
+        }
+        const matched=dates.find(([,value])=>{const d=String(value||'').slice(0,10);return /^\d{4}-\d{2}-\d{2}$/.test(d)&&(!options.after||d>=options.after)&&(!options.before||d<=options.before)&&(!day||d===day);});
+        if((options.after||options.before||day)&&!matched)return [];
+        const hay=normalize([item.text,item.list,...itemTags,...(item.subtasks||[]).map(step=>step.text||step.t),...(item.attachments||[]).map(a=>a.name)].join(' '));
+        if(!words.split(' ').every(word=>hay.includes(word))||
+          (options.list&&normalize(item.list)!==normalize(options.list))||
+          (options.attachments&&options.attachments!=='any'&&(options.attachments==='yes')!==!!item.attachments?.length)||
+          (['todo','check'].includes(type)&&options.status&&options.status!=='any'&&(options.status==='done')!==!!item.done))return [];
+        return [{rank:words&&hay.includes(words)?100:1,item:matched?{...item,search_date:matched[1],search_date_label:matched[0]}:item}];
+      }).sort((a,b)=>b.rank-a.rank).slice(0,50).map(hit=>hit.item);
     }
     if(!found)throw Error('Для просмотра сначала открыть этот раздел при связи');
     window._offlineBar?.(updated);return result;

@@ -191,7 +191,7 @@
     queryInput.type='search';queryInput.maxLength=150;
     queryInput.setAttribute('inputmode','search');
     queryInput.setAttribute('enterkeyhint','search');
-    queryInput.placeholder='Например: расход, новая задача, встреча…';
+    queryInput.placeholder='Текст, #тег, 26.12.2026…';
     queryInput.setAttribute('aria-label','Единый поиск по действиям, разделам и записям');
     commandResults=make('section');commandResults.id='np-next-commands';commandResults.hidden=true;
     commandResults.setAttribute('aria-label','Действия по запросу');
@@ -215,7 +215,7 @@
       if(name==='after')afterInput=input;else beforeInput=input;
       input.onchange=()=>updateSearch();wrap.append(input);dateFilters.append(wrap);
     }
-    const clearDates=make('button','Сбросить даты');clearDates.type='button';clearDates.onclick=()=>{afterInput.value='';beforeInput.value='';updateSearch();};dateFilters.append(clearDates);
+    const clearDates=make('button','Сбросить даты');clearDates.type='button';clearDates.onclick=()=>{afterInput.value='';beforeInput.value='';updateSearch();};dateFilters.append(clearDates,make('div','Дата создания, срок/дата плана или события; у записей без даты нет совпадений.','np-next-group'));
     results=make('div');results.id='np-next-results';
     queryInput.oninput=()=>updateSearch(300);
     queryInput.addEventListener('keydown',event=>{
@@ -462,7 +462,8 @@
   });
   function mark(node,value,q){
     value=String(value||'');
-    const pos=value.toLocaleLowerCase('ru').indexOf(q.toLocaleLowerCase('ru'));
+    const pos=value.toLocaleLowerCase('ru').replace(/ё/g,'е').indexOf(String(q||'').toLocaleLowerCase('ru').replace(/ё/g,'е'));
+    if(!q){node.textContent=value;return;}
     if(pos<0){node.textContent=value;return;}
     node.append(document.createTextNode(value.slice(0,pos)));
     node.append(make('mark',value.slice(pos,pos+q.length)));
@@ -492,6 +493,7 @@
       return;
     }
     window.showTab?.(tabs[hit.kind]||'today');
+    if(hit.kind==='checks'&&typeof window.gotoSrCard==='function'){window.gotoSrCard('checks',String(hit.list||hit.id));return;}
     if(hit.kind==='colleagues'){window.revealLinkedColleague?.(Number(hit.id));return;}
     if(hit.kind==='subs'){window.subsEdit?.(Number(hit.id));return;}
     if(hit.kind==='calendar'){window.revealLinkedCalendarEvent?.(Number(hit.id),String(hit.date||'').replace(' ','T').slice(0,16));return;}
@@ -514,7 +516,9 @@
         count++;
         const card=make('div',null,'np-next-hit');
         const p=make('p');mark(p,hit.text,q);
-        if(hit.date)card.append(make('small',String(hit.date)));
+        if(hit.date)card.append(make('small',(hit.date_label?hit.date_label+': ':'')+String(hit.date)));
+        if(hit.list)card.append(make('small',String(hit.list)));
+        if(Array.isArray(hit.tags)&&hit.tags.length)card.append(make('small',hit.tags.map(t=>'#'+String(t).replace(/^#/, '')).join(' ')));
         const controls=make('div',null,'np-next-controls');
         const open=make('button','Открыть');open.type='button';
         open.onclick=()=>openHit(hit);
@@ -532,10 +536,11 @@
     const q=queryInput.value.trim();
     showMatchingCommands(q);
     showMatchingTabs(q);
-    categories.hidden=q.length<2;
-    dateFilters.hidden=categories.hidden;
+    categories.hidden=false;
+    dateFilters.hidden=false;
+    const hasFilters=Boolean(filter||afterInput.value||beforeInput.value);
     dateSummary.textContent=(afterInput.value||beforeInput.value)?'Даты: '+(afterInput.value||'…')+' — '+(beforeInput.value||'…'):'Фильтр по датам';
-    if(categories.hidden){
+    if(q.length<2&&!hasFilters){
       if(!q){
         let history=[];try{history=JSON.parse(store()?.getItem('ux_search_history_v1')||'[]');}catch(_){}
         if(Array.isArray(history)&&history.length){
@@ -547,7 +552,7 @@
         }
       }
       const hint=!q&&tabResults.hidden?'Здесь появятся разделы, которые ты открывал. ':'';
-      results.replaceChildren(make('span',hint+'Для поиска записей введи минимум два символа.'));
+      results.replaceChildren(make('span',hint+'Введи минимум два символа или выбери тип/дату.'));
       return;
     }
     if(afterInput.value&&beforeInput.value&&afterInput.value>beforeInput.value){results.replaceChildren(make('div','Начальная дата позже конечной'));return;}
@@ -557,20 +562,21 @@
   }
   async function runSearch(q){
     const ctl=controller=new AbortController();
+    const owner=ownerId();
     try{
-      const params=new URLSearchParams({q,after:afterInput.value,before:beforeInput.value});
+      const params=new URLSearchParams({q,after:afterInput.value,before:beforeInput.value,kind:filter});
       const r=await fetch('/api/miniapp/unified-search?'+params,
         {signal:ctl.signal,cache:'no-store'});
-      if(!r.ok)throw new Error('HTTP '+r.status);
+      if(!r.ok){const error=await r.json().catch(()=>({}));throw new Error(typeof error.detail==='string'?error.detail:'Поиск недоступен. Проверь соединение.');}
       const data=await r.json();
-      if(ctl.signal.aborted||ctl!==controller||panel.hidden)return;
+      if(ctl.signal.aborted||ctl!==controller||panel.hidden||ownerId()!==owner)return;
       render(data,q);
-      if(data.total>0){
+      if(data.total>0&&q){
         try{const p=store(),old=JSON.parse(p?.getItem('ux_search_history_v1')||'[]');p?.setItem('ux_search_history_v1',JSON.stringify([q,...(Array.isArray(old)?old:[]).filter(x=>x!==q)].slice(0,6)));}catch(_){}
       }
     }catch(e){
-      if(ctl.signal.aborted)return;
-      results.replaceChildren(make('div','Поиск недоступен. Проверь соединение.'));
+      if(ctl.signal.aborted||ctl!==controller||panel.hidden||ownerId()!==owner)return;
+      results.replaceChildren(make('div',e.message||'Поиск недоступен. Проверь соединение.'));
     }
   }
 
