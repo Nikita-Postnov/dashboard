@@ -134,7 +134,7 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
       if(path==='/api/ui_prefs/details') {const patch=JSON.parse(opt.body);server.uiPrefs.details[patch.id]=patch.open;return json({ok:true});}
       if(path==='/api/inbox')return json({ok:true,items:server.notes.filter(n=>n.user_id===uid&&n.tags?.includes('входящие')).map(n=>({id:n.id,text:n.text,inbox_tags:['входящие'],_revision:'a'.repeat(64)}))});
       if(path==='/api/workspace/revision')return json({ok:true,revision:server.revision});
-      if(path==='/api/notes')return json(server.notes.filter(n=>n.collection!=='memes'));
+      if(path==='/api/notes'){if(server.failNotesRead)throw Error('reading unavailable');return json(server.notes.filter(n=>n.collection!=='memes'));}
       if(path==='/api/memes')return json(server.memes ? await server.memes() : server.notes.filter(n=>n.collection==='memes'));
       if(path==='/api/memes/online/search') {server.onlineRequests ||= [];server.onlineRequests.push({params:Object.fromEntries(url.searchParams),cache:opt.cache});return json(server.onlineSearch ? await server.onlineSearch(Object.fromEntries(url.searchParams)) : {ok:true,items:server.internetMemes || []});}
       if(path==='/api/memes/online/feed') {
@@ -2941,5 +2941,76 @@ test('switching records removes stale restore action for the previous editor',as
   assert.equal(f.$('qc-text').value,'Вторая заметка');
   assert.equal(f.W.drafts()['qc-overlay:note:8'].fields['qc-text'],'Мой черновик первой');
   assert.deepEqual(f.errors,[]);
+ }finally{await f.close();}
+});
+
+test('confirmed edit clears pending flags even when the subsequent GET is unavailable',async()=>{
+ const server=state();server.notes=[{id:1,text:'Initial',tags:[]}];
+ const f=await fixture({server});try{
+   await f.W.readJson('/api/notes');f.w.navigator.onLine=false;
+   const pending=await f.w.fetch('/api/notes/1',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:'Saved edit',tags:[]})});
+   assert.equal(pending.status,202);
+   const preview=await f.W.readJson('/api/notes');assert.equal(preview[0].pending_sync,true);
+   server.failNotesRead=true;f.w.navigator.onLine=true;
+   await f.W.flush();
+   assert.equal((await f.W.operations()).length,0);
+   f.w.navigator.onLine=false;
+   const cached=await f.W.readJson('/api/notes');
+   assert.equal(cached[0].text,'Saved edit');
+   assert.equal(cached[0].pending_sync,undefined);
+   assert.equal(cached[0].pending_review,undefined);
+   assert.equal(f.W.pendingMarkup(cached[0]),'');
+ }finally{await f.close();}
+});
+test('review compares the live server version without replacing the unsent edit',async()=>{
+ const server=state();server.notes=[{id:1,text:'Original',tags:[],user_id:507121583}];
+ const f=await fixture({server});try{
+   await f.W.readJson('/api/notes');f.w.navigator.onLine=false;
+   await f.w.fetch('/api/notes/1',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:'My unsent edit',tags:['local']})});
+   server.notes[0].text='Server <new> edit';server.notes[0].tags=['remote'];f.w.navigator.onLine=true;await f.W.flush();
+   const op=(await f.W.operations())[0];assert.equal(op.state,'review');
+   await f.w.loadNotes();assert.match(f.$('note-1').textContent,/Нужно проверить синхронизацию/);
+   await f.W.showDrafts();const row=f.w.document.querySelector('[data-operation-id]');
+   const updates=server.requests.filter(([url])=>url==='/api/workspace/update').length;
+   await row.querySelector('[data-compare]').onclick();
+   assert.match(row.querySelector('[data-compare-result]').textContent,/На сервере: Server <new> edit/);
+   assert.match(row.querySelector('[data-compare-result]').textContent,/Моя правка: My unsent edit/);
+   assert.match(row.querySelector('[data-compare-result]').textContent,/На сервере: remote/);
+   assert.equal(row.querySelector('new'),null);
+   assert.equal(server.requests.filter(([url])=>url==='/api/workspace/update').length,updates);
+   assert.equal((await f.W.operations())[0].token,op.token);
+   assert.equal(server.notes[0].text,'Server <new> edit');
+   f.w.navigator.onLine=false;await row.querySelector('[data-compare]').onclick();
+   assert.match(row.querySelector('[data-compare-result]').textContent,/Не удалось сравнить/);
+   assert.doesNotMatch(row.querySelector('[data-compare-result]').textContent,/На сервере:/);
+ }finally{await f.close();}
+});
+test('queue counters and explicit saved notices distinguish confirmation from a local receipt',async()=>{
+ const f=await fixture({offline:true});try{
+   await post(f,'/api/shop',{text:'Queued first'});
+   await post(f,'/api/shop',{text:'INVALID'});
+   assert.match(f.$('workspace-status').textContent,/Ждут отправки: 2/);
+   f.W.noticeSaved({ok:true},'Создано');
+   assert.equal(f.toasts.at(-1),'Создано');
+   f.W.noticeSaved({ok:true,queued:true},'Создано');
+   assert.equal(f.toasts.at(-1),'Сохранено на устройстве · ждёт отправки');
+   await f.W.showDrafts();
+   assert.equal(f.w.document.querySelector('[data-queue-heading]').textContent,'Очередь отправки · 2');
+   f.w.navigator.onLine=true;await f.W.flush();
+   assert.match(f.$('workspace-status').textContent,/Исправить: 1/);
+   assert.equal(f.w.document.querySelector('[data-queue-heading]').textContent,'Очередь отправки · 1');
+   const [op]=await f.W.operations();await f.W.removeOperation(op.id);
+   assert.equal(f.w.document.querySelector('[data-queue-heading]').textContent,'Очередь отправки · 0');
+   assert.match(f.w.document.querySelector('[data-queue-info]').textContent,/Нет ожидающих отправки/);
+ }finally{await f.close();}
+});
+test('online conflict receipt shows review status instead of pretending it awaits ordinary sending',async()=>{
+ const server=state();server.notes=[{id:1,text:'Original',tags:[]}];
+ const f=await fixture({server});try{
+   await f.W.readJson('/api/notes');server.notes[0].text='Changed remotely';
+   const response=await f.w.fetch('/api/notes/1',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:'My edit',tags:[],expected_text:'Original',expected_tags:[]})});
+   const data=await response.json();assert.equal(response.status,202);assert.equal(data.queue_state,'review');
+   f.W.noticeSaved(data,'Сохранено');
+   assert.equal(f.toasts.at(-1),'Правка на устройстве · нужно проверить синхронизацию');
  }finally{await f.close();}
 });

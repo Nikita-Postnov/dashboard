@@ -90,7 +90,7 @@
     });
     return updated;
   }
-  async function operations() { if (!owned()) return []; return (await transaction('readonly',s => s.getAll())).filter(x => x.uid === bootUID && x.kind === 'operation').sort((a,b) => a.created-b.created); }
+  async function operations() { if (!owned()) return []; const entries = await transaction('readonly',s => s.getAll()); return owned() ? entries.filter(x => x.uid === bootUID && x.kind === 'operation').sort((a,b) => a.created-b.created) : []; }
   W.operations = operations; W.isWriting = () => writes > 0 || flushing || sending.size > 0 || filePending > 0 || filesScheduled;
   function contentEntries(rootID, value) {
     return Object.entries(value || {}).filter(([id,v]) => {
@@ -337,7 +337,10 @@
   }
   W.refreshDraftBar = refreshDraftBar;
   async function badge() {
-    if (!owned()) return; let ops = []; try { ops = await operations(); } catch (_) {}
+    if (!owned()) return; let ops; try { ops = await operations(); } catch (_) {
+      if (owned()) { const bar = $('workspace-bar'); if (bar) bar.dataset.pending = '1'; refreshDraftBar(); status('Не удалось проверить очередь на устройстве'); }
+      return;
+    }
     if (!owned()) return;
     const button = $('workspace-drafts'); const n = Object.keys(W.drafts()).length;
     if (button) button.textContent = 'Мои черновики' + (n ? ' · '+n : '') + (ops.length ? ' · очередь '+ops.length : '');
@@ -345,6 +348,11 @@
     refreshDraftBar();
     window.NPMiniappNext?.refreshContinue?.();
     const sheet = $('workspace-sheet');
+    if (sheet?.dataset.queue === '1') {
+      const heading=sheet.querySelector('[data-queue-heading]'), info=sheet.querySelector('[data-queue-info]');
+      if(heading)heading.textContent='Очередь отправки · '+ops.length;
+      if(info)info.textContent=ops.length?'Записи ниже ещё не подтверждены сервером.':'Нет ожидающих отправки записей.';
+    }
     if (sheet?.dataset.queue === '1') sheet.querySelectorAll('[data-operation-id]').forEach(row => {
       const op = ops.find(x => x.id === row.dataset.operationId);
       if (!op) { row.remove(); return; }
@@ -354,32 +362,54 @@
       const retry = row.querySelector('[data-retry]');
       if (retry) { retry.disabled = sending.has(op.id); retry.textContent = retry.disabled ? 'Отправляю…' : 'Отправить сейчас'; }
     });
-    if (ops.length) status(ops.some(x => x.state === 'review') ? 'Проверить результат отправки' : ops.some(x => x.state === 'auth') ? 'Открыть заново для отправки' : ops.some(x => x.state === 'error') ? 'Исправить запись в очереди' : 'Ждут отправки: '+ops.length);
+    if (ops.length) {
+      const counts = {sending:0,waiting:0,review:0,auth:0,error:0};
+      for (const op of ops) counts[sending.has(op.id)?'sending':(Object.hasOwn(counts,op.state)?op.state:'waiting')]++;
+      status([['Отправляю',counts.sending],['Ждут отправки',counts.waiting],['Проверить результат',counts.review],['Открыть заново',counts.auth],['Исправить',counts.error]].filter(([,n])=>n).map(([label,n])=>label+': '+n).join(' · '));
+    }
     else status(navigator.onLine === false ? 'Нет связи · черновики на устройстве' : '');
   }
   W.canQueue = (path,body) => (CREATE.has(path) || /^\/api\/shared\/\d+\/items$/.test(path)) && !(path === '/api/countdowns' && body.id) && !(path === '/api/reminders' && (body.kind && body.kind !== 'once' || Object.keys(body).some(k => k.startsWith('geo_') && body[k] != null)));
   function updatePath(path,method) {
     return method === 'PUT' && /^\/api\/(notes|todos)\/[1-9]\d*$/.test(path) || method === 'PATCH' && /^\/api\/(reminders|shop|shared\/items)\/[1-9]\d*$/.test(path);
   }
-  async function previewRead(path,data,selectedOperations) {
+  function previewRows(path,value) {
+    if (path==='/api/todos' && !Array.isArray(value) && value && typeof value==='object') return Object.values(value).flat().filter(x=>x&&typeof x==='object');
+    if (/^\/api\/(notes|todos|reminders|shop)$/.test(path) || /^\/api\/shared\/\d+$/.test(path)) {
+      return (Array.isArray(value) ? value : Array.isArray(value?.items) ? value.items : []).filter(item=>item&&typeof item==='object');
+    }
+    return [];
+  }
+  async function previewRead(path,data,selectedOperations,confirmedReceipt) {
     const value = structuredClone(data);
+    const rows = previewRows(path,value);
+    // Older versions accidentally persisted these local overlays in the cache
+    // even after receipt confirmation. Only an actual queued operation may mark a record.
+    for(const item of rows) {
+      delete item.pending_sync; delete item.pending_review;
+      if(item.done_by==='Я · ждёт отправки')item.done_by='Я';
+    }
     for (const op of selectedOperations || await operations()) {
       if (!op.method || op.method === 'POST' || !['waiting','auth','review'].includes(op.state)) continue;
       const id=Number(op.path.split('/').pop()), kind=op.path.split('/')[2];
-      let rows = Array.isArray(value) ? value : Array.isArray(value?.items) ? value.items : [];
-      if(kind==='todos' && !Array.isArray(value) && value && typeof value==='object') rows=Object.values(value).flat().filter(x=>x&&typeof x==='object');
       const matches=kind==='shared' ? /^\/api\/shared\/\d+$/.test(path) : path==='/api/'+kind;
       if(!matches)continue;
       const item=rows.find(x=>x.id===id);if(!item)continue;
-      for(const key of ['text','tags','list','priority','deadline_at','subtasks','done','quantity','unit','plan_day','plan_time'])if(key in op.body)item[key]=structuredClone(op.body[key]);
-      if(kind==='shared') {item.version=op.base.version+1;if('done' in op.body)item.done_by=op.body.done?'Я · ждёт отправки':'';}
+      for(const field of ['text','tags','list','priority','deadline_at','subtasks','done','quantity','unit','plan_day','plan_time'])if(field in op.body)item[field]=structuredClone(op.body[field]);
+      if(kind==='shared') {
+        item.version=Number.isInteger(confirmedReceipt?.version)?confirmedReceipt.version:op.base.version+1;
+        if('done' in op.body)item.done_by=op.body.done?(confirmedReceipt?'Я':'Я · ждёт отправки'):'';
+      }
       if(kind==='reminders' && op.body.datetime){item.datetime_local=op.body.datetime;item.next_run_utc_ts=Math.floor(Date.parse(op.body.datetime+'+03:00')/1000);}
       if(kind==='todos' && op.body.list && !Array.isArray(value) && Array.isArray(value[op.body.list]) && Object.values(value).some(v=>Array.isArray(v)&&v.includes(item))){for(const list of Object.values(value))if(Array.isArray(list)){const index=list.indexOf(item);if(index>=0)list.splice(index,1);}value[op.body.list].push(item);}
-      item.pending_sync=true;
-      if(op.state==='review') item.pending_review=true;
+      if(!confirmedReceipt) {
+        item.pending_sync=true;
+        if(op.state==='review') item.pending_review=true;
+      }
     }
     return value;
   }
+  W.pendingMarkup = item => item?.pending_sync ? '<span class="np-sync-label">'+(item.pending_review?'⚠ Нужно проверить синхронизацию':'⏳ Ждёт отправки')+'</span>' : '';
   async function mutationBase(path) {
     const kind=path.split('/')[2],id=Number(path.split('/').pop());
     const entries=(await transaction('readonly',store=>store.getAll())).filter(e=>e.uid===bootUID&&e.kind==='read-cache').sort((a,b)=>b.updated-a.updated);
@@ -425,7 +455,7 @@
       if (response.ok && value.ok === true) {
         if(op.method && op.method!=='POST'){
           const cached=(await transaction('readonly',store=>store.getAll())).filter(entry=>entry.uid===bootUID&&entry.kind==='read-cache');
-          for(const entry of cached){const path=entry.id.slice((prefix+'cache:').length).split('?')[0];const data=await previewRead(path,entry.data,[{...op,state:'waiting'}]);if(owned())await put({...entry,data});}
+          for(const entry of cached){const path=entry.id.slice((prefix+'cache:').length).split('?')[0];const data=await previewRead(path,entry.data,[{...op,state:'waiting'}],value);if(owned())await put({...entry,data});}
         }
         window.NPRecords?.summaryDrop(); await del(op.id); deferred = true; W.refreshReadCache?.(op.path,op.body.type); return response; }
       op.state = response.status === 401 || response.status === 403 && response.headers.get('X-NPCore-Auth') === 'reopen' ? 'auth' : value.review || response.status === 409 ? 'review' : value.processing || response.status >= 500 || response.ok && value.ok !== false ? 'waiting' : 'error';
@@ -439,7 +469,7 @@
     }
     finally { clearTimeout(timeout); }
   }
-  function queued(op) { lastQueued = Date.now(); return new Response(JSON.stringify({ok:true,queued:true,id:null,request_id:op.token,items:[]}),{status:202,headers:{'Content-Type':'application/json'}}); }
+  function queued(op,state='waiting') { lastQueued = Date.now(); return new Response(JSON.stringify({ok:true,queued:true,queue_state:state,id:null,request_id:op.token,items:[]}),{status:202,headers:{'Content-Type':'application/json'}}); }
   // A background record mutation must not inherit another editor's baseline
   // or acknowledge its draft. Match the exact endpoint and record.
   function matchingEdit(root,path) {
@@ -466,7 +496,7 @@
     const result = response && await response.clone().json().catch(() => ({}));
     const current = await operation(op.id);
     const uncertain = !result?.cancelled && (!response || current?.state !== 'error' && !(response.ok && result?.ok === true));
-    if (uncertain) response = queued(op);
+    if (uncertain) response = queued(op,current?.state || 'waiting');
     const value = await response.clone().json().catch(() => ({}));
     if (value.ok === true) {
       if (sourceContext && source && source._workspaceContext===sourceContext && JSON.stringify(fields(source)) === sourceFields) await clearDraft(sourceContext);
@@ -783,21 +813,83 @@
     return (('quantity' in op.body ? 'Количество: '+op.body.quantity+' '+op.body.unit : '') || op.body.text || op.body.name || op.body.title || op.body.note || op.path) + ' · ' +
       (sending.has(op.id) ? 'Отправляю…' : {waiting:'Ждёт отправки',auth:'Открыть приложение заново',review:'Сначала проверить отправку',error:'Исправить запись'}[op.state] || 'Ждёт отправки') + (op.error ? ': '+op.error : '');
   }
+  async function serverRecordForReview(op) {
+    const [,kind,id] = /^\/api\/(notes|todos|reminders|shop|shared\/items)\/([1-9]\d*)$/.exec(op.path) || [];
+    if (!kind || !owned() || readAuthBlocked) throw Error('Открыть приложение заново');
+    const read = async path => {
+      const response=await timedFetch(path,{cache:'no-store'});
+      if (!owned()) throw Error('Пользователь изменился');
+      if(response.status===401 || response.status===403) {
+        readAuthBlocked=true;await W.clearReadCache().catch(()=>{});
+        throw Error('Открыть приложение заново для входа');
+      }
+      if(response.status===404)throw Error('Запись удалена или недоступна на сервере');
+      const data=await response.json();
+      if(!response.ok || data?.ok===false)throw Error('Сервер не подтвердил чтение записи');
+      return data;
+    };
+    if(kind==='shop')return (await read('/api/shop')).items?.find(item=>Number(item.id)===Number(id));
+    const singular={notes:'note',todos:'todo',reminders:'reminder','shared/items':'shared_item'}[kind];
+    const record=(await read('/api/records/'+singular+'/'+id)).record;
+    if(kind==='shared/items' && record?.list_id) return (await read('/api/shared/'+Number(record.list_id))).items?.find(item=>Number(item.id)===Number(id));
+    return record;
+  }
+  function reviewText(value,field) {
+    if(value===undefined)return 'Нет данных';
+    if(value===null || value==='')return 'Не указано';
+    if(typeof value==='boolean')return value?'Да':'Нет';
+    if(field==='deadline_at' && Number.isFinite(value))return new Date(value*1000).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК';
+    if(field==='priority')return {low:'Низкий',normal:'Обычный',high:'Высокий'}[value] || String(value);
+    if(Array.isArray(value))return value.map(item=>typeof item==='object'?(item?.text || JSON.stringify(item)):String(item)).join(', ') || 'Нет';
+    return String(value);
+  }
+  async function compareReview(op,row,output) {
+    output.textContent='Получаю актуальные данные с сервера…';
+    try {
+      const current=await serverRecordForReview(op);
+      if(!owned() || !row.isConnected || (await operation(op.id))?.state!=='review')return;
+      if(!current)throw Error('Запись не найдена на сервере');
+      output.replaceChildren();
+      const labels={text:'Текст',tags:'Теги',list:'Список',done:'Выполнено',priority:'Приоритет',deadline_at:'Срок',subtasks:'Подзадачи',plan_day:'Дата плана',plan_time:'Время плана',datetime:'Дата и время',quantity:'Количество',unit:'Единица'};
+      const comparison=document.createElement('p'); comparison.textContent='Актуальная версия получена с сервера. Моя правка в очереди не изменена.';output.append(comparison);
+      Object.entries(labels).filter(([field])=>Object.hasOwn(op.body,field)).forEach(([field,label])=>{
+        const block=document.createElement('div'), title=document.createElement('strong'), remote=document.createElement('p'), local=document.createElement('p');
+        title.textContent=label;
+        remote.textContent='На сервере: '+reviewText(current[field==='datetime'?'datetime_local':field],field);
+        local.textContent='Моя правка: '+reviewText(op.body[field],field);
+        block.append(title,remote,local);output.append(block);
+      });
+    } catch(e) { if(owned() && row.isConnected)output.textContent='Не удалось сравнить: '+(e.message || 'нет связи')+'. Правка остаётся в очереди.'; }
+  }
   W.showDrafts = async function () {
     W.captureAll(); const box = sheet('Мои черновики и очередь');
     box.parentElement.dataset.queue = '1';
-    for (const [id,draft] of Object.entries(W.drafts()).sort((a,b) => b[1].updated-a[1].updated)) {
+    const drafts = Object.entries(W.drafts()).sort((a,b) => b[1].updated-a[1].updated);
+    const draftHeading=document.createElement('h3'); draftHeading.textContent='Черновики · '+drafts.length; box.append(draftHeading);
+    if (!drafts.length) { const empty=document.createElement('p'); empty.textContent='Нет незаконченных записей'; box.append(empty); }
+    for (const [id,draft] of drafts) {
       const row = document.createElement('div'); row.className = 'workspace-card'; const p = document.createElement('p'); p.textContent = draftValues(draft).filter(x => typeof x === 'string' && x).join(' · ').slice(0,240) || draft.title; row.appendChild(p);
       const removeDraft=button('Удалить',() => W.deleteDraft(id).catch(e => notify(e.message))); removeDraft.className='np-action-danger';
       row.append(button('Продолжить',() => W.openDraft(id)),button('Скопировать',() => window.copyNoteText?.(draftValues(draft).filter(x => typeof x === 'string').join('\n'))),removeDraft); box.appendChild(row);
     }
     let ops; try { ops = await operations(); } catch (e) { notify(e.message); return; }
     if (!box.isConnected || !owned()) return;
+    const heading=document.createElement('h3');heading.dataset.queueHeading='1';heading.textContent='Очередь отправки · '+ops.length;box.append(heading);
+    const info=document.createElement('p');info.dataset.queueInfo='1';info.textContent=ops.length?'Записи ниже ещё не подтверждены сервером.':'Нет ожидающих отправки записей.';box.append(info);
     for (const op of ops) {
       const row = document.createElement('div'); row.className = 'workspace-card'; row.dataset.operationId = op.id;
       const p = document.createElement('p'); p.dataset.operationSummary = '1'; p.textContent = operationSummary(op); row.appendChild(p);
       const help = document.createElement('p'); help.dataset.review = '1'; help.hidden = op.state !== 'review'; help.textContent = 'Итог отправки пока неизвестен. Сначала проверяю список записей, затем решаю, нужен ли новый запрос.'; row.appendChild(help);
-      if(op.method && op.method!=='POST'){help.textContent='Правка сохранена. При конфликте открываю актуальную запись, сравниваю с моим текстом и сохраняю выбранный вариант.';row.append(button('Скопировать мою правку',()=>window.copyNoteText?.(op.body.text || JSON.stringify(op.body))));}
+      if(op.method && op.method!=='POST'){
+        help.textContent='Правка на устройстве сохранена. Сравни её с актуальной записью перед новым действием.';
+        row.append(button('Скопировать мою правку',()=>window.copyNoteText?.(op.body.text || JSON.stringify(op.body))));
+        const result=document.createElement('div');result.dataset.review='1';result.dataset.compareResult='1';result.hidden=op.state!=='review';result.setAttribute('role','status');
+        const compare=button('Сравнить с сервером',async()=>{
+          compare.disabled=true;try{const current=await operation(op.id);if(current?.state==='review')await compareReview(current,row,result);}
+          catch(e){if(owned()&&row.isConnected)result.textContent=e.message || 'Нет связи';}
+          finally{compare.disabled=false;}
+        });compare.dataset.review='1';compare.dataset.compare='1';compare.hidden=op.state!=='review';row.append(compare,result);
+      }
       const openList = button('Открыть список',() => { const tabs = {'/api/notes':'notes','/api/todos':'todos','/api/reminders':'reminders','/api/shop':'shop','/api/expenses':'expenses','/api/subs':'subs','/api/birthdays':'birthdays','/api/countdowns':'today','/api/meters':'meters','/api/watch':'watch','/api/words':'words','/api/shared':'shared','/api/reminders/recurring':'reminders'}; const tab = op.method && op.method!=='POST' ? (op.path.startsWith('/api/shared/') ? 'shared' : op.path.split('/')[2]) : op.files ? {note:'notes',todo:'todos',reminder:'reminders'}[op.body.type] : tabs[op.path] || (op.path.startsWith('/api/shared/') ? 'shared' : 'checks'); $('workspace-sheet')?.remove(); showTab(tab); }); openList.dataset.review = '1'; openList.hidden = op.state !== 'review'; row.append(openList);
       const retry = button('Отправить сейчас',async () => {
         retry.disabled = true; retry.textContent = 'Отправляю…';
@@ -1062,7 +1154,12 @@
     function safeToday(value) { return {order:Array.isArray(value?.order) ? Array.from(new Set(value.order.filter(x => BLOCKS.includes(x)))) : [],hidden:Array.isArray(value?.hidden) ? Array.from(new Set(value.hidden.filter(x => BLOCKS.includes(x)))) : [],compact:value?.compact === true}; }
     prefs = {today:safeToday(cached?.today),version:typeof cached?.version === 'string' ? cached.version : undefined}; pendingPrefs = read('pending-today',null); if (pendingPrefs) { pendingPrefs = safeToday(pendingPrefs); prefs.today = pendingPrefs; prefsDirty = true; }
     const originalToast = window.toast;
-    window.toast = function (s) { if (Date.now()-lastQueued < 2500 && /Сохранено|Создано|Добавлено/.test(s)) s = 'Сохранено на устройстве · ждёт отправки'; return originalToast?.(s); };
+    let explicitNotice=false;
+    W.noticeSaved = (result,message) => {
+      const queuedMessage = result?.queue_state==='review' ? 'Правка на устройстве · нужно проверить синхронизацию' : result?.queue_state==='auth' ? 'Сохранено на устройстве · открой MiniApp заново' : 'Сохранено на устройстве · ждёт отправки';
+      explicitNotice=true; try { return window.toast?.(result?.queued ? queuedMessage : message); } finally { explicitNotice=false; }
+    };
+    window.toast = function (s) { if (!explicitNotice && Date.now()-lastQueued < 2500 && /Сохранено|Создано|Добавлено/.test(s)) s = 'Сохранено на устройстве · ждёт отправки'; return originalToast?.(s); };
     window.fetch = async function (input,options) {
       const url = new URL(typeof input === 'string' ? input : input.url,location.href), method = (options?.method || (typeof input !== 'string' && input.method) || 'GET').toUpperCase();
       if (url.origin !== location.origin || !owned()) return nativeFetch(input,options);
@@ -1156,7 +1253,7 @@
     separatorStyle.textContent += '#workspace-today #today-ocr{border-color:var(--overlay-strong)!important;background:var(--card)}';
     document.head.appendChild(separatorStyle);
     const style = document.createElement('style'); style.textContent = '#workspace-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 12px;font-size:12px;color:var(--hint)}#workspace-bar button,#workspace-today-settings,.workspace-sheet button{padding:8px 12px;border-radius:9px;border:1px solid var(--border);background:var(--secondary);color:var(--text);cursor:pointer}#workspace-today{display:flex;flex-direction:column}#workspace-today[hidden],[data-workspace-block][hidden]{display:none!important}#workspace-today #today-list:not([style*="display: none"]){display:contents}#workspace-today-settings{align-self:flex-end;margin-bottom:8px;order:-2}#workspace-today .today-head,#workspace-today .today-sum,#workspace-today .today-empty{order:-1}.workspace-compact .today-item{padding:7px 9px}.workspace-compact .today-sec{margin-bottom:6px}.workspace-sheet{position:fixed;inset:0;z-index:99990;background:#0009;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}.workspace-sheet-box{font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:540px;width:100%;max-height:85dvh;overflow:auto;background:var(--bg);color:var(--text);border-radius:16px;padding:18px;box-sizing:border-box}.workspace-sheet-box h2{font-size:18px}.workspace-sheet-box p{overflow-wrap:anywhere}.workspace-sheet-box button{font:inherit;min-height:44px;margin:4px}.workspace-sheet-box button:disabled{opacity:.6;cursor:wait}.workspace-sheet-box [data-remove-confirm]{margin-top:8px;padding:10px;border:1px solid var(--border);border-radius:10px}.workspace-sheet-box textarea{width:95%;min-height:90px}.workspace-card{padding:10px 0;border-bottom:1px solid var(--border)}.workspace-row{display:flex;align-items:center;gap:4px}.workspace-row label{flex:1}.workspace-row input{width:auto}'; document.head.appendChild(style);
-    style.textContent += '#workspace-bar[hidden]{display:none!important}';
+    style.textContent += '#workspace-bar[hidden]{display:none!important}.np-sync-label{display:block;color:var(--link);font-size:12px;line-height:1.4;margin:4px 0;overflow-wrap:anywhere}';
     style.textContent += '.workspace-sheet-box .workspace-compact-toggle{display:flex;align-items:center;gap:8px;margin-top:12px}.workspace-compact-toggle input{width:auto;margin:0;flex-shrink:0}.workspace-sheet-box button.workspace-today-save{display:block;width:100%;box-sizing:border-box;margin:14px 0 0;background:var(--btn);color:var(--btn-text);border-color:var(--btn)}';
     document.addEventListener('input',event => { const root = event.target.closest(ROOT_SELECTOR); if (root) { if (root.id === 'modal-overlay' && event.target.id === 'rem-text') root._workspaceTextEdited = true; W.snapshot(root,true); if (root.id === 'qadd-ov') W.scheduleFiles(); } });
     document.addEventListener('change',event => { const root = event.target.closest(ROOT_SELECTOR); if (root) { W.snapshot(root,true); W.scheduleFiles(); } });

@@ -2438,7 +2438,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=c846eb7ba74dfcae" defer></script>
+<script src="/miniapp/records.js?v=aeb3f817279c0614" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2686,7 +2686,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:c846eb7ba74dfcae20b7ceb5e48fbe2f3947748cdc4c8d4dcc22bbfe461086f3 -->
+<!-- WORKSPACE-ASSETS:aeb3f817279c0614dda0896e47cc5459eae6975c73e3423219730ea4080f92c1 -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -6546,7 +6546,7 @@ async function loadShop() {
     html += items.map(function (it) {
       return '<div class="shop-item ' + (it.done ? 'done' : '') + '" id="shop-' + it.id + '">' +
         '<div class="shop-check ' + (it.done ? 'done' : '') + '" onclick="shopToggle(' + it.id + ')"></div>' +
-        '<div class="shop-text" onclick="shopToggle(' + it.id + ')">' + escHtml(it.text) + '</div>' +
+        '<div class="shop-text" onclick="shopToggle(' + it.id + ')">' + escHtml(it.text) + (window.NPWorkspace?.pendingMarkup?.(it) || '') + '</div>' +
         '<button type="button" class="icon-btn" onclick="shopEdit(' + it.id + ')" title="Изменить покупку" aria-label="Изменить покупку">✏️</button>' +
         '<button class="icon-btn del" onclick="shopDel(' + it.id + ')">' + _icon('trash') + '</button>' +
       '</div>';
@@ -7819,7 +7819,7 @@ function _shRenderList(box, d, people) {
     var row='<div id="sh-item-'+it.id+'" data-sh-image-item="'+it.id+'" class="shop-item' + (it.done ? ' done' : '') + '">' +
       '<div class="shop-check' + (it.done ? ' done' : '') + '" onclick="shDone(' + it.id + ',' + (!it.done) + ')"></div>' +
       '<div class="shop-text" onclick="shDone(' + it.id + ',' + (!it.done) + ')">' + escHtml(it.text) +
-        '<span class="sh-by">' + escHtml(it.done ? '✓ ' + it.done_by : it.added_by) + '</span></div>' +
+        '<span class="sh-by">' + escHtml(it.done ? '✓ ' + it.done_by : it.added_by) + '</span>' + (window.NPWorkspace?.pendingMarkup?.(it) || '') + '</div>' +
       '<div class="sh-item-order"><button class="icon-btn sh-item-move" onclick="shMoveItem(' + it.id + ',-1)" aria-label="Переместить пункт вверх"' + (index === 0 ? ' disabled' : '') + '>↑</button>' +
       '<button class="icon-btn sh-item-move" onclick="shMoveItem(' + it.id + ',1)" aria-label="Переместить пункт вниз"' + (index === group.length - 1 ? ' disabled' : '') + '>↓</button></div>' +
       //НП: Связи пункта открываются в общем интерфейсе связанных записей.
@@ -15533,6 +15533,7 @@ async function loadReminders() {
         ${_advanceCheck}
         <button class="record-link-btn" data-record-action="🔗 Связанные записи" onclick="NPRecords.open('reminder',${r.id})">🔗 Связанные записи</button>
         ${_noteAttachPreview(r, '/api/reminders')}
+        ${window.NPWorkspace?.pendingMarkup?.(r) || ''}
         <div class="meta">
           <span class="rem-status ${r.status}">${statusLabel}</span>
           ${_isTpl ? '' : dtFmt + ' · '}#${r.id}${_isTpl ? '' : ' · ' + escHtml(recurLabel(r.kind, r.weekday_time_hhmm))}${(r.next_runs && r.next_runs.length) ? `<div class="rem-nextruns" style="margin-top:4px;font-size:12px;opacity:0.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;">🔁 след.: ${r.next_runs.map(escHtml).join(' · ')}</div>` : ''}
@@ -16378,7 +16379,7 @@ async function saveReminder() {
       return;
     }
     if (j.ok || j.id) {
-      var _created2 = false;
+      var _created2 = false, _queued2 = false, _queueState2 = '';
       var _box2 = document.getElementById('rem-time2-box');
       var _dt2el = document.getElementById('rem-datetime2');
       var _dt2 = (_box2 && _box2.style.display !== 'none' && _dt2el) ? _dt2el.value : '';
@@ -16392,7 +16393,7 @@ async function saveReminder() {
             body: JSON.stringify(Object.assign({ text: text, datetime: _dt2 }, window.NPRecords?.reminderLink() ? {link_to:window.NPRecords.reminderLink()} : {}))
           });
           var _j2 = await _r2.json();
-          if (_j2.ok || _j2.id) { _created2 = true; }
+          if (_r2.ok && (_j2.ok || _j2.id)) { _created2 = true; _queued2 = !!_j2.queued; _queueState2 = _j2.queue_state || ''; }
           else {
             toast('2-е время: ' + (_j2.error || 'error'));
             if (hasNewFiles) return; // preserve files and retry token
@@ -16402,11 +16403,10 @@ async function saveReminder() {
           if (hasNewFiles) return; // first creation is idempotent on retry
         }
       }
-      if (editingRemId) {
-        toast(_created2 ? '✅ Изменено + 2-е создано' : '✅ Изменено');
-      } else {
-        toast(_created2 ? '✅ Создано (2 шт.)' : '✅ Создано');
-      }
+      const message = editingRemId ? (_created2 ? '✅ Изменено + 2-е создано' : '✅ Изменено') : (_created2 ? '✅ Создано (2 шт.)' : '✅ Создано');
+      const receipt = {queued:!!j.queued || _queued2,queue_state:[j.queue_state,_queueState2].includes('review')?'review':[j.queue_state,_queueState2].includes('auth')?'auth':'waiting'};
+      if (window.NPWorkspace?.noticeSaved) window.NPWorkspace.noticeSaved(receipt,message);
+      else toast(receipt.queued?'Сохранено на устройстве · ждёт отправки':message);
       closeModal(true);
       loadReminders();
     } else {
@@ -17970,6 +17970,7 @@ function _noteCard(n) {
   return '<div class="card" data-record-menu-card="note" id="note-' + n.id + '">' +
     _collapsibleText(_nInner, _nt.length, 'onclick="editNote(' + n.id + ')"') +
     (tags ? '<div class="tags">' + tags + '</div>' : '') +
+    (window.NPWorkspace?.pendingMarkup?.(n) || '') +
     (window.NPRecords ? '<button class="record-link-btn" data-record-action="🔗 Связанные записи" onclick="NPRecords.open(\'note\',' + n.id + ')">🔗 Связанные записи</button>' : '') +
     _noteAttachPreview(n) +
     '<div class="meta">' + escHtml(src) + ' \u00b7 #' + n.id + ' \u00b7 ' + escHtml(date) + ed + '</div>' +
@@ -18477,6 +18478,7 @@ async function loadTodos() {
           <div style="flex:1">
             ${_collapsibleText(escHtml(text), text.length, 'onclick="editTodo(' + t.id + ')"')}
             ${window.NPRecords?.taskMeta(t) || ''}
+            ${window.NPWorkspace?.pendingMarkup?.(t) || ''}
             ${window.NPRecords?.stepsMarkup(t) || ''}
             ${_noteAttachPreview(t, '/api/todos')}
             <div class="meta"><span class="list-label">${escHtml(listLabel(t.list))}</span> · #${t.id}${cr ? ' · ' + cr : ''}${ed}</div>
@@ -19799,9 +19801,9 @@ window._qcSetBusy = function (busy) {
         if (!draft.request_id) draft.request_id = _draftRequestId();
         record.request_id = draft.request_id;
         window._qcSetBusy(true);
-        await _draftCreateRecord(record, draft.files);
+        const saved = await _draftCreateRecord(record, draft.files);
         var mode = window._qcMode;
-        window._qcDiscardDraft(); window._qcSetBusy(false); qcClose(true); toast('Создано');
+        window._qcDiscardDraft(); window._qcSetBusy(false); qcClose(true); if (window.NPWorkspace?.noticeSaved) window.NPWorkspace.noticeSaved(saved,'Создано'); else toast(saved.queued?'Сохранено на устройстве · ждёт отправки':'Создано');
         if (mode === 'meme') loadMemes(); else if (mode === 'note') loadNotes(); else loadTodos();
       } catch (failure) { toast(failure.message || 'Нет связи. Повтори сохранение этого черновика'); }
       finally { window._qcSetBusy(false); }
@@ -19820,7 +19822,7 @@ window._qcSetBusy = function (busy) {
               body: JSON.stringify({ text, tags })
             });
             const d = await r.json();
-            if (r.ok && d.ok) { if (typeof toast === 'function') toast('Сохранено'); window._qcSetBusy(false); window._freshNoteId = null; var _editedMeme = window._qcMode === 'meme'; qcClose(true); if (_editedMeme) loadMemes(); else loadNotes(); }
+            if (r.ok && d.ok) { if (window.NPWorkspace?.noticeSaved) window.NPWorkspace.noticeSaved(d,'Сохранено'); else if (typeof toast === 'function') toast(d.queued?'Сохранено на устройстве · ждёт отправки':'Сохранено'); window._qcSetBusy(false); window._freshNoteId = null; var _editedMeme = window._qcMode === 'meme'; qcClose(true); if (_editedMeme) loadMemes(); else loadNotes(); }
             else { if (typeof toast === 'function') toast('Ошибка: ' + (d.error || d.detail || 'сервер не подтвердил сохранение')); }
           } catch (e) { if (typeof toast === 'function') toast('Ошибка: ' + e.message); }
           return;
@@ -19844,7 +19846,7 @@ window._qcSetBusy = function (busy) {
               body: JSON.stringify(Object.assign({ text, list }, window.NPRecords?.taskFields()))
             });
             const d = await r.json();
-            if (r.ok && d.ok) { if (typeof toast === 'function') toast('Сохранено'); window._qcSetBusy(false); qcClose(true); loadTodos(); }
+            if (r.ok && d.ok) { if (window.NPWorkspace?.noticeSaved) window.NPWorkspace.noticeSaved(d,'Сохранено'); else if (typeof toast === 'function') toast(d.queued?'Сохранено на устройстве · ждёт отправки':'Сохранено'); window._qcSetBusy(false); qcClose(true); loadTodos(); }
             else { if (typeof toast === 'function') toast('Ошибка: ' + (d.error || d.detail || 'сервер не подтвердил сохранение')); }
           } catch (e) { if (typeof toast === 'function') toast('Ошибка: ' + e.message); }
           return;
@@ -19861,7 +19863,7 @@ window._qcSetBusy = function (busy) {
         if (r.ok && data.ok) {
           window._qcDiscardDraft();
           window._qcSetBusy(false);
-          if (typeof toast === 'function') toast('Создано');
+          if (window.NPWorkspace?.noticeSaved) window.NPWorkspace.noticeSaved(data,'Создано'); else if (typeof toast === 'function') toast(data.queued?'Сохранено на устройстве · ждёт отправки':'Создано');
           // Режим запоминаем ДО qcClose(): он обнуляет _qcMode, и проверка
           // ниже уходила в else — после создания заметки грузились задачи.
           var _wasNote = (window._qcMode === 'note'), _wasMeme = (window._qcMode === 'meme');
@@ -22547,7 +22549,7 @@ window.wdOwnSave = async function () {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    vault: {url:'/miniapp/vault-tools.js?v=c846eb7ba74dfcae',tab:'vault',label:'Пароли',
+    vault: {url:'/miniapp/vault-tools.js?v=aeb3f817279c0614',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry) {
