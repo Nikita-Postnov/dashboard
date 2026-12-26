@@ -35,6 +35,7 @@ jobs:
       - run: npm install --no-save playwright
       - run: npx playwright install --with-deps chromium
       - run: node test_miniapp_ux_browser.cjs
+      - run: node test_miniapp_visual_browser.cjs
   authenticated-trash:
     runs-on: ubuntu-latest
     steps:
