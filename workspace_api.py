@@ -364,8 +364,23 @@ def register(app, env):
                     value['expected_tags'] = base.get('tags', current.get('tags', []))
                     return await env['api_note_update'](rid, value, request)
                 if kind == 'todos':
-                    value.update(expected_list=base.get('list', current['list']),
-                                 expected_done=base.get('done', bool(current.get('done'))))
+                    # Repeat the complete base check inside the writer. The
+                    # bot/Android may change planning between this preflight
+                    # and the writer's fresh JSON read; the storage CAS only
+                    # covers changes *after* that second read.
+                    guards = {'expected_list': base.get('list', current['list']),
+                              'expected_done': base.get('done', bool(current.get('done')))}
+                    for name, keys in (('expected_planning', ('priority', 'deadline_at')),
+                                       ('expected_plan', ('plan_day', 'plan_time'))):
+                        if any(key in base for key in keys):
+                            guards[name] = {key: base.get(key, current.get(key, defaults.get(key)))
+                                            for key in keys}
+                    if 'subtasks' in base:
+                        guards['expected_subtasks'] = base['subtasks']
+                    if any(name in value and value[name] != expected for name, expected in guards.items()):
+                        return JSONResponse({'ok': False, 'conflict': True, 'review': True,
+                                             'error': 'Исходная версия записи изменилась'}, status_code=409)
+                    value.update(guards)
                     return await env['api_todo_update'](rid, value, request)
                 if kind == 'shop':
                     if set(value) - {'text','expected_text','expected_done'}:

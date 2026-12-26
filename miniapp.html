@@ -2508,7 +2508,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=4d492f8b2c48f9fb" defer></script>
+<script src="/miniapp/records.js?v=ffd765999b4fd38b" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2756,7 +2756,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:4d492f8b2c48f9fb9c1f434d69dccc8183c2dbae82b751b03ea4c75b47f923a6 -->
+<!-- WORKSPACE-ASSETS:ffd765999b4fd38b416db4f743232e0d284f159b4cbbb6525e490928135a0277 -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -4011,11 +4011,11 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    reference: {url:'/miniapp/reference.js?v=4d492f8b2c48f9fb',tab:'help',label:'Команды и тестирование',exports:['help','qa']},
-    watch: {url:'/miniapp/watch.js?v=4d492f8b2c48f9fb',tab:'watch',label:'Слежение',exports:['watch']},
-    words: {url:'/miniapp/words.js?v=4d492f8b2c48f9fb',tab:'words',label:'Словарь',exports:['words']},
-    storage: {url:'/miniapp/storage-tools.js?v=4d492f8b2c48f9fb',tab:'storage',label:'Хранилище',exports:['storage']},
-    vault: {url:'/miniapp/vault-tools.js?v=4d492f8b2c48f9fb',tab:'vault',label:'Пароли',
+    reference: {url:'/miniapp/reference.js?v=ffd765999b4fd38b',tab:'help',label:'Команды и тестирование',exports:['help','qa']},
+    watch: {url:'/miniapp/watch.js?v=ffd765999b4fd38b',tab:'watch',label:'Слежение',exports:['watch']},
+    words: {url:'/miniapp/words.js?v=ffd765999b4fd38b',tab:'words',label:'Словарь',exports:['words']},
+    storage: {url:'/miniapp/storage-tools.js?v=ffd765999b4fd38b',tab:'storage',label:'Хранилище',exports:['storage']},
+    vault: {url:'/miniapp/vault-tools.js?v=ffd765999b4fd38b',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry, target) {
@@ -19909,7 +19909,7 @@ window._qaPlanEnd = function () {
 };
 window._qaResetParsed = function () {
   if (!_qaGuardOwner()) { _qaRender(); return; }
-  if (_qaPlanStep() && _qaPlanStep().partial) return;
+  if ((_qaPlanStep() && _qaPlanStep().partial) || _qaItems.some(function(it){return it.workspaceReceipt;})) return;
   _qaItems.forEach(function (item) { _qaFiles = _qaFiles.concat(item.files || []); });
   _qaItems = []; _qaAnswer = null; _qaRender();
 };
@@ -19926,7 +19926,7 @@ window._qaChooseFiles = function (input, index) {
   input.value = '';
 };
 window._qaRemoveFile = function (index, key) {
-  if (document.getElementById('qadd-go').disabled) return;
+  if (document.getElementById('qadd-go').disabled || (index != null && _qaItems[index]?.workspaceReceipt)) return;
   var files = index == null ? _qaFiles : _qaItems[index].files;
   _draftReleaseFiles(files.filter(function (entry) { return entry.key === key; }));
   files = files.filter(function (entry) { return entry.key !== key; });
@@ -20090,7 +20090,7 @@ window._qaCheckNote = async function (index) {
 function _qaBusy(busy) {
   document.getElementById('qadd-go').disabled = busy;
   ['qadd-in', 'qadd-mic', 'qadd-qr', 'qadd-files-button', 'qadd-files-input'].forEach(function (id) { var element = document.getElementById(id); if (element) element.disabled = busy; });
-  if (!busy && _qaItems.some(function (item) { return item.attachment_request_id; })) {
+  if (!busy && _qaItems.some(function (item) { return item.attachment_request_id || item.workspaceReceipt; })) {
     ['qadd-in', 'qadd-mic', 'qadd-qr'].forEach(function (id) { var element = document.getElementById(id); if (element) element.disabled = true; });
   }
 }
@@ -20241,7 +20241,7 @@ window._qaQrPreview = function (text) {
   if (typeof input.setSelectionRange === 'function') input.setSelectionRange(input.value.length, input.value.length);
 };
 window.qaddClose = function (completed) {
-  if (completed !== true && _qaAssistantMode && document.getElementById('qadd-go').disabled) {
+  if (completed !== true && document.getElementById('qadd-go').disabled) {
     toast('Дождись завершения текущего шага'); return;
   }
   if (_qaAnswer && _qaAnswer.change) _qaAnswer = null;
@@ -20291,6 +20291,7 @@ function _qaRender() {
   window.NPWorkspace?.scheduleFiles();
   var box = document.getElementById('qadd-items');
   var go = document.getElementById('qadd-go');
+  if (!go.disabled && _qaItems.some(function(item){return item.workspaceReceipt;})) _qaBusy(false);
   var active = document.activeElement;
   var focusId = active && active.id && active.id.indexOf('qa-') === 0 ? active.id : '';
   var cursor = focusId ? active.selectionStart : null;
@@ -20316,6 +20317,7 @@ function _qaRender() {
   }
   go.textContent = go.disabled ? '⏳' : 'Сохранить' + (_qaItems.length > 1 ? ' (' + _qaItems.length + ')' : '');
   box.innerHTML = _qaItems.map(function (it, i) {
+    var disabled = go.disabled || it.workspaceReceipt ? ' disabled' : '';
     var opts = Object.keys(_QA_T).map(function (k) {
       return '<option value="' + k + '"' + (k === it.type ? ' selected' : '') + '>' + _QA_T[k] + '</option>';
     }).join('');
@@ -20332,6 +20334,7 @@ function _qaRender() {
       (it.type === 'expense' ? '<div class="qadd-exp"><input inputmode="decimal" placeholder="Сумма, ₽" value="' + escHtml(it.amount == null ? '' : String(it.amount).replace('.', ',')) +
         '"' + disabled + ' oninput="_qaSet(' + i + ',\'amount\',this.value,1)"><select' + disabled + ' onchange="_qaSet(' + i + ',\'category\',this.value,1)">' +
         (typeof _expCatOpts === 'function' ? _expCatOpts(it.category || 'other') : '') + '</select></div>' : '') +
+      (it.workspaceReceipt ? '<div class="qadd-note" role="status">Предыдущая отправка могла сохраниться. Повтори сохранение без изменений.</div>' : '') +
       (it.err ? '<div class="err">' + escHtml(it.err) + '</div>' : '') +
       (it.needs_review
         ? '<div class="qadd-note" role="status">⚠️ Проверь: ' +
@@ -20383,7 +20386,7 @@ window._qaConfirmShared = function (index, checked) {
   _qaRender();
 };
 window._qaSet = function (i, k, v, quiet) {
-  var it = _qaItems[i]; if (!it || document.getElementById('qadd-go').disabled) return;
+  var it = _qaItems[i]; if (!it || it.workspaceReceipt || document.getElementById('qadd-go').disabled) return;
   it[k] = v; it.err = '';
   if (k !== 'review_confirmed') {
     it.review_confirmed = false;
@@ -20412,7 +20415,7 @@ window._qaSet = function (i, k, v, quiet) {
   if (!quiet || k === 'note_id') _qaRender();
   if (k === 'type' && v === 'shared' && !_qaSharedLists) return _qaLoadShared();
 };
-window._qaDel = function (i) { if (!document.getElementById('qadd-go').disabled) { _draftReleaseFiles(_qaItems[i].files); _qaItems.splice(i, 1); _qaBusy(false); _qaRender(); } };
+window._qaDel = function (i) { if (!_qaItems[i]?.workspaceReceipt && !document.getElementById('qadd-go').disabled) { _draftReleaseFiles(_qaItems[i].files); _qaItems.splice(i, 1); _qaBusy(false); _qaRender(); } };
 function _qaRevealResult() {
   var ov = document.getElementById('qadd-ov');
   if (!ov || !ov.classList.contains('show')) return;
@@ -20508,10 +20511,22 @@ window.qaddGo = async function (options) {
   }
   finally { _qaBusy(false); _qaRender(); _qaRevealResult(); }
 };
-async function _qaPost(url, body) {
-  var r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+async function _qaPost(url, body, item) {
+  var options = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  if (item && window.NPWorkspace?.canQueue(url,body)) {
+    if (!item.workspaceReceipt) item.workspaceReceipt = _draftRequestId();
+    options.npcoreReceipt = item.workspaceReceipt;
+    await window.NPWorkspace.quickCheckpoint();
+  }
+  var r = await fetch(url, options);
   var d = await r.json().catch(function () { return {}; });
-  if (!r.ok || d.ok === false) throw new Error(d.error || d.detail || ('ошибка ' + r.status));
+  if (!r.ok || d.ok !== true) {
+    // Definitive validation errors can be corrected; interrupted requests
+    // keep the same receipt until their result is known.
+    if (item && [400,404,422].includes(r.status)) delete item.workspaceReceipt;
+    throw new Error(d.error || d.detail || ('ошибка ' + r.status));
+  }
+  if (item) item.workspaceQueued = d.queued === true;
   if (_qaPlanStep() && d.queued === true) _qaPlanStep().queued = true;
   return d;
 }
@@ -20596,9 +20611,9 @@ async function _qaSave() {
   if (!_qaGuardOwner()) { _qaRender(); return; }
   var go = document.getElementById('qadd-go');
   _qaBusy(true); _qaRender(); go.textContent = '⏳';
-  var done = [], left = [];
-  for (var i = 0; i < _qaItems.length; i++) {
-    var it = _qaItems[i], text = (it.text || '').trim();
+  var done = [], left = [], batch = _qaItems.slice();
+  for (var i = 0; i < batch.length; i++) {
+    var it = batch[i], text = (it.text || '').trim();
     try {
       if (it.needs_review && !it.schedule_only && !it.review_confirmed) throw new Error('Проверь и подтверди тип и текст записи');
       if (it.type === 'colleague' && !text) throw new Error('Укажи имя коллеги');
@@ -20615,15 +20630,16 @@ async function _qaSave() {
         }
         if (!it.attachment_request_id) it.attachment_request_id = _draftRequestId();
         record.request_id = it.attachment_request_id;
-        await _draftCreateRecord(record, it.files);
+        await window.NPWorkspace?.quickCheckpoint();
+        it.workspaceQueued = (await _draftCreateRecord(record, it.files)).queued === true;
         _draftReleaseFiles(it.files);
       }
       else if (it.type === 'reminder') {
         if (!it.when) throw new Error('когда напомнить?');
         if (!it.at_ts && !window.NPWorkspace) it.at_ts = (await _qaPost('/api/quick_reminder_ts', { when: it.when })).at_ts;
-        await _qaPost('/api/reminders', { text: text, datetime: it.when, at_ts: it.at_ts, quick_time: !it.at_ts });
-      } else if (it.type === 'todo') await _qaPost('/api/todos', { text: text });
-      else if (it.type === 'shop') await _qaPost('/api/shop', { text: text });
+        await _qaPost('/api/reminders', { text: text, datetime: it.when, at_ts: it.at_ts, quick_time: !it.at_ts }, it);
+      } else if (it.type === 'todo') await _qaPost('/api/todos', { text: text }, it);
+      else if (it.type === 'shop') await _qaPost('/api/shop', { text: text }, it);
       else if (it.type === 'shared') {
         var listId = Number(it.shared_id);
         if (it.shared_title !== undefined) {
@@ -20653,6 +20669,7 @@ async function _qaSave() {
               return value.toString(16).padStart(2, '0');
             }).join('');
           }
+          await window.NPWorkspace?.quickCheckpoint();
           await _qaPost('/api/quick_shared_add', {
             request_id: it.shared_request_id,
             list_id: listId,
@@ -20666,7 +20683,7 @@ async function _qaSave() {
           if (!_qaSharedLists || !_qaSharedLists.some(function (list) {
             return list.id === listId;
           })) throw new Error('Выбрать доступный общий список');
-          await _qaPost('/api/shared/' + listId + '/items', { text: text });
+          await _qaPost('/api/shared/' + listId + '/items', { text: text }, it);
         }
       }
       else if (it.type === 'note_append') {
@@ -20679,21 +20696,33 @@ async function _qaSave() {
           window.crypto.getRandomValues(random);
           it.request_id = Array.from(random, function (value) { return value.toString(16).padStart(2, '0'); }).join('');
         }
+        await window.NPWorkspace?.quickCheckpoint();
         await _qaPost('/api/notes/' + target.id + '/append', { text: text, version: target.version, confirmed: true, request_id: it.request_id });
       }
       else if (it.type === 'expense') {
         if (it.amount == null || String(it.amount).trim() === '') throw new Error('сколько потрачено?');
-        await _qaPost('/api/expenses', { amount: it.amount, category: it.category || 'other', note: text, day: it.day || '' });
+        await _qaPost('/api/expenses', { amount: it.amount, category: it.category || 'other', note: text, day: it.day || '' }, it);
       }
       else if (it.type === 'colleague') {
         if (text.length > 150) throw new Error('Имя коллеги: максимум 150 символов');
         if (!it.request_id) it.request_id = _draftRequestId();
+        await window.NPWorkspace?.quickCheckpoint();
         await _qaPost('/api/colleagues', { name: text, request_id: it.request_id });
       }
-      else if (it.type === 'note') await _qaPost('/api/notes', { text: text });
+      else if (it.type === 'note') await _qaPost('/api/notes', { text: text }, it);
       else throw new Error('Выбрать раздел записи');
       if (!_qaGuardOwner()) { _qaBusy(false); _qaRender(); return; }
       done.push(it);
+      _qaItems = _qaItems.filter(function (entry) { return entry !== it; });
+      if (!_qaItems.length) document.getElementById('qadd-in').value = '';
+      _qaRender();
+      // Keep remaining cards and their receipt IDs durable before moving on.
+      try { await window.NPWorkspace?.quickCheckpoint(); }
+      catch (checkpointError) {
+        left = _qaItems.slice();
+        toast('Не удалось обновить черновик. Оставшиеся записи не отправлены.');
+        break;
+      }
     } catch (e) {
       if (!_qaGuardOwner()) { _qaBusy(false); _qaRender(); return; }
       it.err = e.message || 'не сохранилось'; left.push(it);
@@ -20704,8 +20733,8 @@ async function _qaSave() {
   _qaBusy(false);
   if (done.length) {
     var kinds = {}; done.forEach(function (x) { kinds[x.type] = (kinds[x.type] || 0) + 1; });
-    if (_qaPlanStep() && _qaPlanStep().queued) {
-      toast('Операция в очереди. Проверь отправку в «Мои черновики».');
+    if (done.some(function (item) {return item.workspaceQueued;}) || (_qaPlanStep() && _qaPlanStep().queued)) {
+      toast('Записи в очереди. Проверь отправку в «Мои черновики».');
     } else {
       toast('Сохранено: ' + Object.keys(kinds).map(function (k) { return _QA_T[k].split(' ')[0] + (kinds[k] > 1 ? '×' + kinds[k] : ''); }).join(' '));
     }

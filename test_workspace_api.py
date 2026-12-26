@@ -402,3 +402,28 @@ def test_shared_explicit_versions_preserve_stale_intent_through_direct_and_queue
     assert enqueue({'text':'Исправление','version':5},5,'shared-valid-edit-1').json()['ok'] and core.text=='Исправление'
     client.headers['X-Telegram-Init-Data']='uid:333'
     assert client.patch(path,json={'done':False,'version':6}).status_code==403
+
+
+def test_workspace_plan_guard_survives_update_race(workspace, monkeypatch):
+    (client, _, todos, _, _, _), _, _ = workspace
+    rid = create(client, '/api/todos',
+                 {'text':'План', 'plan_day':'2027-01-02', 'plan_time':'12:00'},
+                 token='plan-create-race-0001').json()['id']
+    original = D.api_todo_update
+
+    async def concurrent_update(todo_id, payload, request):
+        data = json.loads(todos.read_text())
+        record = data['111']['default'][0]
+        record['plan_day'] = '2027-01-03'
+        todos.write_text(json.dumps(data))
+        return await original(todo_id, payload, request)
+
+    monkeypatch.setattr(D, 'api_todo_update', concurrent_update)
+    packet = {'path':f'/api/todos/{rid}', 'method':'PUT',
+              'body':{'text':'План','list':'default','plan_day':'2027-01-04','plan_time':'12:00'},
+              'base':{'text':'План','list':'default','done':False,
+                      'plan_day':'2027-01-02','plan_time':'12:00'},
+              'request_id':'plan-update-race-0001'}
+    result = client.post('/api/workspace/update', json=packet)
+    assert result.status_code == 409, result.text
+    assert json.loads(todos.read_text())['111']['default'][0]['plan_day'] == '2027-01-03'
