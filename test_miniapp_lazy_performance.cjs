@@ -17,7 +17,8 @@ const vaultTools=fs.readFileSync(path.join(__dirname,'miniapp_vault_tools.js'),'
 function fixture(tab='today') {
   const dom=new JSDOM('<!doctype html><html><head></head><body data-np-view="'+tab+'">'+
     '<div id="spell-list"></div><div id="expenses-list"></div>'+
-    '<div id="meters-list"></div><div id="system-list"></div></body></html>',
+    '<div id="meters-list"></div><div id="system-list"></div>'+
+    ['qa','help','watch','words','storage'].map(t=>'<div id="'+t+'-list"><div class="loading">Загрузка...</div></div>').join('')+'</body></html>',
     {url:'https://npcore.example',runScripts:'outside-only'});
   const {window}=dom,document=window.document;
   let pending=[],calls=[],loaded=[];
@@ -41,14 +42,20 @@ function fixture(tab='today') {
       window.loadMeters=()=>{loaded.push('meters');return true;};
       window.expEdit=id=>{loaded.push('expense:'+id);return true;};
     }else if(script.src.includes('/vault-tools.js')){window.eval(vaultTools);loaded.push('vault');}
-    else throw Error('unrecognized module URL: '+script.src);
+    else {
+      const m=script.src.match(/\/miniapp\/(reference|watch|words|storage-tools)\.js\?/);
+      if(!m)throw Error('unrecognized module URL: '+script.src);
+      const which=m[1]==='storage-tools'?'storage':m[1],tabs=which==='reference'?['help','qa']:[which];
+      window.NPLazyModules.register(which,Object.fromEntries(tabs.map(tab=>[tab,()=>loaded.push(tab)])));
+    }
     script.onload();
   }
+  function malformedNext() {const script=pending.shift();assert.ok(script);script.onload();}
   function rejectNext() {
     const script=pending.shift();assert.ok(script);
     script.onerror();
   }
-  return {dom,window,calls,loaded,resolveNext,rejectNext};
+  return {dom,window,calls,loaded,resolveNext,rejectNext,malformedNext};
 }
 
 test('initial Today view does not request Spell, Finance or Vault modules',()=>{
@@ -58,6 +65,7 @@ test('initial Today view does not request Spell, Finance or Vault modules',()=>{
   assert.equal(typeof f.window.loadExpenses,'function');
   assert.equal(typeof f.window.loadMeters,'function');
   assert.equal(typeof f.window.expEdit,'function');
+  for(const name of ['loadHelp','loadQA','loadWatch','loadWords','loadStorage'])assert.equal(typeof f.window[name],'function');
 });
 
 test('opening Spell requests only the spell module and loads just once',async()=>{
@@ -171,4 +179,52 @@ test('local performance dashboard exposes measurements without sending data',()=
   window.NPMiniappPerformance.moduleLoaded('Финансы',98.6);
   assert.equal(window.NPMiniappPerformance.snapshot().lazy['Финансы'],99);
   assert.equal(fetched.length,0);
+});
+
+test('cold tab modules are only requested by their own visible section and reused',async()=>{
+  const f=fixture('help');
+  try{
+    const first=f.window.loadHelp();assert.equal(f.calls.length,1);
+    assert.match(f.calls[0],/\/miniapp\/reference\.js\?v=[a-f0-9]{16}$/);
+    f.resolveNext();await first;
+    f.window.document.body.dataset.npView='qa';await f.window.loadQA();
+    assert.equal(f.calls.length,1);
+    for(const [tab,name,url] of [['watch','loadWatch','watch'],['words','loadWords','words'],['storage','loadStorage','storage-tools']]){
+      f.window.document.body.dataset.npView=tab;
+      const request=f.window[name]();assert.match(f.calls.at(-1),new RegExp('/miniapp/'+url+'\\.js'));
+      f.resolveNext();await request;await f.window[name]();
+    }
+    assert.equal(f.calls.length,4);
+    assert.deepEqual(f.loaded,['help','qa','watch','watch','words','words','storage','storage']);
+  }finally{f.dom.window.close();}
+});
+
+test('missing or malformed cold asset retries once and never activates a stale tab or account',async()=>{
+  const f=fixture('storage');try{
+    f.window.Telegram={WebApp:{initDataUnsafe:{user:{id:1}}}};
+    const first=f.window.loadStorage();f.malformedNext();await first;
+    const host=f.window.document.querySelector('#storage-list');
+    assert.match(host.textContent,/Повторить загрузку/);
+    host.querySelector('button').click();assert.equal(f.calls.length,2);
+    f.rejectNext();await new Promise(resolve=>setImmediate(resolve));
+    assert.match(host.textContent,/Повторить загрузку/);
+    host.querySelector('button').click();assert.equal(f.calls.length,3);
+    f.window.Telegram.WebApp.initDataUnsafe.user.id=2;f.resolveNext();
+    await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(f.loaded,[]);
+    const later=f.window.loadStorage();await later;assert.deepEqual(f.loaded,['storage']);
+    f.window.document.body.dataset.npView='watch';const watch=f.window.loadWatch();
+    f.window.document.body.dataset.npView='today';f.resolveNext();await watch;
+    assert.deepEqual(f.loaded,['storage']);
+  }finally{f.dom.window.close();}
+});
+
+test('cold implementations stay outside the startup document and have static routes and stamped URLs',()=>{
+  const py=fs.readFileSync(path.join(__dirname,'dashboard.py'),'utf8');
+  for(const [module,implementation] of [['reference','async function qaAsk'],['watch','function _wtRender'],['words','function _wdRender'],['storage-tools','function _storagePatchDOM']]){
+    const src=fs.readFileSync(path.join(__dirname,'miniapp_'+module.replaceAll('-','_')+'.js'),'utf8');
+    assert.ok(src.includes(implementation));assert.ok(!html.includes(implementation));
+    assert.ok(py.includes('@app.get("/miniapp/'+module+'.js")'));assert.doesNotThrow(()=>new Function(src));
+    assert.match(html,new RegExp('/miniapp/'+module+'\\.js\\?v=[a-f0-9]{16}'));
+  }
+  assert.ok(html.indexOf('/* Отложенная загрузка:')<html.indexOf('// init\nif (window._appUpdRestore'));
 });

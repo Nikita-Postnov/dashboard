@@ -193,3 +193,28 @@ def test_vault_tools_is_static_but_vault_api_is_private(monkeypatch):
         assert module.content == open(os.path.join(HERE, "miniapp_vault_tools.js"), "rb").read()
         assert client.get(url, headers={"If-None-Match": module.headers["etag"]}).status_code == 304
         assert client.get("/api/vault/meta").status_code == 403
+
+
+def test_cold_module_assets_are_versioned_gzipped_and_revalidated(monkeypatch):
+    import re
+    from pathlib import Path
+    from miniapp_asset_manifest import asset_digest, asset_paths
+    monkeypatch.setattr(D, "_MINIAPP_HTML", os.path.join(HERE, "miniapp.html"))
+    client = TestClient(D.app)
+    page = client.get("/miniapp")
+    assert page.status_code == 200
+    digest = asset_digest(asset_paths(HERE))[:16]
+    for name in ("reference", "watch", "words", "storage-tools"):
+        route = f"/miniapp/{name}.js?v={digest}"
+        assert route.encode() in page.content
+        response = client.get(route, headers={"Accept-Encoding": "gzip"})
+        assert response.status_code == 200
+        assert response.headers["content-encoding"] == "gzip"
+        assert response.headers["cache-control"] == "no-cache"
+        assert "javascript" in response.headers["content-type"]
+        asset = Path(HERE) / ("miniapp_" + name.replace("-", "_") + ".js")
+        assert response.content == asset.read_bytes()
+        assert client.get(route, headers={"If-None-Match": response.headers["etag"]}).status_code == 304
+    # Static code is public just like existing lazy modules; its private APIs are not.
+    for route in ("/api/watch", "/api/words", "/api/storage/list"):
+        assert client.get(route).status_code == 403

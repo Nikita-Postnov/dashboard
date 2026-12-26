@@ -8913,6 +8913,46 @@ async def miniapp_finance_script(request: Request):
     )
 
 
+@app.get("/miniapp/reference.js")
+async def miniapp_reference_script(request: Request):
+    return _app_html_response(
+        request,
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp_reference.js"),
+        media_type="application/javascript; charset=utf-8",
+        cache="no-cache",
+    )
+
+
+@app.get("/miniapp/watch.js")
+async def miniapp_watch_script(request: Request):
+    return _app_html_response(
+        request,
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp_watch.js"),
+        media_type="application/javascript; charset=utf-8",
+        cache="no-cache",
+    )
+
+
+@app.get("/miniapp/words.js")
+async def miniapp_words_script(request: Request):
+    return _app_html_response(
+        request,
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp_words.js"),
+        media_type="application/javascript; charset=utf-8",
+        cache="no-cache",
+    )
+
+
+@app.get("/miniapp/storage-tools.js")
+async def miniapp_storage_tools_script(request: Request):
+    return _app_html_response(
+        request,
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp_storage_tools.js"),
+        media_type="application/javascript; charset=utf-8",
+        cache="no-cache",
+    )
+
+
 @app.get("/miniapp/performance.js")
 async def miniapp_performance_script(request: Request):
     """Read-only client startup metrics; no telemetry is sent to the server."""

@@ -21,6 +21,7 @@ def asset_digest(paths):
 
 _RECORDS_URL = re.compile(rb'(<script\s+src="/miniapp/records\.js)(?:\?v=[^"\s]*)?(")')
 _VAULT_URL = re.compile(rb"(/miniapp/vault-tools\.js\?v=)[a-f0-9]{16}")
+_COLD_URL = re.compile(rb'(/miniapp/(?:reference|watch|words|storage-tools)\.js\?v=)[a-f0-9]{16}')
 _MARKER = re.compile(rb'WORKSPACE-ASSETS:[a-f0-9]{64}')
 
 
@@ -36,4 +37,7 @@ def stamp_html(raw, digest):
     raw, count = _VAULT_URL.subn(lambda m: m.group(1) + encoded[:16], raw)
     if count != 1:
         raise ValueError("miniapp.html: expected one vault-tools URL")
+    raw, count = _COLD_URL.subn(lambda m: m.group(1) + encoded[:16], raw)
+    if count != 4:
+        raise ValueError("miniapp.html: expected four cold module URLs")
     return raw

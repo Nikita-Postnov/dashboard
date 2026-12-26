@@ -370,7 +370,7 @@ function recentSearchPage(userId, sharedStorage) {
   if (sharedStorage) Object.defineProperty(w, 'localStorage', {value:sharedStorage});
   w.Telegram = {WebApp:{initDataUnsafe:{user:{id:userId}}, openLink:url=>links.push(url)}};
   w.eval(html.slice(html.indexOf('const _CACHE_UID ='), html.indexOf('function _cacheSet(')));
-  w.eval(html.slice(html.indexOf('function openGame()'), html.indexOf('let _helpCache')));
+  w.eval(html.slice(html.indexOf('function openGame()'), html.indexOf('// Common copy and note formatting helpers must remain eager.')));
   w.showTab = id => {
     doc.body.dataset.npView = id;
     w.NPMiniappNext.onTab(id);

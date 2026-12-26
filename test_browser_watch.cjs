@@ -128,7 +128,8 @@ test('MiniApp creates Ozon watches with an explicit price type and shows queued 
   const start=html.indexOf('function _npPatchList(host, html) {'),end=html.indexOf('\nfunction _shopPatchDOM(',start);
   assert.ok(start>=0&&end>start);
   w.eval(html.slice(start,end));
-  w.eval(html.slice(html.indexOf('var _wtOpen ='),html.indexOf('// ─────── RECALL v1')));
+  w.NPLazyModules={register(name,actions){assert.equal(name,'watch');w.loadWatch=actions.watch;}};
+  w.eval(fs.readFileSync(__dirname+'/miniapp_watch.js','utf8'));
   try {
     await w.loadWatch();const input=w.document.getElementById('wt-url');input.value=url;input.dispatchEvent(new w.Event('input'));
     const link=w.document.querySelector('#wt-browser a');let opened,prevented=false;
