@@ -10,9 +10,11 @@ const fs = require('node:fs');
     page.on('pageerror',e=>errors.push(e.message));
     let trash=[{token:'a'.repeat(32),kind:'note',title:'Удалённая заметка',deleted_at:Math.floor(Date.now()/1000),expires_at:Math.floor(Date.now()/1000)+2592000},{token:'b'.repeat(32),kind:'todo',title:'Удалённая задача',deleted_at:Math.floor(Date.now()/1000),expires_at:Math.floor(Date.now()/1000)+2592000}];
     const trashRequests=[];
+    const searchRequests=[];
     await page.route('https://npcore.test/**',async route=>{
       const url=new URL(route.request().url());
       if(url.pathname==='/api/miniapp/unified-search'){
+        searchRequests.push(Object.fromEntries(url.searchParams));
         await route.fulfill({json:{ok:true,total:1,groups:{colleagues:[{kind:'colleagues',id:7,text:'Иван Иванов',date:'2026-12-11'}]}}});return;
       }
       if(url.pathname==='/api/trash'){await route.fulfill({json:{ok:true,items:trash}});return;}
@@ -76,6 +78,12 @@ const fs = require('node:fs');
     const requested=page.waitForRequest(r=>r.url().includes('after=2026-12-01'));
     await page.locator('#np-next-dates input').first().fill('2026-12-01');
     await requested;
+    await page.locator('#np-next-filters [data-kind="colleagues"]').click();
+    await page.waitForFunction(()=>document.querySelector('#np-next-results')?.textContent.includes('Иван Иванов'));
+    assert.equal(searchRequests.at(-1).kind,'colleagues');
+    await page.locator('#np-next-query').fill('');
+    await page.waitForRequest(r=>r.url().includes('q=&')&&r.url().includes('kind=colleagues'));
+    await page.locator('#np-next-results').getByText('Иван Иванов').waitFor();
     await page.locator('#np-next-results').getByRole('button',{name:'Открыть',exact:true}).click();
     assert.ok(await page.evaluate(()=>actions.includes('colleague:7')));
     await page.evaluate(()=>showTab('today'));

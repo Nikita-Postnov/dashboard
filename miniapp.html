@@ -2422,7 +2422,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=c02d307e2a6c8741" defer></script>
+<script src="/miniapp/records.js?v=ccd1c78a63e2c492" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2670,7 +2670,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:c02d307e2a6c8741869d9241647db8c83c5bded5e69761a8d54d6a5fb65c9d17 -->
+<!-- WORKSPACE-ASSETS:ccd1c78a63e2c492998b96481796a70d6edd69cb4a272b0207a371efcf8e2783 -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -3486,7 +3486,7 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
         <label>Вложения<select id="search-files" onchange="onSearchFilters()"><option value="">Любые</option><option value="yes">Есть</option><option value="no">Нет</option></select></label>
         <label>Состояние<select id="search-status" onchange="onSearchFilters()"><option value="">Любое</option><option value="active">Невыполненные</option><option value="done">Выполненные</option></select></label>
       </div>
-      <div class="meta">Даты — создание записи или время напоминания. Состояние — задачи и пункты чек-листов.</div>
+      <div class="meta">Даты — создание записи, дата плана, срок задачи или время напоминания. Для точного тега — #тег; для даты — ДД.ММ.ГГГГ. Состояние — задачи и пункты чек-листов.</div>
       <button type="button" onclick="resetSearchFilters()">Сбросить фильтры</button>
     </details>
     <div id="search-ai-chips" class="rc-chips"></div>
@@ -14992,6 +14992,7 @@ function onSearchInput() {
   const input = document.getElementById('rc-in');
   if (input) _rcGrow(input);
   window._searchData = null;
+  window._searchFilter = 'all';
   const box = document.getElementById('search-results');
   if (box) box.innerHTML = '';
   if (_searchMode === 'records') _searchTimer = setTimeout(doSearch, 350);
@@ -15026,7 +15027,7 @@ function loadSearch() {
   if (inp) inp.focus();
 }
 function searchOptions() { return {kind:document.getElementById('search-kind').value,list:document.getElementById('search-list-name').value.trim(),after:document.getElementById('search-after').value,before:document.getElementById('search-before').value,attachments:document.getElementById('search-files').value,status:document.getElementById('search-status').value}; }
-function onSearchFilters() { _searchSequence++; clearTimeout(_searchTimer); window._searchData=null; document.getElementById('search-results').innerHTML=''; if (_searchMode === 'records') doSearch(); }
+function onSearchFilters() { _searchSequence++; clearTimeout(_searchTimer); window._searchData=null; window._searchFilter='all'; document.getElementById('search-results').innerHTML=''; if (_searchMode === 'records') doSearch(); }
 function resetSearchFilters() { ['search-kind','search-list-name','search-after','search-before','search-files','search-status'].forEach(function(id){document.getElementById(id).value='';}); onSearchFilters(); }
 async function doSearch(mode) {
   clearTimeout(_searchTimer);
@@ -15065,7 +15066,9 @@ function _hl(text, q) {
   const value = String(text || '');
   if (!q) return escHtml(value);
   try {
-    const re = new RegExp('(' + q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig');
+    const escaped=q.split(/\s+/).filter(Boolean).map(word=>word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[её]/gi,'[её]'));
+    if(!escaped.length)return escHtml(value);
+    const re = new RegExp('(' + escaped.join('|') + ')', 'ig');
     return value.split(re).map((part, index) => index % 2 ? '<mark>' + escHtml(part) + '</mark>' : escHtml(part)).join('');
   } catch (e) { return escHtml(value); }
 }
@@ -15094,22 +15097,24 @@ function _srChips(d) {
         'color:' + (on ? '#fff' : 'var(--text)') + ';">' + it[1] + ' ' + it[2] + '</button>';
     }).join('') + '</div>';
 }
+function _srMetadata(item){ return (item.search_date ? '<div class="meta">'+escHtml((item.search_date_label||'Дата')+': '+item.search_date)+'</div>' : '') + (Array.isArray(item.tags)&&item.tags.length ? '<div class="meta">'+escHtml(item.tags.map(t=>'#'+String(t).replace(/^#/, '')).join(' '))+'</div>' : ''); }
 function renderSearch(d) {
   const box = document.getElementById('search-results');
   const q = d.q || '';
   window._searchData = d;
-  const f = window._searchFilter || 'all';
+  let f = window._searchFilter || 'all';
+  if(f!=='all'&&!d[f]?.length)f=window._searchFilter='all';
   const total = d.notes.length + d.todos.length + d.checks.length + d.reminders.length;
   const notice = d.warning ? '<div class="meta">' + escHtml(d.warning) + '</div>' : d.offline ? '<div class="meta">Поиск в сохранённых на устройстве записях</div>' : '';
   if (!total) { box.innerHTML = notice + '<div class="empty">Ничего не найдено</div>'; return; }
   let html = notice + _srChips(d);
   if (d.notes.length && (f === 'all' || f === 'notes')) {
     html += _grp('📝 Заметки (' + d.notes.length + ')');
-    html += d.notes.map(n => '<div class="card" onclick="toggleSrCard(this)"><div class="text">' + _hl(n.text, q) + '</div><div class="meta">#' + (n.id != null ? n.id : '') + '</div>' + _srActions('notes', n.id) + '</div>').join('');
+    html += d.notes.map(n => '<div class="card" onclick="toggleSrCard(this)"><div class="text">' + _hl(n.text, q) + '</div><div class="meta">#' + (n.id != null ? n.id : '') + '</div>' + _srMetadata(n) + _srActions('notes', n.id) + '</div>').join('');
   }
   if (d.todos.length && (f === 'all' || f === 'todos')) {
     html += _grp('✅ Задачи (' + d.todos.length + ')');
-    html += d.todos.map(it => '<div class="card" onclick="toggleSrCard(this)"><div class="text">' + (it.done ? '✅ ' : '☐ ') + _hl(it.text, q) + '</div><div class="meta">' + escHtml(listLabel(it.list)) + '</div>' + _srActions('todos', it.id) + '</div>').join('');
+    html += d.todos.map(it => '<div class="card" onclick="toggleSrCard(this)"><div class="text">' + (it.done ? '✅ ' : '☐ ') + _hl(it.text, q) + '</div><div class="meta">' + escHtml(listLabel(it.list)) + '</div>' + _srMetadata(it) + _srActions('todos', it.id) + '</div>').join('');
   }
   if (d.checks.length && (f === 'all' || f === 'checks')) {
     html += _grp('📋 Чек-листы (' + d.checks.length + ')');
@@ -22513,7 +22518,7 @@ window.wdOwnSave = async function () {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    vault: {url:'/miniapp/vault-tools.js?v=c02d307e2a6c8741',tab:'vault',label:'Пароли',
+    vault: {url:'/miniapp/vault-tools.js?v=ccd1c78a63e2c492',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry) {

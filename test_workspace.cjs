@@ -2902,3 +2902,15 @@ test('coalesced Today response is rejected after account changes and after reaut
    }
  }
 });
+
+test('offline search matches exact tags, dates and reordered words including task steps',async()=>{
+ const server=state();server.todos=[{id:1,text:'Отчёт',list:'Моё дело',tags:['Работа'],plan_day:'2026-12-26',subtasks:[{text:'Проверить чертёж'}]},{id:2,text:'Работа',list:'Моё дело',tags:['Работать'],created_at:'2026-12-26'}];
+ const f=await fixture({server});try{
+   await f.W.readJson('/api/todos');
+   const exact=await f.W.searchOffline('#работа 26.12.2026',{kind:'todo'});
+   assert.deepEqual(Array.from(exact.todos,x=>x.id),[1]);assert.equal(exact.todos[0].search_date_label,'План');
+   const reordered=await f.W.searchOffline('чертеж проверить',{kind:'todo',list:'МОЕ ДЕЛО'});
+   assert.deepEqual(Array.from(reordered.todos,x=>x.id),[1]);
+   await assert.rejects(f.W.searchOffline('31.02.2026',{kind:'todo'}),/Неверная дата/);
+ } finally {await f.close();}
+});

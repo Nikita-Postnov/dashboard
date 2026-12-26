@@ -6,7 +6,7 @@ The caller's user ID is taken only from request.state.uid.
 from __future__ import annotations
 
 import asyncio
-from datetime import date
+from datetime import date, datetime
 import json
 import os
 import re
@@ -15,6 +15,9 @@ import time
 from pathlib import Path
 
 from fastapi import HTTPException, Request
+
+import record_features as record_search
+import task_fields
 
 CHAT_DB = Path("/root/telegram_bot/Data/miniapp_gpt_chats.sqlite3")
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{2,96}$")
@@ -159,7 +162,7 @@ def sync_store(path, user_id, chats, deleted):
 
 
 def _fold(value):
-    return str(value or "").casefold().replace("ё", "е")
+    return record_search.folded(value)
 
 
 _EN_KEYS = "qwertyuiop[]asdfghjkl;'zxcvbnm,."
@@ -207,6 +210,8 @@ def _near_word(source, target):
 def _match_score(text, forms):
     hay = _fold(text)
     for index, query in enumerate(forms):
+        if not query:
+            return 1
         if query in hay:
             return 100 - index * 10
     words = _WORDS.findall(hay)
@@ -241,9 +246,11 @@ def _hit(kind, rid, text, query, **more):
             "full_text": str(text or "")[:4000], **more}
 
 
-def unified_search(uid, query, env, path=CHAT_DB, limit=12, after="", before=""):
+def unified_search(uid, query, env, path=CHAT_DB, limit=12, after="", before="", kind=""):
     query = " ".join(query.split())
-    if not 2 <= len(query) <= 150:
+    if kind not in ("", *_GROUPS):
+        raise ValueError("Неверный тип записи")
+    if len(query) > 150 or (len(query) < 2 and not (kind or after or before)):
         raise ValueError("Запрос: от 2 до 150 символов")
     for value in (after, before):
         if value:
@@ -255,39 +262,50 @@ def unified_search(uid, query, env, path=CHAT_DB, limit=12, after="", before="")
     if after and before and after > before:
         raise ValueError("Начальная дата позже конечной")
 
+    words, tags, day = record_search.query_parts(query)
     def top(ranked):
         def in_range(hit):
-            if not (after or before):
+            if not (after or before or search_day):
                 return True
             day = str(hit.get("date") or "")[:10]
-            return bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", day)) and (not after or day >= after) and (not before or day <= before)
+            return bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", day)) and (not after or day >= after) and (not before or day <= before) and (not search_day or day == search_day)
         return [hit for _, hit in sorted(ranked, key=lambda x: x[0], reverse=True) if in_range(hit)][:limit]
 
-    forms = _query_forms(query)
+    search_day = day
+    forms = _query_forms(words)
     groups = {name: [] for name in _GROUPS}
     store = env["_record_features"]
     fallback = None
     if not callable(getattr(store, "collection", None)):
         fallback = store.search(uid, query)
-    for kind, singular in (("notes", "note"), ("todos", "todo"),
+    selected = kind
+    for group, singular in (("notes", "note"), ("todos", "todo"),
                            ("checks", "check"), ("reminders", "reminder")):
+        if selected and selected != group:
+            continue
         records = (store.collection(uid, singular) if fallback is None
-                   else fallback.get(kind) or [])
+                   else fallback.get(group) or [])
         ranked = []
         for item in records:
             text = str(item.get("text") or "")
-            searchable = " ".join((text, str(item.get("list") or ""),
-                                  " ".join(map(str, item.get("tags") or [])),
-                                  " ".join(str(a.get("name", "")) for a in
-                                           (item.get("attachments") or []) if isinstance(a, dict))))
-            strength = _match_score(searchable, forms)
+            if tags and not tags <= record_search.record_tags(item):
+                continue
+            matched = record_search.matching_date(record_search.record_dates(item, singular), after, before, day)
+            if (after or before or day) and not matched:
+                continue
+            strength = _match_score(record_search.searchable(item), forms)
             if strength:
                 ranked.append((strength, _hit(
-                    kind, item.get("id"), text, query,
-                    date=item.get("datetime_local") or item.get("created_at") or "",
-                    list=item.get("list") or "")))
-        ranked.sort(key=lambda item: item[0], reverse=True)
-        groups[kind] = top(ranked)
+                    group, item.get("id"), text, words,
+                    date=matched[1] if matched else "", date_label=matched[0] if matched else "",
+                    list=item.get("list") or "", tags=sorted(record_search.record_tags(item)) if tags else item.get("tags") or [])))
+        groups[group] = top(ranked)
+
+    # No tags exist in the other collections; exact hashtag matches are supported
+    # on records, not guessed from unrelated semantic text.
+    if tags or selected in ("notes", "todos", "checks", "reminders"):
+        return {"ok": True, "q": query, "groups": groups, "labels": _LABELS,
+                "total": sum(len(items) for items in groups.values())}
 
     main_path = env["DB_PATH"]
     conn = sqlite3.connect(str(main_path), timeout=8)
@@ -296,13 +314,14 @@ def unified_search(uid, query, env, path=CHAT_DB, limit=12, after="", before="")
         try:
             rows = conn.execute(
                 "SELECT id,category,note,amount,day FROM expenses WHERE user_id=? "
-                "ORDER BY id DESC LIMIT 15000", (uid,)).fetchall()
+                "AND (?='' OR day>=?) AND (?='' OR day<=?) AND (?='' OR day=?) "
+                "ORDER BY id DESC LIMIT 15000", (uid, after, after, before, before, day, day)).fetchall() if selected in ('', 'expenses') else []
             ranked = []
             for row in rows:
                 desc = str(row["note"] or "") + " " + str(row["category"] or "") + " " + str(row["amount"])
                 strength = _match_score(desc, forms)
                 if strength:
-                    ranked.append((strength, _hit("expenses", row["id"], desc, query, date=row["day"])))
+                    ranked.append((strength, _hit("expenses", row["id"], desc, query, date=row["day"], date_label="Расход")))
             ranked.sort(key=lambda item: item[0], reverse=True)
             groups["expenses"] = top(ranked)
         except sqlite3.OperationalError as exc:
@@ -311,13 +330,15 @@ def unified_search(uid, query, env, path=CHAT_DB, limit=12, after="", before="")
         try:
             rows = conn.execute(
                 "SELECT id,text,datetime_local FROM np_personal_calendar_events "
-                "WHERE user_id=? ORDER BY datetime_local DESC LIMIT 15000", (uid,)).fetchall()
+                "WHERE user_id=? AND (?='' OR substr(datetime_local,1,10)>=?) "
+                "AND (?='' OR substr(datetime_local,1,10)<=?) AND (?='' OR substr(datetime_local,1,10)=?) "
+                "ORDER BY datetime_local DESC LIMIT 15000", (uid, after, after, before, before, day, day)).fetchall() if selected in ('', 'calendar') else []
             ranked = []
             for row in rows:
                 strength = _match_score(row["text"], forms)
                 if strength:
                     ranked.append((strength, _hit("calendar", row["id"], row["text"],
-                                                  query, date=row["datetime_local"])))
+                                                  words, date=row["datetime_local"], date_label="Событие")))
             ranked.sort(key=lambda item: item[0], reverse=True)
             groups["calendar"] = top(ranked)
         except sqlite3.OperationalError as exc:
@@ -327,13 +348,13 @@ def unified_search(uid, query, env, path=CHAT_DB, limit=12, after="", before="")
         conn.close()
     try:
         subs = env.get("_subs")
-        if callable(subs):
+        if callable(subs) and selected in ('', 'subs'):
             ranked = []
             for item in subs().db_list(uid):
                 text = " ".join(str(item.get(k) or "") for k in ("name", "amount", "currency", "next_charge"))
                 strength = _match_score(text, forms)
                 if strength:
-                    ranked.append((strength, _hit("subs", item["id"], text, query, date=item.get("next_charge") or "")))
+                    ranked.append((strength, _hit("subs", item["id"], text, words, date=item.get("next_charge") or "", date_label="Следующее списание")))
             groups["subs"] = top(ranked)
     except HTTPException as exc:
         if exc.status_code != 503:
@@ -344,7 +365,7 @@ def unified_search(uid, query, env, path=CHAT_DB, limit=12, after="", before="")
     conn = sqlite3.connect(str(main_path), timeout=8)
     conn.row_factory = sqlite3.Row
     try:
-        rows = conn.execute("SELECT id,name,position,contact,notes FROM colleague_contacts WHERE uid=? ORDER BY id DESC LIMIT 15000", (uid,))
+        rows = conn.execute("SELECT id,name,position,contact,notes FROM colleague_contacts WHERE uid=? ORDER BY id DESC LIMIT 15000", (uid,)) if selected in ('', 'colleagues') and not (after or before or day) else []
         ranked = []
         for row in rows:
             text = " ".join(str(row[k] or "") for k in ("name", "position", "contact", "notes"))
@@ -357,11 +378,14 @@ def unified_search(uid, query, env, path=CHAT_DB, limit=12, after="", before="")
             raise
     finally:
         conn.close()
+    if selected and selected != "gpt":
+        return {"ok": True, "q": query, "groups": groups, "labels": _LABELS,
+                "total": sum(len(items) for items in groups.values())}
     conn = _db(path)
     try:
         rows = conn.execute(
-            "SELECT chat_id,payload FROM np_gpt_chats "
-            "WHERE user_id=? AND deleted=0 ORDER BY ts DESC LIMIT 20", (uid,)).fetchall()
+            "SELECT chat_id,payload,ts FROM np_gpt_chats "
+            "WHERE user_id=? AND deleted=0 ORDER BY ts DESC LIMIT 20", (uid,)).fetchall() if selected in ('', 'gpt') else []
         ranked = []
         for row in rows:
             chat = json.loads(row["payload"])
@@ -372,7 +396,8 @@ def unified_search(uid, query, env, path=CHAT_DB, limit=12, after="", before="")
             if candidates:
                 strength, match = max(candidates, key=lambda item: item[0])
                 ranked.append((strength, _hit("gpt", chat["id"], match, query,
-                                              title=chat.get("title", "Чат"))))
+                                              title=chat.get("title", "Чат"),
+                                              date=datetime.fromtimestamp(row['ts']/1000, task_fields.MSK).strftime('%Y-%m-%dT%H:%M') if row['ts'] else '', date_label='Обновлено')))
         ranked.sort(key=lambda item: item[0], reverse=True)
         groups["gpt"] = top(ranked)
     finally:
@@ -393,8 +418,8 @@ def register(app, env):
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.get("/api/miniapp/unified-search")
-    async def miniapp_unified_search(q: str, request: Request, after: str = "", before: str = ""):
+    async def miniapp_unified_search(request: Request, q: str = "", after: str = "", before: str = "", kind: str = ""):
         try:
-            return await asyncio.to_thread(unified_search, request.state.uid, q, env, after=after, before=before)
+            return await asyncio.to_thread(unified_search, request.state.uid, q, env, after=after, before=before, kind=kind)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc

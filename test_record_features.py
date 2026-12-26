@@ -301,3 +301,20 @@ def test_done_filter_does_not_hide_notes_without_task_state(records):
     result = client.get('/api/search', params={'q': 'подписка', 'status': 'done'}).json()
     assert [item['id'] for item in result['notes']] == [1]
     assert client.get('/api/search', params={'q': 'Работа', 'kind': 'check'}).json()['checks'][0]['text'] == 'Оплатить счет'
+
+
+def test_search_metadata_filters_at_api_and_semantic_provider_failure(records, monkeypatch):
+    client,*_=records
+    result=client.get('/api/search',params={'q':'#ПЛАТЁЖ 01.10.2026'}).json()
+    assert [x['id'] for x in result['notes']]==[1]
+    assert result['notes'][0]['search_date_label']=='Создано'
+    assert not client.get('/api/search',params={'q':'#плат'}).json()['notes']
+    assert client.get('/api/search',params={'q':'2026-02-31'}).status_code==422
+    def unavailable(*a,**k): raise RuntimeError('synthetic unavailable')
+    monkeypatch.setattr(D,'_gpt_call',unavailable)
+    exact=client.post('/api/search/meaning',json={'q':'#платёж 01.10.2026'}).json()
+    assert [x['id'] for x in exact['notes']]==[1] and not exact['warning']
+    fallback=client.post('/api/search/meaning',json={'q':'путешествие'}).json()
+    assert [x['id'] for x in fallback['notes']]==[2] and fallback['warning']
+    client.headers['X-Telegram-Init-Data']='uid:333'
+    assert not client.get('/api/search',params={'q':'#платёж'}).json()['notes']
