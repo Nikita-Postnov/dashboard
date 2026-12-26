@@ -250,3 +250,88 @@ def test_history_restore_preplan_task_clears_date_and_can_restore_plan_again(rec
                        json={'expected': now['revision'], 'version': planned['version']}).json()['ok']
     restored_plan = next(t for t in client.get('/api/todos').json() if t['id'] == 1)
     assert restored_plan['plan_day'] == plan['plan_day'] and restored_plan['plan_time'] == plan['plan_time']
+
+
+def test_batch_plan_day_preserves_times_deadlines_links_and_attachments(records, monkeypatch):
+    import sqlite3
+    client, _, todos, _, database, wakeups = records
+    from datetime import datetime
+    from task_fields import MSK
+    due = int(datetime(2098, 4, 4, 12, 15, tzinfo=MSK).timestamp())
+    # Existing automatic reminder is created using the normal individual editor.
+    assert client.put('/api/todos/1', json={'text':'Счет за интернет','list':'Работа',
+        'plan_day':'2027-01-02','plan_time':'13:40','deadline_at':due,'priority':'high'}).json()['ok']
+    assert client.put('/api/todos/3', json={'text':'Полить цветы','list':'Дом'}).json()['ok']
+    data=json.loads(todos.read_text());data['111']['Работа'][0].update(
+        attachments=[{'id':'synthetic','name':'тест.txt'}],position=7,subtasks=[{'id':'a'*32,'text':'Шаг','done':True}])
+    data['111']['Дом'][0]['record_uid']='other-stable'
+    data['333']['Работа'][0]['plan_day']='2027-01-03'
+    json_storage.write(todos,data)
+    before=json.loads(todos.read_text());first=before['111']['Работа'][0];links=client.get('/api/records/todo/1/links').json()['items']
+    assert any(item['type']=='reminder' for item in links)
+    with sqlite3.connect(database) as db:
+        reminders=db.execute('SELECT * FROM reminders ORDER BY id').fetchall()
+        mapping=db.execute('SELECT * FROM todo_auto_reminders ORDER BY record_uid').fetchall()
+    count_wakes=len(wakeups)
+    def fail_sync(*args, **kwargs): pytest.fail('A plan date must not call reminder synchronization')
+    monkeypatch.setattr(D,'_todo_sync_reminder',fail_sync)
+    cache=client.get('/api/todos').json();expected=[{'id':i,'revision':next(x['_revision'] for x in cache if x['id']==i)} for i in [1,3]]
+    assert batch(client,'todo',[1,3],'plan_day','2027-01-12',expected).json()=={'ok':True,'count':2}
+    after=json.loads(todos.read_text());new=after['111']['Работа'][0];undated=after['111']['Дом'][0]
+    assert new['plan_day']==undated['plan_day']=='2027-01-12'
+    assert new['plan_time']=='13:40' and undated['plan_time'] is None
+    for key in ['record_uid','text','priority','deadline_at','attachments','position','subtasks','done']:
+        assert new[key]==first[key]
+    assert after['333']==before['333'] and len(after['111']['Работа'])==len(before['111']['Работа'])
+    assert history(client,'todo',1)['versions'][0]['state']['plan_day']=='2027-01-02'
+    assert client.get('/api/records/todo/1/links').json()['items']==links
+    with sqlite3.connect(database) as db:
+        assert db.execute('SELECT * FROM reminders ORDER BY id').fetchall()==reminders
+        assert db.execute('SELECT * FROM todo_auto_reminders ORDER BY record_uid').fetchall()==mapping
+    assert len(wakeups)==count_wakes
+    saved=todos.read_bytes()
+    assert batch(client,'todo',[1,3],'plan_day','2027-01-12').json()=={'ok':True,'count':0}
+    assert batch(client,'todo',[1,3],'plan_day','2027-01-12',expected).status_code==409
+    assert todos.read_bytes()==saved
+
+
+@pytest.mark.parametrize('day',[None,'','26.12.2026','2027-02-29','2100-01-01',{'day':'2027-01-01','time':'12:00'}])
+def test_batch_plan_day_invalid_is_atomic(records, day):
+    client,_,todos,*_=records
+    before=todos.read_bytes()
+    assert batch(client,'todo',[1,3],'plan_day',day).status_code==422
+    assert todos.read_bytes()==before
+
+
+def test_batch_plan_day_rejects_foreign_stale_and_write_failure(records,monkeypatch):
+    client,_,todos,*_=records
+    data=json.loads(todos.read_text());data['333']['Работа'].append({'id':99,'text':'Чужая задача','plan_day':'2027-01-01'})
+    json_storage.write(todos,data)
+    expected=[{'id':item['id'],'revision':item['_revision']} for item in client.get('/api/todos').json() if item['id'] in (1,3)]
+    before=todos.read_bytes();payload={'type':'todo','ids':[1,99],'action':'plan_day','value':'2027-01-02','expected':[expected[0],{'id':99,'revision':'a'*64}]}
+    assert client.post('/api/records/bulk',json=payload).status_code==404
+    assert todos.read_bytes()==before
+    client.put('/api/todos/3',json={'text':'Другой телефон','list':'Дом'});before=todos.read_bytes()
+    assert batch(client,'todo',[1,3],'plan_day','2027-01-02',expected).status_code==409
+    assert todos.read_bytes()==before
+    import record_attachments
+    monkeypatch.setattr(record_attachments.os,'replace',lambda *args: (_ for _ in ()).throw(OSError('disk full')))
+    assert batch(client,'todo',[1,3],'plan_day','2027-01-02').status_code==503
+    assert todos.read_bytes()==before
+
+
+def test_invalid_existing_plan_time_does_not_partially_move_other_task(records):
+    client,_,todos,*_=records
+    data=json.loads(todos.read_text());data['111']['Дом'][0].update(plan_day='2027-01-01',plan_time='29:99');todos.write_text(json.dumps(data))
+    before=todos.read_bytes()
+    assert batch(client,'todo',[1,3],'plan_day','2027-01-02').status_code==422
+    assert todos.read_bytes()==before
+
+
+def test_legacy_deadline_without_identity_cannot_silently_activate_new_reminder(records):
+    client,_,todos,*_=records
+    data=json.loads(todos.read_text());data['111']['Дом'][0].update(deadline_at=4100000000);todos.write_text(json.dumps(data))
+    before=todos.read_bytes()
+    result=batch(client,'todo',[1,3],'plan_day','2027-01-02')
+    assert result.status_code==409 and 'старой задачи' in result.json()['detail']
+    assert todos.read_bytes()==before

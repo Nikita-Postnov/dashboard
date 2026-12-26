@@ -1052,6 +1052,7 @@
   let nav, week, weekDays, weekSummary, viewedDay, loadState='loading';
   let openButton, editorHeading, carryover, carryRows, carryLabel, reminderHint, carryLimit=12;
   let undated, undatedRows, undatedLabel, undatedLimit=12, editorSeq=0;
+  let selecting=false, batchEpoch=0, batchSelection=new Map(), batchTools, batchStart, batchApply, batchCancel, batchCount;
   function validPlanDay(day){
     if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day)||Number(day.slice(0,4))<2000||Number(day.slice(0,4))>2099)return false;
     const parsed=new Date(day+'T12:00:00+03:00');
@@ -1109,6 +1110,45 @@
     date.value=value;
     updateReminderHint();
   }
+  function updateBatchTools() {
+    if(!batchTools)return;
+    batchTools.hidden=!window.NPRecords?.bulkPlanDate;
+    batchStart.hidden=selecting;batchStart.disabled=busy||loadState!=='ready';
+    batchApply.hidden=batchCancel.hidden=batchCount.hidden=!selecting;
+    batchApply.disabled=busy||loadState!=='ready'||!batchSelection.size;
+    if(openButton)openButton.disabled=busy||selecting;
+    batchCount.textContent='Выбрано: '+batchSelection.size;
+  }
+  function cancelBatchSelection(destination) {
+    selecting=false;batchEpoch++;batchSelection.clear();
+    if(sameOwner()&&onTab()&&validPlanDay(destination)){viewedDay=viewDay.value=destination;date.value=destination;updateReminderHint();}
+    const modal=document.getElementById('records-sheet');if(modal?.dataset.planBatch==='1')modal.remove();
+    if(sameOwner()&&onTab()&&loadState==='ready')draw();else updateBatchTools();
+  }
+  api.cancelSelection=cancelBatchSelection;
+  function selectionControl(item) {
+    const label=node('label',null,'np-dayplans-batch-check'),check=input('checkbox');
+    check.checked=batchSelection.has(item.id);
+    check.disabled=busy||(!check.checked&&(item.done||item.pending_sync||!item._revision));
+    check.setAttribute('aria-label','Выбрать план: '+String(item.text||'Без названия').slice(0,120));
+    check.addEventListener('change',()=>{
+      if(!selecting||!sameOwner()||!onTab()||busy)return;
+      if(check.checked){if(batchSelection.size>=100){check.checked=false;textStatus('Можно выбрать до 100 планов',true);return;}
+        batchSelection.set(item.id,{...item});}else batchSelection.delete(item.id);
+      updateBatchTools();
+    });
+    label.append(check,node('span',item.done?'Выполнено':item.pending_sync?'Ждёт синхронизации':'Выбрать'));return label;
+  }
+  function openBatch() {
+    if(!selecting||!sameOwner()||!onTab()||busy||!batchSelection.size||!window.NPRecords?.bulkPlanDate)return;
+    const selected=[...batchSelection.values()];
+    if(selected.some(old=>{const current=items.find(item=>item.id===old.id);return !current||current.done||current.pending_sync||current._revision!==old._revision;})){
+      cancelBatchSelection();textStatus('Один из планов изменился. Обнови список и повтори выбор.',true);return;
+    }
+    const account=owner,epoch=batchEpoch;
+    const active=()=>selecting&&batchEpoch===epoch&&sameOwner()&&onTab()&&owner===account;
+    window.NPRecords.bulkPlanDate(selected,cancelBatchSelection,async()=>{if(sameOwner()&&onTab()&&owner===account)await refresh();},active);
+  }
   function setBusy(value) {
     busy=value;
     if(!form)return;
@@ -1119,6 +1159,7 @@
     for(const control of nav.querySelectorAll('button,input'))control.disabled=value;
     for(const control of week.querySelectorAll('button'))control.disabled=value;
     for(const control of rows.querySelectorAll('button'))control.disabled=value||control.dataset.pending==='true';
+    updateBatchTools();
   }
   function selected(day) {
     return items.filter(item=>item&&item.plan_day===day&&Number.isSafeInteger(item.id))
@@ -1193,7 +1234,7 @@
       });
       move.setAttribute('aria-label','Перенести на сегодня: '+String(item.text||'Без названия').slice(0,120));
       move.dataset.pending=String(!!item.pending_sync);move.disabled=busy||!!item.pending_sync;
-      row.append(detail,move);carryRows.append(row);
+      row.append(detail,selecting?selectionControl(item):move);carryRows.append(row);
     }
     if(previous.length>carryLimit)carryRows.append(button('Показать ещё',()=>{carryLimit+=12;drawCarryover();}));
   }
@@ -1217,7 +1258,7 @@
       });
       assign.setAttribute('aria-label','Указать дату плана: '+String(item.text||'Без названия').slice(0,120));
       assign.dataset.pending=String(!!item.pending_sync);assign.disabled=busy||!!item.pending_sync;
-      row.append(detail,assign);undatedRows.append(row);
+      row.append(detail,selecting?selectionControl(item):assign);undatedRows.append(row);
     }
     if(rowsWithoutDate.length>undatedLimit)undatedRows.append(button('Показать ещё',()=>{undatedLimit+=12;drawUndated();}));
   }
@@ -1226,6 +1267,7 @@
     drawWeek();
     drawCarryover();
     drawUndated();
+    updateBatchTools();
     const plans=selected(viewDay.value);
     const completed=plans.filter(item=>item.done).length;
     summary.textContent='Выполнено '+completed+' из '+plans.length;
@@ -1256,7 +1298,7 @@
         action.dataset.pending=String(!!item.pending_sync);
         action.disabled=busy||!!item.pending_sync;
       }
-      card.append(label,actions); rows.append(card);
+      card.append(label,selecting?selectionControl(item):actions); rows.append(card);
     }
   }
   async function request(url,method='GET',body) {
@@ -1282,7 +1324,7 @@
       items=data; loadState='ready'; draw();
     }catch(error){
       if(sameOwner()&&account===owner&&seq===requestSeq){
-        items=[]; loadState='error'; drawWeek(); drawCarryover(); drawUndated();
+        items=[]; loadState='error'; drawWeek(); drawCarryover(); drawUndated(); updateBatchTools();
         rows.replaceChildren(node('p','Не удалось загрузить планы. Повтори обновление.','np-dayplans-muted'));
         summary.textContent=''; textStatus(error.message,true);
         window.NPWorkspace?.refreshFailed?.();
@@ -1290,7 +1332,7 @@
     }
   }
   function editItem(item,moveTo=null,assign=false) {
-    if(busy||!sameOwner()||!onTab()||item.pending_sync)return;
+    if(busy||selecting||!sameOwner()||!onTab()||item.pending_sync)return;
     if(hasEditorDraft()){textStatus('Сначала сохрани или отмени открытый черновик',true);revealEditor(false);return;}
     editing=item;editingToPlan=assign===true;
     const proposed=assign&&!validPlanDay(item.plan_day)?suggestion(item.text):null;
@@ -1378,7 +1420,7 @@
     refresh();
   }
   function mount(el) {
-    host=el; owner=uid(); items=[]; requestSeq++; editorSeq++; busy=false;loadState='loading';carryLimit=12;undatedLimit=12;
+    host=el; owner=uid(); items=[]; requestSeq++; editorSeq++; busy=false;loadState='loading';carryLimit=12;undatedLimit=12;selecting=false;batchEpoch++;batchSelection.clear();
     host.replaceChildren();
     if(!owner)return;
     const heading=node('h3','Планы на день');
@@ -1406,7 +1448,12 @@
     weekSummary.setAttribute('aria-live','polite');
     week.append(node('h4','Неделя'),weekHeader,weekDays,weekSummary,
       node('p','Жёлтая метка — есть планы (число оставшихся), зелёная ✓ — все выполнены, — нет планов.','np-dayplans-muted np-dayplans-week-legend'));
-    openButton=button('+ Новый план',()=>{if(!sameOwner()||busy)return;textStatus('');revealEditor();});
+    batchTools=node('div',null,'np-dayplans-batch-tools');
+    batchStart=button('Выбрать планы',()=>{if(!sameOwner()||busy||loadState!=='ready')return;if(hasEditorDraft()){textStatus('Сначала сохрани или отмени открытый черновик',true);revealEditor(false);return;}selecting=true;batchEpoch++;draw();});
+    batchCount=node('strong','Выбрано: 0');batchCount.setAttribute('aria-live','polite');
+    batchApply=button('Перенести выбранные',openBatch);batchApply.classList.add('primary');
+    batchCancel=button('Отменить выбор',cancelBatchSelection);batchTools.append(batchStart,batchCount,batchApply,batchCancel);
+    openButton=button('+ Новый план',()=>{if(!sameOwner()||busy||selecting)return;textStatus('');revealEditor();});
     openButton.id='np-dayplans-open';openButton.classList.add('primary');openButton.setAttribute('aria-controls','np-dayplans-form');
     form=node('form',null,'np-dayplans-form');form.id='np-dayplans-form';form.tabIndex=-1;form.addEventListener('submit',submit);
     editorHeading=node('h4','Новый план');editorHeading.id='np-dayplans-editor-heading';form.setAttribute('aria-labelledby',editorHeading.id);
@@ -1447,8 +1494,8 @@
     undated=node('details',null,'np-dayplans-carryover np-dayplans-undated');undated.hidden=true;
     undatedLabel=node('summary','Планы без назначенной даты');
     undatedRows=node('div',null,'np-dayplans-carry-rows');undated.append(undatedLabel,undatedRows);
-    host.append(heading,nav,week,openButton,form,status,undated,carryover,summary,rows);
-    resetEditor();drawWeek();
+    host.append(heading,nav,week,openButton,form,status,batchTools,undated,carryover,summary,rows);
+    resetEditor();drawWeek();updateBatchTools();
   }
   api.hasDraft=()=>sameOwner()&&!!(busy||hasEditorDraft());
   api.openEditor=async function(id,assign=false){
@@ -1517,6 +1564,10 @@
       .np-dayplans-carryover>summary{cursor:pointer;min-height:44px;display:list-item;padding:8px 0;box-sizing:border-box;overflow-wrap:anywhere}
       .np-dayplans-carry-card{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;border-top:1px solid var(--border);padding:9px 0}
       .np-dayplans-carry-text{display:grid;gap:5px;min-width:0;overflow-wrap:anywhere}
+      .np-dayplans-batch-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:10px 0}
+      .np-dayplans-batch-tools button{min-height:44px;min-width:0}
+      .np-dayplans-batch-check{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
+      .np-dayplans-batch-check input{width:22px;height:22px;flex-shrink:0;accent-color:var(--btn)}
       #dayplans-list .np-dayplans-carry-card button{min-height:44px;min-width:0}
       @media(max-width:350px){.np-dayplans-carry-card{grid-template-columns:minmax(0,1fr)}}
       @media(max-width:350px){.np-dayplans-week-days{grid-template-columns:repeat(4,minmax(0,1fr))}}

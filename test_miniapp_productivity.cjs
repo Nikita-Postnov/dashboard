@@ -740,3 +740,28 @@ test('Inbox capture, cached guard, stale transfer and keep-as-note', async()=>{
     assert.deepEqual(writes.at(-1),{url:'/api/records/bulk',body:{type:'note',ids:[9],expected:[{id:9,revision:'c'.repeat(64)}],action:'note_tags_remove',value:'входящие'}});
   }finally{w.close();}
 });
+
+test('day plans: batch selects current, overdue and undated records with stable revisions, not pending rows',async()=>{
+  const dom=new JSDOM('<!doctype html><body data-np-view="dayplans"><div id="dayplans-list"></div></body>',{url:'https://npcore.test/',runScripts:'outside-only'}),w=dom.window,d=w.document;
+  const realDate=w.Date;w.Date=class extends realDate {constructor(...a){super(...(a.length?a:['2026-12-26T10:00:00+03:00']));}static now(){return new realDate('2026-12-26T10:00:00+03:00').getTime();}};
+  w.Telegram={WebApp:{initDataUnsafe:{user:{id:123}}}};let snapshots=[],reads=0;
+  const items=[{id:1,text:'Current',plan_day:'2026-12-26',plan_time:'18:00',_revision:'r1',done:false},
+    {id:2,text:'Past',plan_day:'2026-12-25',_revision:'r2',done:false},{id:3,text:'Undated',list:'Планы на день',_revision:'r3',done:false},
+    {id:4,text:'Pending',plan_day:'2026-12-26',_revision:'r4',pending_sync:true},{id:5,text:'Done',plan_day:'2026-12-26',_revision:'r5',done:true}];
+  w.NPRecords={bulkPlanDate:(selection,clear,refresh,active)=>snapshots.push({items:selection,clear,refresh,active})};
+  w.fetch=async()=>{reads++;return {ok:true,json:async()=>structuredClone(items)};};
+  const click=text=>[...d.querySelectorAll('button')].find(b=>b.textContent===text).click();
+  const check=text=>d.querySelector('input[aria-label="Выбрать план: '+text+'"]');
+  try{
+    w.eval(source);await w.loadDayPlans();
+    click('Выбрать планы');assert.ok(check('Current'));assert.equal(check('Pending').disabled,true);assert.equal(check('Done').disabled,true);
+    check('Current').click();check('Past').click();check('Undated').click();
+    assert.match(d.querySelector('.np-dayplans-batch-tools').textContent,/Выбрано: 3/);
+    click('Перенести выбранные');assert.equal(snapshots.length,1);
+    assert.deepEqual(Array.from(snapshots[0].items,x=>[x.id,x._revision]),[[1,'r1'],[2,'r2'],[3,'r3']]);assert.equal(snapshots[0].active(),true);
+    snapshots[0].clear();assert.equal(snapshots[0].active(),false);
+    click('Выбрать планы');check('Current').click();check('Past').click();items[1]._revision='changed';await w.loadDayPlans();
+    click('Перенести выбранные');assert.equal(snapshots.length,1);assert.match(d.querySelector('.np-dayplans-status').textContent,/изменился/);
+    assert.equal(check('Current'),null);assert.ok(reads>=2);
+  }finally{w.close();}
+});

@@ -226,6 +226,13 @@ class Management:
                     or len(value) > 2000 or any(ord(c) < 32 for c in value)):
                 invalid('Нужен новый текст одной задачи и её версия')
             update['text'] = value.strip()
+        elif kind == 'todo' and action == 'plan_day':
+            if legacy:
+                invalid('Нужны версии всех выбранных записей')
+            try:
+                update = task_fields.normalize({'plan_day': body.get('value')}, partial=True)
+            except ValueError as error:
+                invalid(str(error))
         elif kind == 'todo' and action == 'shift_deadline':
             if legacy or type(body.get('value')) is not int or not 1 <= abs(body['value']) <= 365:
                 invalid('Указать перенос от 1 до 365 дней в любую сторону')
@@ -258,6 +265,23 @@ class Management:
                 if action in ('tags_add', 'tags_remove'):
                     current = tags(item.get('tags') or [])
                     item['tags'] = tags(current + update['tags']) if action == 'tags_add' else [t for t in current if t not in update['tags']]
+                elif action == 'plan_day':
+                    # A history write creates a stable identity on older rows.
+                    # For a legacy deadline without that identity, doing so could
+                    # activate an automatic reminder on the next reconciliation.
+                    if item.get('plan_day') == update['plan_day']:
+                        continue
+                    if item.get('deadline_at') and not item.get('record_uid'):
+                        raise HTTPException(409, 'У одной старой задачи срок без стабильной связи. Открыть её отдельно и проверить напоминание перед переносом')
+                    # Calendar date only: retain every record's own time, list,
+                    # deadline, reminder links and all other task fields.
+                    try:
+                        planning = task_fields.normalize(
+                            {'plan_day': update['plan_day'], 'plan_time': item.get('plan_time')}, partial=True
+                        )
+                    except ValueError as error:
+                        invalid('Некорректное время одного из планов. Исправить его перед переносом: ' + str(error))
+                    item.update(planning)
                 elif action == 'shift_deadline':
                     deadline = task_fields.timestamp(item.get('deadline_at'))
                     if deadline is not None:
@@ -283,7 +307,7 @@ class Management:
                 self.save(path, raw, data, trash=(self.env['DB_PATH'], uid) if action == 'delete' else None)
         # Постнов Никита
         # Синхронизируем автоматические напоминания после массового изменения задач.
-        if kind == 'todo' and count:
+        if kind == 'todo' and count and action != 'plan_day':
             for _, item in selected:
                 self.env['_todo_sync_reminder'](
                     uid, item, removed=action == 'delete'

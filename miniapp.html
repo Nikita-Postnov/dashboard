@@ -1558,6 +1558,11 @@ html.npcore-android-compact #checks-list input { min-width:0; }
 #sel-bar button { background: rgba(255,255,255,0.18); border: none; color: #fff; pointer-events: auto;
   border-radius: 8px; padding: 6px 10px; font-size: 13px; cursor: pointer; white-space: nowrap; }
 #sel-bar button.sel-del { background: rgba(231,76,60,0.85); }
+#npcore-miniapp body .record-bulk-sheet{display:grid;gap:8px;align-content:start}
+#npcore-miniapp body .record-bulk-sheet :is(#record-bulk-action,#record-bulk-value){width:100%;min-width:0;max-width:100%;box-sizing:border-box;min-height:44px;font:inherit}
+#npcore-miniapp body .record-bulk-sheet label{display:block;color:var(--hint);margin-bottom:5px}
+#npcore-miniapp body .record-bulk-sheet [data-record-bulk-apply]{width:100%;min-height:44px;margin:0;background:var(--btn);color:var(--btn-text)}
+.record-bulk-dates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:8px 0}.record-bulk-dates button{min-height:44px;min-width:0}
 #sel-bar button.sel-cancel { background: transparent; text-decoration: underline; padding: 6px 4px; }
 .sel-checked { outline: 2px solid var(--btn, #7a5cff); outline-offset: -2px;
   background: rgba(122,92,255,0.12) !important; }
@@ -2471,7 +2476,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=e4945c599708e3f0" defer></script>
+<script src="/miniapp/records.js?v=9cd2247e01afd210" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2719,7 +2724,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:e4945c599708e3f0818038e8707237269d58462b8df057e37bbe6e1507311acf -->
+<!-- WORKSPACE-ASSETS:9cd2247e01afd210ed1d27542ff95a0d2ed19881925ed18c04ec521c2660c8f1 -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -6227,7 +6232,7 @@ function _renderSelBar() {
   if (cnt) cnt.textContent = 'Выбрано: ' + window._selIds.size;
   if (acts) {
     var html = '';
-    if (window._selType === 'todo') html += '<button onclick="NPRecords.bulk(\'done\')">✅ Готово</button><button onclick="NPRecords.bulk()">Изменить…</button>';
+    if (window._selType === 'todo') html += '<button onclick="NPRecords.bulk(\'done\')">✅ Готово</button><button onclick="NPRecords.bulk(\'plan_day\')">Дата…</button><button onclick="NPRecords.bulk()">Изменить…</button>';
     if (window._selType === 'note') html += '<button onclick="NPRecords.bulk()">Теги…</button>';
     if (window._selType === 'reminder') html += '<button onclick="bulkRemPause()">⏸ Пауза</button>';
     if (window._selType === 'shop') html += '<button onclick="bulkShopBought()">✅ Куплено</button>';
@@ -13817,6 +13822,7 @@ function showTab(tab, focusId) {
     window._npActiveScrollCleanup?.();
     if(window._lpTimer){clearTimeout(window._lpTimer);window._lpTimer=null;}
     if(window._selMode)window.exitSelMode?.();
+    if(currentTab==='dayplans')window.NPDayPlans?.cancelSelection?.();
   }
   currentTab = tab;
   document.body.dataset.npView = tab;
@@ -22657,7 +22663,7 @@ window.wdOwnSave = async function () {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    vault: {url:'/miniapp/vault-tools.js?v=e4945c599708e3f0',tab:'vault',label:'Пароли',
+    vault: {url:'/miniapp/vault-tools.js?v=9cd2247e01afd210',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry) {
