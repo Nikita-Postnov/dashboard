@@ -586,8 +586,8 @@ html.npcore-android-compact #checks-list input { min-width:0; }
 .qa-note-btn { padding: 6px 14px; border-radius: 8px; font-size: 13px; cursor: pointer; background: transparent; }
 .qa-note-copy { border: 1px solid var(--btn); color: var(--btn); }
 .qa-note-del { border: 1px solid #c0392b; color: #e74c3c; }
-.today-head { font-size: 17px; font-weight: 600; margin: 4px 0 14px; color: var(--text); }
-.today-sec { margin-bottom: 18px; }
+.today-head { font-size: 17px; font-weight: 600; margin: 4px 0 10px; color: var(--text); }
+.today-sec { margin-bottom: 12px; }
 
 /* Постнов Никита
    Цветные мини-карточки прогноза. */
@@ -653,9 +653,14 @@ html.npcore-android-compact #checks-list input { min-width:0; }
 
 .today-sec-hd { font-size: 14px; font-weight: 500; opacity: 0.7; margin-bottom: 8px; }
 #today-list .today-plan-row{width:100%;text-align:left;align-items:flex-start;min-height:44px}
-#today-list .today-plan-main{display:grid;min-width:0;gap:4px;flex:1}
+#today-list :is(.today-plan-main,.today-plan-open){display:grid;min-width:0;gap:4px;flex:1}
 #today-list .today-plan-date{font-size:12px;color:var(--hint);overflow-wrap:anywhere}
 #today-list .today-plan-arrow{flex:0 0 auto;align-self:center;color:var(--hint)}
+#today-list :is(.today-card,.today-sec)[hidden]{display:none!important}
+#today-list .today-card[data-today-urgent="late"]{border-inline-start:3px solid #e66c72}
+#today-list .today-card[data-today-urgent="today"]{border-inline-start:3px solid var(--btn)}
+#today-list .today-urgency{font-size:12px;font-weight:600;line-height:1.35;color:var(--text);margin:0 0 3px}
+#today-list .today-urgent-summary{font-weight:600;color:var(--text)}
 #conv-modal>div{max-height:85dvh;overflow:auto;box-sizing:border-box}
 #conv-modal .np-plan-convert-form{display:grid;gap:8px}
 #conv-modal .np-plan-convert-form label{display:grid;gap:5px;font-size:13px}
@@ -683,6 +688,15 @@ html.npcore-android-compact #checks-list input { min-width:0; }
     --np-control-padding:0;min-width:44px;min-height:44px;width:44px
   }
   #today-list :is([data-workspace-block="todos"],[data-workspace-block="overdue"])>.today-card>.today-list-label{min-width:0;white-space:normal;overflow-wrap:anywhere}
+  #npcore-miniapp body #today-list .today-plan-row[data-today-linked-plan]{display:grid;grid-template-columns:44px 44px minmax(0,1fr);align-items:center;gap:6px}
+  #today-list .today-plan-row[data-today-linked-plan]>.today-plan-main{grid-column:1/-1}
+  #npcore-miniapp body #today-list .today-plan-row[data-today-linked-plan]>.today-act{--np-control-padding:0;min-width:44px;min-height:44px;width:44px}
+  #today-list .today-plan-row[data-today-linked-plan]>.today-plan-arrow{justify-self:end}
+  #npcore-miniapp body #today-list [data-workspace-block="reminders"]>.today-card{display:grid;grid-template-columns:minmax(0,1fr) 44px;gap:6px}
+  #today-list [data-workspace-block="reminders"]>.today-card>.today-time{grid-column:1;grid-row:1;align-self:start;justify-self:start}
+  #today-list [data-workspace-block="reminders"]>.today-card:has(>.today-time)>:first-child{grid-row:2}
+  #npcore-miniapp body #today-list [data-workspace-block="reminders"]>.today-card>.today-act{grid-column:2;grid-row:1/span 2;--np-control-padding:0;width:44px;min-height:44px}
+
 }
 
 
@@ -803,11 +817,14 @@ html.npcore-android-compact #checks-list input { min-width:0; }
 .bday-name { flex: 1; min-width: 0; font-size: 14px; line-height: 1.3; word-break: break-word; }
 .bday-when { font-size: 12px; color: var(--hint); flex-shrink: 0; }
 .bday-hdr { font-size: 12px; color: var(--hint); margin: 9px 2px 3px; letter-spacing: .4px; }
-.today-card .text.clamp { max-height: 2.9em; overflow: hidden; }
+.today-card .text.clamp { max-height: 2.8em; overflow: hidden; }
+@supports (-webkit-line-clamp: 2) {
+  .today-card .text.clamp { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; max-height:none; }
+}
 .today-more { background: none; border: none; color: var(--link); font-size: 12px; cursor: pointer; padding: 3px 0 0; }
 .today-act { background: none; border: none; font-size: 15px; cursor: pointer; opacity: .7; padding: 2px 5px; flex-shrink: 0; }
 .today-act:active { opacity: 1; }
-.today-sum { font-size: 12px; opacity: .6; margin: -6px 0 10px 2px; }
+.today-sum { font-size: 12px; color: var(--hint); margin: -4px 0 10px 2px; line-height: 1.5; }
 .card.card-focus { box-shadow: 0 0 0 2px var(--link); background: rgba(98,163,255,0.12); }
 .today-time { font-size: 13px; font-weight: 600; color: var(--btn); white-space: nowrap; }
 .today-list-label { font-size: 11px; opacity: 0.6; white-space: nowrap; }
@@ -2405,7 +2422,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=56f723324fe026c9" defer></script>
+<script src="/miniapp/records.js?v=c02d307e2a6c8741" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2653,7 +2670,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:56f723324fe026c9970f34f1481f9dd385fe95fd1cb1906c72616e058652f0c5 -->
+<!-- WORKSPACE-ASSETS:c02d307e2a6c8741869d9241647db8c83c5bded5e69761a8d54d6a5fb65c9d17 -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -13033,7 +13050,7 @@ function _patchTodayCardChildren(oldSection, newSection) {
   const cardKey=node=>node.matches('.today-card')&&(node.hasAttribute('data-today-plan-id')?'plan:'+node.dataset.todayPlanId:node.getAttribute('onclick'));
   const result=Array.from(newSection.children).map(wanted=>{
     const key=cardKey(wanted);
-    const filterPart=wanted.matches('.today-task-filter,.today-task-filter-status');
+    const filterPart=wanted.matches('.today-task-filter,.today-task-filter-status,[data-today-count-heading]');
     const source=wanted.outerHTML;
     const prev=old.find(node=>!used.has(node) && (key ? cardKey(node)===key :
       !node.matches('.today-card')&&(filterPart?(node._npcoreFilterSource||node.outerHTML):node.outerHTML)===source));
@@ -13148,7 +13165,7 @@ window.NPTodayTasks = (function(){
     if(!controls||!status)return;
     if(!controls._npcoreFilterSource)controls._npcoreFilterSource=controls.outerHTML;
     if(!status._npcoreFilterSource)status._npcoreFilterSource=status.outerHTML;
-    const cards=Array.from(el.querySelectorAll(':scope > .today-card'));
+    const cards=Array.from(el.querySelectorAll(':scope > .today-card:not([hidden])'));
     const matches=(card,value)=>value==='all'||card.hasAttribute('data-today-task-'+({today:'due',high:'high',none:'none'}[value]));
     if(el.dataset.todayTaskMode!==mode)el.dataset.todayTaskMode=mode;
     for(const button of controls.querySelectorAll('button[data-today-task-filter]')){
@@ -13158,7 +13175,8 @@ window.NPTodayTasks = (function(){
       if(count&&count.textContent!==text)count.textContent=text;
     }
     const shown=cards.filter(c=>matches(c,mode)).length;
-    const caption=mode==='all'?'':shown?'Показано '+shown+' из '+cards.length+' · просроченные отдельно':'Нет задач по фильтру · просроченные отдельно';
+    const separate=el.querySelector(':scope > .today-card[hidden][data-today-duplicate-plan]')?' · ближайшие планы отдельно':'';
+    const caption=(mode==='all'?'':shown?'Показано '+shown+' из '+cards.length+' · просроченные отдельно':'Нет задач по фильтру · просроченные отдельно')+(separate?(mode==='all'?'Ближайшие планы отдельно':separate):'');
     if(status.textContent!==caption)status.textContent=caption;
     if(controls.hidden)controls.hidden=false;
   }
@@ -13169,7 +13187,32 @@ window.NPTodayTasks = (function(){
       (typeof currentTab!=='undefined'&&currentTab!=='today')||document.querySelector('.modal-overlay.show,.workspace-sheet,dialog[open]'))return;
     mode=value;apply(box,owner);
   }
-  return {prepare,apply,choose};
+  // Server's upcoming plans are a projection of the SAME task IDs, not additional records.
+  // Preferences hide entire blocks; suppress duplicates only while the canonical card is visible.
+  function reconcile(box){
+    const agenda=box?.querySelector('[data-workspace-block="upcoming_plans"]');
+    const tasks=section(box), late=box?.querySelector('[data-workspace-block="overdue"]');
+    const cards=el=>Array.from(el?.querySelectorAll(':scope > .today-card')||[]);
+    const mapped=new Map(cards(agenda).filter(c=>c.hasAttribute('data-today-linked-plan')).map(c=>[c.dataset.todayPlanId,c]));
+    const latePlans=new Set(late&&!late.hidden?cards(late).map(c=>c.dataset.todayDuplicatePlan).filter(Boolean):[]);
+    for(const c of cards(agenda)){
+      const hide=c.hasAttribute('data-today-linked-plan')&&latePlans.has(c.dataset.todayPlanId);
+      if(c.hidden!==hide)c.hidden=hide;
+    }
+    for(const c of cards(tasks)){
+      const plan=mapped.get(c.dataset.todayDuplicatePlan),hide=!!(agenda&&!agenda.hidden&&plan&&!plan.hidden);
+      if(c.hidden!==hide)c.hidden=hide;
+    }
+    for(const [el,label] of [[agenda,'🗓 Ближайшие планы · сегодня + 7 дней'],[tasks,'✅ Задачи']]){
+      if(!el)continue;
+      const n=cards(el).filter(c=>!c.hidden).length;
+      const heading=el.querySelector('[data-today-count-heading]');
+      if(heading){if(!heading._npcoreFilterSource)heading._npcoreFilterSource=heading.outerHTML;
+        const caption=label+' ('+n+')';if(heading.textContent!==caption)heading.textContent=caption;}
+      if(!n)el.hidden=true;
+    }
+  }
+  return {prepare,apply,choose,reconcile};
 })();
 
 async function loadToday() {
@@ -13229,14 +13272,11 @@ function _updateTodayBadge(d) {
   try {
     var el = document.getElementById('today-count');
     if (!el) return;
-    var nowMsk = new Date(new Date().toLocaleString('en-US', { timeZone: 'Europe/Moscow' }));
-    var nowMin = nowMsk.getHours() * 60 + nowMsk.getMinutes();
     var overdue = 0;
     (d.reminders || []).forEach(function (r) {
-      var t = (r.datetime_local || '').slice(11, 16);
-      if (!t) return;
-      var m = parseInt(t.slice(0, 2), 10) * 60 + parseInt(t.slice(3, 5), 10);
-      if (m < nowMin) overdue++;
+      var t=String(r.datetime_local||'').replace(' ','T');
+      var ms=Date.parse(t+(/Z$|[+-]\d\d:\d\d$/.test(t)?'':'+03:00'));
+      if (Number.isFinite(ms)&&ms<Date.now()) overdue++;
     });
     var total = overdue + (d.todos || []).length;
     el.textContent = total ? total : '';
@@ -13326,9 +13366,9 @@ window.todayEditTodo = async function(id, deadlineOnly=false) {
   } catch(e) { if (owner === _todayIdentity()) toast('Не удалось открыть задачу'); }
 };
 
-function _todayCardBody(txt, extra, metadata, attachments) {
+function _todayCardBody(txt, extra, metadata, attachments, status) {
   var long = txt.length > 100 || txt.split('\n').length > 2;
-  return '<div style="flex:1;min-width:0;">' +
+  return '<div style="flex:1;min-width:0;">' + (status || '') +
     '<div class="text' + (long ? ' clamp' : '') + '">' + (extra || '') + _todayText(txt) + '</div>' +
     (long ? '<button class="today-more" onclick="event.stopPropagation();todayMore(this)">ещё</button>' : '') +
     (metadata || '') + (attachments || '') + '</div>';
@@ -13336,22 +13376,33 @@ function _todayCardBody(txt, extra, metadata, attachments) {
 function _renderToday(d) {
   var rems = d.reminders || [], todos = d.todos || [], bdays = d.birthdays || [];
   if (window.NPRecords) todos = NPRecords.sortTasks(todos);
-  // Сработавшие и погашенные не показываем: вкладка про то, что ещё впереди.
-  var _nowMs = Date.now();
-  rems = rems.filter(function (r) {
-    var s = String(r.datetime_local || '');
-    if (!s) return true;
-    var t = Date.parse(s.replace(' ', 'T') + (/Z$|[+-]\d\d:\d\d$/.test(s) ? '' : '+03:00'));
-    return isNaN(t) ? true : (t >= _nowMs - 60000);
-  });
+  // The endpoint already selects active reminders. A late active reminder must remain visible.
+  const _nowMs=Date.now(),dayMs=86400000,offset=10800000;
+  const dayStart=Math.floor((_nowMs+offset)/dayMs)*dayMs-offset,dayEnd=dayStart+dayMs;
+  const dueMs=t=>Number(t.deadline_at)*1000;
+  const isLate=t=>Number.isFinite(dueMs(t))&&dueMs(t)>0&&dueMs(t)<_nowMs;
+  const dueToday=t=>Number.isFinite(dueMs(t))&&dueMs(t)>=_nowMs&&dueMs(t)<dayEnd;
+  const lateReminder=r=>{
+    const stamp=String(r.datetime_local||'').replace(' ','T');
+    const ms=Date.parse(stamp+(/Z$|[+-]\d\d:\d\d$/.test(stamp)?'':'+03:00'));
+    return Number.isFinite(ms)&&ms<_nowMs;
+  };
+  const taskUrgency=t=>isLate(t)?'late':dueToday(t)?'today':'';
+  const urgentAttr=value=>value?' data-today-urgent="'+value+'"':'';
+  const urgencyLabel=(value,label)=>value?'<div class="today-urgency">'+escHtml(label)+'</div>':'';
+  todos=todos.slice().sort((a,b)=>Number(dueToday(b))-Number(dueToday(a)));
+  const lateCount=todos.filter(isLate).length+rems.filter(lateReminder).length, dueCount=todos.filter(dueToday).length;
   var total = rems.length + todos.length + bdays.length;
   var dateStr = d.date ? _todayHuman(d.date) : '';
-  var html = '<div class="today-head">\u2600\ufe0f ' + escHtml(dateStr) + '</div>';
+  var html = '<div class="today-head">☀️ ' + escHtml(dateStr) + '</div>';
   if (total) {
-    html += '<div class="today-sum">\ud83d\udd14 ' + rems.length +
-      ' \u00b7 \u2705 ' + todos.length +
-      (bdays.length ? ' \u00b7 \ud83c\udf82 ' + bdays.length : '') + '</div>';
+    html += '<div class="today-sum">'+
+      (lateCount||dueCount?'<span class="today-urgent-summary">'+
+      [lateCount?'⚠ Просрочено: '+lateCount:'',dueCount?'Срок сегодня: '+dueCount:''].filter(Boolean).join(' · ')+'</span><br>':'')+
+      'Напоминания: '+rems.length+' · Задачи: '+todos.length+
+      (bdays.length?' · Дни рождения: '+bdays.length:'')+'</div>';
   }
+
   function _wxIcon(code) {
   code = Number(code);
   var S = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle">';
@@ -13429,15 +13480,33 @@ function _wxForecastHtml(w) {
       plan.plan_day<agendaToday||plan.plan_day>agendaEnd)return false;
     seenPlans.add(plan.id);return true;
   }).sort((a,b)=>a.plan_day.localeCompare(b.plan_day)||(planClock(a)||'99:99').localeCompare(planClock(b)||'99:99')||a.id-b.id);
+  // Match exact server projections only; never deduplicate by a person's text alone.
+  const uniqueTasks=new Map();
+  for(const task of todos)uniqueTasks.set(task.id,uniqueTasks.has(task.id)?null:task);
+  const linkedPlans=new Map();
+  for(const plan of upcoming){
+    const task=uniqueTasks.get(plan.id);
+    if(task&&task.plan_day===plan.plan_day&&planClock(task)===planClock(plan)&&task.text===plan.text)
+      linkedPlans.set(plan.id,task);
+  }
   if(upcoming.length){
-    html+='<div class="today-sec" data-workspace-block="upcoming_plans"><div class="today-sec-hd">🗓 Ближайшие планы · сегодня и 7 дней вперёд ('+upcoming.length+')</div>';
+    html+='<div class="today-sec" data-workspace-block="upcoming_plans"><div class="today-sec-hd" data-today-count-heading>🗓 Ближайшие планы · сегодня + 7 дней ('+upcoming.length+')</div>';
     for(const plan of upcoming){
       const day=plan.plan_day;
       const dateLabel=(day===agendaToday?'Сегодня · ':day===agendaTomorrow?'Завтра · ':'')+day.slice(8)+'.'+day.slice(5,7)+'.'+day.slice(0,4);
       const clock=planClock(plan);
-      html+='<div class="today-card today-plan-row" data-today-plan-id="'+plan.id+'" role="button" tabindex="0" onkeydown="if(event.target===this&&(event.key===\'Enter\'||event.key===\' \')){event.preventDefault();this.click()}" onclick="openTodayPlanDay(\''+day+'\')">'+
-        '<div class="today-plan-main"><span class="today-plan-date">'+escHtml(dateLabel+(clock?' · '+clock+' МСК':' · без времени'))+'</span>'+
-        '<span class="text">'+escHtml(String(plan.text||'Без названия'))+'</span></div><span class="today-plan-arrow" aria-hidden="true">›</span></div>';
+      const task=linkedPlans.get(plan.id), urgency=task?taskUrgency(task):'';
+      const action=task?'<button class="today-act" title="Сделано" aria-label="Сделано" onclick="event.stopPropagation();todayDoneTodo('+plan.id+')">✅</button>'+
+        '<button class="today-act" title="Изменить план" aria-label="Изменить план" onclick="event.stopPropagation();openTodayPlanEditor('+plan.id+',false)">✏️</button>':'';
+      const taskMeta=task?((task.priority==='high'?'<div class="today-urgency">Важный план</div>':'')+
+        (Number.isFinite(dueMs(task))&&dueMs(task)>0?window.NPRecords?.taskMeta(task)||'':'')+
+        _noteAttachPreview(task,'/api/todos')):'';
+      const openRole=' role="button" tabindex="0" onkeydown="if(event.target===this&&(event.key===\'Enter\'||event.key===\' \')){event.preventDefault();this.click()}"';
+      html+='<div class="today-card today-plan-row" data-today-plan-id="'+plan.id+'"'+(task?' data-today-linked-plan':'')+urgentAttr(urgency)+(task?'':openRole)+' onclick="openTodayPlanDay(\''+day+'\')">'+
+        '<div class="today-plan-main">'+(task?'<div class="today-plan-open"'+openRole+'>':'')+
+        '<span class="today-plan-date">'+escHtml(dateLabel+(clock?' · '+clock+' МСК':' · без времени'))+'</span>'+
+        urgencyLabel(urgency,urgency==='late'?'Просрочено':'Срок сегодня')+
+        '<span class="text">'+escHtml(String(plan.text||'Без названия'))+'</span>'+(task?'</div>':'')+taskMeta+'</div>'+action+'<span class="today-plan-arrow" aria-hidden="true">›</span></div>';
     }
     html+='</div>';
   }
@@ -13470,8 +13539,9 @@ function _wxForecastHtml(w) {
       var txt = String(r.text || '').trim();
       // Если весь текст — это время, бейдж справа дублирует его.
       var showT = t && txt !== t;
-      return '<div class="today-card" onclick="showTab(\'reminders\',' + r.id + ')">' +
-        _todayCardBody(txt, '', '', _noteAttachPreview(r, '/api/reminders')) +
+      const late=lateReminder(r);
+      return '<div class="today-card"'+urgentAttr(late?'late':'')+' onclick="showTab(\'reminders\',' + r.id + ')">' +
+        _todayCardBody(txt, '', '', _noteAttachPreview(r, '/api/reminders'), urgencyLabel(late?'late':'','Просрочено')) +
         '<button class="today-act" title="Сделано" ' +
           'onclick="event.stopPropagation();todayDoneRem(' + r.id + ')">\u2705</button>' +
         (showT ? '<span class="today-time">' + escHtml(t) + '</span>' : '') + '</div>';
@@ -13480,15 +13550,12 @@ function _wxForecastHtml(w) {
   }
 
   // Задачи (невыполненные)
-  var overdue = todos.filter(t => Number(t.deadline_at) > 0 && Number(t.deadline_at)*1000 < _nowMs);
+  var overdue = todos.filter(isLate).sort((a,b)=>dueMs(a)-dueMs(b));
   var lateIds = new Set(overdue.map(t => t.id));
-  // Dates follow the Moscow time convention already used for task deadlines.
-  const dayMs=86400000,offset=10800000,dayStart=Math.floor((_nowMs+offset)/dayMs)*dayMs-offset;
-  const dayEnd=dayStart+dayMs;
   const todayTaskFilters=[['all','Все'],['today','Срок сегодня'],['high','Важные'],['none','Без срока']];
   for (const [key,label,items] of [['overdue','⚠ Просроченные задачи',overdue],['todos','✅ Задачи',todos.filter(t=>!lateIds.has(t.id))]]) {
     if (!items.length) continue;
-    html += '<div class="today-sec" data-workspace-block="' + key + '"><div class="today-sec-hd">' + label + ' (' + items.length + ')</div>';
+    html += '<div class="today-sec" data-workspace-block="' + key + '"><div class="today-sec-hd"'+(key==='todos'?' data-today-count-heading':'')+'>' + label + ' (' + items.length + ')</div>';
     if(key==='todos'){
       html+='<div class="today-task-filter" role="group" aria-label="Фильтры задач на сегодня" hidden>'+
         todayTaskFilters.map(([value,name])=>'<button type="button" aria-pressed="false" data-today-task-filter="'+value+'" onclick="NPTodayTasks.choose(this)">'+name+' (<span></span>)</button>').join('')+
@@ -13506,10 +13573,12 @@ function _wxForecastHtml(w) {
       const planDate=hasPlan?t.plan_day.slice(8)+'.'+t.plan_day.slice(5,7)+'.'+t.plan_day.slice(0,4):'';
       const planMeta=planRecord?'<div class="record-planning"><button type="button" class="record-deadline-btn" onclick="event.stopPropagation();openTodayPlanEditor('+planId+','+legacyPlan+')" aria-label="Изменить дату плана">'+
         (hasPlan?'🗓 План: '+escHtml(planDate+(planClock(t)?' · '+planClock(t)+' МСК':'')):'🗓 Указать дату плана')+'</button></div>':window.NPRecords?.taskMeta(t)||'';
+      const extraMeta=planRecord&&hasDue?(window.NPRecords?.taskMeta(t)||''):'';
+      const urgency=taskUrgency(t);
       const openAction=planRecord?'openTodayPlanEditor('+planId+','+legacyPlan+')':"showTab('todos',"+t.id+")";
       const editAction=planRecord?'openTodayPlanEditor('+planId+','+legacyPlan+')':'todayEditTodo('+t.id+')';
-      return '<div class="today-card"'+flags+' onclick="'+openAction+'">' +
-        _todayCardBody(String(t.text || ''), pr, planMeta, _noteAttachPreview(t, '/api/todos')) +
+      return '<div class="today-card"'+flags+urgentAttr(urgency)+(linkedPlans.has(t.id)?' data-today-duplicate-plan="'+t.id+'"':'')+' onclick="'+openAction+'">' +
+        _todayCardBody(String(t.text || ''), pr, planMeta+extraMeta, _noteAttachPreview(t, '/api/todos'), urgencyLabel(urgency,urgency==='late'?'Просрочено':'Срок сегодня')) +
         '<button class="today-act" title="Сделано" ' +
           'onclick="event.stopPropagation();todayDoneTodo(' + t.id + ')">\u2705</button>' +
         '<button class="today-act" title="'+(planRecord?'Изменить план':'Изменить задачу')+'" aria-label="'+(planRecord?'Изменить план':'Изменить задачу')+'" onclick="event.stopPropagation();'+editAction+'">✏️</button>' +
@@ -22444,7 +22513,7 @@ window.wdOwnSave = async function () {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    vault: {url:'/miniapp/vault-tools.js?v=56f723324fe026c9',tab:'vault',label:'Пароли',
+    vault: {url:'/miniapp/vault-tools.js?v=c02d307e2a6c8741',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry) {
