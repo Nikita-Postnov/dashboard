@@ -17,7 +17,7 @@
     box.querySelector('button').focus();return box;
   }
   async function request(url, options={}) {
-    if((options.method || 'GET')==='GET' && url.startsWith('/api/records/') && window.NPWorkspace?.readJson) return window.NPWorkspace.readJson(url);
+    if((options.method || 'GET')==='GET' && url.startsWith('/api/records/') && window.NPWorkspace?.readJson) return window.NPWorkspace.readJson(url, Object.keys(options).length?options:undefined);
     if(navigator.onLine===false)throw Error('Для этого действия нужна связь');
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),/\/attachments\/[^/]+\/text$/.test(url)?300000:url==='/api/records/ocr-drafts'?180000:30000);
     let response,data;
@@ -291,47 +291,82 @@
     meta.textContent=kind==='note'?(state.tags || []).map(x=>'#'+x).join(' '):
       (state.done?'Выполнена':'В работе')+' · '+(state.list==='default'?'Обычный':state.list)+' · '+(PRIORITY[state.priority] || 'Обычная')+(state.deadline_at?' · '+local(state.deadline_at).replace('T',' '):'');
     if(meta.textContent)container.append(meta);
+    if(kind==='todo'){
+      const plan=document.createElement('p');plan.className='record-version-meta';
+      const day=state.plan_day;
+      plan.textContent=day?'План: '+String(day).split('-').reverse().join('.')+(state.plan_time?' '+state.plan_time+' МСК':' · без времени'):'План: дата не назначена';
+      container.append(plan);
+    }
     if(kind==='todo' && state.subtasks?.length){const steps=document.createElement('ul');state.subtasks.forEach(s=>{const row=document.createElement('li');row.textContent=(s.done?'☑ ':'☐ ')+s.text;steps.append(row);});container.append(steps);}
   }
   R.history=async function(kind,id) {
-    const box=sheet('История изменений'),message=document.createElement('p');message.textContent='Загрузка…';box.append(message);
-    try {
-      const data=await request('/api/records/'+kind+'/'+id+'/history');if(!box.isConnected)return;
-      message.textContent=data.versions.length?'':'Правок пока нет';
-      const current=document.createElement('details');current.className='workspace-card';const title=document.createElement('summary');title.textContent='Сейчас';current.append(title);stateView(current,data.current.state,kind);box.append(current);
-      if(data.trimmed){const hint=document.createElement('p');hint.textContent='Показаны последние сохранённые версии';box.append(hint);}
+    if(!['note','todo'].includes(kind)||!Number.isSafeInteger(Number(id))||Number(id)<1)return;
+    const identity=()=>String(window.Telegram?.WebApp?.initDataUnsafe?.user?.id||'')+':'+String(window.NPCoreAndroidUid||'');
+    const owner=identity();if(owner===':')return;
+    const box=sheet('История изменений'),overlay=box.parentElement,close=box.querySelector('button');
+    const alive=()=>box.isConnected&&owner===identity();
+    const message=document.createElement('p');message.setAttribute('role','status');
+    const hint=document.createElement('p');hint.textContent='Восстанавливаются текст и свойства записи. Связи и вложения остаются текущими.';
+    const content=document.createElement('div'),refresh=button('Обновить историю',()=>void load());
+    box.append(hint,refresh,message,content);
+    let busy=false,ready=false;
+    const path='/api/records/'+kind+'/'+id;
+    function sync(){
+      refresh.disabled=busy;
+      close.disabled=busy;
+      content.querySelectorAll('button').forEach(b=>b.disabled=busy||!ready);
+    }
+    function render(data){
+      const expanded=new Set([...content.querySelectorAll('details[open]')].map(row=>row.dataset.historyVersion));
+      content.replaceChildren();
+      const current=document.createElement('details');current.className='workspace-card';current.open=true;
+      const title=document.createElement('summary');title.textContent='Сейчас';current.append(title);stateView(current,data.current.state,kind);content.append(current);
+      if(data.trimmed){const limit=document.createElement('p');limit.textContent='Показаны последние сохранённые версии';content.append(limit);}
       data.versions.forEach(version=>{
-        const row=document.createElement('details');row.className='workspace-card';const title=document.createElement('summary');title.textContent=local(version.at).replace('T',' ') || 'Предыдущая версия';row.append(title);stateView(row,version.state,kind);
-        const restore=button('Восстановить',async()=>{
-          if(!confirm('Восстановить эту версию? Текущая правка останется в истории.'))return;
-          const buttons=[...box.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);
-          try {await request('/api/records/'+kind+'/'+id+'/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:version.version,expected:data.revision})});notify('Версия восстановлена');$('records-sheet')?.remove();await reload(kind);}
-          catch(error){notify(error.message);buttons.forEach(b=>b.disabled=false);if(error.status===409)R.history(kind,id);}
-        });restore.dataset.restoreVersion=version.version;
-        //НП: Удаляем только выбранную версию истории, сохраняя текущую запись.
-        const remove=button('Удалить',async()=>{
-          if(!confirm('Удалить эту версию истории без возможности восстановления?'))return;
-          const buttons=[...box.querySelectorAll('button')];
-          buttons.forEach(b=>b.disabled=true);
-          try {
-            await request('/api/records/'+kind+'/'+id+'/history',{
-              method:'DELETE',
-              headers:{'Content-Type':'application/json'},
-              body:JSON.stringify({version:version.version,expected:data.revision})
-            });
-            notify('Версия удалена');
-            row.remove();
-            R.history(kind,id);
-          }catch(error){
-            notify(error.message);
-            buttons.forEach(b=>b.disabled=false);
-            if(error.status===409)R.history(kind,id);
-          }
-        });
-        remove.classList.add('np-action-danger');
-        row.append(restore,remove);box.append(row);
+        const row=document.createElement('details');row.className='workspace-card';row.dataset.historyVersion=version.version;row.open=expanded.has(version.version);
+        const title=document.createElement('summary');const date=local(version.at);title.textContent=date?date.replace('T',' ')+' МСК':'Предыдущая версия';row.append(title);stateView(row,version.state,kind);
+        const restore=button('Восстановить',()=>change('restore',version,data.revision));restore.dataset.restoreVersion=version.version;
+        const remove=button('Удалить версию',()=>change('delete',version,data.revision));remove.className='np-action-danger';
+        row.append(restore,remove);content.append(row);
       });
-    } catch(error){message.textContent=error.message;}
+    }
+    async function load(prefix=''){
+      if(!alive()||busy)return;
+      busy=true;ready=false;message.textContent=prefix||'Загрузка…';sync();
+      try{
+        const data=await request(path+'/history',{cache:'no-store'});
+        if(!alive())return;
+        if(data?.ok!==true||!Array.isArray(data.versions)||!data.current?.state||typeof data.revision!=='string')throw Error('Сервер не подтвердил историю');
+        render(data);ready=true;
+        message.textContent=(prefix?prefix+' · ':'')+(data.versions.length?'Предыдущих версий: '+data.versions.length:'Правок пока нет');
+      }catch(error){if(alive())message.textContent=(prefix?prefix+' · ':'')+(error.message||'Не удалось загрузить историю')+'. Нажми «Обновить историю».';
+      }finally{busy=false;if(alive())sync();}
+    }
+    async function change(action,version,revision){
+      if(!alive()||busy||!ready)return;
+      if(!confirm(action==='restore'?'Восстановить эту версию? Текущая правка останется в истории.'+(kind==='todo'?' Дата плана, срок и шаги вернутся к выбранной версии.':''):'Удалить эту версию истории без возможности восстановления?'))return;
+      if(!alive())return;
+      busy=true;ready=false;message.textContent='Выполняется…';sync();
+      let next='';
+      try{
+        const result=await request(path+(action==='restore'?'/restore':'/history'),{
+          method:action==='restore'?'POST':'DELETE',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({version:version.version,expected:revision})});
+        if(result?.ok!==true)throw Error('Сервер не подтвердил действие');
+        if(owner!==identity())return;
+        if(action==='restore'){
+          if(alive()){notify('Версия восстановлена');overlay.remove();}
+          await reload(kind);
+          return;
+        }
+        next='Версия удалена';
+      }catch(error){
+        if(!alive())return;
+        next=(error.status===409||error.status===404)?'История изменилась. Проверь актуальные версии.':(error.message||'Не удалось подтвердить действие')+'. Проверь историю перед повтором.';
+      }finally{busy=false;if(alive())sync();}
+      if(alive()&&next)await load(next);
+    }
+    await load();
   };
   R.selectionRemember=function(type,id) {
     const cache=type==='note'?window._notesCache:type==='todo'?window._todosCache:null;

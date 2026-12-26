@@ -222,3 +222,31 @@ def test_failed_history_read_and_unauthenticated_access_are_explicit(records):
     notes.write_bytes(b'{broken')
     assert client.get('/api/records/note/1/history').status_code == 503
     assert notes.read_bytes()==b'{broken'
+
+
+def test_history_restore_preplan_task_clears_date_and_can_restore_plan_again(records):
+    client, _, todos, *_ = records
+    before = history(client, 'todo', 1)['current']['state']
+    assert 'plan_day' not in before
+    plan = {'text': 'Запланированная задача', 'list': 'Планы на день',
+            'plan_day': '2027-01-02', 'plan_time': '13:30'}
+    assert client.put('/api/todos/1', json=plan).json()['ok']
+    listed = history(client, 'todo', 1)
+    old = listed['versions'][0]
+    assert old['state'] == before
+    restored = client.post('/api/records/todo/1/restore',
+                           json={'expected': listed['revision'], 'version': old['version']})
+    assert restored.json()['ok']
+    after = next(t for t in client.get('/api/todos').json() if t['id'] == 1)
+    assert after['list'] == before['list'] and after['text'] == before['text']
+    assert not after.get('plan_day') and not after.get('plan_time')
+    now = history(client, 'todo', 1)
+    planned = now['versions'][0]
+    assert planned['state']['plan_day'] == plan['plan_day']
+    assert planned['state']['plan_time'] == plan['plan_time']
+    assert client.post('/api/records/todo/1/restore',
+                       json={'expected': listed['revision'], 'version': old['version']}).status_code == 409
+    assert client.post('/api/records/todo/1/restore',
+                       json={'expected': now['revision'], 'version': planned['version']}).json()['ok']
+    restored_plan = next(t for t in client.get('/api/todos').json() if t['id'] == 1)
+    assert restored_plan['plan_day'] == plan['plan_day'] and restored_plan['plan_time'] == plan['plan_time']

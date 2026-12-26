@@ -500,3 +500,45 @@ test('global search rejects a late response from a changed account',async()=>{
    assert.doesNotMatch(f.find('#np-next-results').textContent,/PRIVATE OLD ACCOUNT/);
  } finally {f.w.close();}
 });
+
+test('trash entry works in Android and requires refresh after an uncertain or incomplete batch',async()=>{
+  const {w}=navigationDOM('<div class="tabs"></div>');
+  const d=w.document;
+  w.NPCoreAndroidUid=123;
+  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+  w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
+  let loads=0,writes=0,failFirst=true,incomplete=true,prompt='';
+  const a={token:'a'.repeat(32),kind:'note',title:'Покупки',deleted_at:1791694127,expires_at:1991694127};
+  const b={token:'b'.repeat(32),kind:'reminder',title:'Позвонить',deleted_at:1791694127,expires_at:1991694127};
+  let items=[a,b];
+  w.confirm=text=>{prompt=text;return true;};
+  w.fetch=async(path,opt={})=>{
+    if(path==='/api/trash'){
+      loads++;if(failFirst){failFirst=false;throw Error('offline');}
+      return {ok:true,json:async()=>({ok:true,items})};
+    }
+    if(path==='/api/trash/batch'){
+      writes++;const body=JSON.parse(opt.body);assert.deepEqual(body.tokens,[b.token]);
+      if(incomplete){incomplete=false;return {ok:true,json:async()=>({ok:true,results:[]})};}
+      items=[a];return {ok:true,json:async()=>({ok:true,results:[{token:b.token,ok:true,paused:true}]})};
+    }
+    return {ok:false,json:async()=>({ok:false})};
+  };
+  const entry=d.getElementById('np-next-trash-button');assert.ok(entry);await entry.onclick();
+  const sheet=d.getElementById('np-trash-sheet');
+  const get=label=>[...sheet.querySelectorAll('button')].find(x=>x.textContent.startsWith(label));
+  assert.match(sheet.textContent,/Не удалось загрузить корзину/);assert.equal(get('Восстановить').disabled,true);
+  await get('Обновить корзину').onclick();
+  assert.match(sheet.textContent,/Показано: 2 из 2/);
+  const search=sheet.querySelector('input[type="search"]');search.value='Позвонить';search.dispatchEvent(new w.Event('input'));
+  get('Выбрать видимые').click();assert.match(sheet.textContent,/Выбрано: 1/);
+  await get('Восстановить').onclick();
+  assert.match(prompt,/напоминания могут снова стать активными/);
+  assert.match(sheet.textContent,/Не удалось подтвердить действие/);assert.equal(get('Восстановить').disabled,true);
+  get('Восстановить').click();assert.equal(writes,1);
+  await get('Обновить корзину').onclick();assert.equal(get('Восстановить').disabled,false);
+  await get('Восстановить').onclick();
+  assert.match(sheet.textContent,/Успешно: 1/);assert.match(sheet.textContent,/Просроченное напоминание на паузе/);
+  assert.match(sheet.textContent,/Показано: 0 из 1/);
+  assert.equal(writes,2);assert.equal(loads,4);
+});

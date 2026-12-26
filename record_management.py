@@ -138,6 +138,11 @@ class Management:
                 if target != name:
                     container[name].remove(item)
                     container.setdefault(target, []).append(item)
+                # An undated historical task has no plan fields in its snapshot.
+                # A restore replaces that state, unlike a partial task edit.
+                if not state.get('plan_day'):
+                    item.pop('plan_day', None)
+                    item.pop('plan_time', None)
                 if update['done'] and state.get('done_at'):
                     update['done_at'] = state['done_at']
                 else:
