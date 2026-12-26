@@ -151,7 +151,7 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
       if(path==='/api/translator/languages')return json({ok:true,max_length:8000,languages:[{code:'en',label:'Английский',name:'English'},{code:'ru',label:'Русский',name:'Russian'},{code:'ja',label:'Японский',name:'Japanese'}]});
       if(path==='/api/search/meaning') {const body=JSON.parse(opt.body);return json(server.meaning ? await server.meaning(body) : {q:body.q,notes:[],todos:[],checks:[],reminders:[],semantic:true});}
       if(server.managementTransport && (/^\/api\/records\/bulk$/.test(path) || /\/(history|restore)$/.test(path) || /\/subtasks\//.test(path))) return server.managementTransport(path,opt,json,w);
-      if(path==='/api/records/link-summary')return json({ok:true,items:server.summary || {}});
+      if(path==='/api/records/link-summary'){if(server.waitSummaryRead)await server.waitSummaryRead;return json({ok:true,items:server.summary || {}});}
       if(path==='/api/records/candidates')return json({ok:true,items:[...server.notes.map(x=>({...x,type:'note'})),...server.todos.map(x=>({...x,type:'todo'}))]});
       if(/^\/api\/records\/(note|todo|reminder)\/\d+/.test(path)) {
         const parts=path.split('/'),type=parts[3],id=Number(parts[4]),items=type==='note'?server.notes:type==='todo'?server.todos:server.reminders || [],item=items.find(x=>x.id===id);
@@ -2781,4 +2781,124 @@ test('unified record menu preserves real deletion confirmation and selection pro
    assert.deepEqual(confirmations,['Удалить заметку #7?','Удалить напоминание #8?']);
    assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
+});
+
+
+test('modern note cards use identity summary without a redundant reminder request or redraw', async()=>{
+ const server=state();server.notes=[{id:15,text:'Замечание',tags:[]}];server.summary={'note:15':{reminder:true}};
+ const f=await fixture({server});
+ try{
+   // Let the ordinary offline boot warm-up finish so it cannot be confused
+   // with the legacy reminder lookup attached to the note renderer.
+   await delay(1100);
+   f.w.NPRecords.summaryDrop();
+   const before=server.requests.filter(([url,method])=>url==='/api/reminders'&&method==='GET').length;
+   f.w.showTab('notes');await f.w.loadNotes();
+   assert.ok(f.$('note-15').querySelector('.bell-on'));
+   await delay(30);
+   f.w.renderNotes();await delay(30);
+   const extra=server.requests.filter(([url,method])=>url==='/api/reminders'&&method==='GET').length-before;
+   assert.equal(extra,0,'modern notes unnecessarily fetch the legacy reminder list');
+ }finally{await f.close();}
+});
+
+test('tasks and identity link-summary begin in parallel while the task list is delayed',async()=>{
+ const server=state();server.todos=[{id:16,text:'Дело',done:false}];server.summary={'todo:16':{reminder:true}};
+ const f=await fixture({server});let release;
+ try{
+   await delay(1100);f.w.NPRecords.summaryDrop();
+   server.waitTodosRead=new Promise(r=>release=r);
+   const before=server.requests.length;
+   f.w.showTab('todos');
+   const loading=f.w.loadTodos();
+   await waitFor(()=>server.requests.slice(before).some(([p])=>p==='/api/todos'),'Task read did not start');
+   await delay(30);
+   const parallel=server.requests.slice(before).some(([p])=>p==='/api/records/link-summary');
+   release();await loading;
+   assert.equal(parallel,true,'link summary waited for task list before starting');
+   assert.ok(f.$('todo-16').querySelector('.bell-on'));
+ }finally{release?.();await f.close();}
+});
+
+test('equivalent parallel Today and shared reads share a request, never explicit fresh or completed reads',async()=>{
+ const f=await fixture();let release;
+ try {
+   // Use actual readJson and its native fetch transport; only hold delayed
+   // responses from the two safe, parameter-free list routes.
+   await delay(1100);
+   const original=f.w.fetch;
+   for(const path of ['/api/today','/api/shared','/api/shared/42']){
+     const calls=[];let resolve;
+     const gate=new Promise(r=>resolve=r);release=resolve;
+     f.w.fetch=async(p,opt)=>{
+       if(p!==path)return original(p,opt);
+       calls.push(opt);await gate;return original(p,opt);
+     };
+     const a=f.W.readJson(path),b=f.W.readJson(path);
+     const explicit=f.W.readJson(path,{cache:'no-store'});
+     await delay(25);const count=calls.length;
+     resolve();
+     const [first,second]=await Promise.all([a,b,explicit]);
+     assert.deepEqual(first,second);
+     assert.notEqual(first,second,'callers own distinct data');
+     assert.equal(count,2,path+' should use one shared GET and one explicitly fresh GET');
+     await f.W.readJson(path);assert.equal(calls.length,3,'completed read may not serve another online read');
+     f.w.fetch=original;
+   }
+ }finally{release?.();await f.close();}
+});
+
+for(const [mode,options] of [['default',undefined],['explicit fresh',{cache:'no-store'}]])test('a successful mutation detaches earlier '+mode+' Today reads and cannot overwrite fresh offline data',async()=>{
+ const server=state();const f=await fixture({server});let release;
+ try{
+   await delay(1100);
+   const previous=f.w.fetch,gate=new Promise(r=>release=r);let first=true,started=false;
+   f.w.fetch=async(path,opt)=>{
+     if(path==='/api/today'&&first){
+       first=false;started=true;
+       const stale=new Response(JSON.stringify({ok:true,reminders:[],todos:[],birthdays:[],date:'2026-10-10'}));
+       await gate;return stale;
+     }
+     return previous(path,opt);
+   };
+   const earlier=f.W.readJson('/api/today',options);
+   await waitFor(()=>started,'Old Today read not started');
+   const saved=await post(f,'/api/todos',{text:'После записи'});
+   assert.equal((await saved.json()).ok,true);
+   const now=f.W.readJson('/api/today');
+   // The fresh post-mutation request must finish without waiting for the
+   // old delayed transport.
+   const fresh=await Promise.race([now,delay(2500).then(()=>null)]);
+   release();
+   assert.ok(fresh?.todos?.some(t=>t.text==='После записи'),'new readers joined the earlier stale GET');
+   assert.ok((await earlier).todos.some(t=>t.text==='После записи'),'old response must not supersede fresh records');
+   f.w.navigator.onLine=false;
+   assert.ok((await f.W.readJson('/api/today')).todos.some(t=>t.text==='После записи'),'old response replaced fresh offline cache');
+   assert.deepEqual(f.errors,[]);
+ }finally{release?.();await f.close();}
+});
+
+test('coalesced Today response is rejected after account changes and after reauthentication is required', async()=>{
+ for(const mode of ['owner','auth']){
+   const f=await fixture();let release,oldOwner;
+   try{
+     await delay(1100);
+     const previous=f.w.fetch,gate=new Promise(r=>release=r);oldOwner=f.w.Telegram.WebApp.initDataUnsafe.user.id;
+     f.w.fetch=async(path,opt)=>{
+       if(path==='/api/today'){await gate;return new Response(JSON.stringify({ok:true,todos:[{id:7,text:'private synthetic marker'}]}));}
+       if(path==='/api/notes'&&mode==='auth')return new Response(JSON.stringify({detail:'expired'}),{status:403});
+       return previous(path,opt);
+     };
+     const a=f.W.readJson('/api/today'),b=f.W.readJson('/api/today');
+     const outcomes=Promise.allSettled([a,b]);
+     if(mode==='owner')f.w.Telegram.WebApp.initDataUnsafe.user.id=99999;
+     else await assert.rejects(f.W.readJson('/api/notes'),/входа/);
+     release();
+     for(const result of await outcomes)assert.equal(result.status,'rejected','stale private response must not reach a different or expired identity');
+     assert.deepEqual(f.errors,[]);
+   }finally{
+     if(oldOwner!=null)f.w.Telegram.WebApp.initDataUnsafe.user.id=oldOwner;
+     release?.();await f.close();
+   }
+ }
 });

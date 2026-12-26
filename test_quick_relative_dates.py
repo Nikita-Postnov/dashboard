@@ -103,3 +103,42 @@ def test_voice_command_variants(command):
         else "2026-11-02"
     )
     assert result.isoformat() == expected
+
+
+@pytest.mark.parametrize("phrase,expected",[
+    ("Напомни завтра в 09:30 позвонить", "2026-10-20T09:30"),
+    ("Напомни через 2 часа выпить воды", "2026-10-19T23:00"),
+    ("Напомни в следующее воскресенье в 3 часа дня позвонить", "2026-11-01T15:00"),
+    ("Напомни 25.12.2026 в 18:00 позвонить", "2026-12-25T18:00"),
+])
+def test_explicit_clock_local(phrase,expected):
+    from quick_relative_dates import explicit_reminder
+    item=explicit_reminder(phrase,NOW)
+    assert item["when"]==expected and item["at_ts"]==int(datetime.fromisoformat(expected).replace(tzinfo=TZ).timestamp())
+
+
+@pytest.mark.parametrize("phrase",[
+    "Напомни завтра или послезавтра в 9 позвонить",
+    "Напомни в 9:5 позвонить",
+    "Напомни 5.10 в 9 позвонить",
+    "Напомни купить в 5",
+    "Напомни завтра, что встреча в пятницу в 15",
+])
+def test_explicit_clock_ambiguous_never_guessed(phrase):
+    from quick_relative_dates import explicit_reminder
+    item=explicit_reminder(phrase,NOW)
+    assert item["when"] is None and item["at_ts"] is None and item["needs_review"]
+
+
+def test_compound_explicit_reminders_need_separate_commands():
+    from quick_relative_dates import explicit_reminder
+    with pytest.raises(ValueError,match="Раздели"):
+        explicit_reminder("Напомни завтра в 9 позвонить маме и в 18 забрать посылку",NOW)
+
+
+def test_one_off_does_not_silently_drop_repeat():
+    from quick_relative_dates import explicit_reminder
+    with pytest.raises(ValueError,match="Разовое не создано"):
+        explicit_reminder("Напомни завтра в 9 записаться каждый месяц",NOW)
+    item=explicit_reminder("Напомни завтра в 9 что встреча каждый месяц",NOW)
+    assert item["when"]=="2026-10-20T09:00" and "каждый месяц" in item["text"]

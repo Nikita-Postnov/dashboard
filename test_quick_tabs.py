@@ -66,7 +66,8 @@ def test_parse_splits_and_converts_time(cl, monkeypatch):
     assert [(i["type"], i["text"]) for i in d["items"]] == [
         ("reminder", "Позвонить в банк"), ("shop", "Молоко"), ("shop", "Хлеб"), ("todo", "Починить кран")]
     r = d["items"][0]
-    assert r["when"] == when.strftime("%Y-%m-%dT%H:%M") and r["at_ts"] == int(when.timestamp())
+    # Mixed intents require an explicit schedule: dates may belong to another item.
+    assert r["when"] is None and r["at_ts"] is None and r["needs_review"]
     assert d["items"][3]["when"] is None                     # у задачи времени нет
     assert "воскресенье" in seen["prompt"] or "(" in seen["prompt"]
 
@@ -149,18 +150,17 @@ def test_time_before_napomni_is_one_reminder(cl, monkeypatch):
     Это одно: суббота 16:00, текст «Пойти тест в воскресенье в 9»."""
     tz = ZoneInfo("Europe/Moscow")
     now = datetime.now(tz)
-    sat = (now + timedelta(days=(5 - now.weekday()) % 7 or 7)).replace(hour=16, minute=0, second=0, microsecond=0)
-    sun = (sat + timedelta(days=1)).replace(hour=9)
-    seen = _ai(monkeypatch, {"items": [
-        {"type": "reminder", "text": "Пойти тест", "when": sat.strftime("%Y-%m-%d %H:%M")},
-        {"type": "reminder", "text": "Тест", "when": sun.strftime("%Y-%m-%d %H:%M")}]})
+    sat = (now + timedelta(days=(5 - now.weekday()) % 7)).replace(hour=16, minute=0, second=0, microsecond=0)
+    if sat <= now:
+        sat += timedelta(days=7)
+    def no_ai(*args, **kwargs):
+        pytest.fail("Явное расписание не должно обращаться к ИИ")
+    monkeypatch.setattr(D, "_quick_llm", no_ai)
     st, d = cl(O, "POST", "/api/quick_parse", {"text": "В субботу в 16 напомни пойти тест в воскресенье в 9"})
     assert [(i["type"], i["text"]) for i in d["items"]] == [("reminder", "Пойти тест в воскресенье в 9")]
     assert d["items"][0]["at_ts"] == int(sat.timestamp())                 # суббота 16:00, а не воскресенье
-    assert "ПЕРЕД словом «напомни»" in seen["prompt"] and "«в субботу в 16 напомни пойти на тест в воскресенье в 9»" in seen["prompt"]
+    assert d["direct"] and not d["ai"]
     # «мне что …» срезается
-    _ai(monkeypatch, {"items": [{"type": "reminder", "text": "Встреча", "when": sat.strftime("%Y-%m-%d %H:%M")},
-                                {"type": "reminder", "text": "Встреча", "when": sun.strftime("%Y-%m-%d %H:%M")}]})
     d = cl(O, "POST", "/api/quick_parse", {"text": "в субботу в 16 напомни мне что встреча перенесена на воскресенье в 9"})[1]
     assert [i["text"] for i in d["items"]] == ["Встреча перенесена на воскресенье в 9"]
 
@@ -185,3 +185,71 @@ def test_invalid_ai_output_is_not_partially_committed(cl, monkeypatch):
     status, data = cl(O, "POST", "/api/quick_parse", {"text":"milk"})
     assert status == 200 and not data["ai"]
     assert data["items"][0]["needs_review"] and data["items"][0]["text"] == "milk"
+
+
+@pytest.mark.parametrize("phrase,key,value", [
+    ("Напомни завтра позвонить", "known_date", "tomorrow"),
+    ("Напомни в 9 позвонить", "known_time", "09:00"),
+    ("Напомни завтра, что встреча в 15:00", "known_date", "tomorrow"),
+])
+def test_direct_reminder_partial_schedule_never_calls_ai(cl, monkeypatch, phrase, key, value):
+    monkeypatch.setattr(D, "_quick_llm", lambda *a, **k: pytest.fail("unexpected AI"))
+    result = cl(O, "POST", "/api/quick_parse", {"text":phrase})[1]
+    item = result["items"][0]
+    assert result["direct"] and item["type"] == "reminder"
+    if value == "tomorrow":
+        value = (datetime.now(ZoneInfo("Europe/Moscow")).date() + timedelta(days=1)).isoformat()
+    assert item[key] == value and item["when"] is None and item["at_ts"] is None
+    assert item["needs_review"] and item["schedule_only"]
+    with sqlite3.connect(cl.db) as c:
+        assert c.execute("SELECT COUNT(*) FROM reminders").fetchone()[0] == 0
+
+
+def test_ai_hallucinated_clock_and_date_are_not_used(cl, monkeypatch):
+    _ai(monkeypatch, {"items":[{"type":"reminder","text":"Встреча","when":"2099-12-01 09:00"}]})
+    item = cl(O,"POST","/api/quick_parse",{"text":"Запиши встречу завтра"})[1]["items"][0]
+    assert item["when"] is None and item["known_date"] == (datetime.now(ZoneInfo("Europe/Moscow")).date()+timedelta(days=1)).isoformat()
+    item = cl(O,"POST","/api/quick_parse",{"text":"Запиши встречу через 2 недели в 15:00"})[1]["items"][0]
+    expected = (datetime.now(ZoneInfo("Europe/Moscow"))+timedelta(weeks=2)).strftime("%Y-%m-%dT15:00")
+    assert item["when"] == expected
+
+
+def test_explicit_intent_not_overridden_by_model(cl, monkeypatch):
+    monkeypatch.setattr(D, "_quick_llm", lambda *a, **k: pytest.fail("unexpected AI"))
+    for source, kind, value in [
+        ("Добавь задачу купить молоко", "todo", "купить молоко"),
+        ("Запиши заметку: завтра в 9 встреча", "note", "завтра в 9 встреча"),
+    ]:
+        parsed = cl(O,"POST","/api/quick_parse",{"text":source})[1]
+        assert parsed["direct"] and parsed["items"] == [{"type":kind,"text":value,"when":None,"at_ts":None}]
+
+
+def test_two_ai_reminders_use_source_clocks_not_model_order(cl, monkeypatch):
+    _ai(monkeypatch, {"items":[{"type":"reminder","text":"Забрать посылку","when":"2099-12-01 09:00"},
+                              {"type":"reminder","text":"Позвонить маме","when":"2099-12-01 18:00"}]})
+    items = cl(O,"POST","/api/quick_parse",{"text":"завтра в 9 позвонить маме и в 18 забрать посылку"})[1]["items"]
+    assert [i["when"][-5:] for i in items] == ["18:00","09:00"]
+
+
+def test_mixed_ai_drafts_never_borrow_other_records_schedule(cl, monkeypatch):
+    _ai(monkeypatch, {"items":[{"type":"note","text":"Встреча завтра в 9"},
+                              {"type":"reminder","text":"Позвонить маме","when":"2099-12-01 09:00"}]})
+    result=cl(O,"POST","/api/quick_parse",{"text":"заметка встреча завтра в 9 и напомни позвонить маме"})[1]
+    assert result["ok"] and result["ai"]
+    note, reminder=result["items"]
+    assert note["type"]=="note" and note["text"]=="Встреча завтра в 9"
+    assert reminder["type"]=="reminder" and reminder["text"]=="Позвонить маме"
+    assert reminder["when"] is None and reminder["at_ts"] is None and reminder["needs_review"]
+    assert not reminder.get("known_date") and not reminder.get("known_time")
+
+
+@pytest.mark.parametrize("phrase", [
+    "Напомни в 99:99 " + "а" * 2001,
+    "Напомни каждый месяц " + "а" * 2001,
+    "Напомни завтра в 9 " + "а" * 3001,
+    "Напомни завтра в 9 тест\0",
+])
+def test_invalid_long_or_nul_commands_not_truncated(cl, monkeypatch, phrase):
+    monkeypatch.setattr(D, "_quick_llm", lambda *a, **k: pytest.fail("unexpected AI"))
+    result=cl(O,"POST","/api/quick_parse",{"text":phrase,"recurrence_preview":True})[1]
+    assert not result["ok"] and "items" not in result

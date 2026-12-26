@@ -7,6 +7,7 @@ import re
 import rrule_helpers as rr
 
 WEEKDAYS = ("понедельник", "вторник", "среду", "четверг", "пятницу", "субботу", "воскресенье")
+PLURAL_WEEKDAYS = ("понедельникам", "вторникам", "средам", "четвергам", "пятницам", "субботам", "воскресеньям")
 MONTHS = ("января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря")
 VERB = r"напомни(?:те|ть)?|напоминай(?:те)?"
 PERIOD = re.compile(
@@ -14,11 +15,12 @@ PERIOD = re.compile(
     r"(?P<daily>каждый\s+день|ежедневно|раз\s+в\s+день)|(?P<workdays>по\s+будням|каждый\s+будний\s+день)|"
     r"(?P<weekly>каждую\s+неделю|еженедельно|раз\s+в\s+неделю)|"
     r"(?P<weekday>кажд(?:ый|ую|ое)\s+(?:" + "|".join(WEEKDAYS) + r"))|"
+    r"(?P<plural>по\s+(?:" + "|".join(PLURAL_WEEKDAYS) + r"))|"
     r"(?P<yearly>каждый\s+год|ежегодно|раз\s+в\s+год))\b[\s,]*", re.I)
 DAY = re.compile(r"^(?:по\s+)?(?P<day>\d{1,2})(?:(?:-?(?:го|е))\b(?:\s+числа)?|\s+числ[ао]\b|(?=\s+в\s+\d))\s*[,]?\s*",re.I)
 YEAR_DAY = re.compile(r"^(?P<day>\d{1,2})(?:-го)?\s+(?P<month>"+"|".join(MONTHS)+r")\b[\s,]*",re.I)
 WEEKDAY = re.compile(r"^(?:по\s+|в\s+)?(?P<weekday>"+"|".join(WEEKDAYS)+r"|среда|пятница|суббота)\b[\s,]*",re.I)
-CLOCK = re.compile(r"^в\s+(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?(?:\s+(?P<meridiem>утра|вечера|дня|ночи))?(?=\s|[,.;!?]|$)[\s,]*",re.I)
+CLOCK = re.compile(r"^в\s+(?P<hour>\d{1,2})(?:[:.](?P<minute>\d{2}))?(?:\s+час(?:а|ов)?)?(?:\s+(?P<meridiem>утра|вечера|дня|ночи))?(?=\s|[,;!?]|$)[\s,]*",re.I)
 DIRECT = re.compile(r"^(?:"+VERB+r")(?:\s+мне)?[\s,:]+(?P<rest>.+)$",re.I)
 AFTER = re.compile(r"^(?P<schedule>.+?)\s+(?:"+VERB+r")(?:\s+мне)?[\s,:]+(?P<text>.+)$",re.I)
 
@@ -43,14 +45,15 @@ def _schedule(text):
     if not period:
         return None
     kind = period.lastgroup
-    recurrence = {"kind": {"workdays":"weekdays","weekday":"weekly"}.get(kind, kind), "hhmm":None}
+    recurrence = {"kind": {"workdays":"weekdays","weekday":"weekly","plural":"weekly"}.get(kind, kind), "hhmm":None}
     rest = text[period.end():]
     if kind == "monthly":
         recurrence["day"] = None
     elif kind == "yearly":
         recurrence.update(day=None, month=None)
-    elif kind in ("weekly","weekday"):
-        recurrence["weekday"] = WEEKDAYS.index(period["weekday"].casefold().split()[-1]) if kind == "weekday" else None
+    elif kind in ("weekly","weekday","plural"):
+        recurrence["weekday"] = (WEEKDAYS.index(period["weekday"].casefold().split()[-1]) if kind == "weekday"
+                                 else PLURAL_WEEKDAYS.index(period["plural"].casefold().split()[-1]) if kind == "plural" else None)
     # The explicit day and clock may be entered in either order. Never pull
     # a date/time from the description of the event being reminded about.
     for _ in range(2):
@@ -69,6 +72,8 @@ def _schedule(text):
                 raise ValueError("Укажи корректное время повтора в формате ЧЧ:ММ")
             break
         rest = rest[m.end():]
+    if re.match(r"^(?:и|или|либо)\s+(?:(?:в|по)\s+|\d|(?:" + "|".join(PLURAL_WEEKDAYS+WEEKDAYS) + r")\b)", rest, re.I):
+        raise ValueError("Укажи сложное расписание в обычной форме повторений. Разовое не создано.")
     day=recurrence.get("day")
     if day is not None and not 1 <= day <= 31:
         raise ValueError("Укажи число месяца от 1 до 31")
@@ -82,21 +87,39 @@ def parse(text):
     clean=" ".join(text.split())
     command=DIRECT.match(clean)
     schedule=_schedule(command["rest"]) if command else None
-    if command and schedule is None and re.match(r"^(?:каждые?\s+\d+|раз в\s+\d+)\b", command["rest"], re.I):
+    if command and schedule is None and re.match(r"^(?:кажд(?:ый|ую|ое|ые)\s+|раз в\s+|по\s+выходным\b)", command["rest"], re.I):
         raise ValueError("Для такого интервала используй обычную форму повторяющегося напоминания. Разовое не создано.")
+    if not schedule and command and re.match(r"^[а-яё]+(?:ть(?:ся)?|ти|чь)\b", command["rest"], re.I):
+        # Common spoken order: «напомни записаться каждый месяц».
+        # Only take a suffix consisting entirely of an explicit schedule;
+        # date/time words embedded inside the event remain its description.
+        suffixes = []
+        rest = command["rest"]
+        for split in re.finditer(r"\s+", rest):
+            tail = _schedule(rest[split.end():])
+            if tail and not tail[1]:
+                suffixes.append((tail[0], rest[:split.start()].strip(" ,:—-")))
+        if len(suffixes) == 1:
+            schedule = suffixes[0]
     if schedule:
-        recurrence, description=schedule
+        recurrence,description=schedule
     else:
         command=AFTER.match(clean)
         schedule=_schedule(command["schedule"]) if command else None
         if not schedule or schedule[1]:
+            if command and re.match(r"^(?:кажд(?:ый|ую|ое|ые)\s+|раз в\s+|по\s+выходным\b)", command["schedule"], re.I):
+                raise ValueError("Укажи расписание повторения в обычной форме. Разовое не создано.")
             return None
         recurrence,description=schedule[0],command["text"].strip()
-    if "\n" in text.strip() or re.search(r"\b(?:"+VERB+r")\b", description,re.I):
+    if "\n" in text.strip() or re.search(r"\b(?:"+VERB+r")\b", description,re.I) or (
+            not re.match(r"^(?:что|о\s+том)\b", description, re.I)
+            and re.search(r"\b(?:и|а|затем|потом)\s+(?:в\s+\d|через\s+\d)", description, re.I)):
         raise ValueError("Разбери повторяющиеся напоминания по одному")
     if not description:
         raise ValueError("О чём напомнить?")
-    return {"type":"reminder","text":description[:1].upper()+description[1:2000],
+    if len(description) > 2000:
+        raise ValueError("Текст напоминания слишком длинный. Раздели его на части.")
+    return {"type":"reminder","text":description[:1].upper()+description[1:],
             "when":None,"at_ts":None,"recurrence":recurrence}
 
 

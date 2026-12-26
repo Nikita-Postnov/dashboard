@@ -5583,7 +5583,7 @@ def _quick_prompt(text, now, voice=False):
         "(«вчера» → вчерашняя дата), иначе null. Текст — на что потрачено, без суммы;\n"
         "- colleague — явное добавление человека в раздел коллег; text — имя/ФИО в именительном падеже, без выдуманных данных. Не выбирай этот тип для задач, напоминаний или заметок о коллегах.\n"
         "- note — мысль, идея, факт, ссылка, всё остальное.\n"
-        "При неоднозначности выбирай наиболее вероятный раздел по смыслу, а не по первому глаголу.\n"
+        "При неоднозначности не угадывай намерение: сохрани смысл исходного текста и предложи вероятные разделы для явного выбора.\n"
         "«Купить молоко завтра» — shop, а «Напомни завтра купить молоко» — reminder.\n"
         "«Потратил 500 на такси» — expense, а «Нужно 500 на такси» — todo или note.\n"
         "Не придумывай суммы, время, участников или записи, не упомянутые пользователем.\n"
@@ -5607,7 +5607,7 @@ def _quick_prompt(text, now, voice=False):
         "  «завтра в 9 позвонить маме и в 18 забрать посылку» → два напоминания (два разных дела, у каждого своё время).\n"
         "Если в тексте несколько разных вещей — несколько записей. Текст записи — коротко, по-русски, "
         "без слов «напомни», «купить», «задача», с большой буквы. Для reminder поле when — «YYYY-MM-DD HH:MM» "
-        "в будущем; дата без времени → 09:00; «через 2 часа» считай от текущего времени. Для остальных when = null.\n"
+        "в будущем; если дата или время не названы, when = null. Не подставляй 09:00 или сегодняшнюю дату. «через 2 часа» считай от текущего времени. Для остальных when = null.\n"
         "Ответ — только JSON: {\"items\": [{\"type\": \"reminder|todo|note|shop|expense|colleague\", \"text\": \"…\", \"when\": \"…\"|null, "
         "\"amount\": число|null, \"category\": \"…\"|null, \"needs_review\": false, "
         "\"review_reason\": \"…\"|null, \"alternatives\": []}]}\n\n"
@@ -5729,38 +5729,6 @@ def _quick_json(raw):
         raise
 
 
-# QUICKREM v1: «в субботу в 16 напомни пойти на тест в воскресенье в 9» — ИИ делил на два напоминания
-# (суббота «Пойти тест» + воскресенье «Тест»). Если перед «напомни» стоит только время, всё после —
-# это текст одного напоминания; склеиваем, что бы ни ответил ИИ.
-import re as _re_qr
-_QR_WD = r"(?:понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье)"
-_QR_MON = r"(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)"
-_QR_TIME_PART = (r"(?:сегодня|завтра|послезавтра|утром|вечером|днём|днем|ночью|"
-                 r"(?:в|во)\s+" + _QR_WD + r"|в\s+\d{1,2}(?:[:.]\d{2})?(?:\s*(?:утра|вечера|дня|ночи|час(?:а|ов)?))?|"
-                 r"\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?|\d{1,2}\s+" + _QR_MON + r"|"
-                 r"через\s+(?:\d+\s+)?(?:минут\w*|час\w*|дн\w*|день|недел\w*))")
-_QR_HEAD = _re_qr.compile(r"^\s*((?:" + _QR_TIME_PART + r")(?:[\s,]+(?:" + _QR_TIME_PART + r"))*)[\s,]+напомни(?:те|ть)?\b[\s,]*(.+)$",
-                      _re_qr.I | _re_qr.S)
-
-
-def _quick_merge_reminder(text, items):
-    m = _QR_HEAD.match(text or "")
-    if not m or len(_re_qr.findall(r"\bнапомни", text.lower())) != 1:
-        return items
-    rems = [i for i in items if i["type"] == "reminder"]
-    if len(items) <= 1 or not rems:
-        return items
-    body = m.group(2).strip()
-    body = _re_qr.sub(r"^(?:мне|нам)\s+", "", body, flags=_re_qr.I)
-    body = _re_qr.sub(r"^(?:о\s+том,?\s+)?что\s+", "", body, flags=_re_qr.I).strip(" ,.")
-    if not body:
-        return items
-    timed = [r for r in rems if r.get("at_ts")]
-    first = min(timed, key=lambda r: r["at_ts"]) if timed else rems[0]   # время из начала фразы — самое раннее
-    return [dict(first, text=(body[:1].upper() + body[1:])[:2000])]
-
-
-
 def _quick_next_saturday(text, items, now):
     # НП: Общее вычисление относительных дат вместо отдельных дней.
     from quick_relative_dates import parse_date
@@ -5836,7 +5804,7 @@ def _quick_clean(data, tz, now):
                 out["day"] = now.date().isoformat()
         if typ == "reminder":
             try:
-                w = datetime.strptime(str(it.get("when") or "").strip().replace("T", " ")[:16], "%Y-%m-%d %H:%M")
+                w = datetime.strptime(str(it.get("when") or "").strip().replace("T", " "), "%Y-%m-%d %H:%M")
                 w = w.replace(tzinfo=tz)
                 if w > now:
                     out["when"] = w.strftime("%Y-%m-%dT%H:%M")
@@ -5973,6 +5941,8 @@ async def api_assistant_plan(body: dict, request: Request):
 async def api_quick_parse(body: dict, request: Request = None):
     import quick_notes
     original = str((body or {}).get("text") or "").strip()
+    if "\0" in original:
+        return {"ok": False, "error": "Текст содержит недопустимый символ"}
     import quick_recurring_creation
     try:
         recurring = quick_recurring_creation.parse(original)
@@ -6241,10 +6211,33 @@ async def api_quick_parse(body: dict, request: Request = None):
     text = " ".join(str((body or {}).get("text") or "").split())
     if not text:
         return {"ok": False, "error": "пусто"}
-    text = text[:3000]
+    if len(text) > 3000:
+        return {"ok": False, "error": "Текст слишком длинный. Раздели его на части."}
     voice = (body or {}).get("source") == "voice"
     tz = _quick_user_tz(_req_uid(request))
     now = datetime.now(tz)
+    import re
+    explicit = re.fullmatch(
+        r"(?:добавь(?:те)?|запиши(?:те)?|создай(?:те)?|добавить|записать|создать)\s+(?:новую\s+)?(?P<kind>заметку|задачу)\b[\s,:—-]*(?P<value>.*)",
+        original, re.I | re.S)
+    if explicit:
+        value = explicit["value"].strip()
+        if not value:
+            return {"ok": False, "error": "Укажи текст записи"}
+        if len(value) > 2000:
+            return {"ok": False, "error": "Текст слишком длинный. Раздели его на части."}
+        if re.search(r"\b(?:и|затем|потом)\s+(?:напомни|создай|добавь|запиши|удали)\b", value, re.I):
+            return {"ok": False, "error": "Раздели несколько команд на отдельные записи"}
+        return {"ok": True, "ai": False, "direct": True, "items": [{
+            "type": "note" if explicit["kind"].casefold() == "заметку" else "todo",
+            "text": value, "when": None, "at_ts": None}]}
+    import quick_relative_dates as creation_dates
+    try:
+        direct = creation_dates.explicit_reminder(original, now)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    if direct is not None:
+        return {"ok": True, "ai": False, "direct": True, "items": [direct]}
     import quick_operation_registry as operation_registry
     try:
         raw = await asyncio.to_thread(
@@ -6252,10 +6245,12 @@ async def api_quick_parse(body: dict, request: Request = None):
             operation_registry.valid_creation,
         )
         draft = operation_registry.parse_creation(raw)
-        items = _quick_next_saturday(
-            text, _quick_merge_reminder(text, _quick_clean(draft, tz, now)), now
-        )
+        items = _quick_clean(draft, tz, now)
         if items:
+            try:
+                items = creation_dates.verify_ai_reminders(text, items, now)
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
             return {"ok": True, "ai": True, "items": items}
     except Exception as e:
         print(f"[quick_parse] ИИ не ответил: {type(e).__name__}", flush=True)

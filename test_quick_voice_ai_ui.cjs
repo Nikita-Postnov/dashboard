@@ -21,7 +21,8 @@ test('voice input forwards source to existing AI endpoint', () => {
 
 test('AI review warning and alternatives require manual choice', () => {
   assert.match(html, /it\.needs_review/);
-  assert.match(html, /ИИ предлагает проверить:/);
+  assert.match(html, /⚠️ Проверь:/);
+  assert.match(html, /Тип и текст проверены/);
   assert.match(html, /Object\.prototype\.hasOwnProperty\.call\(_QA_T, type\)/);
   assert.match(html, /_qaSet\(/);
   assert.match(html, /delete it\.needs_review; delete it\.review_reason; delete it\.alternatives/);

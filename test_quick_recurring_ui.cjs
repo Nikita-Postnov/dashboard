@@ -7,7 +7,7 @@ const html = fs.readFileSync(path.join(__dirname,'miniapp.html'),'utf8');
 const workspace = fs.readFileSync(path.join(__dirname,'miniapp_workspace.js'),'utf8');
 const source = html.slice(html.indexOf('var _qaItems = [];'),html.indexOf('</script>',html.indexOf('var _qaItems = [];')));
 const helper=workspace.slice(workspace.indexOf('window.NPQuickRecurring ='));
-function fixture(withHelper=true) {
+function fixture(withHelper=true, preview=null) {
   const elements=new Map();
   for(const id of ['qadd-ov','qadd-in','qadd-qr','qadd-go','qadd-items','qadd-mic']) {
     const classes=new Set();
@@ -17,7 +17,7 @@ function fixture(withHelper=true) {
   const context={document:{readyState:'loading',getElementById:id=>elements.get(id),addEventListener(){}},
     _focusField(){},setTimeout(){},currentTab:'system',_qrAny(){return false},toast(){},escHtml:v=>String(v),
     fetch:async(url,options)=>{const body=JSON.parse(options.body);calls.push({url,body});return {ok:true,json:async()=>url==='/api/quick_parse'?
-      {ok:true,direct:true,ai:false,items:[{type:'reminder',text:'Записаться на обслуживание',when:null,at_ts:null,recurrence:{kind:'monthly',day:null,hhmm:null}}]}:{ok:true,id:1}}}};
+      (preview || {ok:true,direct:true,ai:false,items:[{type:'reminder',text:'Записаться на обслуживание',when:null,at_ts:null,recurrence:{kind:'monthly',day:null,hhmm:null}}]}):url==='/api/quick_reminder_ts'?{ok:true,at_ts:1800000000}:{ok:true,id:1}}}};
   context.window=context;vm.createContext(context);vm.runInContext(source+(withHelper?'\n'+helper:''),context);
   context.qaddOpen({autoVoice:false});
   return {context,elements,calls};
@@ -47,4 +47,32 @@ test('missing helper and attached files never downgrade a recurring reminder',as
     await w.qaddGo();
     assert.equal(calls.length,1);assert.equal(w._qaItems.length,1);
   }
+});
+
+test('partial one-off date stays visible and save waits for explicit clock',async()=>{
+  const {context:w,elements,calls}=fixture(true,{ok:true,direct:true,ai:false,items:[{type:'reminder',text:'Позвонить',when:null,at_ts:null,known_date:'2027-01-03',needs_review:true,schedule_only:true,review_reason:'Укажи время'}]});
+  elements.get('qadd-in').value='Напомни завтра позвонить';
+  await w.qaddGo();
+  assert.match(elements.get('qadd-items').innerHTML,/type="date".*value="2027-01-03"/);
+  assert.match(elements.get('qadd-items').innerHTML,/type="time"[^>]*value=""/);
+  await w.qaddGo();
+  assert.equal(calls.length,1);
+  w._qaSetSchedule(0,'known_time','15:30');
+  assert.equal(w._qaItems[0].when,'2027-01-03T15:30');
+  await w.qaddGo();
+  assert.deepEqual(calls.map(x=>x.url),['/api/quick_parse','/api/quick_reminder_ts','/api/reminders']);
+  assert.equal(calls[2].body.datetime,'2027-01-03T15:30');
+});
+test('ambiguous intent must be checked before saving; edits reset confirmation',async()=>{
+  const {context:w,elements,calls}=fixture(true,{ok:true,ai:true,items:[{type:'note',text:'Проверить',needs_review:true,review_reason:'Неясен тип'}]});
+  elements.get('qadd-in').value='Проверить';
+  await w.qaddGo();
+  assert.match(elements.get('qadd-items').innerHTML,/Тип и текст проверены/);
+  await w.qaddGo();assert.equal(calls.length,1);
+  w._qaSet(0,'review_confirmed',true,1);
+  w._qaSet(0,'text','Проверить отчёт',1);
+  await w.qaddGo();assert.equal(calls.length,1);
+  w._qaSet(0,'review_confirmed',true,1);
+  await w.qaddGo();
+  assert.equal(calls[1].url,'/api/notes');
 });
