@@ -35,6 +35,7 @@ function init(restore) {
 }
 
 test('новое открытие MiniApp всегда начинается с Сегодня', () => {
+  assert.doesNotMatch(html, /_npStartSearch\s*=\s*true|focusStartupSearch/);
   const calls = init(null);
   assert.deepEqual(calls, [
     ['root', 'today'],

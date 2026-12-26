@@ -21,7 +21,6 @@
   let toolbar, navBtn, contextBar, expanded = false;
   let panel, queryInput, tabResults, commandResults, categories, results, filter = '', timer, controller;
   let dateFilters, dateSummary, afterInput, beforeInput;
-  let startupFocusPending = false, startupFocusTimers = [], startupFocusScheduled = false;
   let syncEnabled = false, syncBusy = false, syncTimer, dirty = 0, retry = false, applying = false;
 
   function css() {
@@ -172,7 +171,6 @@
       const label=contextBar.querySelector('.np-next-context');
       if(label)label.textContent='GPT: '+(names[tab]||tab);
     }
-    if(tab!=='today')cancelStartupFocus();
     if(tab==='gpt')N.initGptSync();
   };
 
@@ -447,11 +445,9 @@
       b.setAttribute('aria-pressed',String(b.dataset.kind===filter));
     panel.hidden=false;
     updateSearch();
-    if(startupFocusPending)N.focusStartupSearch();
-    else focusQuery();
+    focusQuery();
   };
   N.closeSearch=function(){
-    cancelStartupFocus();
     clearTimeout(timer);controller?.abort();if(panel)panel.hidden=true;
   };
   document.addEventListener('keydown',e=>{
@@ -667,50 +663,6 @@
     try{queryInput.focus({preventScroll:true});}
     catch(_){try{queryInput.focus();}catch(__){}}
   }
-  function cancelStartupFocus(){
-    startupFocusPending=false;
-    startupFocusScheduled=false;
-    startupFocusTimers.forEach(clearTimeout);
-    startupFocusTimers=[];
-    queryInput?.removeAttribute('autofocus');
-  }
-  function attemptStartupFocus(){
-    if(!startupFocusPending)return;
-    if(!panel||panel.hidden||document.body.dataset.npView!=='today'){
-      cancelStartupFocus();return;
-    }
-    const active=document.activeElement;
-    if(active&&active!==document.body&&active!==document.documentElement&&active!==queryInput){
-      cancelStartupFocus();return;
-    }
-    if(document.documentElement.classList.contains('np-first-frame-pending'))return;
-    focusQuery();
-  }
-  // НП: Android WebView может принять focus() только после показа страницы.
-  // Повторяем ограниченно после первого кадра; не перехватываем ручной ввод.
-  N.focusStartupSearch=function(){
-    if(!startupFocusPending||document.documentElement.classList.contains('np-first-frame-pending'))return;
-    attemptStartupFocus();
-    if(!startupFocusPending||startupFocusScheduled)return;
-    startupFocusScheduled=true;
-    for(const delay of [60,180,400,800,1500]){
-      startupFocusTimers.push(setTimeout(()=>{
-        attemptStartupFocus();
-        if(delay===1500)cancelStartupFocus();
-      },delay));
-    }
-  };
-  document.addEventListener('pointerdown',cancelStartupFocus,true);
-  document.addEventListener('touchstart',cancelStartupFocus,true);
-  document.addEventListener('keydown',cancelStartupFocus,true);
-  document.addEventListener('focusin',event=>{
-    if(event.target!==queryInput&&event.target!==document.body&&event.target!==document.documentElement)
-      cancelStartupFocus();
-  },true);
-  window.addEventListener('focus',attemptStartupFocus);
-  document.addEventListener('visibilitychange',()=>{
-    if(!document.hidden)attemptStartupFocus();
-  });
   const PIN_LIMIT=12, UX_KEY='ux_navigation_appearance_v1', SYNC_KEY='ux_pin_sync_v1', SHARED_KEY='ux_synced_pins_v1';
   const UX_DEFAULT={density:'compact',buttons:'normal',text:'normal',accent:'theme',counts:true,continue:true};
   const ACCENTS={blue:'#315c90',purple:'#69489b',green:'#246e58',orange:'#a04d18'};
@@ -1066,12 +1018,6 @@
     window.setInterval(()=>{if(!document.hidden){void refreshCounts();void pullPins();renderCounts();}},60000);
     window.addEventListener('online',()=>{void refreshCounts(true);void pullPins(true);});
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)N.refreshNavigation();});
-    if(window._npStartSearch===true&&document.body.dataset.npView==='today'){
-      window._npStartSearch=false;
-      startupFocusPending=true;
-      N.openSearch('','');
-      if(startupFocusPending)queryInput.setAttribute('autofocus','');
-    }
   }
   if(document.readyState==='loading')
     document.addEventListener('DOMContentLoaded',start,{once:true});

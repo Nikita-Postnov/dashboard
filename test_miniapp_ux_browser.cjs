@@ -26,6 +26,7 @@ const fs = require('node:fs');
     await page.evaluate(()=>{
       window.Telegram={WebApp:{initDataUnsafe:{user:{id:123}}}};
       window.NPNextPersonalStorage=localStorage;
+      window._npStartSearch=true; // Legacy cached HTML must not reopen search.
       window.actions=[];
       window.showTab=tab=>{document.body.dataset.npView=tab;window.NPMiniappNext.onTab(tab);window.actions.push(tab);};
       for(const b of document.querySelectorAll('.tab'))b.onclick=()=>window.showTab(b.dataset.tab);
@@ -35,6 +36,14 @@ const fs = require('node:fs');
       window.toast=()=>{};
     });
     await page.addScriptTag({path:'miniapp_next.js'});
+    assert.equal(await page.locator('#np-next-panel').count(),0);
+    assert.equal(await page.locator('body').getAttribute('data-np-view'),'today');
+    assert.equal(await page.evaluate(()=>document.activeElement===document.body),true);
+    await page.locator('#np-next-search-button').click();
+    assert.ok(await page.locator('#np-next-panel').isVisible());
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'np-next-query');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#np-next-panel').isVisible(),false);
     await page.locator('#np-next-add-button').click();
     await page.getByRole('button',{name:'Новая задача'}).click();
     assert.ok(await page.evaluate(()=>actions.includes('create:todo')));
