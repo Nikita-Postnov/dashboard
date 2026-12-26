@@ -218,7 +218,7 @@ function _mtrCard(m) {
   var hist = (m.history || []).map(function (h) {
     return '<div class="mtr-hr"><span>' + _expDay(h.day) + '</span><span class="v">' + h.value_label + '</span>' +
       '<span class="u">' + escHtml(h.usage_label || '') + '</span>' +
-      '<button class="np-danger-icon" onclick="mtrDelReading(' + h.id + ')" aria-label="Удалить">✕</button></div>';
+      '<button class="np-danger-icon" onclick="mtrDelReading(' + h.id + ')" aria-label="Удалить показание">✕</button></div>';
   }).join('');
   return '<div class="mtr-card' + (_mtrOpen === m.id ? ' open' : '') + '" id="mtr-' + m.id + '">' +
     '<div class="mtr-h" onclick="mtrToggle(' + m.id + ')"><span class="e">' + m.emoji + '</span>' +

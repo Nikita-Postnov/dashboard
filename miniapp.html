@@ -1922,6 +1922,38 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
 }
 
 
+/* Finance sections: touch targets and readable names on phones. */
+@media(max-width:768px) {
+  #npcore-miniapp body #subs-list :is(.subs-row,.subs-sum > button),
+  #npcore-miniapp body #expenses-list :is(.exp-row,.exp-cat),
+  #npcore-miniapp body #meters-list :is(.mtr-h,.mtr-set input) {min-height:44px;}
+  #npcore-miniapp body #subs-list .subs-row,
+  #npcore-miniapp body #meters-list .mtr-h {align-items:center;}
+  #npcore-miniapp body #expenses-list .exp-cat {display:flex;flex-direction:column;justify-content:center;}
+  #npcore-miniapp body #expenses-list :is(.exp-nav,.exp-filter) > button,
+  #npcore-miniapp body #meters-list .mtr-hr > button.np-danger-icon {
+    display:inline-flex;align-items:center;justify-content:center;flex:0 0 44px;
+    width:44px;height:44px;min-width:44px;min-height:44px;max-width:44px;max-height:44px;
+  }
+}
+@media(max-width:480px) {
+  #npcore-miniapp body #subs-list .subs-row,
+  #npcore-miniapp body #expenses-list .exp-row,
+  #npcore-miniapp body #meters-list .mtr-h {flex-wrap:wrap;row-gap:4px;}
+  #npcore-miniapp body #subs-list .subs-name,
+  #npcore-miniapp body #expenses-list .exp-row .n,
+  #npcore-miniapp body #meters-list .mtr-h .n {flex:1 1 9rem;min-width:0;}
+  #npcore-miniapp body #subs-list .subs-amt,
+  #npcore-miniapp body #expenses-list .exp-row .a,
+  #npcore-miniapp body #meters-list .mtr-h .v {flex:0 1 auto;min-width:0;max-width:100%;margin-left:auto;white-space:normal;overflow-wrap:anywhere;text-align:right;}
+  #npcore-miniapp body #meters-list .mtr-hr {
+    display:grid;grid-template-columns:auto minmax(0,1fr) 44px;gap:4px 8px;align-items:center;
+  }
+  #npcore-miniapp body #meters-list .mtr-hr :is(.v,.u) {min-width:0;overflow-wrap:anywhere;white-space:normal;}
+  #npcore-miniapp body #meters-list .mtr-hr .u {grid-column:2;grid-row:2;}
+  #npcore-miniapp body #meters-list .mtr-hr > button {grid-column:3;grid-row:1/span 2;}
+}
+
 /* НП: Сохраняем семь ровных колонок календаря напоминаний на узких экранах. */
 #npcore-miniapp body #modal-overlay :is(#rem-cal,#rem-cal2) {
   min-width:0;
@@ -2476,7 +2508,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=9cd2247e01afd210" defer></script>
+<script src="/miniapp/records.js?v=c4514ad1e8eae61a" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2724,7 +2756,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:9cd2247e01afd210ed1d27542ff95a0d2ed19881925ed18c04ec521c2660c8f1 -->
+<!-- WORKSPACE-ASSETS:c4514ad1e8eae61abee26b2eac658ead472afad3f2ed897194a627475676f6e1 -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -6778,7 +6810,7 @@ function _subsCard(s) {
       toggle +
       '<button onclick="subsEdit(' + s.id + ')">✏️ Изменить</button>' +
       '<button onclick="subsAct(' + s.id + ',\'cancel\')">❌ Отменил</button>' +
-      '<button onclick="subsDel(' + s.id + ')">🗑</button>' +
+      '<button onclick="subsDel(' + s.id + ')" aria-label="Удалить подписку">🗑</button>' +
     '</div>' +
   '</div>';
 }
@@ -22663,7 +22695,7 @@ window.wdOwnSave = async function () {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    vault: {url:'/miniapp/vault-tools.js?v=9cd2247e01afd210',tab:'vault',label:'Пароли',
+    vault: {url:'/miniapp/vault-tools.js?v=c4514ad1e8eae61a',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry) {
