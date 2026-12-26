@@ -351,6 +351,10 @@ def test_desk_items_keep_notes_and_reminders_and_fold_the_rest_into_notes():
     # direct MiniApp commands (shared lists, append to note) stay a plain note on the desktop
     direct = K.desk_items({"ok": True, "direct": True, "items": [{"type": "shared", "text": "хлеб"}]}, "Маше: хлеб")
     assert direct["items"] == [{"type": "note", "text": "Маше: хлеб"}] and "Mini App" in direct["hint"]
+    recurring = K.desk_items({"ok": True, "direct": True, "items": [{"type": "reminder", "text": "План", "recurrence": {"kind":"monthly"}}]}, "Каждый месяц напомни про план")
+    assert recurring["items"] == [{"type":"note","text":"Каждый месяц напомни про план"}] and "Mini App" in recurring["hint"]
+    note = K.desk_items({"ok":True,"direct":True,"items":[{"type":"note","text":"Идея"}]}, "Запиши заметку: Идея")
+    assert note["items"] == [{"type":"note","text":"Идея"}]
     assert K.desk_items({"ok": True, "items": []}, "текст")["items"] == [{"type": "note", "text": "текст"}]
     assert K.desk_items({"ok": False, "error": "пусто"}, "") == {"ok": False, "error": "пусто"}
 
@@ -379,7 +383,16 @@ def test_quick_parse_and_save_go_through_miniapp_handlers(app, monkeypatch):
     woke = []
     monkeypatch.setattr(D, "_wake_bot", lambda: woke.append(1))
     at = int(time.time()) + 7200
-    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(at))
+    # The signed-auth fixture freezes time.time but not datetime.now.
+    # The parser now computes the actual relative schedule, never the model's.
+    # Freeze both clocks consistently and intentionally supply a wrong AI time.
+    real_datetime = D.datetime
+    class FrozenDateTime(real_datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromtimestamp(time.time(), tz)
+    monkeypatch.setattr(D, "datetime", FrozenDateTime)
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(at + 86400))
     prompts = []
     def fake_llm(prompt, validator=None):
         prompts.append(prompt)
@@ -394,6 +407,14 @@ def test_quick_parse_and_save_go_through_miniapp_handlers(app, monkeypatch):
     r = client.post("/api/desk/quick/parse", headers=bearer, json={"text": "через 2 часа позвонить врачу"}).json()
     assert r["ok"] and r["ai"] and r["items"][0]["type"] == "reminder" and r["items"][0]["text"] == "Позвонить врачу"
     assert abs(r["items"][0]["at_ts"] - at) < 60 and "через 2 часа позвонить врачу" in prompts[0]
+
+    direct = client.post("/api/desk/quick/parse", headers=bearer,
+                         json={"text": "Напомни через 2 часа позвонить врачу"}).json()
+    assert direct["ok"] and not direct["ai"] and direct["items"][0]["type"] == "reminder"
+    assert abs(direct["items"][0]["at_ts"] - at) < 60 and len(prompts) == 1
+    partial = client.post("/api/desk/quick/parse", headers=bearer,
+                          json={"text": "Напомни завтра позвонить врачу"}).json()
+    assert partial["items"][0]["type"] == "reminder" and partial["items"][0]["at_ts"] is None
 
     saved = client.post("/api/desk/quick/save", headers=bearer,
                         json={"type": "reminder", "text": "Позвонить врачу", "at_ts": at, "request_id": "abcd1234"})

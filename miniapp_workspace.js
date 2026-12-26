@@ -419,7 +419,7 @@
       let path = op.method && op.method !== 'POST' ? '/api/workspace/update' : '/api/workspace/create', body;
       if (op.files) { path = '/api/workspace/attachments'; body = new FormData(); body.append('record',JSON.stringify(op.body)); op.files.forEach(file => body.append('files',file.file,file.name)); }
       else body = JSON.stringify({path:op.path,body:op.body,request_id:op.token,...(op.method && op.method!=='POST' ? {method:op.method,base:op.base} : {})});
-      const response = await nativeFetch(path,{method:'POST',headers:op.files ? {} : {'Content-Type':'application/json'},body,signal:controller.signal});
+      const response = await nativeFetch(path,{method:'POST',headers:op.files ? {} : {'Content-Type':'application/json'},body,signal:controller.signal}).finally(invalidateCoalescedReads);
       const value = await response.clone().json().catch(() => ({}));
       if (!owned()) throw Error('Пользователь изменился');
       if (response.ok && value.ok === true) {
@@ -840,13 +840,18 @@
     await transaction('readwrite',store=>entries.filter(e=>e.uid===bootUID && e.kind==='read-cache' &&
       (e.id.startsWith(prefix+'cache:/api/memes') || e.data?.record?.collection==='memes')).forEach(e=>store.delete(e.id)));
   };
-  async function saveRead(url,data) {
-    if(!owned() || readAuthBlocked || data?.unchanged || data?.record?.collection==='memes' || JSON.stringify(data).length>5000000)return;
-    await put({id:prefix+'cache:'+cacheKey(url),uid:bootUID,kind:'read-cache',data,updated:Date.now()});
+  async function saveRead(url,data,generation) {
+    const current=()=>owned()&&!readAuthBlocked&&(generation==null||generation===readGeneration);
+    if(!current() || data?.unchanged || data?.record?.collection==='memes' || JSON.stringify(data).length>5000000)return;
+    // Recheck inside the transaction: IndexedDB may itself have waited while
+    // a mutation committed and detached this older in-flight response.
+    const entry={id:prefix+'cache:'+cacheKey(url),uid:bootUID,kind:'read-cache',data,updated:Date.now()};
+    await transaction('readwrite',store=>current()?store.put(entry):undefined,false);
     const entries=(await transaction('readonly',store=>store.getAll())).filter(e=>e.uid===bootUID&&e.kind==='read-cache').sort((a,b)=>b.updated-a.updated);
     if(entries.length>80)await transaction('readwrite',store=>entries.slice(80).forEach(e=>store.delete(e.id)));
   }
-  async function readJsonOriginal(input, options, onCached) {
+  async function readJsonOriginal(input, options, onCached, generation) {
+    const current=()=>generation==null||generation===readGeneration;
     const url=new URL(input,location.href);
     if(!owned() || !cacheable(url)) { const r=await fetch(input,options);if(!r.ok)throw Error('Данные недоступны');return r.json(); }
     try {
@@ -855,41 +860,57 @@
       if(response.status===401 || response.status===403) {readAuthBlocked=true;await W.clearReadCache().catch(()=>{});const failure=Error('Открыть приложение заново для входа');failure.noCache=true;throw failure;}
       const data=await response.json();
       if(!response.ok || data?.ok===false){const failure=Error(data?.error || data?.detail || 'Данные недоступны');failure.noCache=response.status<500;throw failure;}
-      if(!readAuthBlocked)await saveRead(url,data).catch(()=>{});
-      window._offlineBar?.(null, url.pathname + url.search);return previewRead(url.pathname,data);
+      if(!readAuthBlocked&&current())await saveRead(url,data,generation).catch(()=>{});
+      if(current())window._offlineBar?.(null, url.pathname + url.search);return previewRead(url.pathname,data);
     } catch(error) {
       if(error.noCache || !owned() || readAuthBlocked)throw error;
       const saved=await transaction('readonly',store=>store.get(prefix+'cache:'+cacheKey(url))).catch(()=>null);
       if(!owned() || !saved || saved.uid!==bootUID || saved.kind!=='read-cache')throw error;
-      window._offlineBar?.(saved.updated, url.pathname + url.search);onCached?.(saved.updated);return previewRead(url.pathname,saved.data);
+      if(current()){window._offlineBar?.(saved.updated, url.pathname + url.search);onCached?.(saved.updated);}return previewRead(url.pathname,saved.data);
     }
   }
 
   // Объединяем параллельные запросы только безопасного чтения.
   // Каждый вызов получает собственную копию, а после ответа снова доступна свежая загрузка.
   const COALESCED_READS = new Set([
-    '/api/todos', '/api/notes', '/api/reminders', '/api/shop', '/api/map/places'
+    '/api/todos', '/api/notes', '/api/reminders', '/api/shop', '/api/map/places',
+    '/api/today', '/api/shared'
   ]);
   const pendingReads = new Map();
+  let readGeneration=0;
+  function invalidateCoalescedReads() {
+    // All online reads started before a write's response (or an uncertain
+    // network outcome) belong to the previous snapshot, never to its reload.
+    readGeneration++; pendingReads.clear();
+  }
   W.readJson = async function (input, options, onCached) {
     const url = new URL(input, location.href);
-    if (url.origin !== location.origin || !COALESCED_READS.has(url.pathname) ||
-        url.search || options != null || refreshing || !owned() || readAuthBlocked) {
-      // A revision-triggered refresh must validate fresh server state and never
-      // join a GET started before the remote revision changed.
-      return readJsonOriginal(input, refreshing && options == null
-        ? {cache:'no-store'} : options, onCached);
+    const eligible=url.origin===location.origin&&!url.search&&
+      (COALESCED_READS.has(url.pathname)||/^\/api\/shared\/[1-9]\d*$/.test(url.pathname))&&
+      (!options?.method||options.method.toUpperCase()==='GET')&&owned()&&!readAuthBlocked;
+    if (!eligible || options != null || refreshing) {
+      // A revision-triggered or explicitly fresh refresh must validate fresh
+      // server state and never join an older GET. Still protect its cache
+      // write/return against a local mutation occurring during that request.
+      const generation=eligible?readGeneration:undefined;
+      const data=await readJsonOriginal(input, refreshing && options == null
+        ? {cache:'no-store'} : options, onCached,generation);
+      if(eligible){
+        if(!owned()||readAuthBlocked)throw Error('Открыть приложение заново для входа');
+        if(generation!==readGeneration)return W.readJson(input,options,onCached);
+      }
+      return data;
     }
     const name = url.pathname;
     let item = pendingReads.get(name);
     if (!item) {
-      const callbacks = new Set();
+      const callbacks = new Set(), generation=readGeneration;
       const request = readJsonOriginal(input, options, timestamp => {
         callbacks.forEach(callback => {
           try { callback(timestamp); } catch (_) {}
         });
-      });
-      item = {request,callbacks};
+      },generation);
+      item = {request,callbacks,generation};
       pendingReads.set(name,item);
       const active = item;
       request.then(
@@ -898,7 +919,12 @@
       );
     }
     if (typeof onCached === 'function') item.callbacks.add(onCached);
-    return structuredClone(await item.request);
+    const data=await item.request;
+    if(!owned()||readAuthBlocked)throw Error('Открыть приложение заново для входа');
+    // An earlier GET may finish AFTER the new read. Reuse the new flight
+    // rather than return its stale result to a renderer or draft consumer.
+    if(item.generation!==readGeneration)return W.readJson(input,options,onCached);
+    return structuredClone(data);
   };
   // НП: При первом открытии наполняем офлайн-кэш после появления основного
   // НП: экрана, ограничивая фоновые запросы двумя одновременными чтениями.
@@ -1031,7 +1057,7 @@
         );
 
       if(reminderGeoEdit) {
-        const response = await nativeFetch(input,options);
+        const response = await nativeFetch(input,options).finally(invalidateCoalescedReads);
         if(response.ok &&
            (await response.clone().json().catch(()=>({}))).ok===true) {
           window.NPRecords?.summaryDrop();
@@ -1063,7 +1089,8 @@
         }
         if(navigator.onLine===false)throw Error('Для правки без связи сначала открыть запись при интернете');
       }
-      const response = await nativeFetch(input,options);
+      const request=nativeFetch(input,options);
+      const response=await (method==='GET'||method==='HEAD'?request:request.finally(invalidateCoalescedReads));
       if (root && response.ok && (await response.clone().json().catch(() => ({}))).ok === true) W.clearContext(root.id);
       if (method !== 'GET') window.NPRecords?.summaryDrop();
       if (method !== 'GET' && response.ok && (await response.clone().json().catch(() => ({}))).ok === true) W.refreshReadCache(url.pathname);

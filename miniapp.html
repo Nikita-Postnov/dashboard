@@ -2405,7 +2405,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=fb7db7b13958cc11" defer></script>
+<script src="/miniapp/records.js?v=56f723324fe026c9" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2653,7 +2653,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:fb7db7b13958cc11a6fd04b200d26eed16e2c433f5d3943df49f3078dcd3a5ca -->
+<!-- WORKSPACE-ASSETS:56f723324fe026c9970f34f1481f9dd385fe95fd1cb1906c72616e058652f0c5 -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -17909,6 +17909,9 @@ function _patchNotesDOM(container, html) {
 function renderNotes() {
   // Сначала показываем имеющиеся данные.
   _renderNotesInner();
+  // Modern note cards already received the account-scoped link summary.
+  // The text-based reminder lookup is only a fallback for older clients.
+  if (window.NPRecords) return;
 
   // Повторная отрисовка нужна только при изменении напоминаний.
   _activeRemTexts().then(function (set) {
@@ -18277,8 +18280,9 @@ async function loadTodos() {
   }
   if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.card,.empty,.rem-toolbar')) el.innerHTML = '<div class="loading">Загрузка...</div>';
   try {
-    const data = await _cachedJson('/api/todos');
-    await window.NPRecords?.loadSummary();
+    const [data] = await Promise.all([
+      _cachedJson('/api/todos'), window.NPRecords?.loadSummary()
+    ]);
     if (window.NPWorkspace?.deferRender('todos')) return;
     const todos = Array.isArray(data) ? data : (data.todos || []);
     document.getElementById('todos-count').textContent =
@@ -21353,6 +21357,25 @@ document.addEventListener('keydown', function (e) {
     e.preventDefault(); qaddGo();
   }
 });
+// Keep a known date or clock visible, without inventing the missing half.
+function _qaReminderSchedule(it, i, disabled) {
+  if (it.known_date !== undefined || it.known_time !== undefined) {
+    return '<div class="qadd-destination"><label for="qa-date-' + i + '">Дата напоминания</label>' +
+      '<input type="date" id="qa-date-' + i + '"' + disabled + ' value="' + escHtml(it.known_date || '') + '" onchange="_qaSetSchedule(' + i + ',\'known_date\',this.value)">' +
+      '<label for="qa-clock-' + i + '">Время напоминания</label><input type="time" id="qa-clock-' + i + '"' + disabled +
+      ' value="' + escHtml(it.known_time || '') + '" onchange="_qaSetSchedule(' + i + ',\'known_time\',this.value)"></div>';
+  }
+  return '<input type="datetime-local" aria-label="Дата и время напоминания"' + disabled +
+    ' value="' + escHtml(it.when || '') + '" onchange="_qaSet(' + i + ',\'when\',this.value)">';
+}
+window._qaSetSchedule = function (i, key, value) {
+  var item = _qaItems[i];
+  if (!item || item.type !== 'reminder' || item.recurrence || document.getElementById('qadd-go').disabled ||
+      ['known_date','known_time'].indexOf(key) < 0) return;
+  item[key] = value || '';
+  var day = item.known_date || '', clock = item.known_time || '';
+  _qaSet(i, 'when', /^\d{4}-\d{2}-\d{2}$/.test(day) && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(clock) ? day + 'T' + clock : '');
+};
 function _qaRender() {
   _qaGuardOwner();
   window.NPWorkspace?.scheduleFiles();
@@ -21395,14 +21418,16 @@ function _qaRender() {
       (['note', 'todo', 'reminder'].indexOf(it.type) >= 0 ? '<div class="qadd-destination"><button type="button"' + disabled + ' onclick="document.getElementById(\'qa-files-' + i + '\').click()">📎 Добавить файлы</button>' +
         '<input id="qa-files-' + i + '" type="file" multiple style="display:none"' + disabled + ' onchange="_qaChooseFiles(this,' + i + ')"></div>' : '') +
       (it.files && it.files.length ? _draftFilesMarkup(it.files, '_qaRemoveFile.bind(null,' + i + ')') + '<div class="qadd-note">Файлы сохранятся вместе с этой записью</div>' : '') +
-      (it.type === 'reminder' ? (it.recurrence ? (window.NPQuickRecurring?.markup(it,i,disabled)||'Обнови MiniApp') : '<input type="datetime-local"' + disabled + ' value="' + escHtml(it.when || '') + '" onchange="_qaSet(' + i + ',\'when\',this.value)">') : '') +
+      (it.type === 'reminder' ? (it.recurrence ? (window.NPQuickRecurring?.markup(it,i,disabled)||'Обнови MiniApp') : _qaReminderSchedule(it,i,disabled)) : '') +
       (it.type === 'expense' ? '<div class="qadd-exp"><input inputmode="decimal" placeholder="Сумма, ₽" value="' + escHtml(it.amount == null ? '' : String(it.amount).replace('.', ',')) +
         '"' + disabled + ' oninput="_qaSet(' + i + ',\'amount\',this.value,1)"><select' + disabled + ' onchange="_qaSet(' + i + ',\'category\',this.value,1)">' +
         (typeof _expCatOpts === 'function' ? _expCatOpts(it.category || 'other') : '') + '</select></div>' : '') +
       (it.err ? '<div class="err">' + escHtml(it.err) + '</div>' : '') +
       (it.needs_review
-        ? '<div class="qadd-note" role="status">⚠️ ИИ предлагает проверить: ' +
+        ? '<div class="qadd-note" role="status">⚠️ Проверь: ' +
           escHtml(it.review_reason || 'Команду можно понять по-разному') + '</div>' +
+          (!it.schedule_only ? '<label class="qadd-note"><input type="checkbox" id="qa-review-' + i + '"' + disabled + (it.review_confirmed ? ' checked' : '') +
+            ' onchange="_qaSet(' + i + ',\'review_confirmed\',this.checked,1)"> Тип и текст проверены</label>' : '') +
           (Array.isArray(it.alternatives) ? it.alternatives.filter(function (type) {
             return Object.prototype.hasOwnProperty.call(_QA_T, type) && type !== it.type;
           }).map(function (type) {
@@ -21450,9 +21475,15 @@ window._qaConfirmShared = function (index, checked) {
 window._qaSet = function (i, k, v, quiet) {
   var it = _qaItems[i]; if (!it || document.getElementById('qadd-go').disabled) return;
   it[k] = v; it.err = '';
+  if (k !== 'review_confirmed') {
+    it.review_confirmed = false;
+    var review = document.getElementById('qa-review-' + i);
+    if (review) review.checked = false;
+  }
   if (k === 'type') {
     delete it.needs_review; delete it.review_reason; delete it.alternatives;
-    if(v!=='reminder') delete it.recurrence;
+    delete it.schedule_only;
+    if(v!=='reminder') { delete it.recurrence; delete it.known_date; delete it.known_time; it.when=null; it.at_ts=null; }
   }
   if (it.shared_title !== undefined &&
       (k === 'type' || k === 'text' || k === 'shared_id')) {
@@ -21464,6 +21495,9 @@ window._qaSet = function (i, k, v, quiet) {
     var confirmation = document.getElementById('qa-confirm-' + i); if (confirmation) confirmation.checked = false;
   }
   if (k === 'note_id' || k === 'type') { it.target_sequence = (it.target_sequence || 0) + 1; it.target_loading = false; }
+  if (k === 'when' && v && it.schedule_only) {
+    delete it.needs_review; delete it.review_reason; delete it.schedule_only;
+  }
   if (k === 'when') it.at_ts = null;                     // время правили руками — пересчитаем на сервере
   if (!quiet || k === 'note_id') _qaRender();
   if (k === 'type' && v === 'shared' && !_qaSharedLists) return _qaLoadShared();
@@ -21559,7 +21593,7 @@ window.qaddGo = async function (options) {
     if (_qaAssistantMode && !_qaFiles.length) {
       toast('Не удалось подготовить команду. Записи не изменены.');
     } else {
-      _qaItems = [{type:'note',text:text,files:_qaFiles}]; _qaFiles = []; window._qaNoAi = true; toast('Нет связи. Выбрать раздел вручную');
+      _qaItems = [{type:'note',text:text,files:_qaFiles,needs_review:true,review_reason:'Нет связи. Выбери тип и проверь текст перед сохранением.'}]; _qaFiles = []; window._qaNoAi = true; toast('Нет связи. Выбрать раздел вручную');
     }
   }
   finally { _qaBusy(false); _qaRender(); _qaRevealResult(); }
@@ -21656,6 +21690,7 @@ async function _qaSave() {
   for (var i = 0; i < _qaItems.length; i++) {
     var it = _qaItems[i], text = (it.text || '').trim();
     try {
+      if (it.needs_review && !it.schedule_only && !it.review_confirmed) throw new Error('Проверь и подтверди тип и текст записи');
       if (it.type === 'colleague' && !text) throw new Error('Укажи имя коллеги');
       if (!text && !(it.files && it.files.length)) throw new Error('Добавить текст или вложение');
       if (it.type === 'reminder' && it.recurrence) await window.NPQuickRecurring.save(it,text);
@@ -22409,7 +22444,7 @@ window.wdOwnSave = async function () {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    vault: {url:'/miniapp/vault-tools.js?v=fb7db7b13958cc11',tab:'vault',label:'Пароли',
+    vault: {url:'/miniapp/vault-tools.js?v=56f723324fe026c9',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry) {

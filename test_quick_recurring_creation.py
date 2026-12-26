@@ -83,3 +83,23 @@ def test_missing_or_invalid_schedule_does_not_write(cl,body):
     assert not result["ok"]
     with sqlite3.connect(cl.db) as c:
         assert c.execute("SELECT COUNT(*) FROM reminders").fetchone()[0]==0
+
+
+@pytest.mark.parametrize("phrase,expected",[
+    ("Напомни по понедельникам в 9 проверить", {"kind":"weekly","weekday":0,"hhmm":"09:00"}),
+    ("Напомни записаться каждый месяц", {"kind":"monthly","day":None,"hhmm":None}),
+    ("Напомни проверить ежедневно в 8 часов утра", {"kind":"daily","hhmm":"08:00"}),
+])
+def test_spoken_recurrence_variants(phrase,expected):
+    assert q.parse(phrase)["recurrence"]==expected
+
+
+@pytest.mark.parametrize("phrase",[
+    "Напомни по понедельникам и средам в 9 проверить",
+    "Напомни каждый день в 9 и в 18 проверить",
+    "Напомни каждые два дня проверить",
+    "По выходным напомни проверить",
+])
+def test_complex_repeat_never_downgraded(phrase):
+    with pytest.raises(ValueError):
+        q.parse(phrase)

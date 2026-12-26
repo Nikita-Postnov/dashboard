@@ -158,6 +158,31 @@ const fs = require('node:fs');
     assert.equal(await layout.evaluate(()=>document.activeElement===document.querySelector('#qadd-examples summary')),true);
     await layout.keyboard.press('Shift+Tab');
     assert.equal(await layout.evaluate(()=>document.activeElement.id),'qadd-go');
+    // Actual QuickAdd schedule markup preserves the known date without
+    // prefilling a clock and combines the fields only after explicit input.
+    const scheduleSetStart=source.indexOf('window._qaSet = function (i, k, v, quiet)');
+    const scheduleSetEnd=source.indexOf('window._qaDel =',scheduleSetStart);
+    assert.ok(scheduleSetStart>=0&&scheduleSetEnd>scheduleSetStart);
+    await layout.evaluate(code=>{
+      window.escHtml=v=>String(v).replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+      window._qaItems=[{type:'reminder',text:'Позвонить',known_date:'2027-01-03',when:null,at_ts:null,needs_review:true,schedule_only:true,review_reason:'Укажи время'}];
+      window._qaRender=()=>document.getElementById('qadd-items').innerHTML='<div class="qadd-it">'+window._qaReminderSchedule(window._qaItems[0],0,'')+'</div>';
+      window.eval(code);window._qaRender();
+    },source.slice(scheduleSetStart,scheduleSetEnd));
+    for(const width of [320,360,400,768]){
+      await layout.setViewportSize({width,height:800});
+      assert.equal(await layout.getByLabel('Дата напоминания',{exact:true}).inputValue(),'2027-01-03');
+      assert.equal(await layout.getByLabel('Время напоминания',{exact:true}).inputValue(),'');
+      const geometry=await layout.evaluate(()=>[document.getElementById('qa-date-0'),document.getElementById('qa-clock-0')].every(n=>{const r=n.getBoundingClientRect();return r.width>0&&r.left>=0&&r.right<=innerWidth+1;}));
+      assert.ok(geometry,'partial schedule overflow at '+width);
+    }
+    await layout.setViewportSize({width:360,height:800});
+    if(process.env.NPCORE_SMART_INPUT_SCREENSHOT)await layout.locator('#qadd-items').screenshot({path:process.env.NPCORE_SMART_INPUT_SCREENSHOT});
+    await layout.getByLabel('Время напоминания',{exact:true}).fill('15:30');
+    await layout.getByLabel('Время напоминания',{exact:true}).dispatchEvent('change');
+    assert.equal(await layout.evaluate(()=>window._qaItems[0].when),'2027-01-03T15:30');
+    assert.equal(await layout.evaluate(()=>window._qaItems[0].at_ts),null);
+    assert.equal(await layout.evaluate(()=>Boolean(window._qaItems[0].needs_review)),false);
     // The three manual editors use their actual markup, including the
     // generated recurrence form and fullscreen note mode.
     const manualStart=source.indexOf('const _REC_WD =');
