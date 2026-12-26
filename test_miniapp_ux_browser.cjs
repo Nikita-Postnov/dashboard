@@ -409,6 +409,51 @@ const fs = require('node:fs');
     await layout.getByRole('button',{name:'🗑 Удалить заметку'}).click();
     assert.equal(await layout.evaluate(()=>window.recordMenuCalls.length),6);
     await layout.evaluate(()=>{document.getElementById('notes-list').style.display='none';document.getElementById('reminders-list').style.display='none';window.currentTab='todos';});
+    // Long note/task previews must stop between complete lines, even
+    // with an enlarged serif system font and mixed Markdown inline runs.
+    const clampStart=source.indexOf('function _collapsibleText(');
+    const clampEnd=source.indexOf('// Чекбоксы-подзадачи:',clampStart);
+    assert.ok(clampStart>=0&&clampEnd>clampStart);
+    await layout.evaluate(code=>{
+      window.eval(code);
+      const noteHost=document.getElementById('notes-list'),taskHost=document.getElementById('todos-list');
+      const text=['<b>Первая строка</b>','Вторая строка','<i>Третья строка</i>','Четвёртая 🔧','<code>Пятая строка</code>','Шестая строка','Седьмая строка','Восьмая строка'].map((line,i)=>'<span data-clamp-line="'+i+'">'+line+'</span>').join('\n');
+      for(const [host,id] of [[noteHost,'clamp-note'],[taskHost,'clamp-task']]){
+        host.innerHTML='<div class="card" id="'+id+'">'+window._collapsibleText(text,400)+'</div>';
+        host.style.display='none';
+      }
+      window.showClampDemo=kind=>{noteHost.style.display=kind==='note'?'':'none';taskHost.style.display=kind==='task'?'':'none';};
+    },source.slice(clampStart,clampEnd));
+    for(const kind of ['note','task']){
+      await layout.evaluate(kind=>window.showClampDemo(kind),kind);
+      const card=layout.locator('#clamp-'+kind),textBlock=card.locator('.record-text');
+      for(const width of [320,360,400,768]){
+        await layout.setViewportSize({width,height:800});
+        for(const [family,size] of [['Arial',15],['Georgia, serif',21],['Georgia, serif',26]]){
+          await textBlock.evaluate((n,[family,size])=>{n.style.setProperty('font-family',family,'important');n.style.setProperty('font-size',size+'px','important');},[family,size]);
+          const measure=()=>textBlock.evaluate(n=>{
+            const b=n.getBoundingClientRect(),lineHeight=parseFloat(getComputedStyle(n).lineHeight);
+            const rects=[...n.querySelectorAll('[data-clamp-line]')].map(e=>{const r=document.createRange();r.selectNodeContents(e);return Array.from(r.getClientRects()).filter(x=>x.width>0&&x.height>0).map(x=>({top:x.top,bottom:x.bottom}));});
+            return {height:b.height,lineHeight,fullyVisible:rects.map(rs=>rs.length>0&&rs.every(r=>r.top>=b.top-1&&r.bottom<=b.bottom+1)),partial:rects.flat().some(r=>r.top<b.bottom-1&&r.bottom>b.bottom+1)};
+          });
+          let actual=await measure();
+          assert.equal(actual.partial,false,kind+' partial line '+width+' '+family+' '+size+' '+JSON.stringify(actual));
+          assert.ok(Math.abs(actual.height-5*actual.lineHeight)<2,JSON.stringify(actual));
+          assert.deepEqual(actual.fullyVisible.slice(0,5),[true,true,true,true,true]);
+          await card.getByText('▾ Показать полностью',{exact:true}).click();
+          actual=await measure();
+          assert.ok(actual.fullyVisible.every(Boolean),'expanded text remains complete');
+          await card.getByText('▴ Свернуть',{exact:true}).click();
+          actual=await measure();assert.equal(actual.partial,false);assert.ok(Math.abs(actual.height-5*actual.lineHeight)<2);
+        }
+      }
+      await layout.setViewportSize({width:360,height:800});
+      await textBlock.evaluate(n=>{n.style.display='block';n.style.webkitLineClamp='unset';n.style.maxHeight='7.5em';});
+      assert.ok(await textBlock.evaluate(n=>Math.abs(n.getBoundingClientRect().height-5*parseFloat(getComputedStyle(n).lineHeight))<2),'legacy fallback uses complete lines');
+      await textBlock.evaluate(n=>{n.style.display='';n.style.webkitLineClamp='';n.style.maxHeight='';});
+      if(kind==='note'&&process.env.NPCORE_CLAMP_SCREENSHOT)await card.screenshot({path:process.env.NPCORE_CLAMP_SCREENSHOT});
+    }
+    await layout.evaluate(()=>{document.getElementById('notes-list').style.display='none';document.getElementById('todos-list').style.display='none';window.currentTab='todos';});
     // On narrow screens the old negative-bottom selection offset could
     // expose a wrapped action button even when selection was inactive.
     await layout.evaluate(()=>{
