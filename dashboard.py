@@ -4041,7 +4041,11 @@ async def api_shared_item(item_id: int, body: dict, request: Request = None):
         ok, result = await _shared_call(S.set_quantity, item_id, uid, body.get('quantity'), body.get('unit'), body.get('version'))
         return {'ok': True, **result} if ok else JSONResponse(result, status_code=409 if result.get('conflict') else 422)
     if "done" in body:
-        ok, r = await _shared_call(S.set_done, item_id, uid, bool(body.get("done")))
+        v = body.get("version")
+        if type(body["done"]) is not bool or (v is not None and (type(v) is not int or v < 1)):
+            return JSONResponse({"ok": False, "error": "Неверная отметка или версия пункта"}, status_code=422)
+        args = (item_id, uid, body["done"]) if v is None else (item_id, uid, body["done"], v)
+        ok, r = await _shared_call(S.set_done, *args)
         return {"ok": True, **r} if ok else r
     if "text" in body:
         v = body.get("version")

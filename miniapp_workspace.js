@@ -963,9 +963,9 @@
     try {
       const response=await window.fetch(input,options);
       if(!owned())throw Error('Пользователь изменился');
-      if(response.status===401 || response.status===403) {readAuthBlocked=true;await W.clearReadCache().catch(()=>{});const failure=Error('Открыть приложение заново для входа');failure.noCache=true;throw failure;}
+      if(response.status===401 || response.status===403) {readAuthBlocked=true;await W.clearReadCache().catch(()=>{});const failure=Error('Открыть приложение заново для входа');failure.noCache=true;failure.status=response.status;throw failure;}
       const data=await response.json();
-      if(!response.ok || data?.ok===false){const failure=Error(data?.error || data?.detail || 'Данные недоступны');failure.noCache=response.status<500;throw failure;}
+      if(!response.ok || data?.ok===false){const failure=Error(data?.error || data?.detail || 'Данные недоступны');failure.noCache=response.status<500;failure.status=response.status;throw failure;}
       if(!readAuthBlocked&&current())await saveRead(url,data,generation).catch(()=>{});
       if(current())window._offlineBar?.(null, url.pathname + url.search);return previewRead(url.pathname,data);
     } catch(error) {
@@ -1207,7 +1207,7 @@
       if(body && updatePath(url.pathname,method)) {
         const base=await mutationBase(url.pathname);
         if(base){
-          if(/^\/api\/shared\/items\//.test(url.pathname) && 'quantity' in body && Number.isInteger(body.version))base.version=body.version;
+          if(/^\/api\/shared\/items\//.test(url.pathname) && Number.isInteger(body.version))base.version=body.version;
           if(typeof body.expected_text==='string')base.text=body.expected_text;
           if(Number.isSafeInteger(body.expected_next_run_utc_ts) && url.pathname.startsWith('/api/reminders/'))base.next_run_utc_ts=body.expected_next_run_utc_ts;
           if(Array.isArray(body.expected_tags))base.tags=body.expected_tags;

@@ -8,8 +8,8 @@ test('a lost upload response keeps the file and retries the same nonce; no mark 
 const html=fs.readFileSync(__dirname+'/miniapp.html','utf8');
 test('shared purchase and task creation expose a photo picker before saving',()=>{
  assert.match(html,/id="sh-add-photo" onclick="NPSharedImages\.chooseNewPhoto\(\)"/);
- assert.match(html,/window\.NPSharedImages\.beforeCreate\(_shOpen,v\)/);
- assert.match(html,/window\.NPSharedImages\.afterCreate\(_shOpen,d\)/);
+ assert.match(html,/window\.NPSharedImages\.beforeCreate\(listId,v\)/);
+ assert.match(html,/window\.NPSharedImages\.afterCreate\(listId,d\)/);
  assert.match(html,/d\.kind === 'todo' \? 'Записать, что сделать/);
  assert.match(html,/data-sh-image-item/);
 });
