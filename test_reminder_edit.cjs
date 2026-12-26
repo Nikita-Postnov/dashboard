@@ -9,6 +9,7 @@ const saveEnd=html.indexOf('async function toggleRemTemplate',saveStart);
 assert.ok(editStart>=0 && editEnd>editStart && saveStart>editEnd && saveEnd>saveStart);
 const editSource=html.slice(editStart,editEnd);
 const saveSource=html.slice(saveStart,saveEnd);
+const closeSource=html.slice(html.indexOf('function closeModal() {')>=0?html.indexOf('function closeModal() {'):html.indexOf('function closeModal(saved) {'),html.indexOf('// cal2 widget'));
 function fixture(record={id:17,text:"Аня &quot;завтра\" O'Connor <tag>",datetime_local:'2026-11-03T14:05',geo_lat:55.7,geo_lon:37.5,geo_radius_m:300,geo_place_name:'Дом'},reply={ok:true}) {
   const ids=['modal-title','rem-link-caption','rem-text','rem-datetime','rem-datetime2','rem-time2-box','rem-add-time-btn','rem-geo-enabled','rem-geo-coords','rem-geo-radius','rem-geo-name','rem-geo-fields','rem-attach-sec','rem-attach-list','modal-save','rem-dow'];
   const controls=ids.map(id=>{
@@ -22,11 +23,12 @@ function fixture(record={id:17,text:"Аня &quot;завтра\" O'Connor <tag>"
   w._updateRemDow=()=>{};w._syncCalFromInput=()=>{};
   w._localNowDatetime=()=> '2026-11-03T12:00';w.remRenderAttach=()=>{};
   w.toast=x=>toasts.push(x);
-  w.closeModal=()=>{w.document.getElementById('modal-overlay').classList.remove('show');};
+  w._stShow=()=>{};
+  w.eval(closeSource);
   w.loadReminders=()=>{};
   w.fetch=async(url,options={})=>{
     requests.push({url,options});
-    const result=typeof reply==='function'?reply(requests.length):reply;
+    const result=await (typeof reply==='function'?reply(requests.length):reply);
     return {ok:result.status?result.status<400:true,status:result.status||200,
       json:async()=>result};
   };
@@ -114,4 +116,28 @@ test('повторное сохранение до ответа не созда�
    assert.equal(f.requests.length,1);
    assert.equal(f.w.document.getElementById('modal-save').disabled,false);
  }finally{f.close();}
+});
+
+test('во время сохранения нельзя закрыть, заменить запись или изменить второе время',async()=>{
+ let resolve;const pending=new Promise(r=>resolve=r);
+ const f=fixture(undefined,()=>pending);
+ try {
+   const el=id=>f.w.document.getElementById(id);
+   f.w.openEditModal(17);
+   const request=f.w.saveReminder();
+   f.w.closeModal();
+   f.w.openCreateModal();
+   f.w.openEditModal({id:42,text:'Другая запись',datetime_local:'2026-11-03T22:00'});
+   assert.ok(el('modal-overlay').classList.contains('show'));
+   assert.equal(el('rem-text').value,f.record.text);
+   assert.equal(el('rem-text').disabled,true);
+   assert.equal(el('rem-datetime2').disabled,true);
+   resolve({ok:false,status:409,error:'Проверь изменение'});
+   await request;
+   assert.ok(el('modal-overlay').classList.contains('show'));
+   assert.equal(el('rem-text').disabled,false);
+   assert.equal(el('rem-text').value,f.record.text);
+   f.w.closeModal();
+   assert.equal(el('modal-overlay').classList.contains('show'),false);
+ } finally {f.close();}
 });

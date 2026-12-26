@@ -610,6 +610,18 @@ test('day plans: compact editor and carryover preserve draft, reminder and expli
     assert.equal(d.querySelector('.np-dayplans-reminder-hint').hidden,false);
     controls('Завтра').click();assert.equal(get('date').value,'2026-12-26');assert.equal(get('reminder-date').value,'2026-12-24');
     controls('Сегодня').click();assert.equal(get('date').value,'2026-12-25');
+    // Change the viewed day while editing, then try the existing card actions.
+    // These must not silently remove the unfinished draft.
+    w.NPDayPlans.openDate('2026-12-24');await settle();
+    const card=[...d.querySelectorAll('.np-dayplans-card')].find(x=>x.textContent.includes('Незавершённый план'));
+    assert.ok(card);
+    for(const action of ['Выполнено','Удалить']){
+      [...card.querySelectorAll('button')].find(x=>x.textContent===action).click();
+      assert.equal(form().hidden,false);
+      assert.equal(get('title').value,'Незавершённый план');
+      assert.match(d.querySelector('.np-dayplans-status').textContent,/Сначала сохрани/);
+    }
+    w.NPDayPlans.openDate('2026-12-25');await settle();
     assert.equal(requests.filter(x=>x.method!=='GET').length,0);
     submit();await settle();
     assert.match(d.querySelector('.np-dayplans-status').textContent,/изменён на другом устройстве/);

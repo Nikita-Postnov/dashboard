@@ -2422,7 +2422,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=ccd1c78a63e2c492" defer></script>
+<script src="/miniapp/records.js?v=c846eb7ba74dfcae" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2670,7 +2670,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:ccd1c78a63e2c492998b96481796a70d6edd69cb4a272b0207a371efcf8e2783 -->
+<!-- WORKSPACE-ASSETS:c846eb7ba74dfcae20b7ceb5e48fbe2f3947748cdc4c8d4dcc22bbfe461086f3 -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -15828,6 +15828,8 @@ function _calRender(){
   host.innerHTML='<button type="button" class="sys-btn np-rem-datetime-trigger" data-np-datetime-trigger="rem-datetime" aria-haspopup="dialog" aria-label="Выбрать дату и время напоминания" style="width:100%;min-height:44px;">'+label+'</button>';
 }
 function openCreateModal() {
+  if (document.getElementById('modal-save')?.disabled) return;
+  window.NPWorkspace?.snapshot?.(document.getElementById('modal-overlay'));
   window.NPRecords?.clearReminderLink();
   editingRemId = null;
   window._remNewClear?.();
@@ -15865,6 +15867,7 @@ function openCreateModal() {
 }
 
 function openEditModal(r) {
+  if (document.getElementById('modal-save')?.disabled) return;
   //НП: Не передаём текст напоминания в HTML-обработчик: специальные символы не должны ломать редактирование.
   if (typeof r !== 'object' || r === null) {
     r = (window._remsCache || []).find(item => String(item.id) === String(r));
@@ -15873,6 +15876,7 @@ function openEditModal(r) {
     toast('Не удалось открыть напоминание. Обнови список и повтори.');
     return;
   }
+  window.NPWorkspace?.snapshot?.(document.getElementById('modal-overlay'));
   window.NPRecords?.clearReminderLink();
   editingRemId = Number(r.id);
   window.NPRecordQuick?.remember('reminder',editingRemId);
@@ -16147,7 +16151,9 @@ window.remDeleteAttach = async function(attId) {
   } catch (e) { toast('\u041e\u0448\u0438\u0431\u043a\u0430'); }
 };
 
-function closeModal() {
+function closeModal(saved) {
+  if (document.getElementById('modal-save')?.disabled && saved !== true) return;
+  if (saved !== true) window.NPWorkspace?.snapshot?.(document.getElementById('modal-overlay'));
   window._remNewClear?.();
   document.getElementById('modal-overlay').classList.remove('show');
   if (window._stShow) window._stShow();
@@ -16235,6 +16241,8 @@ function _updateRemDow2(){
   out.textContent = (typeof _fmtRemDow === "function") ? _fmtRemDow(inp.value) : "";
 }
 async function saveReminder() {
+  const saveButton=document.getElementById('modal-save');
+  if (saveButton?.disabled) return;
   if (typeof _remSmartApply === 'function' && !_remSmartApply()) return;
   const text = document.getElementById('rem-text').value.trim();
   const dt = document.getElementById('rem-datetime').value;
@@ -16248,9 +16256,10 @@ async function saveReminder() {
     toast('Для напоминания с файлами пока отключи геопривязку');
     return;
   }
-  const saveButton=document.getElementById('modal-save');
-  if (saveButton?.disabled) return;
-  if (saveButton) saveButton.disabled=true;
+  // Keep the editor and all values stable until both requests finish.
+  const controls=Array.from(document.querySelectorAll('#modal-overlay input,#modal-overlay textarea,#modal-overlay select,#modal-overlay button'));
+  const previousDisabled=controls.map(control=>control.disabled);
+  controls.forEach(control=>control.disabled=true);
   try {
     let res;
     if (editingRemId) {
@@ -16341,7 +16350,7 @@ async function saveReminder() {
       } else {
         toast(_created2 ? '✅ Создано (2 шт.)' : '✅ Создано');
       }
-      closeModal();
+      closeModal(true);
       loadReminders();
     } else {
       toast('Ошибка: ' + (j.error || 'unknown'));
@@ -16349,7 +16358,7 @@ async function saveReminder() {
   } catch (e) {
     toast('Не удалось сохранить: ' + (e.message || 'ошибка сети'));
   } finally {
-    if (saveButton) saveButton.disabled=false;
+    controls.forEach((control,i)=>control.disabled=previousDisabled[i]);
   }
 }
 
@@ -18109,6 +18118,7 @@ async function delNote(id) {
 
 function editNote(id) {
   if (window._qcSaving || window._qcAttachBusy || window._voiceBusy || (window._mediaRec && window._mediaRec.state === 'recording')) return;
+  window.NPWorkspace?.snapshot?.(document.getElementById('qc-overlay'));
   if (window._qcCaptureDraft) window._qcCaptureDraft();
   const notes = (window._notesCache || []).concat(window.NPMemes?.items || []);
   const note = notes.find(x => x.id === id);
@@ -18155,6 +18165,7 @@ window._qcResetFs = function () {
 
 function editTodo(id, options) {
   if (window._qcSaving || window._qcAttachBusy || window._voiceBusy || (window._mediaRec && window._mediaRec.state === 'recording')) return;
+  window.NPWorkspace?.snapshot?.(document.getElementById('qc-overlay'));
   if (window._qcCaptureDraft) window._qcCaptureDraft();
   const todos = window._todosCache || [];
   const todo = todos.find(x => x.id === id);
@@ -19405,6 +19416,7 @@ window._qcSetBusy = function (busy) {
   }
   function qcOpen(mode, options) {
     if (window._qcSaving || window._qcAttachBusy || window._voiceBusy || (window._mediaRec && window._mediaRec.state === 'recording')) return;
+    window.NPWorkspace?.snapshot?.(document.getElementById('qc-overlay'));
     window._qcCaptureDraft();
     window._qcMode = mode;
     window._qcEditNoteId = null;
@@ -19434,9 +19446,10 @@ window._qcSetBusy = function (busy) {
     if (!options || options.focus !== false) _focusField('qc-text');
   }
   window.qcOpen = qcOpen;
-  window.qcClose = function() {
+  window.qcClose = function(saved) {
     if (window._qcSaving || window._qcAttachBusy || window._voiceBusy || (window._mediaRec && window._mediaRec.state === 'recording')) return;
     document.getElementById('qc-list')._listsRequest = null;
+    if (saved !== true) window.NPWorkspace?.snapshot?.(document.getElementById('qc-overlay'));
     window._qcCaptureDraft();
     if(window._qcResetFs)window._qcResetFs(); document.getElementById('qc-overlay').classList.remove('show');
     if (window._stShow) window._stShow();
@@ -19781,7 +19794,7 @@ window._qcSetBusy = function (busy) {
         window._qcSetBusy(true);
         await _draftCreateRecord(record, draft.files);
         var mode = window._qcMode;
-        window._qcDiscardDraft(); window._qcSetBusy(false); qcClose(); toast('Создано');
+        window._qcDiscardDraft(); window._qcSetBusy(false); qcClose(true); toast('Создано');
         if (mode === 'meme') loadMemes(); else if (mode === 'note') loadNotes(); else loadTodos();
       } catch (failure) { toast(failure.message || 'Нет связи. Повтори сохранение этого черновика'); }
       finally { window._qcSetBusy(false); }
@@ -19800,8 +19813,8 @@ window._qcSetBusy = function (busy) {
               body: JSON.stringify({ text, tags })
             });
             const d = await r.json();
-            if (d.ok) { if (typeof toast === 'function') toast('Сохранено'); window._qcSetBusy(false); window._freshNoteId = null; var _editedMeme = window._qcMode === 'meme'; qcClose(); if (_editedMeme) loadMemes(); else loadNotes(); }
-            else { if (typeof toast === 'function') toast('Ошибка: ' + (d.error || '?')); }
+            if (r.ok && d.ok) { if (typeof toast === 'function') toast('Сохранено'); window._qcSetBusy(false); window._freshNoteId = null; var _editedMeme = window._qcMode === 'meme'; qcClose(true); if (_editedMeme) loadMemes(); else loadNotes(); }
+            else { if (typeof toast === 'function') toast('Ошибка: ' + (d.error || d.detail || 'сервер не подтвердил сохранение')); }
           } catch (e) { if (typeof toast === 'function') toast('Ошибка: ' + e.message); }
           return;
         }
@@ -19824,8 +19837,8 @@ window._qcSetBusy = function (busy) {
               body: JSON.stringify(Object.assign({ text, list }, window.NPRecords?.taskFields()))
             });
             const d = await r.json();
-            if (d.ok) { if (typeof toast === 'function') toast('Сохранено'); window._qcSetBusy(false); qcClose(); loadTodos(); }
-            else { if (typeof toast === 'function') toast('Ошибка: ' + (d.error || '?')); }
+            if (r.ok && d.ok) { if (typeof toast === 'function') toast('Сохранено'); window._qcSetBusy(false); qcClose(true); loadTodos(); }
+            else { if (typeof toast === 'function') toast('Ошибка: ' + (d.error || d.detail || 'сервер не подтвердил сохранение')); }
           } catch (e) { if (typeof toast === 'function') toast('Ошибка: ' + e.message); }
           return;
         }
@@ -19838,19 +19851,19 @@ window._qcSetBusy = function (busy) {
           body: JSON.stringify(body)
         });
         const data = await r.json();
-        if (data.ok) {
+        if (r.ok && data.ok) {
           window._qcDiscardDraft();
           window._qcSetBusy(false);
           if (typeof toast === 'function') toast('Создано');
           // Режим запоминаем ДО qcClose(): он обнуляет _qcMode, и проверка
           // ниже уходила в else — после создания заметки грузились задачи.
           var _wasNote = (window._qcMode === 'note'), _wasMeme = (window._qcMode === 'meme');
-          qcClose();
+          qcClose(true);
           if (_wasMeme) loadMemes();
           else if (_wasNote) { if (typeof loadNotes === 'function') loadNotes(); }
           else { if (typeof loadTodos === 'function') loadTodos(); }
         } else {
-          if (typeof toast === 'function') toast('Ошибка: ' + (data.error || '?'));
+          if (typeof toast === 'function') toast('Ошибка: ' + (data.error || data.detail || 'сервер не подтвердил сохранение'));
         }
       } catch (e) {
         if (typeof toast === 'function') toast('Ошибка: ' + e.message);
@@ -20259,6 +20272,7 @@ async function _postConvertRecurring(fromType,id,rec){
 
 // мост: из модалки Напоминания открыть повторяющееся
 function closeRemModalToRecurring() {
+  if (document.getElementById('modal-save')?.disabled) return;
   var _link = window.NPRecords?.reminderLink();
   var _t = '';
   try { _t = (document.getElementById('rem-text').value || '').trim(); } catch (e) {}
@@ -22518,7 +22532,7 @@ window.wdOwnSave = async function () {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    vault: {url:'/miniapp/vault-tools.js?v=ccd1c78a63e2c492',tab:'vault',label:'Пароли',
+    vault: {url:'/miniapp/vault-tools.js?v=c846eb7ba74dfcae',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry) {

@@ -274,7 +274,7 @@
     if (root.id === 'shared-group-sheet') all[id].groupIntent = root._groupIntent;
     try { write('drafts',all); } catch (_) {} badge();
   };
-  W.formOpened = function (id) { const root = $(id); if (root) { window.hideFabPopover?.(); root._workspaceContext = null; root._workspaceField = null; root._workspaceTextEdited = false; activate(root); } };
+  W.formOpened = function (id) { const root = $(id); if (root) { window.hideFabPopover?.(); root.querySelector('[data-restore-draft]')?.remove(); root._workspaceContext = null; root._workspaceField = null; root._workspaceTextEdited = false; activate(root); } };
   W.saveColleagueImport = function (data) {
     const all = W.drafts();
     if (!data.items.length && !data.recognitionJob) {if(all['colleague-import-sheet']?.importData?.recognitionJob){delete all['colleague-import-sheet'];write('drafts',all);badge();}return;}
@@ -440,12 +440,23 @@
     finally { clearTimeout(timeout); }
   }
   function queued(op) { lastQueued = Date.now(); return new Response(JSON.stringify({ok:true,queued:true,id:null,request_id:op.token,items:[]}),{status:202,headers:{'Content-Type':'application/json'}}); }
+  // A background record mutation must not inherit another editor's baseline
+  // or acknowledge its draft. Match the exact endpoint and record.
+  function matchingEdit(root,path) {
+    if (!visible(root)) return false;
+    const match=/^\/api\/(notes|todos|reminders)\/([1-9]\d*)$/.exec(path);
+    if (!match) return false;
+    const [,kind,id]=match;
+    if (kind==='reminders') return root.id==='modal-overlay' && String(typeof editingRemId!=='undefined' && editingRemId)===id;
+    if (root.id!=='qc-overlay') return false;
+    return kind==='notes' ? String(window._qcEditNoteId)===id : String(window._qcEditTodoId)===id;
+  }
   async function enqueueOnce(path,body,files,method,base) {
     if (!owned()) throw Error('Открыть Mini App заново');
     W.captureAll(); await W.persistFiles();
     const contexts = {'/api/notes':['qadd-ov','qc-overlay','inbox-list','notes-list','qa-list','dev-list'],'/api/todos':['qadd-ov','qc-overlay','todos-list'],'/api/reminders':['qadd-ov','modal-overlay'],'/api/shop':['qadd-ov','shop-list'],'/api/expenses':['qadd-ov','exp-overlay','expenses-list'],'/api/subs':['subs-overlay','subs-list'],'/api/birthdays':['bday-overlay'],'/api/countdowns':['cd-box'],'/api/meters':['mtr-add-overlay'],'/api/watch':['watch-list'],'/api/words':['wd-ed-ov','words-list'],'/api/shared':['shared-list'],'/api/reminders/recurring':['qadd-ov','rec-overlay']};
     const allowed = method && method!=='POST' ? (path.startsWith('/api/shared/') ? ['shared-list'] : path.startsWith('/api/reminders/') ? ['modal-overlay'] : path.startsWith('/api/shop/') ? ['shop-edit-overlay'] : ['qc-overlay']) : path === '/api/records/with-attachments' ? ['qadd-ov','qc-overlay','modal-overlay'] : contexts[path] || (/^\/api\/shared\/\d+\/items$/.test(path) ? ['qadd-ov','shared-list'] : ['checks-list','checks2-list']);
-    const source = allowed.map(id => $(id)).find(visible);
+    const source = allowed.map(id => $(id)).find(root => visible(root) && (!(method && method!=='POST' && /^\/api\/(notes|todos|reminders)\//.test(path)) || matchingEdit(root,path)));
     const sourceContext = source?._workspaceContext, sourceFields = source ? JSON.stringify(fields(source)) : '';
     const token = files ? body.request_id : key();
     const op = {id:prefix+'op:'+token,uid:bootUID,kind:'operation',token,path,body,files,method,base,state:'waiting',created:Date.now()};
@@ -458,7 +469,7 @@
     if (uncertain) response = queued(op);
     const value = await response.clone().json().catch(() => ({}));
     if (value.ok === true) {
-      if (sourceContext && source && JSON.stringify(fields(source)) === sourceFields) await clearDraft(sourceContext);
+      if (sourceContext && source && source._workspaceContext===sourceContext && JSON.stringify(fields(source)) === sourceFields) await clearDraft(sourceContext);
     }
     await badge(); return response;
   }
@@ -1059,11 +1070,13 @@
       if (method === 'POST' && url.pathname === '/api/records/with-attachments' && options?.body instanceof FormData) {
         const body = JSON.parse(options.body.get('record')); const files = options.body.getAll('files').map(file => ({file:file.slice(0,file.size,file.type),name:file.name,type:file.type})); return enqueue(url.pathname,body,files);
       }
-      let body, root;
+      let body, root, sourceContext, sourceFields;
       if (['PUT','PATCH'].includes(method) && typeof options?.body === 'string') {
         try { body = JSON.parse(options.body); } catch (_) {}
         if (/^\/api\/(notes|todos)\/\d+$/.test(url.pathname)) root = $('qc-overlay'); else if (/^\/api\/reminders\/\d+$/.test(url.pathname)) root = $('modal-overlay');
-        if (body && visible(root)) {
+        if (!matchingEdit(root,url.pathname)) root=null;
+        if (body && root) {
+          sourceContext=root._workspaceContext;sourceFields=JSON.stringify(fields(root));
           const baseline = root._workspaceBaseline || {}, field = root.id === 'qc-overlay' ? 'qc-text' : 'rem-text';
           if (typeof baseline[field] === 'string') body.expected_text = baseline[field];
           if (url.pathname.startsWith('/api/notes/') && typeof baseline['qc-tags'] === 'string') body.expected_tags = baseline['qc-tags'].split(',').map(x => x.trim()).filter(Boolean);
@@ -1089,7 +1102,7 @@
            (await response.clone().json().catch(()=>({}))).ok===true) {
           window.NPRecords?.summaryDrop();
           W.refreshReadCache(url.pathname);
-          if(root)W.clearContext(root.id);
+          if(root && sourceContext && root._workspaceContext===sourceContext && JSON.stringify(fields(root))===sourceFields) await clearDraft(sourceContext).catch(()=>{});
         }
         return response;
       }
@@ -1111,14 +1124,13 @@
               ))
             : body;
           const result=await enqueue(url.pathname,queuedBody,undefined,method,base);
-          if(root && result.ok && (await result.clone().json()).ok)W.clearContext(root.id);
           return result;
         }
         if(navigator.onLine===false)throw Error('Для правки без связи сначала открыть запись при интернете');
       }
       const request=nativeFetch(input,options);
       const response=await (method==='GET'||method==='HEAD'?request:request.finally(invalidateCoalescedReads));
-      if (root && response.ok && (await response.clone().json().catch(() => ({}))).ok === true) W.clearContext(root.id);
+      if (root && sourceContext && root._workspaceContext===sourceContext && JSON.stringify(fields(root))===sourceFields && response.ok && (await response.clone().json().catch(() => ({}))).ok === true) await clearDraft(sourceContext).catch(()=>{});
       if (method !== 'GET') window.NPRecords?.summaryDrop();
       if (method !== 'GET' && response.ok && (await response.clone().json().catch(() => ({}))).ok === true) W.refreshReadCache(url.pathname);
       return response;
