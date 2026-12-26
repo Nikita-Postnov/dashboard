@@ -9,9 +9,10 @@ const saveEnd=html.indexOf('async function toggleRemTemplate',saveStart);
 assert.ok(editStart>=0 && editEnd>editStart && saveStart>editEnd && saveEnd>saveStart);
 const editSource=html.slice(editStart,editEnd);
 const saveSource=html.slice(saveStart,saveEnd);
+const attachmentSource=html.slice(html.indexOf('async function _uploadAttachmentBatch('),html.indexOf('window.remRenderAttach = function()'))+html.slice(html.indexOf('window.remUploadAttach = async function('),html.indexOf('function closeModal(saved)'));
 const closeSource=html.slice(html.indexOf('function closeModal() {')>=0?html.indexOf('function closeModal() {'):html.indexOf('function closeModal(saved) {'),html.indexOf('// cal2 widget'));
 function fixture(record={id:17,text:"Аня &quot;завтра\" O'Connor <tag>",datetime_local:'2026-11-03T14:05',geo_lat:55.7,geo_lon:37.5,geo_radius_m:300,geo_place_name:'Дом'},reply={ok:true}) {
-  const ids=['modal-title','rem-link-caption','rem-text','rem-datetime','rem-datetime2','rem-time2-box','rem-add-time-btn','rem-geo-enabled','rem-geo-coords','rem-geo-radius','rem-geo-name','rem-geo-fields','rem-attach-sec','rem-attach-list','modal-save','rem-dow'];
+  const ids=['modal-title','rem-link-caption','rem-text','rem-datetime','rem-datetime2','rem-time2-box','rem-add-time-btn','rem-geo-enabled','rem-geo-coords','rem-geo-radius','rem-geo-name','rem-geo-fields','rem-attach-sec','rem-attach-list','rem-attach-hint','modal-save','rem-dow'];
   const controls=ids.map(id=>{
     const type=id==='rem-text'?'textarea':id==='rem-geo-enabled'?'input':id==='rem-geo-radius'||id==='rem-datetime'||id==='rem-datetime2'?'input':id==='modal-save'?'button':'div';
     return '<'+type+' id="'+id+'"'+(id==='rem-geo-enabled'?' type="checkbox"':'')+'></'+type+'>';
@@ -34,6 +35,7 @@ function fixture(record={id:17,text:"Аня &quot;завтра\" O'Connor <tag>"
   };
   w.eval('var editingRemId=null;');
   w.eval(editSource);
+  w.eval(attachmentSource);
   w.eval(saveSource);
   return {w,record,requests,toasts,close:()=>w.close()};
 }
@@ -140,4 +142,40 @@ test('во время сохранения нельзя закрыть, заме
    f.w.closeModal();
    assert.equal(el('modal-overlay').classList.contains('show'),false);
  } finally {f.close();}
+});
+
+test('reminder attachment upload locks record and reconciles exact retry',async()=>{
+ let release;const pending=new Promise(r=>release=r);
+ const f=fixture(undefined,()=>pending);
+ try {
+   const el=id=>f.w.document.getElementById(id);
+   f.w._remsCache.push({id:42,text:'other',datetime_local:'2026-11-03T22:00',attachments:[]});
+   f.w.openEditModal(17);
+   const request=f.w.remUploadAttach({files:[new f.w.File(['a'],'file.txt')],value:'chosen'});
+   assert.equal(el('modal-save').disabled,true);
+   f.w.closeModal(); f.w.openEditModal(42); f.w.openCreateModal();
+   await f.w.saveReminder();
+   assert.equal(f.requests.length,1);
+   assert.equal(f.requests[0].url,'/api/reminders/17/attach');
+   release({ok:false,duplicate:true,attachment:{id:'aa',name:'file.txt'}});
+   await request;
+   assert.equal(f.record.attachments[0].id,'aa');
+   assert.equal(f.w._remsCache[1].attachments.length,0);
+   assert.equal(el('modal-save').disabled,false);
+   assert.equal(el('rem-text').value,f.record.text);
+   assert.match(el('rem-attach-hint').textContent,/Уже прикреплено: 1/);
+ }finally{f.close();}
+});
+test('reminder attachment deletion is bound to the original record',async()=>{
+ let release;const pending=new Promise(r=>release=r);
+ const f=fixture({id:17,text:'record',datetime_local:'2026-11-03T14:05',attachments:[{id:'aa'}]},()=>pending);
+ try{
+   f.w._remsCache.push({id:42,text:'other',datetime_local:'2026-11-03T22:00',attachments:[{id:'aa'}]});
+   f.w.confirm=()=>true;f.w.openEditModal(17);
+   const removing=f.w.remDeleteAttach('aa');f.w.openEditModal(42);
+   assert.equal(f.requests[0].url,'/api/reminders/17/attach/aa');
+   release({ok:true});await removing;
+   assert.equal(f.record.attachments.length,0);
+   assert.equal(f.w._remsCache[1].attachments.length,1);
+ }finally{f.close();}
 });

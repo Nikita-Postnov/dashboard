@@ -3686,7 +3686,7 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
       </div>
       <input id="qc-attach-input" type="file" multiple style="display:none" onchange="uploadAttach(this)">
       <div id="qc-attach-list"></div>
-      <div id="qc-attach-hint" style="font-size:12px; opacity:0.6; margin-top:4px;"></div>
+      <div id="qc-attach-hint" role="status" style="font-size:12px; opacity:0.6; margin-top:4px;"></div>
     </div>
     <div id="qc-list-wrap" style="display:none">
       <label for="qc-list">Список</label>
@@ -3908,8 +3908,8 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
           <span style="font-weight:normal;">📎 Вложения</span>
           <button type="button" class="icon-btn" style="background:var(--secondary);padding:6px 12px;border-radius:8px;cursor:pointer;" onclick="document.getElementById('rem-attach-input').click()">+ Файл</button>
         </div>
-        <input id="rem-attach-input" type="file" style="display:none" onchange="remUploadAttach(this)">
-        <div id="rem-attach-hint" style="font-size:12px;opacity:0.6;"></div>
+        <input id="rem-attach-input" type="file" multiple style="display:none" onchange="remUploadAttach(this)">
+        <div id="rem-attach-hint" role="status" style="font-size:12px;opacity:0.6;"></div>
         <div id="rem-attach-list"></div>
       </div>
     </details>
@@ -15895,6 +15895,8 @@ function openEditModal(r) {
   window.NPWorkspace?.snapshot?.(document.getElementById('modal-overlay'));
   window.NPRecords?.clearReminderLink();
   editingRemId = Number(r.id);
+  const attachHint = document.getElementById('rem-attach-hint');
+  if (attachHint) attachHint.textContent = '';
   window.NPRecordQuick?.remember('reminder',editingRemId);
   window._remNewClear?.();
   if (document.getElementById('rem-new-attachments')) document.getElementById('rem-new-attachments').hidden = true;
@@ -16096,6 +16098,61 @@ function _remCur() {
   return rems.find(function(x) { return x.id === editingRemId; });
 }
 
+
+// All existing-record upload paths use the same serial request/receipt logic.
+async function _uploadAttachmentBatch(target, files, hint, render) {
+  const path = target.base + '/' + target.id + '/attach';
+  const owner = window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
+  const sameOwner = () => window.Telegram?.WebApp?.initDataUnsafe?.user?.id === owner;
+  let added = 0, duplicates = 0;
+  const failed = [];
+  for (const [index, file] of files.entries()) {
+    if (!sameOwner()) return;
+    if (!file.size || file.size > 20 * 1024 * 1024) {
+      failed.push(file.name + ': файл должен быть от 1 Б до 20 МБ');
+      continue;
+    }
+    if (hint) hint.textContent = 'Загрузка ' + (index + 1) + '/' + files.length + ': ' + file.name;
+    try {
+      const fd = new FormData(); fd.append('file', file);
+      const response = await fetch(path, {method:'POST', body:fd});
+      const data = await response.json();
+      if (!sameOwner()) return;
+      if (response.ok && (data.ok || data.duplicate) && data.attachment?.id) {
+        const rec = target.record();
+        if (rec) {
+          if (!Array.isArray(rec.attachments)) rec.attachments = [];
+          if (!rec.attachments.some(att => att.id === data.attachment.id)) rec.attachments.push(data.attachment);
+        }
+        if (data.duplicate) { duplicates++; window.NPWorkspace?.refreshReadCache?.(path); }
+        else added++;
+      } else {
+        failed.push(file.name + ': ' + (data.error || data.detail || 'сервер не подтвердил загрузку'));
+      }
+    } catch (e) {
+      if (!sameOwner()) return;
+      failed.push(file.name + ': нет подтверждения загрузки');
+    }
+  }
+  if (!sameOwner()) return;
+  render();
+  const summary = 'Добавлено: ' + added + (duplicates ? ' · Уже прикреплено: ' + duplicates : '') +
+    (failed.length ? ' · Не подтверждено: ' + failed.length + '. Повтори выбор этих файлов.' : '');
+  if (hint) hint.textContent = summary + (failed.length ? ' ' + failed.join('; ') : '');
+  toast(summary);
+}
+
+function _remAttachmentLock() {
+  const controls = Array.from(document.querySelectorAll('#modal-overlay input,#modal-overlay textarea,#modal-overlay select,#modal-overlay button'));
+  const previous = controls.map(control => control.disabled);
+  window._remAttachBusy = true;
+  controls.forEach(control => control.disabled = true);
+  return function() {
+    controls.forEach((control,i) => control.disabled = previous[i]);
+    window._remAttachBusy = false;
+  };
+}
+
 window.remRenderAttach = function() {
   var box = document.getElementById('rem-attach-list');
   if (!box) return;
@@ -16119,52 +16176,36 @@ window.remRenderAttach = function() {
 };
 
 window.remUploadAttach = async function(input) {
-  if (!editingRemId) { toast('\u0421\u043d\u0430\u0447\u0430\u043b\u0430 \u0441\u043e\u0445\u0440\u0430\u043d\u0438\u0442\u044c\u0442\u0435'); input.value=''; return; }
-  var file = input.files && input.files[0];
-  if (!file) return;
-  if (file.size > 20 * 1024 * 1024) { toast('\u0424\u0430\u0439\u043b \u0431\u043e\u043b\u044c\u0448\u0435 20 \u041c\u0411'); input.value=''; return; }
-  var hint = document.getElementById('rem-attach-hint');
-  if (hint) hint.textContent = '\u2b06\ufe0f \u0417\u0430\u0433\u0440\u0443\u0437\u043a\u0430...';
-  try {
-    var fd = new FormData();
-    fd.append('file', file);
-    var r = await fetch('/api/reminders/' + editingRemId + '/attach', { method: 'POST', body: fd });
-    var d = await r.json();
-    if (d.ok) {
-      if (hint) hint.textContent = '';
-      var rec = _remCur();
-      if (rec) { if (!Array.isArray(rec.attachments)) rec.attachments = []; rec.attachments.push(d.attachment); }
-      remRenderAttach();
-      toast('\u0424\u0430\u0439\u043b \u0434\u043e\u0431\u0430\u0432\u043b\u0435\u043d');
-    } else if (d.duplicate) {
-      if (hint) hint.textContent = '';
-      toast(d.message || '\u0423\u0436\u0435 \u043f\u0440\u0438\u043a\u0440\u0435\u043f\u043b\u0451\u043d');
-    } else {
-      if (hint) hint.textContent = '';
-      toast('\u041e\u0448\u0438\u0431\u043a\u0430: ' + (d.error || '?'));
-    }
-  } catch (e) {
-    if (hint) hint.textContent = '';
-    toast('\u041e\u0448\u0438\u0431\u043a\u0430 \u0437\u0430\u0433\u0440\u0443\u0437\u043a\u0438');
-  }
+  if (window._remAttachBusy || document.getElementById('modal-save')?.disabled) return;
+  const id = editingRemId;
+  const files = Array.from(input.files || []);
   input.value = '';
+  if (!id) { toast('Сначала сохрани напоминание'); return; }
+  if (!files.length) return;
+  const unlock = _remAttachmentLock();
+  try {
+    await _uploadAttachmentBatch({base:'/api/reminders', id, record:() => (window._remsCache || []).find(r=>r.id===id)},
+      files, document.getElementById('rem-attach-hint'), () => { if (editingRemId===id) remRenderAttach(); });
+  } finally { unlock(); }
 };
 
 window.remDeleteAttach = async function(attId) {
-  if (!editingRemId) return;
-  if (!confirm('\u0423\u0434\u0430\u043b\u0438\u0442\u044c \u0432\u043b\u043e\u0436\u0435\u043d\u0438\u0435?')) return;
+  if (!editingRemId || window._remAttachBusy || document.getElementById('modal-save')?.disabled) return;
+  if (!confirm('Удалить вложение?')) return;
+  const id = editingRemId, owner = window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
+  const unlock = _remAttachmentLock();
   try {
-    var r = await fetch('/api/reminders/' + editingRemId + '/attach/' + attId, { method: 'DELETE' });
-    var d = await r.json();
-    if (d.ok) {
-      var rec = _remCur();
-      if (rec && Array.isArray(rec.attachments)) {
-        rec.attachments = rec.attachments.filter(function(a) { return a.id !== attId; });
-      }
-      remRenderAttach();
-      toast('\u0423\u0434\u0430\u043b\u0435\u043d\u043e');
-    } else { toast('\u041e\u0448\u0438\u0431\u043a\u0430'); }
-  } catch (e) { toast('\u041e\u0448\u0438\u0431\u043a\u0430'); }
+    const r = await fetch('/api/reminders/' + id + '/attach/' + attId, {method:'DELETE'});
+    const d = await r.json();
+    if (window.Telegram?.WebApp?.initDataUnsafe?.user?.id !== owner) return;
+    if (r.ok && d.ok) {
+      const rec = (window._remsCache || []).find(r=>r.id===id);
+      if (rec && Array.isArray(rec.attachments)) rec.attachments = rec.attachments.filter(a=>a.id!==attId);
+      if (editingRemId===id) remRenderAttach();
+      toast('Удалено');
+    } else toast(d.error || d.detail || 'Ошибка удаления');
+  } catch (e) { toast('Не удалось подтвердить удаление. Обнови список перед повтором.'); }
+  finally { unlock(); }
 };
 
 function closeModal(saved) {
@@ -18135,6 +18176,7 @@ async function delNote(id) {
 function editNote(id) {
   if (window._qcSaving || window._qcAttachBusy || window._voiceBusy || (window._mediaRec && window._mediaRec.state === 'recording')) return;
   window.NPWorkspace?.snapshot?.(document.getElementById('qc-overlay'));
+  const attachHint = document.getElementById('qc-attach-hint'); if (attachHint) attachHint.textContent = '';
   if (window._qcCaptureDraft) window._qcCaptureDraft();
   const notes = (window._notesCache || []).concat(window.NPMemes?.items || []);
   const note = notes.find(x => x.id === id);
@@ -18182,6 +18224,7 @@ window._qcResetFs = function () {
 function editTodo(id, options) {
   if (window._qcSaving || window._qcAttachBusy || window._voiceBusy || (window._mediaRec && window._mediaRec.state === 'recording')) return;
   window.NPWorkspace?.snapshot?.(document.getElementById('qc-overlay'));
+  const attachHint = document.getElementById('qc-attach-hint'); if (attachHint) attachHint.textContent = '';
   if (window._qcCaptureDraft) window._qcCaptureDraft();
   const todos = window._todosCache || [];
   const todo = todos.find(x => x.id === id);
@@ -18530,7 +18573,7 @@ function _appHasDrafts() {
 function _appUpdateInFlight() {
   if (window.NPReceipts?.inFlight()) return true;
   if (window.NPWorkspace?.isWriting()) return true;
-  if (window._qcSaving || window._qcAttachBusy || window._voiceBusy || window._vcBusy) return true;
+  if (window._qcSaving || window._qcAttachBusy || window._remAttachBusy || window._voiceBusy || window._vcBusy) return true;
   if (typeof _translatorState !== 'undefined' && _translatorState.busy) return true;
   if (window._mediaRec && window._mediaRec.state === 'recording') return true;
   if (window._qaRec && window._qaRec.state === 'recording') return true;
@@ -19681,40 +19724,8 @@ window._qcSetBusy = function (busy) {
 
   // Вставка картинки из буфера обмена в заметку.
   window.uploadPastedImage = async function(file) {
-    if (window._qcSaving) return;
-    if (window._qcNewDraft()) {
-      if (!file) return;
-      var extension = (file.type || '').split('/')[1] || 'png';
-      window._qcQueueFiles([new File([file], file.name || ('pasted_' + Date.now() + '.' + extension), { type: file.type })]);
-      return;
-    }
-    var _tp = window._qcAttachTarget();
-    var id = _tp.id;
-    if (!id) { toast('Сначала сохраните запись'); return; }
     if (!file) return;
-    if (file.size > 20 * 1024 * 1024) { toast('Файл больше 20 МБ'); return; }
-    var hint = document.getElementById('qc-attach-hint');
-    if (hint) hint.textContent = '⬆️ Вставка из буфера...';
-    window._qcAttachBusy = (window._qcAttachBusy || 0) + 1;
-    try {
-      var fd = new FormData();
-      var nm = 'pasted_' + Date.now() + '.png';
-      fd.append('file', file, nm);
-      var r = await fetch(_tp.base + '/' + id + '/attach', { method: 'POST', body: fd });
-      var d = await r.json();
-      if (d.ok) {
-        if (hint) hint.textContent = '';
-        if (_tp.rec) { if (!Array.isArray(_tp.rec.attachments)) _tp.rec.attachments = []; _tp.rec.attachments.push(d.attachment); }
-        renderAttachList();
-        toast('Картинка вставлена');
-      } else {
-        if (hint) hint.textContent = '';
-        toast('Ошибка: ' + (d.error || d.message || '?'));
-      }
-    } catch (e) {
-      if (hint) hint.textContent = '';
-      toast('Ошибка вставки');
-    } finally { window._qcAttachBusy--; }
+    return window.uploadAttach({files:[file],value:''});
   };
 
   document.addEventListener('paste', function (e) {
@@ -19725,68 +19736,48 @@ window._qcSetBusy = function (busy) {
     var files = Array.from(items).filter(function (item) { return typeof item.getAsFile === 'function'; }).map(function (item) { return item.getAsFile(); }).filter(Boolean);
     if (files.length) {
       e.preventDefault();
-      if (window._qcNewDraft()) window._qcQueueFiles(files);
-      else files.forEach(function (file) { if (file.type.indexOf('image/') === 0) window.uploadPastedImage(file); else window.uploadAttach({ files: [file], value: '' }); });
+      window.uploadAttach({files:files,value:''});
     }
   });
 
   window.uploadAttach = async function(input) {
-    if (window._qcSaving) return;
-    var chosen = Array.from(input.files || []);
-    if (window._qcNewDraft()) { window._qcQueueFiles(chosen); input.value = ''; return; }
-    if (chosen.length > 1) {
-      for (var fileIndex = 0; fileIndex < chosen.length; fileIndex++) await window.uploadAttach({ files: [chosen[fileIndex]], value: '' });
-      input.value = ''; return;
+    if (window._qcSaving || window._qcAttachBusy || window._voiceBusy || window._mediaRec?.state==='recording') {
+      toast('Дождись завершения текущей загрузки или записи'); return;
     }
-    var _t0 = window._qcAttachTarget();
-    var id = _t0.id;
-    if (!id) { toast('Сначала сохраните запись'); input.value = ''; return; }
-    var file = input.files && input.files[0];
-    if (!file) return;
-    if (file.size > 20 * 1024 * 1024) { toast('Файл больше 20 МБ'); input.value = ''; return; }
-    var hint = document.getElementById('qc-attach-hint');
-    if (hint) hint.textContent = '\u2b06\ufe0f Загрузка ' + file.name + '...';
-    window._qcAttachBusy = (window._qcAttachBusy || 0) + 1;
-    try {
-      var fd = new FormData();
-      fd.append('file', file);
-      var r = await fetch(_t0.base + '/' + id + '/attach', { method: 'POST', body: fd });
-      var d = await r.json();
-      if (d.ok) {
-        if (hint) hint.textContent = '';
-        if (_t0.rec) { if (!Array.isArray(_t0.rec.attachments)) _t0.rec.attachments = []; _t0.rec.attachments.push(d.attachment); }
-        renderAttachList();
-        toast('Файл добавлен');
-      } else if (d.duplicate) {
-        if (hint) hint.textContent = '';
-        toast(d.message || 'Файл уже прикреплён');
-      } else {
-        if (hint) hint.textContent = '';
-        toast('Ошибка: ' + (d.error || '?'));
-      }
-    } catch (e) {
-      if (hint) hint.textContent = '';
-      toast('Ошибка загрузки');
-    } finally { window._qcAttachBusy--; }
+    const files = Array.from(input.files || []);
     input.value = '';
+    if (window._qcNewDraft()) { window._qcQueueFiles(files); return; }
+    const target = window._qcAttachTarget();
+    if (!target.id) { toast('Сначала сохрани запись'); return; }
+    if (!files.length) return;
+    window._qcAttachBusy = 1;
+    try {
+      await _uploadAttachmentBatch({base:target.base,id:target.id,record:() => {
+        const current=window._qcAttachTarget();
+        return current.base===target.base && current.id===target.id ? current.rec : null;
+      }}, files, document.getElementById('qc-attach-hint'), renderAttachList);
+    } finally { window._qcAttachBusy = 0; }
   };
   window.deleteAttach = async function(attId) {
-    if (window._qcSaving || window._qcAttachBusy) return;
-    var _td = window._qcAttachTarget();
-    var id = _td.id;
-    if (!id) return;
-    if (!confirm('Удалить вложение?')) return;
+    if (window._qcSaving || window._qcAttachBusy || window._voiceBusy || window._mediaRec?.state==='recording') return;
+    const target = window._qcAttachTarget();
+    if (!target.id || !confirm('Удалить вложение?')) return;
+    const owner = window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
+    window._qcAttachBusy = 1;
     try {
-      var r = await fetch(_td.base + '/' + id + '/attach/' + attId, { method: 'DELETE' });
-      var d = await r.json();
-      if (d.ok) {
-        if (_td.rec && Array.isArray(_td.rec.attachments)) {
-          _td.rec.attachments = _td.rec.attachments.filter(function(a) { return a.id !== attId; });
+      const r = await fetch(target.base + '/' + target.id + '/attach/' + attId, {method:'DELETE'});
+      const d = await r.json();
+      if (window.Telegram?.WebApp?.initDataUnsafe?.user?.id !== owner) return;
+      if (r.ok && d.ok) {
+        const current = window._qcAttachTarget();
+        if (current.base===target.base && current.id===target.id && Array.isArray(current.rec?.attachments)) {
+          current.rec.attachments = current.rec.attachments.filter(a=>a.id!==attId);
+          renderAttachList();
         }
-        renderAttachList();
         toast('Удалено');
-      } else { toast('Ошибка'); }
-    } catch (e) { toast('Ошибка удаления'); }
+      } else toast(d.error || d.detail || 'Ошибка удаления');
+    } catch (e) { toast('Не удалось подтвердить удаление. Обнови список перед повтором.'); }
+    finally { window._qcAttachBusy = 0; }
   };
 
   window.qcSave = async function() {
