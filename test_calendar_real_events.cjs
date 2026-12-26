@@ -69,3 +69,49 @@ test('настоящая панель событий обновляется то
     dom.window.close();
   }
 });
+
+
+test('единый календарь различает план, срок, напоминание, событие и ДР; переход на точную дату',()=>{
+  const dom=new JSDOM(html,{url:'https://npcore.test/miniapp',runScripts:'outside-only'});
+  const w=dom.window;
+  try{
+    w.eval(`
+      var calData={year:2027,month:1,plans_included:true,days:{
+        '2':[{type:'plan',id:10,text:'<img src=x>',time:'09:30',deadline_time:'18:00',done:false},
+          {type:'plan',id:11,text:'Без времени',time:null,done:true},
+          {type:'todo',id:12,text:'Только срок',time:'13:00'},
+          {type:'reminder',id:13,text:'Напоминание',time:'14:00'},
+          {type:'event',id:14,text:'Событие',time:'15:00'},
+          {type:'birthday',text:'ДР'}]}}
+      var npProdEnabled=false;
+      function getShowBirthdays(){return true;}
+      function npProdUpdateControls(){}
+      function npProdShowSummary(){}
+      function _icon(){return '';}
+      function escCal(s){return String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');}
+      ${extract('function _patchCalGrid(', 'window.revealLinkedCalendarEvent =')}
+      ${display}
+    `);
+    w.renderCalGrid();
+    const d=w.document,cell=d.querySelector('[data-cal-day="2"]');
+    assert.equal(cell.querySelectorAll('.cal-dot').length,6);
+    assert.ok(cell.querySelector('.cal-dot-plan-with-deadline'));
+    assert.ok(cell.querySelector('.cal-dot-todo'));
+    cell.click();
+    const events=d.getElementById('cal-events');
+    assert.equal(events.querySelectorAll('.cal-record').length,6);
+    assert.equal(events.querySelector('img'),null);
+    const plan=events.querySelector('[data-cal-kind="plan"]');
+    assert.match(plan.textContent,/План: 09:30 МСК/);assert.match(plan.textContent,/Срок: 18:00 МСК/);
+    const completed=events.querySelector('.cal-plan-done');
+    assert.match(completed.textContent,/без времени/);assert.match(completed.textContent,/Выполнен/);
+    assert.equal(plan.querySelector('button').dataset.calPlanDate,'2027-01-02');
+    assert.match(plan.querySelector('button').getAttribute('onclick'),/openTodayPlanDay\('2027-01-02'\)/);
+    assert.match(events.querySelector('[data-cal-kind="todo"]').textContent,/Срок задачи/);
+    assert.match(events.querySelector('[data-cal-kind="reminder"]').textContent,/Напоминание/);
+    assert.equal(d.getElementById('cal-unified-status').hidden,true);
+    w.calData.plans_included=false;w.renderCalGrid();
+    assert.equal(d.getElementById('cal-unified-status').hidden,false);
+    assert.match(d.getElementById('cal-unified-status').textContent,/недоступны/);
+  }finally{w.close();}
+});

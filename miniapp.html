@@ -2157,10 +2157,27 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
   color:var(--text);
 }
 .cal-cell.selected { outline:2px solid var(--btn,#5b8cff); }
-.cal-dots { display:flex; gap:2px; margin-top:2px; flex-wrap:wrap; justify-content:center; }
-.cal-dot { width:6px; height:6px; border-radius:50%; }
+.cal-dots { display:flex; width:100%; min-width:0; gap:2px; margin-top:2px; flex-wrap:wrap; justify-content:center; align-items:center; }
+.cal-dot { width:6px; height:6px; flex:0 0 6px; border-radius:50%; }
 .cal-dot-reminder { background:#ff9500; }
 .cal-dot-birthday { background:#ff6b9d; }
+.cal-dot-plan { background:#4d9ce7; }
+.cal-dot-plan-with-deadline { background:linear-gradient(90deg,#4d9ce7 50%,#e0b32e 50%); }
+.cal-dot-todo { background:#e0b32e; }
+.cal-dot-event { background:#52b980; }
+.cal-dot-unknown { background:var(--hint,#999); }
+.cal-grid { grid-template-columns:repeat(7,minmax(0,1fr)); }
+.cal-cell[data-cal-day] { min-width:0;cursor:pointer; }
+.cal-type-key { display:flex; flex-wrap:wrap; gap:4px 10px; font-size:12px; color:var(--text); margin:4px 0 10px; }
+.cal-type-key span { display:inline-flex; align-items:center; gap:4px; }
+.cal-event-item.cal-record { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:start;gap:6px 8px; }
+.cal-event-item .cal-event-kind { display:block;font-size:12px;color:var(--hint);margin-bottom:3px; }
+.cal-event-item .cal-event-main { overflow-wrap:anywhere;min-width:0; }
+.cal-event-item .cal-event-time { display:block;margin-top:3px;font-size:12px; }
+.cal-event-item .cal-actions { grid-column:2/-1;display:flex;flex-wrap:wrap;gap:6px;min-width:0; }
+.cal-event-item .cal-actions button { min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere; }
+.cal-event-item.cal-plan-done .cal-event-title { text-decoration:line-through;opacity:.8; }
+#cal-unified-status { font-size:12px;color:var(--hint);margin-bottom:8px; }
 .cal-event-item { padding:8px 10px; margin-bottom:6px; background:var(--overlay-soft); border-radius:6px; font-size:14px; }
 </style>
 <style>
@@ -3548,9 +3565,18 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
     <select id="prod-year" aria-label="Год производственного календаря"
       onchange="npProdChangeYear(this.value)"></select>
   </div>
-  <div id="cal-private-note" style="font-size:12px;opacity:.75;margin:8px 0;">🔒 Личный календарь: напоминания, задачи и события видны только их владельцу.</div>
+  <div id="cal-private-note" style="font-size:12px;opacity:.75;margin:8px 0;">🔒 Личный календарь: планы, сроки задач, напоминания, события и дни рождения видны только их владельцу.</div>
   <button type="button" class="btn-primary" id="cal-add-event" onclick="calOpenEventForm()" style="margin:6px 0 10px;">+ Новое событие</button>
   <div id="cal-grid" class="cal-grid"></div>
+  <div class="cal-type-key" aria-label="Обозначения календаря">
+    <span><i class="cal-dot cal-dot-plan"></i>План</span>
+    <span><i class="cal-dot cal-dot-plan-with-deadline"></i>План со сроком</span>
+    <span><i class="cal-dot cal-dot-todo"></i>Срок</span>
+    <span><i class="cal-dot cal-dot-reminder"></i>Напоминание</span>
+    <span><i class="cal-dot cal-dot-event"></i>Событие</span>
+    <span><i class="cal-dot cal-dot-birthday"></i>ДР</span>
+  </div>
+  <div id="cal-unified-status" role="status" hidden></div>
   <div id="prod-summary"></div>
   <div id="cal-events"></div>
   <div id="cal-event-form" style="display:none;border:1px solid var(--border);border-radius:10px;padding:12px;margin:10px 0;">
@@ -16761,7 +16787,7 @@ async function delRem(id) {
 }
 function onToggleBdaysCal(checked) {
   setShowBirthdays(checked);
-  renderCalGrid();
+  if (calData) renderCalGrid();
 }
 
 // ─────── BIRTHDAYS ───────
@@ -18816,7 +18842,7 @@ let npProdEnabled = true;
 
 function npProdToggle(enabled) {
   npProdEnabled = Boolean(enabled);
-  renderCalGrid();
+  if (calData) renderCalGrid();
 }
 
 function npProdChangeYear(value) {
@@ -18885,29 +18911,41 @@ function changeMonth(delta) {
 
 // Постнов Никита
 // Отбрасываем запоздавшие ответы и сохраняем календарь при обновлении.
-let _calLoadSequence = 0;
+let _calLoadSequence = 0, _calOwner = null;
 async function loadCalendar() {
   const grid = document.getElementById('cal-grid');
   const year = calYear;
   const month = calMonth;
   const sequence = ++_calLoadSequence;
+  const owner = typeof _todayIdentity === 'function' ? _todayIdentity() : '';
+  const ownerChanged = _calOwner !== null && _calOwner !== owner;
+  _calOwner = owner;
+  if (ownerChanged) {
+    calData=null; grid.replaceChildren();
+    delete grid.dataset.npcoreCalMonth;
+    document.getElementById('cal-events').replaceChildren();
+  }
   const sameMonth = grid.dataset.npcoreCalMonth === year + '-' + month;
 
   if (!sameMonth && !window.NPWorkspace?.isRefreshing()) {
     grid.innerHTML = '<div class="loading">Загрузка...</div>';
     document.getElementById('cal-events').innerHTML = '';
+    const planStatus=document.getElementById('cal-unified-status');if(planStatus){planStatus.hidden=true;planStatus.textContent='';}
   }
 
   try {
     const data = await _cachedJson('/api/calendar/' + year + '/' + month);
 
     if (sequence !== _calLoadSequence ||
-        year !== calYear || month !== calMonth) return;
+        year !== calYear || month !== calMonth ||
+        (typeof _todayIdentity === 'function' && owner !== _todayIdentity())) return;
+    if (!data || data.year!==year || data.month!==month || !data.days || typeof data.days!=='object') throw Error('Неверный месяц');
 
     if (window.NPWorkspace?.deferRender('calendar')) return;
 
     calData = data;
     renderCalGrid();
+    return true;
   } catch (e) {
     if (sequence !== _calLoadSequence) return;
     window.NPWorkspace?.refreshFailed();
@@ -18967,7 +19005,7 @@ function _patchCalGrid(host, next, year, month) {
       // Постнов Никита
       // Не закрываем форму, в которой пользователь редактирует данные.
       if (details && !details.querySelector('input,textarea,select')) {
-        let events = calData.days[selected] || [];
+        let events = Array.isArray(calData.days[selected]) ? calData.days[selected].filter(e=>e&&typeof e==='object') : [];
         if (!getShowBirthdays()) {
           events = events.filter(e => e.type !== 'birthday');
         }
@@ -18985,6 +19023,11 @@ function _patchCalGrid(host, next, year, month) {
 function renderCalGrid() {
   const monthNames = ['','Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
   document.getElementById('cal-title').textContent = monthNames[calData.month] + ' ' + calData.year;
+  const planStatus = document.getElementById('cal-unified-status');
+  if (planStatus) {
+    planStatus.hidden = calData.plans_included === true;
+    planStatus.textContent = planStatus.hidden ? '' : 'Данные о планах в этой копии недоступны. Обнови календарь при подключении.';
+  }
   const _cbCal = document.getElementById('cb-show-bdays-cal');
   if (_cbCal) _cbCal.checked = getShowBirthdays();
   npProdUpdateControls();
@@ -19029,22 +19072,26 @@ function renderCalGrid() {
     const num = document.createElement('div');
     num.textContent = day;
     c.appendChild(num);
-    let events = calData.days[String(day)] || [];
+    let events = Array.isArray(calData.days[String(day)]) ? calData.days[String(day)].filter(e=>e&&typeof e==='object') : [];
     if (!getShowBirthdays()) events = events.filter(e => e.type !== 'birthday');
     if (events.length > 0) {
       c.classList.add('has-events');
       const dots = document.createElement('div');
       dots.className = 'cal-dots';
-      events.slice(0, 3).forEach(e => {
+      // Distinct kinds are visible even when the day has several entries of
+      // the same kind or the same task has a plan and a deadline.
+      const kinds = new Set(events.map(e => e.type==='plan' && e.deadline_time ? 'plan-with-deadline' :
+        ['plan','todo','event','reminder','birthday'].includes(e.type) ? e.type : 'unknown'));
+      for (const kind of kinds) {
         const dot = document.createElement('span');
-        dot.className = 'cal-dot cal-dot-' + (e.type === 'birthday' ? 'birthday' : 'reminder');
+        dot.className = 'cal-dot cal-dot-' + kind;
         dots.appendChild(dot);
-      });
-      if (events.length > 3) {
+      }
+      dots.setAttribute('aria-hidden','true');
+      if (events.length > kinds.size) {
         const more = document.createElement('span');
-        more.textContent = '+' + (events.length - 3);
+        more.textContent = '+' + (events.length - kinds.size);
         more.style.fontSize = '9px';
-        more.style.marginLeft = '2px';
         dots.appendChild(more);
       }
       c.appendChild(dots);
@@ -19052,10 +19099,16 @@ function renderCalGrid() {
     // Постнов Никита
     // Учитываем содержимое событий при сравнении ячеек.
     c._npcoreCalEvents = JSON.stringify(events);
+    // Keep calendar-specific styles, not the global role=button padding and colors.
+    c.tabIndex=0;
+    c.setAttribute('aria-label',day+'.'+String(calData.month).padStart(2,'0')+'.'+calData.year+' · записей '+events.length);
     c.onclick = () => {
       document.querySelectorAll('#cal-grid .cal-cell').forEach(x => x.classList.remove('selected'));
       c.classList.add('selected');
       showDayEvents(day, events);
+    };
+    c.onkeydown = event => {
+      if (event.key==='Enter'||event.key===' ') {event.preventDefault();c.click();}
     };
     grid.appendChild(c);
   }
@@ -19099,43 +19152,38 @@ function showDayEvents(day, events) {
       escCal(prod.title) + ' · ' + prod.hours +
       ' ч.</div>';
   }
+  const date = calData.year+'-'+String(calData.month).padStart(2,'0')+'-'+String(day).padStart(2,'0');
   events.forEach(e => {
-    let icon, txt;
-    if (e.type === 'reminder') {
-      icon = '🔔';
-      txt = (e.time ? '<b>' + e.time + '</b> — ' : '') + escCal(e.text);
-    } else if (e.type === 'todo') {
-      icon = '✅'; txt = (e.time ? '<b>' + escCal(e.time) + '</b> — ' : '') + escCal(e.text);
-    } else if (e.type === 'event') {
-      icon = '📅'; txt = (e.time ? '<b>' + escCal(e.time) + '</b> — ' : '') + escCal(e.text);
-    } else if (e.type === 'birthday') {
-      icon = '🎂';
-      txt = escCal(e.text);
-    } else {
-      icon = '•';
-      txt = escCal(e.text || '');
-    }
+    const labels = {plan:['📋','План'],todo:['⏰','Срок задачи'],reminder:['🔔','Напоминание'],event:['📅','Событие'],birthday:['🎂','День рождения']};
+    const [icon,kind] = Object.hasOwn(labels,e.type) ? labels[e.type] : ['•','Запись'];
+    const validId = Number.isSafeInteger(Number(e.id)) && Number(e.id)>0;
+    const id = validId ? Number(e.id) : null;
+    const timed = value => typeof value==='string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value) ? value : '';
+    let times = '';
+    if (e.type==='plan') {
+      const clock = timed(e.time);
+      times = '<span class="cal-event-time">План: '+(clock ? escCal(clock)+' МСК' : e.plan_time_unknown ? 'время неизвестно' : 'без времени')+'</span>';
+      if (timed(e.deadline_time)) times += '<span class="cal-event-time">Срок: '+escCal(e.deadline_time)+' МСК</span>';
+      if (e.done) times += '<span class="cal-event-time">✓ Выполнен</span>';
+    } else if (timed(e.time)) times = '<span class="cal-event-time">'+escCal(e.time)+' МСК</span>';
     let actions = '';
-    if (e.type === 'reminder' && e.id != null) {
-      actions = '<span style="margin-left:auto;display:flex;gap:10px;">'
-        + '<button class="icon-btn" title="Изменить" onclick="editCalRem(' + e.id + ',' + day + ')">' + _icon('edit') + '</button>'
-        + '<button class="icon-btn del" title="Удалить" onclick="delCalRem(' + e.id + ',' + day + ')">' + _icon('trash') + '</button>'
-        + '</span>';
+    if (e.type === 'reminder' && id !== null) {
+      actions = '<button type="button" class="icon-btn" title="Изменить напоминание" aria-label="Изменить напоминание" onclick="editCalRem(' + id + ',' + day + ')">' + _icon('edit') + '</button>'
+        + '<button type="button" class="icon-btn del" title="Удалить напоминание" aria-label="Удалить напоминание" onclick="delCalRem(' + id + ',' + day + ')">' + _icon('trash') + '</button>';
     }
-    if (e.type === 'todo' && e.id != null) actions = '<button type="button" onclick="gotoSrCard(\'todos\',\'' + Number(e.id) + '\')">Открыть задачу</button>';
-    if (e.type === 'event' && Number.isSafeInteger(Number(e.id)) && Number(e.id) > 0) {
-      const eventId = Number(e.id);
-      actions = '<span style="margin-left:auto;display:flex;gap:8px;">' +
-        '<button type="button" class="icon-btn" title="Связанные записи" aria-label="Связанные записи" onclick="NPRecords.open(\'calendar_event\',' + eventId + ')">🔗</button>' +
-        '<button type="button" class="icon-btn" title="Изменить событие" onclick="calOpenEventForm(' + day + ',' + eventId + ')">' + _icon('edit') + '</button>' +
-        '<button type="button" class="icon-btn del" title="Удалить событие" onclick="calDeleteEvent(' + eventId + ',' + day + ')">' + _icon('trash') + '</button>' +
-        '</span>';
+    if (e.type === 'todo' && id !== null) actions = '<button type="button" onclick="gotoSrCard(\'todos\',\'' + id + '\')">Открыть задачу</button>';
+    if (e.type === 'plan') actions = '<button type="button" data-cal-plan-date="'+date+'" onclick="openTodayPlanDay(\''+date+'\')">Открыть планы дня</button>';
+    if (e.type === 'event' && id !== null) {
+      actions = '<button type="button" class="icon-btn" title="Связанные записи" aria-label="Связанные записи" onclick="NPRecords.open(\'calendar_event\',' + id + ')">🔗</button>' +
+        '<button type="button" class="icon-btn" title="Изменить событие" aria-label="Изменить событие" onclick="calOpenEventForm(' + day + ',' + id + ')">' + _icon('edit') + '</button>' +
+        '<button type="button" class="icon-btn del" title="Удалить событие" aria-label="Удалить событие" onclick="calDeleteEvent(' + id + ',' + day + ')">' + _icon('trash') + '</button>';
     }
-    const rowId = (e.id != null && e.type === 'reminder') ? ('calrow-' + e.id) : (e.type === 'event' && Number.isSafeInteger(Number(e.id)) && Number(e.id) > 0) ? ('cal-event-' + Number(e.id)) : ('calrow-x' + Math.random().toString(36).slice(2));
-    out += '<div id="' + rowId + '" class="cal-event-item" style="display:flex;align-items:flex-start;gap:8px;">' +
-      '<span style="flex-shrink:0;">' + icon + '</span>' +
-      '<span style="flex:1;min-width:0;word-break:break-word;' + ((e.type === 'reminder' && e.id != null) ? 'cursor:pointer;' : '') + '"' + ((e.type === 'reminder' && e.id != null) ? (' onclick="showTab(\'reminders\',' + e.id + ')"') : '') + '>' + txt + '</span>' +
-      actions + '</div>';
+    const rowId = (id !== null && e.type === 'reminder') ? ('calrow-' + id) : (e.type === 'event' && id !== null) ? ('cal-event-' + id) : ('calrow-x' + Math.random().toString(36).slice(2));
+    const reminderOpen=e.type==='reminder' && id!==null ? ' onclick="showTab(\'reminders\','+id+')" style="cursor:pointer"' : '';
+    out += '<div id="' + rowId + '" class="cal-event-item cal-record'+(e.type==='plan'&&e.done?' cal-plan-done':'')+'" data-cal-kind="'+(Object.hasOwn(labels,e.type)?e.type:'unknown')+'">' +
+      '<span aria-hidden="true">' + icon + '</span>' +
+      '<div class="cal-event-main"><span class="cal-event-kind">'+kind+'</span><span class="cal-event-title"'+reminderOpen+'>'+escCal(e.text || 'Без текста')+'</span>'+times+'</div>' +
+      (actions?'<div class="cal-actions">'+actions+'</div>':'') + '</div>';
   });
   div.innerHTML = out;
   // Постнов Никита
@@ -19233,18 +19281,10 @@ async function calDeleteEvent(eventId, day) {
 
 function escAttr(s){return String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;');}
 async function reloadCalThenDay(day){
-  const r = await fetch('/api/calendar/' + calYear + '/' + calMonth);
-  calData = await r.json();
-  renderCalGrid();
-  const cell = document.querySelector(
-    '#cal-grid .cal-cell[data-cal-day="' + day + '"]'
-  );
-  document.querySelectorAll('#cal-grid .cal-cell.selected')
-    .forEach(node => node.classList.remove('selected'));
-  if (cell) cell.classList.add('selected');
-  let evs = calData.days[String(day)] || [];
-  if (!getShowBirthdays()) evs = evs.filter(e => e.type !== 'birthday');
-  showDayEvents(day, evs);
+  const year=calYear,month=calMonth;
+  if (!await loadCalendar() || calYear!==year || calMonth!==month) return;
+  const cell=document.querySelector('#cal-grid .cal-cell[data-cal-day="'+day+'"]');
+  if(cell)cell.click();
 }
 async function delCalRem(rid, day){
   if (!confirm('\u0423\u0434\u0430\u043b\u0438\u0442\u044c \u043d\u0430\u043f\u043e\u043c\u0438\u043d\u0430\u043d\u0438\u0435?')) return;
