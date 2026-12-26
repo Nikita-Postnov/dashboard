@@ -142,19 +142,11 @@
       return card?.isConnected&&card.closest('#todos-list')&&item?{card,item}:null;
     }
     if(!current())return;
-    const box=sheet('Действия задачи №'+id),overlay=box.parentElement;
-    overlay.classList.add('todo-actions-overlay');box.setAttribute('aria-label','Действия задачи №'+id);
-    const closeButton=box.querySelector('button');closeButton.classList.add('todo-menu-close');
-    function close(refocus){
-      overlay.remove();
-      if(refocus){const entry=current(),trigger=entry?.card.querySelector('.todo-more-button');if(trigger&&getComputedStyle(trigger).display!=='none')trigger.focus({preventScroll:true});}
-    }
-    closeButton.onclick=()=>close(true);
+    const {box,grid,close}=recordActionSheet('Действия задачи №'+id,()=>current()?.card.querySelector('.todo-more-button'));
     function canMove(entry,delta){
       const target=entry?.card.querySelector('.todo-move[data-direction="'+delta+'"]');
       return Boolean(target&&!target.disabled&&!movingTask&&!window.NPRecordQuick?.filtered('todo'));
     }
-    const grid=document.createElement('div');grid.className='todo-action-menu';
     const actions=[
       ['up','↑ Вверх',()=>R.moveTask(id,-1),-1],
       ['down','↓ Вниз',()=>R.moveTask(id,1),1],
@@ -179,6 +171,19 @@
       if(key==='delete')node.className='np-action-danger';
       grid.append(node);
     }
+  };
+  // Common bottom sheet: both the original task menu and other record
+  // types use the same keyboard, focus and close behavior.
+  function recordActionSheet(title,trigger){
+    const box=sheet(title),overlay=box.parentElement;
+    overlay.classList.add('todo-actions-overlay');box.setAttribute('aria-label',title);
+    const closeButton=box.querySelector('button');closeButton.classList.add('todo-menu-close');
+    function close(refocus){
+      overlay.remove();
+      if(refocus){const button=trigger();if(button&&getComputedStyle(button).display!=='none')button.focus({preventScroll:true});}
+    }
+    closeButton.onclick=()=>close(true);
+    const grid=document.createElement('div');grid.className='todo-action-menu';
     box.append(grid,closeButton);
     overlay.addEventListener('keydown',event=>{
       if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close(true);return;}
@@ -191,14 +196,50 @@
     });
     overlay.addEventListener('click',event=>{if(event.target===overlay)close(true);});
     closeButton.focus({preventScroll:true});
+    return {box,grid,close};
+  }
+  // Delegate to the original live controls. Never copy their inline code,
+  // guess IDs, or write new endpoint calls; conditional actions stay conditional.
+  R.openRecordActions=function(trigger){
+    const kind=trigger?.dataset.recordMore;
+    const sections={note:['notes','заметки'],reminder:['reminders','напоминания'],plan:['dayplans','плана']};
+    if(!Object.prototype.hasOwnProperty.call(sections,kind)||trigger.disabled||window._selMode||
+       document.querySelector('.modal-overlay.show,.workspace-sheet,dialog[open],#np-task-wheel:not([hidden]),#rec-overlay[style*="display: flex"]'))return;
+    const [tab,label]=sections[kind];
+    const card=trigger.closest('[data-record-menu-card]');
+    const identity=()=>String(window.Telegram?.WebApp?.initDataUnsafe?.user?.id||'')+':'+String(window.NPCoreAndroidUid||'');
+    const owner=identity();
+    const active=()=>owner!==':'&&owner===identity()&&!window._selMode&&
+      (typeof currentTab==='undefined'?document.body.dataset.npView:currentTab)===tab&&
+      trigger.isConnected&&card?.isConnected&&card.dataset.recordMenuCard===kind&&card.closest('#'+tab+'-list')&&card.contains(trigger);
+    if(!active())return;
+    const dangerous=button=>button.classList.contains('del')||button.dataset.recordDanger==='true';
+    const controls=[...card.querySelectorAll('button[data-record-action]')].sort((a,b)=>Number(dangerous(a))-Number(dangerous(b)));
+    if(!controls.length)return;
+    const {box,grid,close}=recordActionSheet('Действия '+label,()=>active()?trigger:null);
+    for(const original of controls){
+      const label=original.dataset.recordAction;
+      const item=button(label,()=>{
+        if(!box.isConnected)return;
+        if(!active()||!original.isConnected||!card.contains(original)){close(false);notify('Запись изменилась. Открой меню снова.');return;}
+        if(original.disabled){item.disabled=true;return;}
+        close(false);original.click();
+      });
+      item.disabled=original.disabled;
+      item.dataset.recordMenuAction=label;
+      if(dangerous(original))item.className='np-action-danger';
+      grid.append(item);
+    }
   };
   document.addEventListener('click',event=>{
-    const target=event.target?.closest?.('button[data-todo-more]');
-    if(!target||target.disabled||!target.closest('#todos-list'))return;
+    const target=event.target?.closest?.('button[data-todo-more],button[data-record-more]');
+    if(!target||target.disabled)return;
+    if(target.hasAttribute('data-todo-more')&&!target.closest('#todos-list'))return;
     event.preventDefault();event.stopPropagation();
-    R.openTodoActions(Number(target.dataset.todoMore));
+    if(target.hasAttribute('data-todo-more'))R.openTodoActions(Number(target.dataset.todoMore));
+    else R.openRecordActions(target);
   },true);
-  document.documentElement?.classList?.add('np-todo-menu-ready');
+  document.documentElement?.classList?.add('np-todo-menu-ready','np-record-menu-ready');
 
   function uuid() {
     if(window.crypto?.randomUUID)return crypto.randomUUID().replace(/-/g,'');

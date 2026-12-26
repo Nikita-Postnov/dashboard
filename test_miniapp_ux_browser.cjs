@@ -333,6 +333,82 @@ const fs = require('node:fs');
     await layout.setViewportSize({width:360,height:800});
     await layout.evaluate(()=>document.documentElement.classList.remove('np-todo-menu-ready'));
     assert.equal(await more.isVisible(),false);assert.equal(await secondary.evaluateAll(nodes=>nodes.every(n=>getComputedStyle(n).display!=='none')),true);
+    // The existing full card renderers provide the original note/reminder
+    // controls; the common menu delegates only to the same live buttons.
+    const noteStart=source.indexOf('function _noteCard(n)');
+    const noteEnd=source.indexOf('let _remTextsSync',noteStart);
+    const remStart=source.indexOf('    var _renderRemCard =');
+    const remEnd=source.indexOf('    var _tpls =',remStart);
+    assert.ok(noteStart>=0&&noteEnd>noteStart&&remStart>=0&&remEnd>remStart);
+    await layout.evaluate(({noteCode,remCode,icons,patchList,deleteReminder})=>{
+      document.documentElement.classList.add('np-record-menu-ready','np-todo-menu-ready');
+      document.getElementById('todos-list').style.display='none';
+      eval(icons+'\nwindow._icon=_icon;');
+      window._pinMoveBtns=()=>'';window._mdHtml=x=>x;window._subtaskHtml=x=>x;window.recurLabel=()=> 'Разовое';
+      window.copyNoteText=text=>window.recordMenuCalls.push(['copy',text]);window.delNote=id=>window.recordMenuCalls.push(['note-delete',id]);window.recordMenuCalls=[];window.realDeleteConfirms=[];window.confirm=text=>{window.realDeleteConfirms.push(text);return false;};eval(deleteReminder+'\nwindow.delRem=delRem;');
+      eval(noteCode+'\nwindow.testNoteCard=_noteCard;');
+      eval(remCode+'\nwindow.testRemCard=_renderRemCard;');
+      const noteHost=document.getElementById('notes-list'),remHost=document.getElementById('reminders-list');
+      noteHost.innerHTML=window.testNoteCard({id:41,text:'Длинная заметка с важной информацией',tags:['Личное'],pinned:true});
+      eval(patchList+'\nwindow.patchTestList=_npPatchList;');
+      window.patchTestList(remHost,[window.testRemCard({id:42,text:'Разовое напоминание',next_run_utc_ts:2000000000,kind:'once',status:'active'}),window.testRemCard({id:43,text:'Шаблон',kind:'once',status:'paused',tpl:true})].join(''));
+      window.openRecordTestTab=tab=>{window.currentTab=tab;document.body.dataset.npView=tab;noteHost.style.display=tab==='notes'?'':'none';remHost.style.display=tab==='reminders'?'':'none';};
+      window.openRecordTestTab('notes');
+    },{noteCode:source.slice(noteStart,noteEnd),remCode:source.slice(remStart,remEnd),icons:source.slice(source.indexOf('const _ICONS ='),source.indexOf('function _icon(name)'))+source.match(/function _icon\(name\) \{[^\n]*\}/)[0],patchList:source.slice(source.indexOf('function _npPatchList(host, html)'),source.indexOf('function _npPatchList(host, html)')+source.slice(source.indexOf('function _npPatchList(host, html)')).indexOf('\n}\n')+3),deleteReminder:source.match(/async function delRem\(id\) \{[\s\S]*?\n\}/)[0]});
+    for(const [tab,id] of [['notes','note-41'],['reminders','rem-42']]){
+      await layout.evaluate(tab=>window.openRecordTestTab(tab),tab);
+      const card=layout.locator('#'+id),trigger=card.locator('.record-more-button'),original=card.locator('button[data-record-action]');
+      for(const width of [320,360,400]){
+        await layout.setViewportSize({width,height:800});
+        assert.equal(await trigger.isVisible(),true);
+        assert.equal(await original.evaluateAll(nodes=>nodes.every(n=>getComputedStyle(n).display==='none')),true);
+        assert.ok(await card.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+        await trigger.click();
+        const menu=layout.locator('#records-sheet .todo-action-menu');
+        assert.equal(await menu.locator('button').count(),await original.count());
+        assert.ok(await menu.locator('button').last().evaluate(b=>b.classList.contains('np-action-danger')));
+        assert.ok(await menu.evaluate(n=>Array.from(n.querySelectorAll('button')).every(b=>b.getBoundingClientRect().height>=44&&b.scrollWidth<=b.clientWidth+1)));
+        await menu.getByRole('button',{name:'⎘ Копировать текст'}).click();
+      }
+      await trigger.click();await layout.keyboard.press('Escape');
+      assert.equal(await layout.evaluate(()=>document.activeElement?.dataset.recordMore),tab==='notes'?'note':'reminder');
+      await layout.evaluate(()=>document.body.dataset.npUx='normal');
+      assert.equal(await trigger.isVisible(),false);
+      assert.equal(await original.evaluateAll(nodes=>nodes.every(n=>getComputedStyle(n).display!=='none')),true);
+      await layout.evaluate(()=>document.body.dataset.npUx='compact');
+      await layout.setViewportSize({width:1280,height:800});
+      assert.equal(await trigger.isVisible(),false);
+      await layout.setViewportSize({width:360,height:800});
+      await layout.evaluate(()=>document.documentElement.classList.remove('np-record-menu-ready'));
+      assert.equal(await trigger.isVisible(),false);
+      assert.equal(await original.evaluateAll(nodes=>nodes.every(n=>getComputedStyle(n).display!=='none')),true);
+      await layout.evaluate(()=>document.documentElement.classList.add('np-record-menu-ready'));
+    }
+    assert.deepEqual(await layout.evaluate(()=>window.recordMenuCalls),[
+      ...Array.from({length:3},()=>['copy','Длинная заметка с важной информацией']),
+      ...Array.from({length:3},()=>['copy','Разовое напоминание'])
+    ]);
+    await layout.locator('#rem-42 .record-more-button').click();
+    await layout.getByRole('button',{name:'🗑 Удалить напоминание'}).click();
+    assert.deepEqual(await layout.evaluate(()=>window.realDeleteConfirms),['Удалить напоминание #42?']);
+    await layout.locator('#rem-43 .record-more-button').click();
+    assert.equal(await layout.getByRole('button',{name:'📅 Пауза до даты',exact:true}).isVisible().catch(()=>false),false);
+    assert.ok(await layout.getByRole('button',{name:'⭐ Убрать из шаблонов'}).isVisible());
+    await layout.keyboard.press('Escape');
+    // Do not execute a menu entry after the account changes or the source
+    // card has been replaced during live refresh.
+    await layout.locator('#rem-42 .record-more-button').click();
+    await layout.evaluate(()=>window.Telegram.WebApp.initDataUnsafe.user.id=999);
+    await layout.getByRole('button',{name:'🗑 Удалить напоминание'}).click();
+    assert.equal(await layout.locator('#records-sheet').count(),0);
+    assert.equal(await layout.evaluate(()=>window.recordMenuCalls.length),6);
+    await layout.evaluate(()=>{window.Telegram.WebApp.initDataUnsafe.user.id=123;window.openRecordTestTab('notes');});
+    await layout.locator('#note-41 .record-more-button').click();
+    if(process.env.NPCORE_UNIFIED_SCREENSHOT)await layout.screenshot({path:process.env.NPCORE_UNIFIED_SCREENSHOT});
+    await layout.evaluate(()=>{const card=document.getElementById('note-41');card.replaceWith(card.cloneNode(true));});
+    await layout.getByRole('button',{name:'🗑 Удалить заметку'}).click();
+    assert.equal(await layout.evaluate(()=>window.recordMenuCalls.length),6);
+    await layout.evaluate(()=>{document.getElementById('notes-list').style.display='none';document.getElementById('reminders-list').style.display='none';window.currentTab='todos';});
     // On narrow screens the old negative-bottom selection offset could
     // expose a wrapped action button even when selection was inactive.
     await layout.evaluate(()=>{
@@ -403,7 +479,7 @@ const fs = require('node:fs');
     await layout.evaluate(code=>{
       document.getElementById('todos-list').style.display='none';
       document.getElementById('dayplans-list').style.display='';
-      document.body.dataset.npView='dayplans';
+      document.body.dataset.npView='dayplans';window.currentTab='dayplans';
       const fixed=Date.parse('2026-12-25T18:00:00Z'),NativeDate=window.Date;
       window.Date=class extends NativeDate{constructor(...a){super(...(a.length?a:[fixed]));}static now(){return fixed;}};
       window.planRequests=[];
@@ -436,7 +512,19 @@ const fs = require('node:fs');
     await overview.locator('[data-plan-week-day="2027-01-02"]').click();
     assert.equal(await dayView.inputValue(),'2027-01-02');
     await layout.getByText('Запланировать прогулку',{exact:true}).waitFor();
-    assert.equal(await layout.locator('#np-dayplans-form').isVisible(),false);
+    const planCard=layout.locator('.np-dayplans-card').filter({hasText:'Запланировать прогулку'});
+    await layout.evaluate(()=>document.body.dataset.npUx='compact');
+    for(const width of [320,360,400]){
+      await layout.setViewportSize({width,height:800});
+      assert.ok(await planCard.locator('.record-more-button').isVisible());
+      assert.equal(await planCard.locator('button[data-record-action]').isVisible(),false);
+      assert.ok(await planCard.evaluate(n=>n.scrollWidth<=n.clientWidth+1&&[...n.querySelectorAll('button:not([data-record-action])')].every(b=>b.getBoundingClientRect().height>=44)));
+      await planCard.locator('.record-more-button').click();
+      assert.ok(await layout.getByRole('button',{name:'🗑 Удалить план'}).isVisible());
+      await layout.keyboard.press('Escape');
+    }
+    await layout.locator('#np-dayplans-form').waitFor({state:'hidden'});
+
     await layout.locator('#np-dayplans-open').click();
     await layout.locator('#np-dayplans-title').fill('Новый черновик');
     await overview.locator('[data-plan-week-day="2026-12-30"]').click();
