@@ -2396,6 +2396,24 @@ def _safe_filename(name: str) -> str:
     return name[:120]
 
 
+def _existing_attachment(directory, attachments, name, raw):
+    """Recognize an exact retry, not a different same-size document."""
+    for item in attachments:
+        if item.get("name") != name or item.get("size") != len(raw):
+            continue
+        aid = str(item.get("id") or "")
+        if not aid or any(char not in "0123456789abcdef" for char in aid):
+            continue
+        path = Path(directory) / (aid + "_" + name)
+        try:
+            if not path.is_symlink() and path.is_file() and path.stat().st_size == len(raw) and path.read_bytes() == raw:
+                return {"ok": False, "error": "duplicate", "duplicate": True,
+                        "message": "Файл уже прикреплён", "attachment": item}
+        except FileNotFoundError:
+            continue
+    return None
+
+
 # \u2500\u2500 \u0412\u043b\u043e\u0436\u0435\u043d\u0438\u044f \u043a \u0437\u0430\u0434\u0430\u0447\u0430\u043c \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
 _ADMIN_TODO_UID = "507121583"
 
@@ -2452,19 +2470,18 @@ def _rem_atts_write(rem_id: int, atts: list) -> None:
 
 @app.post("/api/reminders/{rem_id}/attach")
 async def api_rem_attach(rem_id: int, file: UploadFile = File(...)):
-    atts = _rem_atts_read(rem_id)
-    if atts is None:
-        return {"ok": False, "error": "reminder not found"}
     raw = await file.read()
     if not raw:
         return {"ok": False, "error": "empty file"}
     if len(raw) > _ATTACH_MAX_BYTES:
         return {"ok": False, "error": "file too large (max 20MB)"}
+    atts = _rem_atts_read(rem_id)
+    if atts is None:
+        return {"ok": False, "error": "reminder not found"}
     orig = _safe_filename(file.filename)
-    for a in atts:
-        if a.get("name") == orig and a.get("size") == len(raw):
-            return {"ok": False, "error": "duplicate", "duplicate": True,
-                    "message": "\u0424\u0430\u0439\u043b \u0443\u0436\u0435 \u043f\u0440\u0438\u043a\u0440\u0435\u043f\u043b\u0451\u043d"}
+    duplicate = _existing_attachment(_attach_rem_dir(rem_id), atts, orig, raw)
+    if duplicate:
+        return duplicate
     att_id = _uuid.uuid4().hex[:12]
     d = _attach_rem_dir(rem_id)
     os.makedirs(d, exist_ok=True)
@@ -2524,23 +2541,22 @@ async def api_rem_attach_del(rem_id: int, att_id: str):
 @app.post("/api/todos/{todo_id}/attach")
 async def api_todo_attach(todo_id: int, file: UploadFile = File(...)):
     """\u0417\u0430\u0433\u0440\u0443\u0437\u043a\u0430 \u0432\u043b\u043e\u0436\u0435\u043d\u0438\u044f \u043a \u0437\u0430\u0434\u0430\u0447\u0435."""
+    raw = await file.read()
+    if not raw:
+        return {"ok": False, "error": "empty file"}
+    if len(raw) > _ATTACH_MAX_BYTES:
+        return {"ok": False, "error": "file too large (max 20MB)"}
     todos = _read_json(_TODOS_PATH)
     if not isinstance(todos, dict):
         return {"ok": False, "error": "no todos"}
     todo = _find_todo(todos, todo_id)
     if todo is None:
         return {"ok": False, "error": "todo not found"}
-    raw = await file.read()
-    if not raw:
-        return {"ok": False, "error": "empty file"}
-    if len(raw) > _ATTACH_MAX_BYTES:
-        return {"ok": False, "error": "file too large (max 20MB)"}
     orig = _safe_filename(file.filename)
     existing = todo.get("attachments") or []
-    for a in existing:
-        if a.get("name") == orig and a.get("size") == len(raw):
-            return {"ok": False, "error": "duplicate", "duplicate": True,
-                    "message": "\u0424\u0430\u0439\u043b \u0443\u0436\u0435 \u043f\u0440\u0438\u043a\u0440\u0435\u043f\u043b\u0451\u043d"}
+    duplicate = _existing_attachment(_attach_todo_dir(todo_id), existing, orig, raw)
+    if duplicate:
+        return duplicate
     att_id = _uuid.uuid4().hex[:12]
     d = _attach_todo_dir(todo_id)
     os.makedirs(d, exist_ok=True)
@@ -2603,6 +2619,12 @@ async def api_todo_attach_del(todo_id: int, att_id: str):
 @app.post("/api/notes/{note_id}/attach")
 async def api_note_attach(note_id: int, file: UploadFile = File(...)):
     """Загрузка вложения к заметке."""
+    raw = await file.read()
+    if not raw:
+        return {"ok": False, "error": "empty file"}
+    if len(raw) > _ATTACH_MAX_BYTES:
+        return {"ok": False, "error": "file too large (max 20MB)"}
+
     notes = _read_json(_NOTES_PATH)
     if not isinstance(notes, list):
         return {"ok": False, "error": "no notes"}
@@ -2611,20 +2633,12 @@ async def api_note_attach(note_id: int, file: UploadFile = File(...)):
     if note is None:
         return {"ok": False, "error": "note not found"}
 
-    raw = await file.read()
-    if not raw:
-        return {"ok": False, "error": "empty file"}
-    if len(raw) > _ATTACH_MAX_BYTES:
-        return {"ok": False, "error": "file too large (max 20MB)"}
-
     orig = _safe_filename(file.filename)
-    # Защита от дубля: тот же файл (имя + размер) уже прикреплён к заметке
+    # Защита от дубля проверяет содержимое, а не только имя и размер.
     existing = note.get("attachments") or []
-    for a in existing:
-        if a.get("name") == orig and a.get("size") == len(raw):
-            return {"ok": False, "error": "duplicate", "duplicate": True,
-                    "message": "\u0424\u0430\u0439\u043b \u0443\u0436\u0435 \u043f\u0440\u0438\u043a\u0440\u0435\u043f\u043b\u0451\u043d"}
-
+    duplicate = _existing_attachment(_attach_note_dir(note_id), existing, orig, raw)
+    if duplicate:
+        return duplicate
     att_id = _uuid.uuid4().hex[:12]
     d = _attach_note_dir(note_id)
     os.makedirs(d, exist_ok=True)

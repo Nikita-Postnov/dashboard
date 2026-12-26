@@ -119,3 +119,44 @@ def test_failed_metadata_removal_never_deletes_the_file(env, monkeypatch, kind):
     with pytest.raises(json_storage.StorageError):
         run(delete(rec_id, attachment["id"]))
     assert path.read_bytes() == b"original attachment bytes"
+
+@pytest.mark.parametrize("kind", ["note", "todo", "reminder"])
+def test_same_name_and_size_different_bytes_and_exact_retry(env, kind):
+    rid, original, path, _ = create(kind)
+    handler = {"note": D.api_note_attach, "todo": D.api_todo_attach, "reminder": D.api_rem_attach}[kind]
+    class Upload:
+        filename, content_type = "original.txt", "text/plain"
+        async def read(self):
+            return b"x" * len(path.read_bytes())
+    second = run(handler(rid, Upload()))
+    assert second["ok"] and second["attachment"]["id"] != original["id"]
+    retry = run(handler(rid, Upload()))
+    assert retry["duplicate"] and retry["attachment"] == second["attachment"]
+    assert path.read_bytes() == b"original attachment bytes"
+    attachments = D._rem_atts_read(rid) if kind == "reminder" else D._convert_source(kind,rid)["attachments"]
+    assert len(attachments) == 2
+
+
+@pytest.mark.parametrize("kind", ["note", "todo", "reminder"])
+def test_concurrent_file_reads_do_not_lose_attachment_metadata(env, kind):
+    rid, _, _, _ = create(kind)
+    handler = {"note": D.api_note_attach, "todo": D.api_todo_attach, "reminder": D.api_rem_attach}[kind]
+    async def concurrent():
+        gate = asyncio.Event()
+        entered = 0
+        class Upload:
+            content_type = "text/plain"
+            def __init__(self, filename):
+                self.filename = filename
+            async def read(self):
+                nonlocal entered
+                entered += 1
+                if entered == 2:
+                    gate.set()
+                await gate.wait()
+                return self.filename.encode()
+        return await asyncio.gather(handler(rid, Upload("first.txt")), handler(rid, Upload("second.txt")))
+    result = run(concurrent())
+    assert all(r["ok"] for r in result)
+    attachments = D._rem_atts_read(rid) if kind == "reminder" else D._convert_source(kind,rid)["attachments"]
+    assert {a["name"] for a in attachments} == {"original.txt", "first.txt", "second.txt"}

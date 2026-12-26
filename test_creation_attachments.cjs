@@ -10,6 +10,7 @@ const html = fs.readFileSync(path.join(__dirname, 'miniapp.html'), 'utf8');
 const helperStart = html.indexOf('var _draftFileSequence = 0;');
 const helperEnd = html.indexOf('\n})();', helperStart) + '\n})();'.length;
 const editorSource = html.slice(helperStart, helperEnd);
+const batchSource=html.slice(html.indexOf('async function _uploadAttachmentBatch('),html.indexOf('function _remAttachmentLock()'));
 const quickStart = html.indexOf('var _qaItems = [];');
 const quickSource = html.slice(quickStart, html.indexOf('</script>', quickStart));
 const cancelSource = html.match(/async function qcCancel\(\) \{[\s\S]*?\n\}/)[0];
@@ -59,7 +60,7 @@ function fixture(handler) {
   };
   runtime.window = runtime;
   vm.createContext(runtime);
-  vm.runInContext(editorSource + '\n' + quickSource + '\n' + cancelSource, runtime);
+  vm.runInContext(batchSource + '\n' + editorSource + '\n' + quickSource + '\n' + cancelSource, runtime);
   return { runtime, elements, calls, toasts, revoked, listeners };
 }
 
@@ -315,3 +316,31 @@ test('voice before first save queues audio and transcribes without creating a re
   assert.equal(stopped, true);
 });
 
+
+test('existing record uploads serialize files and a lost-response retry restores metadata', async () => {
+  let release, count=0;
+  const pending=new Promise(r=>release=r);
+  const state=fixture(async()=>{ count++; if(count===1)return pending; return response({ok:true,attachment:{id:'next',name:'b.txt'}}); });
+  state.runtime._qcMode='note';state.runtime._qcEditNoteId=99;
+  state.runtime._notesCache=[{id:99,text:'record',attachments:[]}];
+  const uploading=state.runtime.uploadAttach({files:[image(),new File(['b'],'b.txt')],value:'chosen'});
+  assert.equal(state.runtime._qcAttachBusy,1);
+  assert.equal(state.calls.length,1);
+  await state.runtime.uploadAttach({files:[image('unrelated.png')],value:'chosen'});
+  assert.equal(state.calls.length,1);
+  release(response({ok:false,duplicate:true,attachment:{id:'old',name:'example.png'}}));
+  await uploading;
+  assert.equal(state.calls.length,2);
+  assert.deepEqual(Array.from(state.runtime._notesCache[0].attachments,a=>a.id),['old','next']);
+  assert.match(state.elements.get('qc-attach-hint').textContent,/Добавлено: 1.*Уже прикреплено: 1/);
+  assert.equal(state.runtime._qcAttachBusy,0);
+});
+test('failed file is identified even when another upload succeeds',async()=>{
+  let count=0;
+  const state=fixture(()=>{if(++count===1)throw Error('offline');return response({ok:true,attachment:{id:'ok',name:'good.txt'}});});
+  state.runtime._qcMode='todo';state.runtime._qcEditTodoId=8;
+  state.runtime._todosCache=[{id:8,text:'task',attachments:[]}];
+  await state.runtime.uploadAttach({files:[new File(['a'],'failed.txt'),new File(['b'],'good.txt')],value:'chosen'});
+  assert.equal(state.runtime._todosCache[0].attachments.length,1);
+  assert.match(state.elements.get('qc-attach-hint').textContent,/Не подтверждено: 1.*failed.txt/);
+});
