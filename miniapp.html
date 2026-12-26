@@ -573,7 +573,14 @@ html.npcore-android-compact #checks-list input { min-width:0; }
 .qc-fs-btn { padding:4px 12px;border-radius:7px;border:1px solid var(--border);background:var(--secondary);color:var(--text);cursor:pointer;margin-left:auto; }
 .qa-note-actions { display: none; margin-top: 8px; gap: 8px; }
 .qa-note.expanded .qa-note-actions { display: flex; }
-.text.clamped { max-height: 7.5em; overflow: hidden; position: relative; }
+/* Keep the expanded and collapsed text on the same baseline. The
+   em/lh fallback shows five full lines even when the record font changes.
+   Native line clamping also handles bold, emoji and inline code metrics. */
+.text.record-text, .text.clamped { line-height: 1.5; }
+.text.clamped { max-height: 7.5em; max-height: 5lh; overflow: hidden; position: relative; }
+@supports (-webkit-line-clamp: 5) {
+  .text.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; max-height: none; }
+}
 .txt-more { display: inline-block; margin-top: 4px; font-size: 12px; color: var(--link);
   cursor: pointer; user-select: none; }
 .qa-note-btn { padding: 6px 14px; border-radius: 8px; font-size: 13px; cursor: pointer; background: transparent; }
@@ -17729,11 +17736,10 @@ function _collapsibleText(innerHtml, rawLen, clickAttr) {
   if (rawLen <= 300) {
     return '<div class="text" style="cursor:pointer" ' + clickAttr + '>' + innerHtml + '</div>';
   }
-  return '<div class="text clamped" style="cursor:pointer" ' + clickAttr + '>' + innerHtml + '</div>'
+  return '<div class="text record-text clamped" style="cursor:pointer" ' + clickAttr + '>' + innerHtml + '</div>'
     + '<span class="txt-more" onclick="_toggleClamp(this)">\u25be \u041f\u043e\u043a\u0430\u0437\u0430\u0442\u044c \u043f\u043e\u043b\u043d\u043e\u0441\u0442\u044c\u044e</span>';
 }
-// Toggle: меняем max-height напрямую — CSS-класс в Telegram WebView
-// срабатывает не всегда (тот же урок, что с -webkit-line-clamp).
+// Explicitly reset the inline layout as well as the class on old WebViews.
 // UXPACK v1: у раскрытой записи «Свернуть» ещё и сверху — не листать до конца
 function _toggleClamp(btn) {
   var top = btn.classList.contains('txt-top');
@@ -17745,6 +17751,7 @@ function _toggleClamp(btn) {
   var open = t.classList.toggle('clamped') === false;
   if (open) {
     t.style.maxHeight = 'none'; t.style.overflow = 'visible';
+    t.style.display = 'block'; t.style.webkitLineClamp = 'unset';
     if (bottom) bottom.style.display = 'none';      // «Свернуть» — только сверху
     if (!hasTop) {
       var b = document.createElement('span');
@@ -17755,6 +17762,7 @@ function _toggleClamp(btn) {
     }
   } else {
     t.style.maxHeight = ''; t.style.overflow = '';
+    t.style.display = ''; t.style.webkitLineClamp = '';
     if (bottom) { bottom.textContent = '▾ Показать полностью'; bottom.style.display = ''; }
     if (hasTop) prev.parentNode.removeChild(prev);
     try { if (t.getBoundingClientRect().top < 0) t.scrollIntoView({ block: 'start' }); } catch (e) {}
