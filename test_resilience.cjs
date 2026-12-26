@@ -69,12 +69,14 @@ test('restored Memes tab initializes safely after deferred scripts, without reop
 });
 test('safe parallel data reads are deduplicated and maps have per-user offline cache',()=>{
   assert.match(workspace,/COALESCED_READS = new Set\(\[/);
-  for(const p of ['/api/todos','/api/notes','/api/reminders','/api/shop','/api/map/places']){
+  for(const p of ['/api/todos','/api/notes','/api/reminders','/api/shop','/api/map/places','/api/today','/api/shared']){
     assert.ok(workspace.includes("'"+p+"'"));
   }
   assert.match(workspace,/pendingReads\.set\(name,item\)/);
   assert.match(workspace,/pendingReads\.delete\(name\)/);
-  assert.match(workspace,/return structuredClone\(await item\.request\)/);
+  assert.match(workspace,/const data=await item\.request/);
+  assert.match(workspace,/if\(item\.generation!==readGeneration\)return W\.readJson\(input,options,onCached\)/);
+  assert.match(workspace,/return structuredClone\(data\)/);
   assert.match(workspace,/callbacks\.forEach\(callback/);
   assert.match(workspace,/read-cache/);
 });
