@@ -1780,17 +1780,24 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
 }
 #npcore-miniapp body .card .actions{flex-wrap:wrap!important;gap:8px}
 #npcore-miniapp body .card .actions > button.icon-btn svg{width:19px;height:19px}
-/* Only the compact phone layout substitutes a labelled menu for secondary
-   task actions. The ready class means an older/failed script shows all
-   original controls rather than making them unreachable. */
-#npcore-miniapp body #todos-list .card .actions > .todo-more-button {display:none!important;}
+/* Compact phone cards keep the everyday actions in one row. All less
+   frequent controls remain in the existing action sheet, with desktop and
+   no-script fallbacks retaining the original controls. */
+#npcore-miniapp body .record-more-button,
+#npcore-miniapp body #todos-list .card .actions > .todo-more-button{display:none!important;}
 @media (max-width:600px) {
-  html#npcore-miniapp.np-todo-menu-ready body[data-np-ux="compact"] #todos-list .card .actions > .todo-secondary-action {display:none!important;}
-  html#npcore-miniapp.np-todo-menu-ready body[data-np-ux="compact"] #todos-list .card .actions > .todo-more-button {
+  html#npcore-miniapp.np-todo-menu-ready body[data-np-ux="compact"] #todos-list .card .actions > .todo-secondary-action,
+  html#npcore-miniapp.np-record-menu-ready body[data-np-ux="compact"] [data-record-menu-card] button[data-record-action]{display:none!important;}
+  html#npcore-miniapp.np-todo-menu-ready body[data-np-ux="compact"] #todos-list .card .actions > .todo-more-button,
+  html#npcore-miniapp.np-record-menu-ready body[data-np-ux="compact"] [data-record-menu-card] .record-more-button{
     display:inline-flex!important;align-items:center;justify-content:center;min-height:44px;
     min-width:72px;padding:8px 10px!important;font-size:var(--np-nav-font,14px)!important;
     color:var(--text);background:var(--overlay);border-radius:8px;
   }
+  html#npcore-miniapp body[data-np-ux="compact"] :is(#notes-list,#todos-list,#reminders-list) .card .actions{
+    justify-content:flex-start;
+  }
+  html#npcore-miniapp body[data-np-ux="compact"] #reminders-list .card .actions > button[title="Изменить"]{order:-1;}
   #npcore-miniapp body #records-sheet.todo-actions-overlay {align-items:flex-end;padding:8px;}
   #npcore-miniapp body #records-sheet.todo-actions-overlay .workspace-sheet-box {padding:14px 14px max(14px,env(safe-area-inset-bottom));}
 }
@@ -1806,7 +1813,7 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
 #npcore-miniapp body #records-sheet .todo-menu-close {
   width:100%;margin:12px 0 0;
 }
-#npcore-miniapp body.sel-mode #todos-list .todo-more-button {pointer-events:none;opacity:.5;}
+#npcore-miniapp body.sel-mode :is(#todos-list .todo-more-button,.record-more-button) {pointer-events:none;opacity:.5;}
 
 #npcore-miniapp body .card > button.record-link-btn{
   display:inline-flex;
@@ -2391,7 +2398,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=8328c8f50420cdfe" defer></script>
+<script src="/miniapp/records.js?v=fb7db7b13958cc11" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2639,7 +2646,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:8328c8f50420cdfe8b65dd143c8d2af1e8b6d5541e3351a2324de1b1951dccd1 -->
+<!-- WORKSPACE-ASSETS:fb7db7b13958cc11a6fd04b200d26eed16e2c433f5d3943df49f3078dcd3a5ca -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -15144,7 +15151,7 @@ function _noteCardButtonsHelpHtml() {
     }).join('') +
     '</div>' +
     '<div class="rem-card-help-note">Некоторые кнопки отображаются только при определённых условиях: ' +
-    'перемещение — для закреплённых заметок, раскрытие — для длинного текста. ' +
+    'перемещение — для закреплённых заметок, раскрытие — для длинного текста. В компактном режиме редкие действия находятся в «⋯ Ещё». ' +
     'Задачи и их подзадачи управляются в разделе «Задачи».</div>' +
     '</details>';
 }
@@ -15181,7 +15188,7 @@ function _remCardButtonsHelpHtml() {
     }).join('') +
     '</div>' +
     '<div class="rem-card-help-note">Доступность кнопок зависит от типа и состояния напоминания. ' +
-    'У разового напоминания есть быстрое откладывание, у повторяющегося — пропуск ближайшего срабатывания. ' +
+    'В компактном режиме редкие действия находятся в «⋯ Ещё». У разового напоминания есть быстрое откладывание, у повторяющегося — пропуск ближайшего срабатывания. ' +
     'Предварительная отметка выполнения гасит одно ближайшее уведомление; следующие повторы сохраняются. ' +
     'Снятие отметки шаблона не возобновляет напоминание автоматически.</div>' +
     '</details>';
@@ -15397,7 +15404,7 @@ async function loadReminders() {
           + `<button title="Завтра в 9:00" onclick="snoozeTomorrow(${r.id})">Завтра</button>`
         : '';
       const skipBtn = (r.kind !== 'once' && r.kind !== 'geo' && r.status === 'active' && !_advanceMarked)
-        ? `<button class="icon-btn" title="Пропустить ближайшее" onclick="skipRem(${r.id})">${_icon('skip')}</button>`
+        ? `<button class="icon-btn" title="Пропустить ближайшее" data-record-action="Пропустить ближайшее" onclick="skipRem(${r.id})">${_icon('skip')}</button>`
         : '';
 
       // НП: Галочка относится только к конкретному будущему срабатыванию.
@@ -15411,22 +15418,23 @@ async function loadReminders() {
            </label>
            ${_advanceMarked ? '<div style="font-size:12px;opacity:.8;margin-bottom:6px">Уведомление за ' + escHtml(new Date(Number(r.precompleted_due_ts)*1000).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})) + ' отменено.' + (r.kind === 'once' ? ' Разовое напоминание завершено.' : ' Следующее повторение сохранено.') + '</div>' : ''}`
         : '';
-      return `<div class="card ${(r.status === 'paused' && !_isTpl) ? 'paused' : ''}" id="rem-${r.id}">
+      return `<div class="card ${(r.status === 'paused' && !_isTpl) ? 'paused' : ''}" data-record-menu-card="reminder" id="rem-${r.id}">
         <div class="actions">
           ${pauseBtn}
-          ${_isTpl || r.status === 'completed' ? '' : `<button class="icon-btn" title="Пауза до даты и времени" onclick="openRemPauseUntil(${r.id})">📅</button>`}
+          ${_isTpl || r.status === 'completed' ? '' : `<button class="icon-btn" title="Пауза до даты и времени" data-record-action="📅 Пауза до даты" onclick="openRemPauseUntil(${r.id})">📅</button>`}
           ${skipBtn}
-          <button class="icon-btn" title="История изменений расписания" aria-label="История расписания" onclick="openRemAudit(${Number(r.id)})">🕘</button>
+          <button class="icon-btn" title="История изменений расписания" aria-label="История расписания" data-record-action="🕘 История расписания" onclick="openRemAudit(${Number(r.id)})">🕘</button>
           <button class="icon-btn" title="Изменить" onclick="openEditModal(${Number(r.id)})">${_icon('edit')}</button>
-          <button class="icon-btn" title="Пометить как шаблон" onclick="toggleRemTemplate(${r.id})" style="${_isTpl ? 'filter:none;opacity:1;text-shadow:0 0 6px rgba(255,200,0,.5);' : 'filter:grayscale(1);opacity:.5;'}">\u2b50</button>
-          <button class="icon-btn" title="Дублировать" onclick='dupReminder(${JSON.stringify(r.text).replace(/'/g, "&#39;")})'>⧉</button>
-          <button class="icon-btn" title="Копировать" onclick="copyNoteText(this.dataset.t)" data-t="${escHtml(r.text)}">⎘</button>
-          <button class="icon-btn" title="Перенести" onclick="convertRecord('reminder',${r.id})">${_icon('convert')}</button>
-          <button class="icon-btn del" title="Удалить" onclick="delRem(${r.id})">${_icon('trash')}</button>
+          <button class="icon-btn" title="Пометить как шаблон" data-record-action="⭐ ${_isTpl ? 'Убрать из шаблонов' : 'В шаблоны'}" onclick="toggleRemTemplate(${r.id})" style="${_isTpl ? 'filter:none;opacity:1;text-shadow:0 0 6px rgba(255,200,0,.5);' : 'filter:grayscale(1);opacity:.5;'}">\u2b50</button>
+          <button class="icon-btn" title="Дублировать" data-record-action="⧉ Дублировать" onclick='dupReminder(${JSON.stringify(r.text).replace(/'/g, "&#39;")})'>⧉</button>
+          <button class="icon-btn" title="Копировать" data-record-action="⎘ Копировать текст" onclick="copyNoteText(this.dataset.t)" data-t="${escHtml(r.text)}">⎘</button>
+          <button class="icon-btn" title="Перенести" data-record-action="↪ Перенести" onclick="convertRecord('reminder',${r.id})">${_icon('convert')}</button>
+          <button class="icon-btn del" title="Удалить" data-record-action="🗑 Удалить напоминание" onclick="delRem(${r.id})">${_icon('trash')}</button>
+          <button type="button" class="record-more-button" data-record-more="reminder" aria-label="Другие действия напоминания" aria-haspopup="dialog">⋯ Ещё</button>
         </div>
         <div class="text" style="cursor:pointer" onclick="openEditModal(${Number(r.id)})">${escHtml(_remDisplay)}</div>
         ${_advanceCheck}
-        <button class="record-link-btn" onclick="NPRecords.open('reminder',${r.id})">🔗 Связанные записи</button>
+        <button class="record-link-btn" data-record-action="🔗 Связанные записи" onclick="NPRecords.open('reminder',${r.id})">🔗 Связанные записи</button>
         ${_noteAttachPreview(r, '/api/reminders')}
         <div class="meta">
           <span class="rem-status ${r.status}">${statusLabel}</span>
@@ -17798,22 +17806,23 @@ function _noteCard(n) {
   const src = n.source || 'tg';
   const ed = n.edited_at ? ' \u00b7 \u270f\ufe0f ' + n.edited_at.replace('T', ' ').slice(0, 16) : '';
   const actions = '<div class="actions">' +
-    '<button class="icon-btn' + (n.pinned ? ' pinned' : '') + '" onclick="togglePin(' + n.id + ')" title="\u0417\u0430\u043a\u0440\u0435\u043f\u0438\u0442\u044c">' + _icon('pin') + '</button>' +
+    '<button class="icon-btn' + (n.pinned ? ' pinned' : '') + '" data-record-action="📌 ' + (n.pinned ? 'Открепить' : 'Закрепить') + '" onclick="togglePin(' + n.id + ')" title="\u0417\u0430\u043a\u0440\u0435\u043f\u0438\u0442\u044c">' + _icon('pin') + '</button>' +
     _pinMoveBtns(n) +
-    '<button class="icon-btn" onclick="NPRecords.history(\'note\',' + n.id + ')" title="История изменений">🕘</button>' +
+    '<button class="icon-btn" data-record-action="🕘 История" onclick="NPRecords.history(\'note\',' + n.id + ')" title="История изменений">🕘</button>' +
     '<button class="icon-btn" onclick="editNote(' + n.id + ')" title="\u0418\u0437\u043c\u0435\u043d\u0438\u0442\u044c">' + _icon('edit') + '</button>' +
-    '<button class="icon-btn" onclick="dupNote(' + n.id + ')" title="\u0414\u0443\u0431\u043b\u0438\u0440\u043e\u0432\u0430\u0442\u044c">\u29c9</button>' +
+    '<button class="icon-btn" data-record-action="⧉ Дублировать" onclick="dupNote(' + n.id + ')" title="\u0414\u0443\u0431\u043b\u0438\u0440\u043e\u0432\u0430\u0442\u044c">\u29c9</button>' +
     '<button class="icon-btn' + ((window.NPRecords ? NPRecords.hasReminder('note',n.id) : _remTextsSync.has(String(n.text || '').trim())) ? ' bell-on' : '') + '" data-t="' + escHtml(String(n.text || '')) + '" onclick="remindAbout(this.dataset.t,\'note\',' + n.id + ')" title="\u041d\u0430\u043f\u043e\u043c\u043d\u0438\u0442\u044c">' + _icon('bell') + '</button>' +
-    '<button class="icon-btn" data-t="' + escHtml(String(n.text || '')) + '" onclick="copyNoteText(this.dataset.t)" title="\u041a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u0442\u044c">\u2398</button>' +
-    '<button class="icon-btn" onclick="convertRecord(\'note\',' + n.id + ')" title="\u041f\u0435\u0440\u0435\u043d\u0435\u0441\u0442\u0438">' + _icon('convert') + '</button>' +
-    '<button class="icon-btn del" onclick="delNote(' + n.id + ')" title="\u0423\u0434\u0430\u043b\u0438\u0442\u044c">' + _icon('trash') + '</button>' +
+    '<button class="icon-btn" data-t="' + escHtml(String(n.text || '')) + '" data-record-action="⎘ Копировать текст" onclick="copyNoteText(this.dataset.t)" title="\u041a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u0442\u044c">\u2398</button>' +
+    '<button class="icon-btn" data-record-action="↪ Перенести" onclick="convertRecord(\'note\',' + n.id + ')" title="\u041f\u0435\u0440\u0435\u043d\u0435\u0441\u0442\u0438">' + _icon('convert') + '</button>' +
+    '<button class="icon-btn del" data-record-action="🗑 Удалить заметку" onclick="delNote(' + n.id + ')" title="\u0423\u0434\u0430\u043b\u0438\u0442\u044c">' + _icon('trash') + '</button>' +
+    '<button type="button" class="record-more-button" data-record-more="note" aria-label="Другие действия заметки" aria-haspopup="dialog">⋯ Ещё</button>' +
     '</div>';
   var _nt = String(n.text || '');
   var _nInner = (n.pinned ? '\ud83d\udccc ' : '') + _subtaskHtml(_mdHtml(escHtml(_nt)), n.id);
-  return '<div class="card" id="note-' + n.id + '">' +
+  return '<div class="card" data-record-menu-card="note" id="note-' + n.id + '">' +
     _collapsibleText(_nInner, _nt.length, 'onclick="editNote(' + n.id + ')"') +
     (tags ? '<div class="tags">' + tags + '</div>' : '') +
-    (window.NPRecords ? '<button class="record-link-btn" onclick="NPRecords.open(\'note\',' + n.id + ')">🔗 Связанные записи</button>' : '') +
+    (window.NPRecords ? '<button class="record-link-btn" data-record-action="🔗 Связанные записи" onclick="NPRecords.open(\'note\',' + n.id + ')">🔗 Связанные записи</button>' : '') +
     _noteAttachPreview(n) +
     '<div class="meta">' + escHtml(src) + ' \u00b7 #' + n.id + ' \u00b7 ' + escHtml(date) + ed + '</div>' +
     actions +
@@ -17972,10 +17981,10 @@ function _pinMoveBtns(n) {
   var i = pinned.findIndex(function (x) { return x.id === n.id; });
   var up = '', down = '';
   if (i > 0) {
-    up = '<button class="icon-btn" data-pm="' + n.id + ':up" onclick="pinMoveEv(this)" title="\u0412\u0432\u0435\u0440\u0445">\u2191</button>';
+    up = '<button class="icon-btn" data-pm="' + n.id + ':up" onclick="pinMoveEv(this)" data-record-action="↑ Вверх" title="\u0412\u0432\u0435\u0440\u0445">\u2191</button>';
   }
   if (i >= 0 && i < pinned.length - 1) {
-    down = '<button class="icon-btn" data-pm="' + n.id + ':down" onclick="pinMoveEv(this)" title="\u0412\u043d\u0438\u0437">\u2193</button>';
+    down = '<button class="icon-btn" data-pm="' + n.id + ':down" onclick="pinMoveEv(this)" data-record-action="↓ Вниз" title="\u0412\u043d\u0438\u0437">\u2193</button>';
   }
   return up + down;
 }
@@ -22392,7 +22401,7 @@ window.wdOwnSave = async function () {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    vault: {url:'/miniapp/vault-tools.js?v=8328c8f50420cdfe',tab:'vault',label:'Пароли',
+    vault: {url:'/miniapp/vault-tools.js?v=fb7db7b13958cc11',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry) {

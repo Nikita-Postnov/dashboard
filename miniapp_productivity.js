@@ -1231,6 +1231,7 @@
     if(!plans.length){rows.append(node('p','На эту дату планов пока нет.','np-dayplans-muted'));return;}
     for(const item of plans){
       const card=node('article',null,'np-dayplans-card'+(item.done?' completed':''));
+      card.dataset.recordMenuCard='plan';
       const label=node('div',null,'np-dayplans-title');
       label.append(node('strong',item.text||'Без названия'));
       const meta=[item.plan_time||'Без времени'];
@@ -1245,7 +1246,10 @@
       const done=button(item.done?'Вернуть':'Выполнено',()=>changeDone(item));
       const edit=button('Изменить',()=>editItem(item));
       const del=button('Удалить',()=>deleteItem(item));
-      actions.append(done,edit,del);
+      del.dataset.recordAction='🗑 Удалить план';del.dataset.recordDanger='true';
+      const more=button('⋯ Ещё',()=>{});more.classList.add('record-more-button');more.dataset.recordMore='plan';more.setAttribute('aria-label','Другие действия плана');more.setAttribute('aria-haspopup','dialog');
+      // Keep direct delete if the shared menu script has not loaded.
+      actions.append(done,edit,del,more);
       for(const action of actions.children){
         action.dataset.pending=String(!!item.pending_sync);
         action.disabled=busy||!!item.pending_sync;
@@ -1479,6 +1483,7 @@
     const style=node('style');
     style.textContent='#dayplans-list{max-width:850px;margin:auto}#dayplans-list h3{margin:12px 0}.np-dayplans-row,.np-dayplans-actions{display:flex;flex-wrap:wrap;gap:7px;align-items:end}.np-dayplans-row{margin:6px 0}.np-dayplans-field{display:flex;flex-direction:column;gap:5px;flex:1 1 155px;min-width:0;font-size:13px}.np-dayplans-form{display:grid;gap:9px;padding:12px;margin:12px 0;border:1px solid var(--border);border-radius:11px}.np-dayplans-form input:not([type=checkbox]),#dayplans-list input[type=date]{box-sizing:border-box;min-width:0;width:100%;min-height:40px;padding:7px;border:1px solid var(--border);border-radius:8px;color:var(--text);background:var(--secondary);font:inherit}#dayplans-list .np-dayplans-row>input{width:auto;flex:1 1 125px}.np-dayplans-check{display:flex;gap:9px;align-items:center;font-size:14px}.np-dayplans-check input{width:20px;height:20px}.np-dayplans-btn{min-height:38px;padding:7px 10px;border:1px solid var(--border);border-radius:8px;background:var(--secondary);color:var(--text);font:inherit;cursor:pointer}.np-dayplans-btn.primary{background:var(--btn);color:var(--btn-text)}.np-dayplans-card{border:1px solid var(--border);border-radius:10px;padding:11px;margin:7px 0;overflow-wrap:anywhere;display:grid;gap:9px}.np-dayplans-title{display:grid;gap:4px}.np-dayplans-card.completed strong{text-decoration:line-through;opacity:.7}.np-dayplans-muted{font-size:13px;color:var(--hint)}.np-dayplans-status[data-error=true]{color:var(--danger,#d55)}#dayplans-list [hidden]{display:none!important}';
     style.textContent+=`
+      #npcore-miniapp body #dayplans-list .np-dayplans-card .np-dayplans-btn{min-height:44px;min-width:0}
       #dayplans-list .np-dayplans-week{box-sizing:border-box;margin:12px 0;padding:10px;border:1px solid var(--border);border-radius:11px;min-width:0}
       #dayplans-list .np-dayplans-week h4{margin:0 0 7px}
       .np-dayplans-week-head{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;text-align:center;gap:4px;margin-bottom:8px}

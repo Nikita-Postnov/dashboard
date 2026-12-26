@@ -182,7 +182,7 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
       if(path==='/api/checks')return server.checksTransport ? server.checksTransport(opt,w,json) : json(server.checks || []);
       if(path==='/api/todos/lists')return json(server.todoLists ? await server.todoLists() : ['default']);
       if(path==='/api/shop') { if(server.waitShop) await server.waitShop; return json({ok:true,items:server.shop}); }
-      if(path==='/api/reminders')return json({ok:true,items:[]});
+      if(path==='/api/reminders')return json({ok:true,items:server.reminders||[]});
       if(path==='/api/birthdays')return json([{idx:0,name:'Человек',day:10,month:10}]);
       if(path==='/api/shared')return json({ok:true,lists:[],invites:[]});
       if(/^\/api\/shared\/\d+\/remind-all$/.test(path) && server.sharedBroadcastTransport)return server.sharedBroadcastTransport(path,opt,json);
@@ -2749,4 +2749,36 @@ test('Inbox quick capture survives offline and syncs once',async()=>{
     assert.equal(f.server.notes.length,1);assert.deepEqual(f.server.notes[0].tags,['входящие']);
     assert.match(f.$('inbox-list').textContent,/Сохранить без интернета/);
   }finally{await f.close();}
+});
+
+test('unified record menu preserves real deletion confirmation and selection protection',async()=>{
+ const server=state();server.notes=[{id:7,text:'Заметка',tags:[]}];server.reminders=[{id:8,text:'Тест напоминания',kind:'once',status:'active',next_run_utc_ts:2000000000}];
+ const f=await fixture({server});try{
+   let confirmations=[];f.w.confirm=text=>{confirmations.push(text);return false;};
+   for(const [tab,id,kind,label] of [['notes','note-7','note','🗑 Удалить заметку'],['reminders','rem-8','reminder','🗑 Удалить напоминание']]){
+     f.w.showTab(tab);await (tab==='notes'?f.w.loadNotes():f.w.loadReminders());
+     const card=f.$(id),trigger=card.querySelector('.record-more-button');
+     assert.ok(trigger&&card.querySelector('button[title="Изменить"]'));
+     const writes=server.requests.filter(x=>x[1]==='DELETE').length;
+     trigger.click();const box=f.$('records-sheet');assert.ok(box);
+     const original=[...card.querySelectorAll('button[data-record-action]')],menu=[...box.querySelectorAll('[data-record-menu-action]')];
+     assert.equal(menu.length,original.length);
+     assert.deepEqual(new Set(menu.map(b=>b.dataset.recordMenuAction)),new Set(original.map(b=>b.dataset.recordAction)));
+     assert.equal(menu.at(-1).dataset.recordMenuAction,label);
+     const deleteControl=original.find(b=>b.dataset.recordAction===label);let originalClicks=0;
+     // jsdom's inert template ownerDocument does not compile reminder
+     // inline handlers on adoption. Real Chromium covers the native handler.
+     if(kind==='reminder'&&!deleteControl.onclick)deleteControl.addEventListener('click',()=>f.w.delRem(8));
+     deleteControl.addEventListener('click',()=>originalClicks++);
+     menu.at(-1).click();assert.equal(f.$('records-sheet'),null);
+     assert.equal(originalClicks,1);
+     assert.equal(server.requests.filter(x=>x[1]==='DELETE').length,writes);
+     assert.equal(confirmations.length,kind==='note'?1:2);
+     if(kind==='note'){
+       f.w.enterSelMode('note',7);trigger.click();assert.equal(f.$('records-sheet'),null);f.w.showTab('reminders');
+     }
+   }
+   assert.deepEqual(confirmations,['Удалить заметку #7?','Удалить напоминание #8?']);
+   assert.deepEqual(f.errors,[]);
+ }finally{await f.close();}
 });
