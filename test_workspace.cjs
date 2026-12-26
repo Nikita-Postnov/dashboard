@@ -3084,3 +3084,30 @@ test('task history shows current plan date and earlier undated version before co
    assert.equal(writes,0);
  }finally{await f.close();}
 });
+
+test('task Date action confirms exact plan date and preserves original selected revisions',async()=>{
+ const server=state();server.todos=[{id:1,text:'Один',list:'default',plan_day:'2027-01-02',plan_time:'13:40',_revision:'r1'},{id:2,text:'Два',list:'default',_revision:'r2'}];const writes=[],prompts=[];
+ server.managementTransport=(path,opt,json)=>{const body=JSON.parse(opt.body);writes.push(body);return json({ok:true,count:2});};
+ const f=await fixture({server});try{
+  f.w.showTab('todos');await f.w.loadTodos();f.w.enterSelMode('todo',1);f.w.toggleSel('todo',2);
+  [...f.$('sel-actions').querySelectorAll('button')].find(x=>x.textContent==='Дата…').click();
+  assert.equal(f.$('record-bulk-action').value,'plan_day');assert.equal(f.$('record-bulk-value').type,'date');
+  assert.match(f.$('records-sheet').textContent,/сроки и все напоминания останутся прежними/);
+  const apply=f.$('records-sheet').querySelector('[data-record-bulk-apply]');apply.click();await delay(5);assert.equal(writes.length,0);
+  f.$('record-bulk-value').value='2027-01-12';f.w.confirm=text=>{prompts.push(text);return false;};apply.click();assert.equal(writes.length,0);assert.match(prompts.at(-1),/12\.01\.2027.*2 записей.*напоминания не изменятся/);
+  f.w.confirm=text=>{prompts.push(text);return true;};f.w.navigator.onLine=false;apply.click();await waitFor(()=>!f.w.NPRecords.isMutating(),'Offline date action did not finish');assert.equal(writes.length,0);assert.equal(f.w._selMode,true);assert.equal((await f.W.operations()).length,0);
+  f.w.navigator.onLine=true;apply.click();apply.click();await waitFor(()=>!f.w.NPRecords.isMutating(),'Date action did not finish');
+  assert.deepEqual(writes,[{type:'todo',ids:[1,2],expected:[{id:1,revision:'r1'},{id:2,revision:'r2'}],action:'plan_day',value:'2027-01-12'}]);assert.equal(f.w._selMode,false);assert.equal(f.$('records-sheet'),null);
+ }finally{await f.close();}
+});
+
+test('existing deadline batch states reminder consequences separately from plan date',async()=>{
+ const server=state();server.todos=[{id:1,text:'Task',list:'default',_revision:'r1'}];let prompt='',writes=[];
+ server.managementTransport=(path,opt,json)=>{writes.push(JSON.parse(opt.body));return json({ok:true,count:1});};
+ const f=await fixture({server});try{
+  f.w.showTab('todos');await f.w.loadTodos();f.w.enterSelMode('todo',1);f.w.NPRecords.bulk('deadline_at');
+  assert.equal(f.$('record-bulk-value').type,'datetime-local');assert.match(f.$('records-sheet').textContent,/Срок — не дата плана.*Автоматические напоминания/);
+  f.$('record-bulk-value').value='2027-01-12T10:30';f.w.confirm=text=>{prompt=text;return false;};f.$('records-sheet').querySelector('[data-record-bulk-apply]').click();
+  assert.match(prompt,/2027-01-12 10:30 МСК.*Автоматические напоминания.*отдельные напоминания и даты планов не изменятся/);assert.equal(writes.length,0);
+ }finally{await f.close();}
+});

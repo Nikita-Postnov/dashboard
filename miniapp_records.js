@@ -374,51 +374,89 @@
   };
   let batchBusy=false;
   R.isMutating=()=>batchBusy || pendingSteps.size>0;
-  R.bulk=function(preset) {
+  R.bulk=function(preset, planSelection=null) {
     if(batchBusy)return;
     const identity=()=>String(window.Telegram?.WebApp?.initDataUnsafe?.user?.id||'')+':'+String(window.NPCoreAndroidUid||'');
-    const owner=identity();
-    const kind=window._selType,ids=[...window._selIds];if(!['note','todo'].includes(kind) || !ids.length){notify('Сначала выбрать записи');return;}
-    const expected=ids.map(id=>({id,revision:window._selRevisions.get(id)}));
-    if(expected.some(e=>!e.revision)){notify('Обновить список и повторить выбор');window.exitSelMode();return;}
-    const box=sheet('Выбрано: '+ids.length),cache=kind==='note'?window._notesCache:window._todosCache;
+    const owner=identity();if(owner===':')return;
+    const kind=planSelection?'todo':window._selType;
+    const ids=planSelection?planSelection.items.map(item=>item.id):[...window._selIds];
+    if(!['note','todo'].includes(kind) || !ids.length){notify('Сначала выбрать записи');return;}
+    const expected=planSelection?planSelection.items.map(item=>({id:item.id,revision:item._revision})):ids.map(id=>({id,revision:window._selRevisions.get(id)}));
+    const cache=planSelection?planSelection.items:kind==='note'?window._notesCache:window._todosCache;
+    const finish=day=>{if(planSelection)planSelection.clear(day);else window.exitSelMode();};
+    const refresh=async()=>planSelection?planSelection.refresh():reload(kind);
+    if(expected.some(e=>!e.revision)){notify('Обновить список и повторить выбор');finish();return;}
+    const box=sheet(planSelection?'Дата плана · выбрано: '+ids.length:'Выбрано: '+ids.length);box.classList.add('record-bulk-sheet');if(planSelection)box.parentElement.dataset.planBatch='1';
     const preview=document.createElement('details'),caption=document.createElement('summary');caption.textContent='Выбранные записи';preview.append(caption);
-    ids.forEach(id=>{const text=document.createElement('p');text.textContent=(cache.find(x=>x.id===id)?.text || 'Вложения').slice(0,200);preview.append(text);});box.append(preview);
+    ids.forEach(id=>{const item=cache?.find(x=>x.id===id),text=document.createElement('p');text.textContent=(item?.text || 'Вложения').slice(0,200);
+      if(kind==='todo')text.textContent+=' · План: '+(item?.plan_day?String(item.plan_day).split('-').reverse().join('.')+(item.plan_time?' '+item.plan_time:' · без времени'):'не назначен');preview.append(text);});box.append(preview);
     const action=document.createElement('select');action.id='record-bulk-action';action.setAttribute('aria-label','Действие');
-    const actions=kind==='todo'?{done:'Отметить выполненными',active:'Вернуть в работу',list:'Перенести в список',deadline_at:'Назначить срок',clear_deadline:'Снять сроки',shift_deadline:'Перенести сроки на дни',priority:'Изменить важность',delete:'Удалить'}:{tags_add:'Добавить теги',tags_remove:'Убрать теги',delete:'Удалить'};
-    Object.entries(actions).forEach(([value,label])=>{const option=document.createElement('option');option.value=value;option.textContent=label;action.append(option);});if(preset)action.value=preset;box.append(action);
+    const actions=planSelection?{plan_day:'Назначить или перенести дату плана'}:kind==='todo'?{done:'Отметить выполненными',active:'Вернуть в работу',list:'Перенести в список',plan_day:'Назначить или перенести дату плана',deadline_at:'Назначить срок задачи',clear_deadline:'Снять сроки',shift_deadline:'Перенести сроки на дни',priority:'Изменить важность',delete:'Удалить'}:{tags_add:'Добавить теги',tags_remove:'Убрать теги',delete:'Удалить'};
+    Object.entries(actions).forEach(([value,label])=>{const option=document.createElement('option');option.value=value;option.textContent=label;action.append(option);});if(preset)action.value=preset;
+    if(!planSelection)box.append(action);
     const valueWrap=document.createElement('div');box.append(valueWrap);
     let value;
+    const deadlineActions=['deadline_at','clear_deadline','shift_deadline'];
     function draw() {
       valueWrap.replaceChildren();value=null;
+      if(deadlineActions.includes(action.value)){
+        const hint=document.createElement('p');hint.textContent='Срок — не дата плана. Автоматические напоминания по срокам задач могут быть назначены, перенесены или отключены. Отдельные напоминания не изменяются.';valueWrap.append(hint);
+      }
       if(['done','active','delete','clear_deadline'].includes(action.value))return;
       value=document.createElement(action.value==='priority'?'select':'input');value.id='record-bulk-value';
       if(action.value==='priority')Object.entries(PRIORITY).forEach(([key,text])=>{const o=document.createElement('option');o.value=key;o.textContent=text;value.append(o);});
       else if(action.value==='deadline_at')value.type='datetime-local';
+      else if(action.value==='plan_day'){value.type='date';value.required=true;value.min='2000-01-01';value.max='2099-12-31';}
       else if(action.value==='shift_deadline'){value.type='number';value.min=-365;value.max=365;value.step=1;value.placeholder='Например, 2 или -1';}
       else {value.type='text';value.placeholder=action.value==='list'?'Имя списка':'Теги через запятую';value.maxLength=action.value==='list'?200:3000;}
-      value.setAttribute('aria-label',action.value==='deadline_at'?'Срок (МСК); пусто — убрать срок':action.value==='list'?'Список':action.value==='priority'?'Важность':action.value==='shift_deadline'?'Перенос в днях':'Теги');
-      valueWrap.append(value);if(action.value==='deadline_at'){const hint=document.createElement('p');hint.textContent='Пусто — убрать срок';valueWrap.append(hint);}
+      value.setAttribute('aria-label',action.value==='plan_day'?'Новая дата плана':action.value==='deadline_at'?'Новый срок (МСК)':action.value==='list'?'Список':action.value==='priority'?'Важность':action.value==='shift_deadline'?'Перенос в днях':'Теги');
+      if(action.value==='plan_day'){
+        const label=document.createElement('label');label.textContent='Новая дата плана';label.htmlFor=value.id;valueWrap.append(label,value);
+        const shortcuts=document.createElement('div');shortcuts.className='record-bulk-dates';
+        const mskDay=offset=>{const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());const d=new Date(today+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+offset);return d.toISOString().slice(0,10);};
+        shortcuts.append(button('Сегодня',()=>{value.value=mskDay(0);}),button('Завтра',()=>{value.value=mskDay(1);}));valueWrap.append(shortcuts);
+        const hint=document.createElement('p');hint.textContent='Изменится только дата плана. Время каждого плана, список, сроки и все напоминания останутся прежними. У задач без времени оно не появится.';valueWrap.append(hint);
+      }else{valueWrap.append(value);if(action.value==='deadline_at'){const hint=document.createElement('p');hint.textContent='Пусто — убрать срок';valueWrap.append(hint);}}
     }
     action.onchange=draw;draw();
     const apply=button('Применить',async()=>{
-      if(batchBusy || !box.isConnected || identity()!==owner)return;
+      if(batchBusy || !box.isConnected || identity()!==owner || (planSelection&&!planSelection.active()))return;
       const selectedAction=action.value;
       let val=selectedAction==='done'?true:selectedAction==='active'?false:value?.value ?? null;
       if(selectedAction==='clear_deadline')val=null;
+      if(selectedAction==='plan_day'&&(!val||!value.checkValidity())){notify('Указать дату плана');return;}
+      if(selectedAction==='plan_day'&&ids.some(id=>(planSelection?cache:window._todosCache)?.find(item=>item.id===id)?.pending_sync)){notify('Сначала завершить синхронизацию выбранных записей');return;}
       if(selectedAction==='shift_deadline'){val=Number(val);if(!Number.isInteger(val)||!val||Math.abs(val)>365){notify('Указать целое число от −365 до 365, кроме нуля');return;}}
       if(selectedAction.startsWith('tags_'))val=String(val).split(',').map(x=>x.trim()).filter(Boolean);
       if(selectedAction==='list' && !val?.trim()){notify('Указать список');return;}
-      if(!confirm(actions[selectedAction]+' для '+ids.length+' записей?'))return;
+      let question=actions[selectedAction]+' для '+ids.length+' записей?';
+      if(selectedAction==='plan_day')question='Назначить дату '+String(val).split('-').reverse().join('.')+' для '+ids.length+' записей? Время планов, сроки и напоминания не изменятся.';
+      else if(deadlineActions.includes(selectedAction))question+=' '+(selectedAction==='deadline_at'?(val?'Новый срок: '+String(val).replace('T',' ')+' МСК. ':'Сроки будут сняты. '):'')+(selectedAction==='shift_deadline'?'На '+val+' дн. ':'')+'Автоматические напоминания по срокам задач будут синхронизированы; отдельные напоминания и даты планов не изменятся.';
+      if(!confirm(question))return;
       batchBusy=true;box.querySelectorAll('button,input,select').forEach(n=>n.disabled=true);
       try {
-        const result=await request('/api/records/bulk',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:kind,ids,expected,action:selectedAction==='active'?'done':selectedAction==='clear_deadline'?'deadline_at':selectedAction,value:val})});
+        let result;
+        try {
+          result=await request('/api/records/bulk',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:kind,ids,expected,action:selectedAction==='active'?'done':selectedAction==='clear_deadline'?'deadline_at':selectedAction,value:val})});
+          if(result?.ok!==true||!Number.isInteger(result.count)||result.count<0||result.count>ids.length)throw Error('Сервер не подтвердил изменение. Проверить список перед повтором.');
+        }catch(error){
+          if(identity()!==owner)return;
+          notify(error.message);box.querySelectorAll('button,input,select').forEach(n=>n.disabled=false);
+          if((error.status===409||error.status===404)&&(!planSelection||planSelection.active())){finish();if(box.isConnected)box.parentElement.remove();await refresh().catch(()=>{});}
+          return;
+        }
         if(identity()!==owner)return;
-        window.exitSelMode();if(box.isConnected)box.parentElement.remove();await reload(kind);
+        if(!planSelection||planSelection.active())finish(selectedAction==='plan_day'?val:undefined);
+        if(box.isConnected)box.parentElement.remove();
         if(selectedAction==='delete')window.showUndoBar?.('Удалено: '+result.count);else notify(result.count?'Изменено: '+result.count:'Уже в нужном состоянии');
-      } catch(error){if(identity()!==owner)return;notify(error.message);box.querySelectorAll('button,input,select').forEach(n=>n.disabled=false);if(error.status===409 || error.status===404){window.exitSelMode();$('records-sheet')?.remove();await reload(kind);}}
-      finally{batchBusy=false;}
-    });apply.dataset.recordBulkApply='1';box.append(apply);
+        try{await refresh();}catch(_){notify('Изменения сохранены. Обновить список вручную');}
+      }finally{batchBusy=false;}
+
+    });apply.classList.add('np-action-primary');apply.dataset.recordBulkApply='1';box.append(apply);
+  };
+  R.bulkPlanDate=function(items,clear,refresh,active) {
+    if(!Array.isArray(items)||!items.length||items.some(item=>item.pending_sync||!Number.isSafeInteger(item.id)||!item._revision)){notify('Выбрать планы после синхронизации');return;}
+    R.bulk('plan_day',{items:items.slice(),clear,refresh,active});
   };
 
   R.goto=async function(type,id) {
