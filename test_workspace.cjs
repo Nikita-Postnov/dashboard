@@ -3144,3 +3144,59 @@ test('cold word editor restores its draft after the shared dictionary becomes av
    assert.equal(f.w.document.querySelectorAll('script[src*="/miniapp/words.js?"]').length,1);
  }finally{await f.close();}
 });
+
+test('quick input checkpoints remaining items before transmitting the next one',async()=>{
+ const server=state();server.quickParse={ok:true,ai:true,items:[{type:'note',text:'Первая'},{type:'todo',text:'Вторая'}]};
+ const f=await fixture({server});
+ let resume;
+ try {
+  f.w.qaddOpen({autoVoice:false});f.type('qadd-in','Две записи');await f.w.qaddGo();
+  let requests=0;
+  server.workspaceTransport=async opt=>{
+   const env=JSON.parse(opt.body);requests++;
+   if(requests===2) await new Promise(resolve=>{resume=resolve;});
+   return new Response(JSON.stringify({ok:true,id:requests}),{status:200});
+  };
+  const saving=f.w.qaddGo();
+  await waitFor(()=>typeof resume==='function','Second save never started');
+  const draft=f.W.drafts()['qadd-ov'];
+  try {assert.deepEqual(Array.from(draft?.items || [],x=>x.text),['Вторая']);}
+  finally {resume();await saving;}
+ } finally {await f.close();}
+});
+
+test('quick input reload after commit reuses the saved receipt without duplicating',async()=>{
+ const server=state();server.quickParse={ok:true,ai:true,items:[{type:'note',text:'После обрыва'}]};
+ const f=await fixture({server});let crashStorage, token;
+ try {
+   f.w.qaddOpen({autoVoice:false});f.type('qadd-in','После обрыва');await f.w.qaddGo();
+   server.workspaceTransport=async opt=>{
+     const envelope=JSON.parse(opt.body);token=envelope.request_id;
+     server.receipts.set('507121583:'+token,{ok:true,id:1});
+     server.notes.push({id:1,text:envelope.body.text,user_id:507121583,tags:[]});
+     server.id=1; crashStorage=f.saved();
+     return new Response(JSON.stringify({ok:true,id:1}));
+   };
+   await f.w.qaddGo();
+   assert.ok(crashStorage);assert.ok(token);
+ } finally {await f.close();}
+ server.workspaceTransport=null;
+ const reopened=await fixture({server,storage:crashStorage,db:f.db});
+ try {
+   await reopened.W.openDraft('qadd-ov');
+   assert.equal(reopened.w.eval('_qaItems')[0].workspaceReceipt,token);
+   await reopened.w.qaddGo();
+   assert.equal(server.envelopes.at(-1).request_id,token);
+   assert.equal(server.notes.length,1);
+ } finally {await reopened.close();}
+});
+
+test('same-window account change blocks stale mutations instead of bypassing queue',async()=>{
+ const f=await fixture();
+ try{
+   const before=f.server.requests.length;
+   f.w.Telegram.WebApp.initDataUnsafe.user.id=333;
+   await assert.rejects(post(f,'/api/notes',{text:'Старый черновик'}),/Аккаунт изменился/);
+   assert.equal(f.server.requests.slice(before).filter(([path,method])=>path==='/api/notes'&&method==='POST'||path==='/api/workspace/create').length,0);
+ }finally{f.w.Telegram.WebApp.initDataUnsafe.user.id=507121583;await f.close();}
+});

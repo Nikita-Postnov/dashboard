@@ -220,7 +220,12 @@
     });
     return result;
   }
-  function metadata() { return typeof _qaItems !== 'undefined' ? _qaItems.map(it => Object.fromEntries(Object.entries(it).filter(([k]) => !['files','targets','err','target_loading'].includes(k)))) : []; }
+  function metadata() {
+    return typeof _qaItems !== 'undefined' ? _qaItems.map(it => {
+      if (!it.draftCardId && window.crypto?.getRandomValues) it.draftCardId=key();
+      return Object.fromEntries(Object.entries(it).filter(([k]) => !['files','targets','err','target_loading'].includes(k)));
+    }) : [];
+  }
   function apply(root, data) {
     Object.entries(data.fields || {}).forEach(([id,value]) => {
       if (root.id === 'translator-list' && id !== 'translator-input') return;
@@ -274,6 +279,18 @@
     if (root.id === 'shared-group-sheet') all[id].groupIntent = root._groupIntent;
     try { write('drafts',all); } catch (_) {} badge();
   };
+  W.quickCheckpoint = async function () {
+    const root=$('qadd-ov');
+    if (!owned() || !visible(root)) throw Error('Открой MiniApp заново');
+    // Unlike ordinary autosave, a save checkpoint must surface failures.
+    const all=W.drafts();
+    if (metadata().length) {
+      all['qadd-ov']={fields:fields(root),baseline:root._workspaceBaseline,
+        root:root.id,title:'Умный ввод',items:metadata(),noAi:window._qaNoAi,updated:Date.now()};
+    } else delete all['qadd-ov'];
+    write('drafts',all);
+    await W.persistFiles();
+  };
   W.formOpened = function (id) { const root = $(id); if (root) { window.hideFabPopover?.(); root.querySelector('[data-restore-draft]')?.remove(); root._workspaceContext = null; root._workspaceField = null; root._workspaceTextEdited = false; activate(root); } };
   W.saveColleagueImport = function (data) {
     const all = W.drafts();
@@ -314,9 +331,10 @@
     if (!filesReady) return W.ready ? W.ready.then(() => W.persistFiles()) : Promise.resolve();
     W.captureAll();
     const qc = Object.fromEntries(Object.entries(window._qcDrafts || {}).map(([mode,d]) => [mode,Object.assign({},d,{files:(d.files || []).map(bundleFile)})]));
+    metadata(); // Keep the file snapshot tied to the same draft card IDs.
     const items = typeof _qaItems !== 'undefined' ? _qaItems.map(it => Object.assign({},it,{files:(it.files || []).map(bundleFile),targets:undefined})) : [];
     const files = typeof _qaFiles !== 'undefined' ? _qaFiles.map(bundleFile) : [];
-    const value = {id:prefix+'files',uid:bootUID,kind:'draft-files',qc,items,files};
+    const value = {id:prefix+'files',uid:bootUID,kind:'draft-files',qc,items,files,quickCards:true};
     filePending++;
     filesChain = filesChain.catch(() => {}).then(() => put(value)).finally(() => { filePending--; });
     return filesChain.catch(e => { status('Файлы черновика не сохранены'); notify(e.message || 'Файлы остаются в форме'); throw e; });
@@ -325,8 +343,24 @@
   async function restoreFiles() {
     const saved = await transaction('readonly',s => s.get(prefix+'files')); if (!saved || !owned()) return;
     Object.entries(saved.qc || {}).forEach(([mode,d]) => { const existing = window._qcDrafts[mode]; const restored = Object.assign({},d,{files:(d.files || []).map(unpack)}); if (existing) { existing.files = restored.files.concat(existing.files || []); } else window._qcDrafts[mode] = restored; });
-    if (typeof _qaItems !== 'undefined') { const restored = (saved.items || []).map(it => Object.assign({},it,{files:(it.files || []).map(unpack)})); if (!_qaItems.length) _qaItems = restored; else _qaItems.forEach((it,i) => { if (restored[i]?.type === it.type && restored[i]?.text === it.text) it.files = (restored[i].files || []).concat(it.files || []); }); }
-    if (typeof _qaFiles !== 'undefined') _qaFiles = (saved.files || []).map(unpack).concat(_qaFiles || []);
+    const quickDraft = read('drafts',{})['qadd-ov'];
+    if (typeof _qaItems !== 'undefined') {
+      const restored = (saved.items || []).map(it => Object.assign({},it,{files:(it.files || []).map(unpack)}));
+      // New-format file snapshots are subordinate to the current card list:
+      // a killed WebView may leave an older IndexedDB snapshot after the
+      // acknowledged card has already been removed from the local draft.
+      if (!_qaItems.length && saved.quickCards && quickDraft?.items) {
+        _qaItems = quickDraft.items.map((it,i)=>{
+          const matching = it.draftCardId ? restored.find(row=>row.draftCardId===it.draftCardId) : restored[i];
+          return {...it,files:matching&&(it.draftCardId||matching.type===it.type&&matching.text===it.text) ? matching.files : []};
+        });
+      } else if (!_qaItems.length && !saved.quickCards) _qaItems = restored;
+      else _qaItems.forEach((it,i) => {
+        const matching=it.draftCardId ? restored.find(row=>row.draftCardId===it.draftCardId) : restored[i];
+        if(matching&&(it.draftCardId||matching.type===it.type&&matching.text===it.text))it.files=(matching.files||[]).concat(it.files||[]);
+      });
+    }
+    if (typeof _qaFiles !== 'undefined' && (!saved.quickCards||quickDraft)) _qaFiles = (saved.files || []).map(unpack).concat(_qaFiles || []);
   }
   function status(message) { const e = $('workspace-status'); if (e && e.textContent !== message) e.textContent = message; }
   function refreshDraftBar() {
@@ -481,16 +515,23 @@
     if (root.id!=='qc-overlay') return false;
     return kind==='notes' ? String(window._qcEditNoteId)===id : String(window._qcEditTodoId)===id;
   }
-  async function enqueueOnce(path,body,files,method,base) {
+  async function enqueueOnce(path,body,files,method,base,explicitToken) {
     if (!owned()) throw Error('Открыть Mini App заново');
     W.captureAll(); await W.persistFiles();
     const contexts = {'/api/notes':['qadd-ov','qc-overlay','inbox-list','notes-list','qa-list','dev-list'],'/api/todos':['qadd-ov','qc-overlay','todos-list'],'/api/reminders':['qadd-ov','modal-overlay'],'/api/shop':['qadd-ov','shop-list'],'/api/expenses':['qadd-ov','exp-overlay','expenses-list'],'/api/subs':['subs-overlay','subs-list'],'/api/birthdays':['bday-overlay'],'/api/countdowns':['cd-box'],'/api/meters':['mtr-add-overlay'],'/api/watch':['watch-list'],'/api/words':['wd-ed-ov','words-list'],'/api/shared':['shared-list'],'/api/reminders/recurring':['qadd-ov','rec-overlay']};
     const allowed = method && method!=='POST' ? (path.startsWith('/api/shared/') ? ['shared-list'] : path.startsWith('/api/reminders/') ? ['modal-overlay'] : path.startsWith('/api/shop/') ? ['shop-edit-overlay'] : ['qc-overlay']) : path === '/api/records/with-attachments' ? ['qadd-ov','qc-overlay','modal-overlay'] : contexts[path] || (/^\/api\/shared\/\d+\/items$/.test(path) ? ['qadd-ov','shared-list'] : ['checks-list','checks2-list']);
     const source = allowed.map(id => $(id)).find(root => visible(root) && (!(method && method!=='POST' && /^\/api\/(notes|todos|reminders)\//.test(path)) || matchingEdit(root,path)));
     const sourceContext = source?._workspaceContext, sourceFields = source ? JSON.stringify(fields(source)) : '';
-    const token = files ? body.request_id : key();
+    const token = files ? body.request_id : explicitToken || key();
+    if (typeof token !== 'string' || !/^[a-zA-Z0-9-]{16,64}$/.test(token)) throw Error('Неверный идентификатор сохранения');
     const op = {id:prefix+'op:'+token,uid:bootUID,kind:'operation',token,path,body,files,method,base,state:'waiting',created:Date.now()};
-    await put(op); // A transaction commit, not request success, is the local acknowledgement.
+    // A resumed Quick Add card uses its original receipt, including when a
+    // previous window committed the operation but never received the response.
+    const previous = await operation(op.id);
+    if (previous && JSON.stringify([previous.path,previous.body,previous.method,previous.base]) !== JSON.stringify([path,body,method,base])) {
+      throw Error('Запрос уже отправлялся с другими данными. Проверь очередь.');
+    }
+    if (!previous) await put(op); // A transaction commit, not request success, is the local acknowledgement.
     let response;
     if (navigator.onLine !== false) { try { response = await transmit(op); } catch (_) {} }
     const result = response && await response.clone().json().catch(() => ({}));
@@ -499,14 +540,14 @@
     if (uncertain) response = queued(op,current?.state || 'waiting');
     const value = await response.clone().json().catch(() => ({}));
     if (value.ok === true) {
-      if (sourceContext && source && source._workspaceContext===sourceContext && JSON.stringify(fields(source)) === sourceFields) await clearDraft(sourceContext);
+      if (sourceContext && source && source.id!=='qadd-ov' && source._workspaceContext===sourceContext && JSON.stringify(fields(source)) === sourceFields) await clearDraft(sourceContext);
     }
     await badge(); return response;
   }
-  function enqueue(path,body,files,method,base) {
-    const signature = JSON.stringify([path,method,base,body,files?.map(f => [f.name,f.type,f.file.size])]);
+  function enqueue(path,body,files,method,base,explicitToken) {
+    const signature = JSON.stringify([path,method,base,body,explicitToken,files?.map(f => [f.name,f.type,f.file.size])]);
     const running = intents.get(signature); if (running) return running.then(r => r.clone());
-    const request = enqueueOnce(path,body,files,method,base); intents.set(signature,request);
+    const request = enqueueOnce(path,body,files,method,base,explicitToken); intents.set(signature,request);
     return request.then(r => r.clone()).finally(() => { if (intents.get(signature) === request) intents.delete(signature); });
   }
   W.flush = async function () {
@@ -1162,8 +1203,12 @@
     window.toast = function (s) { if (!explicitNotice && Date.now()-lastQueued < 2500 && /Сохранено|Создано|Добавлено/.test(s)) s = 'Сохранено на устройстве · ждёт отправки'; return originalToast?.(s); };
     window.fetch = async function (input,options) {
       const url = new URL(typeof input === 'string' ? input : input.url,location.href), method = (options?.method || (typeof input !== 'string' && input.method) || 'GET').toUpperCase();
-      if (url.origin !== location.origin || !owned()) return nativeFetch(input,options);
-      if (method === 'POST' && typeof options?.body === 'string') { let body; try { body = JSON.parse(options.body); } catch (_) {} if (body && W.canQueue(url.pathname,body)) return enqueue(url.pathname,body); }
+      if (url.origin !== location.origin) return nativeFetch(input,options);
+      if (!owned()) {
+        if (url.pathname.startsWith('/api/') && !['GET','HEAD'].includes(method)) throw Error('Аккаунт изменился. Открой MiniApp заново');
+        return nativeFetch(input,options);
+      }
+      if (method === 'POST' && typeof options?.body === 'string') { let body; try { body = JSON.parse(options.body); } catch (_) {} if (body && W.canQueue(url.pathname,body)) return enqueue(url.pathname,body,undefined,undefined,undefined,options?.npcoreReceipt); }
       if (method === 'POST' && url.pathname === '/api/records/with-attachments' && options?.body instanceof FormData) {
         const body = JSON.parse(options.body.get('record')); const files = options.body.getAll('files').map(file => ({file:file.slice(0,file.size,file.type),name:file.name,type:file.type})); return enqueue(url.pathname,body,files);
       }
@@ -1212,6 +1257,8 @@
           if(Number.isSafeInteger(body.expected_next_run_utc_ts) && url.pathname.startsWith('/api/reminders/'))base.next_run_utc_ts=body.expected_next_run_utc_ts;
           if(Array.isArray(body.expected_tags))base.tags=body.expected_tags;
           if(typeof body.expected_list==='string')base.list=body.expected_list;
+          if(typeof body.expected_done==='boolean')base.done=body.expected_done;
+          if(body.expected_plan){base.plan_day=body.expected_plan.plan_day;base.plan_time=body.expected_plan.plan_time;}
           if(body.expected_planning){base.priority=body.expected_planning.priority;base.deadline_at=body.expected_planning.deadline_at;}
           if(Array.isArray(body.expected_subtasks))base.subtasks=body.expected_subtasks;
           // Existing editor guards stay attached; the durable envelope carries the original snapshot too.
@@ -1359,7 +1406,7 @@ window.NPQuickRecurring = (() => {
     if (r.kind==='monthly'||r.kind==='yearly') body.day=r.day;
     if (r.kind==='yearly') body.month=r.month;
     if (r.kind==='weekly') body.weekday=r.weekday;
-    return _qaPost('/api/reminders/recurring',body);
+    return _qaPost('/api/reminders/recurring',body,item);
   }
   return {markup,set,save,complete};
 })();
