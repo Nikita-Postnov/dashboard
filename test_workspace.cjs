@@ -2914,3 +2914,32 @@ test('offline search matches exact tags, dates and reordered words including tas
    await assert.rejects(f.W.searchOffline('31.02.2026',{kind:'todo'}),/Неверная дата/);
  } finally {await f.close();}
 });
+
+test('background update of another note does not borrow the editor baseline or clear the draft',async()=>{
+ const server=state();server.notes=[{id:8,text:'Исходная заметка',tags:[],user_id:507121583},{id:9,text:'Другая заметка',tags:[],user_id:507121583}];
+ const f=await fixture({server});
+ try{
+  f.w.showTab('notes');await f.w.loadNotes();f.w.editNote(8);
+  f.type('qc-text','Незавершённая правка');f.W.captureAll();
+  const response=await f.w.fetch('/api/notes/9',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:'Прочее изменение',tags:[]})});
+  assert.equal((await response.json()).ok,true);
+  assert.equal(f.W.drafts()['qc-overlay:note:8'].fields['qc-text'],'Незавершённая правка');
+  assert.equal(f.$('qc-text').value,'Незавершённая правка');
+  assert.deepEqual(f.errors,[]);
+ }finally{await f.close();}
+});
+test('switching records removes stale restore action for the previous editor',async()=>{
+ const server=state();server.notes=[{id:8,text:'Первая заметка',tags:[],user_id:507121583},{id:9,text:'Вторая заметка',tags:[],user_id:507121583}];
+ const f=await fixture({server});
+ try{
+  f.w.showTab('notes');await f.w.loadNotes();f.w.editNote(8);f.type('qc-text','Мой черновик первой');f.w.qcClose();
+  server.notes[0].text='Новая серверная версия';
+  await f.W.openDraft('qc-overlay:note:8');
+  assert.ok(f.$('qc-overlay').querySelector('[data-restore-draft]'));
+  f.w.qcClose();f.w.editNote(9);
+  assert.equal(f.$('qc-overlay').querySelector('[data-restore-draft]'),null);
+  assert.equal(f.$('qc-text').value,'Вторая заметка');
+  assert.equal(f.W.drafts()['qc-overlay:note:8'].fields['qc-text'],'Мой черновик первой');
+  assert.deepEqual(f.errors,[]);
+ }finally{await f.close();}
+});

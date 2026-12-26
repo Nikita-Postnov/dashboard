@@ -1322,11 +1322,13 @@
     } finally {if(sameOwner()&&owner===account)setBusy(false);}
   }
   function changeDone(item) {
+    if(editing?.id===item.id){textStatus('Сначала сохрани или отмени открытый черновик',true);revealEditor(false);return;}
     return mutate(()=>request('/api/todo_done/'+item.id,'POST',{done:!item.done}),()=>{
       if(editing?.id===item.id)resetEditor();
     });
   }
   function deleteItem(item) {
+    if(editing?.id===item.id){textStatus('Сначала сохрани или отмени открытый черновик',true);revealEditor(false);return;}
     if(!confirm('Удалить этот план и связанное напоминание?'))return;
     return mutate(()=>request('/api/todo/'+item.id,'DELETE'),()=>{
       if(editing?.id===item.id)resetEditor();
