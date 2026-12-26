@@ -10852,13 +10852,40 @@ async def api_calendar(year: int, month: int, request: Request):
         if not isinstance(items, list):
             continue
         for item in items:
-            if not isinstance(item, dict) or item.get("done"):
+            if not isinstance(item, dict):
                 continue
-            deadline = task_fields.timestamp(item.get("deadline_at"))
-            if deadline is not None and start_ts <= deadline <= end_ts:
-                local = datetime.fromtimestamp(deadline, tz=MSK)
-                days.setdefault(str(local.day), []).append({"type": "todo", "id": item.get("id"),
-                    "text": item.get("text", ""), "time": local.strftime("%H:%M"),
+            done = bool(item.get("done"))
+            deadline = task_fields.timestamp(item.get("deadline_at")) if not done else None
+            due = datetime.fromtimestamp(deadline, tz=MSK) if deadline is not None and start_ts <= deadline <= end_ts else None
+            # A plan belongs to its structured date, never to a date mentioned
+            # in its text or the date of the separately configured reminder.
+            plan = None
+            if item.get("plan_day"):
+                try:
+                    plan = task_fields.normalize({"plan_day": item["plan_day"]}, partial=True)
+                except ValueError:
+                    pass
+            if plan and plan["plan_day"].startswith(f"{year:04d}-{month:02d}-"):
+                unknown_time = False
+                try:
+                    clock = task_fields.normalize({"plan_day": plan["plan_day"], "plan_time": item.get("plan_time")},
+                                                  partial=True)["plan_time"]
+                except ValueError:
+                    clock, unknown_time = None, True
+                day = int(plan["plan_day"][-2:])
+                entry = {"type": "plan", "id": item.get("id"), "text": item.get("text", ""),
+                         "plan_day": plan["plan_day"], "time": clock, "done": done,
+                         "list": list_name, "priority": item.get("priority", "normal")}
+                if unknown_time:
+                    entry["plan_time_unknown"] = True
+                # One physical task, one card on a day. Keep each time explicit.
+                if due is not None and due.day == day:
+                    entry["deadline_time"] = due.strftime("%H:%M")
+                    due = None
+                days.setdefault(str(day), []).append(entry)
+            if due is not None:
+                days.setdefault(str(due.day), []).append({"type": "todo", "id": item.get("id"),
+                    "text": item.get("text", ""), "time": due.strftime("%H:%M"),
                     "list": list_name, "priority": item.get("priority", "normal")})
 
     for item in _pc.list_month(DB_PATH, _uid, year, month):
@@ -10872,7 +10899,7 @@ async def api_calendar(year: int, month: int, request: Request):
     for entries in days.values():
         entries.sort(key=lambda item: (item.get("time") or "00:00", item["type"], str(item.get("id", ""))))
 
-    return JSONResponse({"year": year, "month": month, "days": days},
+    return JSONResponse({"year": year, "month": month, "days": days, "plans_included": True},
                         headers={"Cache-Control": "no-store"})
 
 @app.get("/api/places")

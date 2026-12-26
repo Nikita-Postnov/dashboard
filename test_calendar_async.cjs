@@ -56,3 +56,28 @@ test('запоздавший ответ не заменяет текущий м�
     dom.window.close();
   }
 });
+
+
+test('запоздавшая копия календаря другого аккаунта не появляется на экране',async()=>{
+ const dom=new JSDOM('<div id="cal-grid"></div><div id="cal-events"></div>',{runScripts:'outside-only'});
+ const w=dom.window;
+ try{
+  let uid='owner',resolve;
+  w._todayIdentity=()=>uid;
+  w.NPWorkspace={isRefreshing:()=>false,deferRender:()=>false};
+  w._cachedJson=()=>new Promise(r=>resolve=r);
+  w.eval(`
+    let calYear=2027,calMonth=1,calData=null;
+    function renderCalGrid(){document.getElementById('cal-grid').textContent=calData.days['2'][0].text;}
+    ${html.slice(start,end)}
+    window.__load=loadCalendar;
+  `);
+  const old=w.__load();uid='other';
+  resolve({year:2027,month:1,days:{'2':[{type:'plan',text:'Личный план'}]},plans_included:true});
+  await old;
+  assert.doesNotMatch(w.document.getElementById('cal-grid').textContent,/Личный план/);
+  const current=w.__load();
+  resolve({year:2027,month:1,days:{'2':[{type:'plan',text:'Другой план'}]},plans_included:true});
+  await current;assert.equal(w.document.getElementById('cal-grid').textContent,'Другой план');
+ }finally{w.close();}
+});

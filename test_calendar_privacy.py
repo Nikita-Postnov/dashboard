@@ -158,3 +158,76 @@ def test_unauthenticated_requests_and_tampered_signature_are_rejected(private_ca
 def test_invalid_calendar_month_is_rejected(private_calendar, path):
     client, _ = private_calendar
     assert client.get(path, headers=signed(OTHER)).status_code == 422
+
+def test_unified_calendar_uses_structured_plan_and_keeps_independent_entries(private_calendar):
+    from pathlib import Path
+    client, db = private_calendar
+    path = Path(D._TODOS_PATH)
+    data = json.loads(path.read_text())
+    due = int(datetime(2026, 11, 20, 17, 15, tzinfo=D.MSK).timestamp())
+    different = int(datetime(2026, 11, 22, 8, 30, tzinfo=D.MSK).timestamp())
+    data[str(OWNER)]["default"] += [
+        {"id": 10, "text": "Совмещённый план", "plan_day": "2026-11-20", "plan_time": "09:30", "deadline_at": due},
+        {"id": 11, "text": "План без времени", "plan_day": "2026-11-20", "deadline_at": different},
+        {"id": 12, "text": "Выполненный план", "plan_day": "2026-11-20", "plan_time": "15:00", "done": True, "deadline_at": due},
+        {"id": 13, "text": "2026-11-20 — недатированный текст"},
+        {"id": 14, "text": "Неверная дата", "plan_day": "2026-11-31", "deadline_at": due},
+        {"id": 15, "text": "Неверное время", "plan_day": "2026-11-20", "plan_time": "24:00"},
+        {"id": 16, "text": "Другой месяц", "plan_day": "2026-12-01", "deadline_at": due},
+    ]
+    data[str(OTHER)]["default"].append({"id": 10, "text": "Личный план другого", "plan_day": "2026-11-20"})
+    path.write_text(json.dumps(data))
+    with sqlite3.connect(db) as conn:
+        conn.execute("INSERT INTO reminders VALUES (3,?,?,?,?,?,?)",
+                     (OWNER, "Совмещённый план", due, D.ENABLED_ACTIVE, "once", "tg"))
+        rows_before = conn.execute("SELECT COUNT(*) FROM reminders").fetchone()[0]
+    before = path.read_bytes()
+    response = client.get("/api/calendar/2026/11", headers=signed(OWNER))
+    assert response.status_code == 200 and response.json()["plans_included"] is True
+    days = response.json()["days"]
+    day20 = days["20"]
+    assert [r["type"] for r in day20 if r.get("id") == 10] == ["plan"]
+    merged = next(r for r in day20 if r.get("id") == 10)
+    assert merged["plan_day"] == "2026-11-20" and merged["time"] == "09:30"
+    assert merged["deadline_time"] == "17:15" and not merged["done"]
+    assert any(r["type"] == "reminder" and r["text"] == merged["text"] for r in day20)
+    untimed = next(r for r in day20 if r.get("id") == 11)
+    assert untimed["type"] == "plan" and untimed["time"] is None and "deadline_time" not in untimed
+    assert any(r.get("id") == 11 and r["type"] == "todo" and r["time"] == "08:30" for r in days["22"])
+    completed = next(r for r in day20 if r.get("id") == 12)
+    assert completed["type"] == "plan" and completed["done"] and "deadline_time" not in completed
+    assert not any(r.get("id") == 13 for r in day20)
+    assert next(r for r in day20 if r.get("id") == 14)["type"] == "todo"
+    invalid_clock = next(r for r in day20 if r.get("id") == 15)
+    assert invalid_clock["time"] is None and invalid_clock["plan_time_unknown"]
+    assert next(r for r in day20 if r.get("id") == 16)["type"] == "todo"
+    december = client.get("/api/calendar/2026/12", headers=signed(OWNER)).json()["days"]["1"]
+    assert december[0]["id"] == 16 and december[0]["type"] == "plan"
+    assert "Личный план другого" not in json.dumps(days, ensure_ascii=False)
+    other = calendar(client, OTHER)
+    assert any(r["type"] == "plan" and r.get("text") == "Личный план другого" for r in other)
+    assert "Совмещённый план" not in json.dumps(other, ensure_ascii=False)
+    assert path.read_bytes() == before
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM reminders").fetchone()[0] == rows_before
+
+
+def test_unified_calendar_full_android_user_sees_only_own_plans(private_calendar):
+    import android_app_api as A
+    from pathlib import Path
+    client, _ = private_calendar
+    path = Path(D._TODOS_PATH)
+    data = json.loads(path.read_text())
+    data[str(OWNER)]["default"].append({"id": 10, "text": "План владельца Android", "plan_day": "2026-11-20"})
+    data[str(OTHER)]["default"].append({"id": 10, "text": "Личный план Android", "plan_day": "2026-11-20"})
+    path.write_text(json.dumps(data))
+    issued = client.post("/api/android/full/code", headers=signed(OTHER), json={"confirm_full_access": True})
+    assert issued.status_code == 200, issued.text
+    paired = client.post("/api/android/full/user-pair", json={"code": issued.json()["code"], "name": "Synthetic calendar"})
+    assert paired.status_code == 200, paired.text
+    cookie = {"Cookie": A.FULL_COOKIE + "=" + paired.json()["token"]}
+    response = client.get("/api/calendar/2026/11", headers=cookie)
+    assert response.status_code == 200 and response.json()["plans_included"] is True
+    visible = response.json()["days"]["20"]
+    assert any(r["type"] == "plan" and r["text"] == "Личный план Android" for r in visible)
+    assert "План владельца Android" not in json.dumps(visible, ensure_ascii=False)
