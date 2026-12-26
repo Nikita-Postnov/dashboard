@@ -22,7 +22,10 @@ test('Задачи участвуют в общей сортировке Сег�
     assert.match(host.querySelector('[data-workspace-block="overdue"]').textContent,/Просроченная задача/);
     assert.doesNotMatch(host.querySelector('[data-workspace-block="todos"]').textContent,/Просроченная задача/);
   }finally{w.close();}
-  assert.match(workspace, /'reminders','todos'/);
+  const blocks = workspace.match(/const BLOCKS = \[([^\]]+)\]/)[1];
+  assert.match(blocks, /'reminders'/);
+  assert.match(blocks, /'todos'/);
+  assert.match(blocks, /'overdue'/);
 });
 
 test('порядок восстанавливается после обновления Сегодня', () => {

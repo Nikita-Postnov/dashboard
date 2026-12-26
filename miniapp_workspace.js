@@ -666,6 +666,9 @@
       if (node.hidden !== hide) node.hidden = hide;
       const index = String(order.indexOf(id)); if (node.style.order !== index) node.style.order = index;
     });
+    const list=$('today-list');
+    window.NPTodayTasks?.reconcile(list);
+    if(window.NPTodayTasks && typeof _todayIdentity === 'function') window.NPTodayTasks.apply(list,_todayIdentity());
     _workspaceHideRedundantSeparators(host);
   }
   W.applyToday = applyToday;
