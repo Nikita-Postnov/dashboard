@@ -1147,12 +1147,14 @@
     const buttons=days.map((day,i)=>{
       const count=counts.get(day);total+=count.total;done+=count.done;
       const left=count.total-count.done;
-      const mark=loadState!=='ready'?'…':!count.total?'—':left?String(left):'✓';
+      const status=loadState!=='ready'?'unavailable':!count.total?'empty':left?'open':'done';
+      const mark=status==='unavailable'?'…':status==='empty'?'—':status==='done'?'✓':left>99?'99+':String(left);
       const cell=button('',()=>{
         if(!sameOwner()||owner!==account||host!==mounted||week!==mountedWeek||!onTab()||busy||!cell.isConnected)return;
         chooseDay(day);
       });
       cell.classList.add('np-dayplans-week-day');cell.dataset.planWeekDay=day;
+      cell.dataset.planStatus=status;
       cell.setAttribute('aria-pressed',String(day===selectedDay));
       if(day===currentDay)cell.setAttribute('aria-current','date');
       const detail=loadState!=='ready'?'данные пока недоступны':count.total?('выполнено '+count.done+' из '+count.total+', осталось '+left):'нет планов';
@@ -1403,7 +1405,7 @@
     weekSummary=node('p','','np-dayplans-muted np-dayplans-week-summary');
     weekSummary.setAttribute('aria-live','polite');
     week.append(node('h4','Неделя'),weekHeader,weekDays,weekSummary,
-      node('p','Число — осталось планов, ✓ — все выполнены, — нет планов.','np-dayplans-muted np-dayplans-week-legend'));
+      node('p','Жёлтая метка — есть планы (число оставшихся), зелёная ✓ — все выполнены, — нет планов.','np-dayplans-muted np-dayplans-week-legend'));
     openButton=button('+ Новый план',()=>{if(!sameOwner()||busy)return;textStatus('');revealEditor();});
     openButton.id='np-dayplans-open';openButton.classList.add('primary');openButton.setAttribute('aria-controls','np-dayplans-form');
     form=node('form',null,'np-dayplans-form');form.id='np-dayplans-form';form.tabIndex=-1;form.addEventListener('submit',submit);
@@ -1491,9 +1493,15 @@
       .np-dayplans-week-head{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;text-align:center;gap:4px;margin-bottom:8px}
       .np-dayplans-week-head .np-dayplans-btn{min-height:44px;padding:4px}
       .np-dayplans-week-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px}
-      #npcore-miniapp body #dayplans-list .np-dayplans-week-day{display:grid;justify-items:center;align-content:center;gap:3px;min-width:0;min-height:66px;padding:4px 1px!important;line-height:1.15;overflow:hidden;white-space:nowrap!important;overflow-wrap:normal!important;word-break:normal!important}
+      #npcore-miniapp body #dayplans-list .np-dayplans-week-day{display:grid;justify-items:center;align-content:center;gap:3px;min-width:0;min-height:74px;padding:5px 1px!important;line-height:1.15;overflow:hidden;white-space:nowrap!important;overflow-wrap:normal!important;word-break:normal!important}
       .np-dayplans-week-day>strong{white-space:nowrap;overflow-wrap:normal;word-break:normal;font-variant-numeric:tabular-nums}
       .np-dayplans-week-weekday,.np-dayplans-week-count{white-space:nowrap;font-size:12px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+      .np-dayplans-week-count{display:inline-grid;place-items:center;box-sizing:border-box;min-width:22px;min-height:20px;padding:2px 3px;border-radius:20px;font-variant-numeric:tabular-nums}
+      #npcore-miniapp body #dayplans-list .np-dayplans-week-day[data-plan-status=open]{box-shadow:inset 0 0 0 2px #e6ad3b!important}
+      #dayplans-list .np-dayplans-week-day[data-plan-status=open] .np-dayplans-week-count{background:#ffcf64;color:#342100;font-weight:800}
+      #npcore-miniapp body #dayplans-list .np-dayplans-week-day[data-plan-status=done]{box-shadow:inset 0 0 0 2px #65b77b!important}
+      #dayplans-list .np-dayplans-week-day[data-plan-status=done] .np-dayplans-week-count{background:#b8ecc6;color:#153b22;font-weight:800}
+      .np-dayplans-week-day[data-plan-status=empty] .np-dayplans-week-count,.np-dayplans-week-day[data-plan-status=unavailable] .np-dayplans-week-count{opacity:.65}
       .np-dayplans-week-day[aria-current=date] strong{text-decoration:underline;text-underline-offset:3px}
       .np-dayplans-week-day[aria-pressed=true]{background:var(--btn);color:var(--btn-text);border-color:var(--btn)}
       .np-dayplans-week-day:focus-visible{outline:2px solid var(--link);outline-offset:2px}
