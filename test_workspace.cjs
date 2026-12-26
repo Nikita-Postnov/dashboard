@@ -9,6 +9,7 @@ const moduleSource = fs.readFileSync(__dirname+'/miniapp_workspace.js','utf8');
 const recordsSource = fs.readFileSync(__dirname+'/miniapp_records.js','utf8');
 const vaultToolsSource = fs.readFileSync(__dirname+'/miniapp_vault_tools.js','utf8');
 const financeSource = fs.readFileSync(__dirname+'/miniapp_finance.js','utf8');
+const coldScripts=Object.fromEntries(['reference','watch','words','storage-tools','qa-tools'].map(name=>[name,fs.readFileSync(__dirname+'/miniapp_'+name.replaceAll('-','_')+'.js','utf8')]));
 const htmlSource = fs.readFileSync(__dirname+'/miniapp.html','utf8');
 const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
 async function waitFor(condition, message, timeout=10000) {
@@ -71,8 +72,10 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
     const append = w.Node.prototype.appendChild;
     w.Node.prototype.appendChild = function(node) {
       const result = append.call(this,node);
-      if(node.tagName==='SCRIPT' && node.src.includes('/miniapp/vault-tools.js?')) {
-        w.queueMicrotask(()=>{ w.eval(vaultToolsSource);node.dispatchEvent(new w.Event('load')); });
+      if(node.tagName==='SCRIPT') {
+        const name = node.src.match(/\/miniapp\/([^/?]+)\.js(?:\?|$)/)?.[1];
+        const source = name==='vault-tools' ? vaultToolsSource : coldScripts[name];
+        if(source){const done=()=>{w.eval(source);node.dispatchEvent(new w.Event('load'));};if(server.coldDelay?.[name]) w.setTimeout(done,server.coldDelay[name]); else w.queueMicrotask(done);}
       }
       return result;
     };
@@ -481,7 +484,7 @@ test('Today QR restores a closed text draft before appending and preserves parse
 test('Disk storage is optional, remembers its backend and creates no service draft',async()=>{
  const f=await fixture({storage:{'npcore.storage.backend':'yandex'}});
  try {
-  f.server.diskConnected=false;await f.w.loadStorage();
+  f.server.diskConnected=false;f.w.showTab('storage');await waitFor(()=>f.$('storage-list').textContent.includes('ещё не подключён'),'disk module loaded');
   assert.match(f.$('storage-list').textContent,/ещё не подключён/);
   assert.equal(f.server.storageRequests.filter(r=>new URL(r.url).pathname.endsWith('/list')).length,0);
   f.w._storageSetBackend('server');await delay(20);
@@ -502,10 +505,10 @@ test('a late storage list cannot overwrite the selected backend; Disk pages reta
    if(url.pathname==='/api/storage/list'){entered();await pending;return json({dirs:[],files:[{name:'old-server',rel:'old',preview:'text',size:1}]});}
    return json({dirs:[],files:[{name:'disk-file',rel:'disk-file',preview:'text',size:1}],next_offset:url.searchParams.get('offset')==='100'?null:100});
   };
-  const old=f.w.loadStorage();await started;
+  f.w.showTab('storage');const old=waitFor(()=>f.server.storageRequests?.some(r=>new URL(r.url).pathname.endsWith('/list')),'storage list request');await started;
   f.w._storageSetBackend('yandex');await delay(20);
   assert.match(f.$('storage-list').textContent,/disk-file/);
-  release();await old;
+  release();await old;await delay(20);
   assert.doesNotMatch(f.$('storage-list').textContent,/old-server/);
   f.w._storageGo('Фото & архив');await delay(20);
   f.w._storagePage(100);await delay(20);
@@ -533,6 +536,7 @@ test('multiple uploads keep their original backend and folder while navigation c
    }
    return json({ok:true});
   };
+  f.w.showTab('storage');await waitFor(()=>typeof f.w._storageSetBackend==='function','storage module loaded');
   f.w._storageSetBackend('yandex');f.w._storageGo('Фото');await delay(20);
   const files=[new File(['a'],'a.txt'),new File(['b'],'b.txt')];
   const sending=f.w._storageUpload(files);await started;
@@ -557,6 +561,7 @@ test('storage preview download retains its backend and stale text cannot replace
    return json({dirs:[],files:[],next_offset:null});
   };
   f.w.Telegram.WebApp.downloadFile=value=>downloads.push(value);
+  f.w.showTab('storage');await waitFor(()=>typeof f.w._storageSetBackend==='function','storage module loaded');
   f.w._storageSetBackend('yandex');await delay(20);
   f.w._storagePreview('old.txt','old.txt','text');
   f.w._storageSetBackend('server');await delay(20);
@@ -577,6 +582,7 @@ test('storage gives a readable error when the reverse proxy rejects a large uplo
    if(url.pathname.endsWith('/list'))return json({dirs:[],files:[],next_offset:null});
    return new Response('<html>too large</html>',{status:413});
   };
+  f.w.showTab('storage');await waitFor(()=>typeof f.w._storageUpload==='function','storage module loaded');
   await f.w._storageUpload([new File(['a'],'a.txt')]);
   assert.ok(f.toasts.some(t=>t.includes('лимит загрузки сервера')));
   await delay(20);assert.equal(f.$('storage-list').querySelector('button[disabled]'),null);
@@ -1247,8 +1253,8 @@ test('opening the draft drawer cannot overwrite an edit waiting for explicit res
  }finally{await f.close();}
 });
 test('QA and developer tools stay out of initial HTML and are loaded only when needed',async()=>{
- assert.ok(!htmlSource.includes('var ABOUT = {'));assert.ok(!htmlSource.includes('function _pwParse(text)'));assert.ok(htmlSource.includes('/miniapp/devtools.js'));assert.ok(htmlSource.includes('/miniapp/qa-tools.js'));
- const f=await fixture();try{assert.equal(f.w.document.querySelector('script[src="/miniapp/qa-tools.js"]'),null);f.w.loadQA();assert.ok(f.w.document.querySelector('script[src="/miniapp/qa-tools.js"]'));}finally{await f.close();}
+ assert.ok(!htmlSource.includes('var ABOUT = {'));assert.ok(!htmlSource.includes('function _pwParse(text)'));assert.ok(htmlSource.includes('/miniapp/devtools.js'));assert.ok(coldScripts.reference.includes('/miniapp/qa-tools.js'));
+ const f=await fixture();try{assert.equal(f.w.document.querySelector('script[src="/miniapp/qa-tools.js"]'),null);f.w.showTab('qa');await waitFor(()=>f.w.document.querySelector('script[src="/miniapp/qa-tools.js"]'),'QA tools loaded on demand');}finally{await f.close();}
 });
 
 test('new reminder draft restores when reopening the same form',async()=>{
@@ -1306,7 +1312,7 @@ test('same-device HTTP cache is separate for accounts and never bypasses rejecte
  const reopened=await fixture({storage,server});try{const previous=reopened.w.fetch;reopened.w.fetch=async()=>new Response(JSON.stringify({detail:'expired'}),{status:403});await assert.rejects(reopened.w._cachedJson('/api/notes'),/входа/);reopened.w.fetch=previous;}finally{await reopened.close();}
 });
 test('lazy QA helpers load once and their real parser remains functional',async()=>{
- const f=await fixture();try{const first=f.w._loadQaTools(),second=f.w._loadQaTools();assert.equal(f.w.document.querySelectorAll('script[src="/miniapp/qa-tools.js"]').length,1);f.w.eval(fs.readFileSync(__dirname+'/miniapp_qa_tools.js','utf8'));f.w.document.querySelector('script[src="/miniapp/qa-tools.js"]').dispatchEvent(new f.w.Event('load'));await Promise.all([first,second]);assert.equal(typeof f.w._pwParse,'function');const parsed=f.w._pwParse('Color: red, blue\nSize: S, M');assert.ok(parsed);}finally{await f.close();}
+ const f=await fixture();try{const first=f.w.showTab('qa'),second=f.w.loadQA();await Promise.all([first,second]);assert.equal(f.w.document.querySelectorAll('script[src="/miniapp/qa-tools.js"]').length,1);assert.equal(typeof f.w._pwParse,'function');const parsed=f.w._pwParse('Color: red, blue\nSize: S, M');assert.ok(parsed);}finally{await f.close();}
 });
 
 test('the actual ordinary reminder form queues offline even with null geo fields',async()=>{
@@ -3109,5 +3115,32 @@ test('existing deadline batch states reminder consequences separately from plan 
   assert.equal(f.$('record-bulk-value').type,'datetime-local');assert.match(f.$('records-sheet').textContent,/Срок — не дата плана.*Автоматические напоминания/);
   f.$('record-bulk-value').value='2027-01-12T10:30';f.w.confirm=text=>{prompt=text;return false;};f.$('records-sheet').querySelector('[data-record-bulk-apply]').click();
   assert.match(prompt,/2027-01-12 10:30 МСК.*Автоматические напоминания.*отдельные напоминания и даты планов не изменятся/);assert.equal(writes.length,0);
+ }finally{await f.close();}
+});
+
+test('cold watch draft waits for actual module and keeps text through restoration',async()=>{
+ const server=state();server.coldDelay={watch:250};
+ const key='npcore_workspace_v1:507121583:drafts',storage={[key]:JSON.stringify({'watch-list':{root:'watch-list',fields:{'wt-url':'https://example.test/synthetic','wt-cond':'ниже 100'},baseline:{'wt-url':'','wt-cond':''},updated:1}})};
+ const f=await fixture({server,storage});
+ try{
+   assert.equal(f.$('wt-url'),null);
+   await f.W.openDraft('watch-list');
+   await waitFor(()=>f.$('wt-url')?.value==='https://example.test/synthetic','cold watch draft restored');
+   assert.equal(f.$('wt-cond').value,'ниже 100');
+   assert.equal(f.W.drafts()['watch-list'].fields['wt-url'],'https://example.test/synthetic');
+   assert.equal(f.w.document.querySelectorAll('script[src*="/miniapp/watch.js?"]').length,1);
+ }finally{await f.close();}
+});
+test('cold word editor restores its draft after the shared dictionary becomes available',async()=>{
+ const server=state();server.coldDelay={words:250};
+ const key='npcore_workspace_v1:507121583:drafts',storage={[key]:JSON.stringify({'wd-ed-ov:new':{root:'wd-ed-ov',fields:{'wd-ed-w':'синтетическое слово','wd-ed-d':'синтетическое определение'},baseline:{'wd-ed-w':'','wd-ed-d':''},updated:1}})};
+ const f=await fixture({server,storage});
+ try{
+   assert.equal(f.$('wd-in'),null);
+   await f.W.openDraft('wd-ed-ov:new');
+   await waitFor(()=>f.$('wd-ed-w')?.value==='синтетическое слово','cold word draft restored');
+   assert.equal(f.$('wd-ed-d').value,'синтетическое определение');
+   assert.equal(f.W.drafts()['wd-ed-ov:new'].fields['wd-ed-d'],'синтетическое определение');
+   assert.equal(f.w.document.querySelectorAll('script[src*="/miniapp/words.js?"]').length,1);
  }finally{await f.close();}
 });

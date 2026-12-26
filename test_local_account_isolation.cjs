@@ -4,10 +4,10 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const {webcrypto} = require('node:crypto');
 const html = fs.readFileSync(__dirname + '/miniapp.html', 'utf8');
-function section(from, to) {
-  const start = html.indexOf(from), end = html.indexOf(to, start);
+function section(from, to, source = html) {
+  const start = source.indexOf(from), end = source.indexOf(to, start);
   assert.ok(start >= 0 && end > start, from);
-  return html.slice(start, end);
+  return source.slice(start, end);
 }
 function storage() {
   const entries = new Map();
@@ -25,7 +25,7 @@ function app(uid, local = storage(), session = storage()) {
   vm.runInContext(section('const _CACHE_UID', 'function _cacheSet') +
     section('var _GPT_STORE', 'function _gptShortModel') +
     "var _GPT_PREV = 'gpt_history_prev_v1';" +
-    section('async function qaAsk', 'function _qaMarkdown') +
+    section('async function qaAsk', 'let _qaNotesCache', fs.readFileSync(__dirname+'/miniapp_reference.js','utf8')) +
     section('const _VAULT_SESS_KEY', 'async function loadVault'), ctx);
   return {ctx, local, session, run: code => vm.runInContext(code, ctx)};
 }

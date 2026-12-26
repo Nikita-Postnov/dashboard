@@ -9,7 +9,7 @@ const html = fs.readFileSync(path.join(__dirname, 'miniapp.html'), 'utf8');
 const source = html.match(/<script id="npcore-first-frame-script">([\s\S]*?)<\/script>/);
 assert.ok(source, 'first-frame script must be inline in the head');
 
-function fixture(initialTodaySettled = false, initialDomReady = false) {
+function fixture(initialTodaySettled = false, initialDomReady = false, tab = 'today') {
   const callbacks = { document: {}, window: {} };
   const classes = new Set(['np-first-frame-pending']);
   const timers = new Map();
@@ -17,6 +17,7 @@ function fixture(initialTodaySettled = false, initialDomReady = false) {
   let nextTimerId = 0;
   const document = {
     readyState: initialDomReady ? 'complete' : 'loading',
+    body: {dataset:{npView:tab}},
     documentElement: { classList: {
       remove(name) { classes.delete(name); },
       contains(name) { return classes.has(name); }
@@ -80,4 +81,11 @@ test('failed or stalled initial loading eventually reveals the error state', () 
   const f = fixture();
   for (const cb of [...f.timers.values()]) cb();
   assert.equal(f.classes.has('np-first-frame-pending'), false);
+});
+
+test('restored cold tab is visible without waiting for absent Today request', () => {
+  const f = fixture(false, false, 'storage');
+  f.domReady();f.flushPaint();
+  assert.equal(f.classes.has('np-first-frame-pending'),false);
+  assert.equal(f.timers.size,0);
 });

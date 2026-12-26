@@ -3,9 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const html = fs.readFileSync('miniapp.html','utf8');
+const html = fs.readFileSync('miniapp_storage_tools.js','utf8');
 const start = html.indexOf('// storage\nvar _storagePath');
-const end = html.indexOf('</script>',start);
+const end = html.indexOf('window.NPLazyModules.register(',start);
 assert.ok(start>=0 && end>start);
 
 const section = html.slice(start,end);

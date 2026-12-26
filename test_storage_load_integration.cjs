@@ -2,7 +2,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {JSDOM}=require('jsdom');
-const html=fs.readFileSync('miniapp.html','utf8');
+const html=fs.readFileSync('miniapp_storage_tools.js','utf8');
 const start=html.indexOf('function _storagePatchDOM(');
 const end=html.indexOf('window._storageGo=function',start);
 assert.ok(start>=0 && end>start);

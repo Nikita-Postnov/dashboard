@@ -780,9 +780,9 @@
       else if (rootID === 'mtr-add-overlay') { showTab('meters'); await loadMeters(); if (editing && !(typeof _mtrData !== 'undefined' && _mtrData?.meters?.some(x => x.id === Number(record)))) throw Error('Счётчик удалён. Черновик можно скопировать'); mtrAddOpen(editing ? Number(record) : null); }
       else if (rootID === 'rec-overlay') openRecurringModal();
       else if (rootID === 'mtr-overlay') { showTab('meters'); await loadMeters(); mtrEnter(); }
-      else if (rootID === 'wd-ed-ov') { showTab('words'); await loadWords(); const word = parts.slice(1).join(':'); if (word !== 'new' && !(typeof _wdItems !== 'undefined' && _wdItems.some(x => x.word === word))) throw Error('Слово удалено. Черновик можно скопировать'); wdOwnOpen(word === 'new' ? null : word); }
+      else if (rootID === 'wd-ed-ov') { await showTab('words'); if (!owned() || currentTab !== 'words') return; const word = parts.slice(1).join(':'); if (word !== 'new' && !(typeof _wdItems !== 'undefined' && _wdItems.some(x => x.word === word))) throw Error('Слово удалено. Черновик можно скопировать'); wdOwnOpen(word === 'new' ? null : word); }
       else if (rootID === 'cd-box') { showTab('today'); await cdLoad(); if (!document.querySelector('.cd-form')) { if (editing && !$('cd-list')?.querySelector('[onclick="cdForm('+Number(record)+')"]')) throw Error('Отсчёт удалён. Черновик можно скопировать'); if ($('cd-form')?.dataset.open !== (editing ? record : 'new')) cdForm(editing ? Number(record) : 0); } }
-      else { const tab = rootID === 'cd-box' ? 'today' : rootID.replace('-list',''); showTab(tab); if (rootID === 'shared-list') { if (editing) shOpen(Number(record)); else shBack(); await loadShared(); } }
+      else { const tab = rootID === 'cd-box' ? 'today' : rootID.replace('-list',''); if (['watch-list','words-list','qa-list'].includes(rootID)) { await showTab(tab); if (!owned() || currentTab !== tab) return; } else showTab(tab); if (rootID === 'shared-list') { if (editing) shOpen(Number(record)); else shBack(); await loadShared(); } }
       const root = $(rootID); if (root) { root._workspaceContext = null; activate(root); } setTimeout(() => { if ($(rootID)) activate($(rootID)); },100);
     } catch (e) { notify(e.message || 'Черновик сохранён. Скопировать текст из списка черновиков'); }
   };

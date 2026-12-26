@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const {JSDOM} = require('jsdom');
 
-const html = fs.readFileSync('miniapp.html','utf8');
+const html = fs.readFileSync('miniapp_storage_tools.js','utf8');
 const a = html.indexOf('function _storagePatchDOM(');
 const b = html.indexOf('async function loadStorage()',a);
 assert.ok(a >= 0 && b > a);

@@ -21,5 +21,6 @@ def test_attach_lightbox_uses_zoom():
 
 
 def test_storage_preview_uses_zoom():
-    i = HTML.index("window._storagePreview=function")
-    assert "window._imgZoom(_zs" in HTML[i:i + 2500]
+    storage = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp_storage_tools.js"), encoding="utf-8").read()
+    i = storage.index("window._storagePreview=function")
+    assert "window._imgZoom(_zs" in storage[i:i + 2500]
