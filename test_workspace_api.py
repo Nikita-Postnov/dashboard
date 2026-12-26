@@ -343,3 +343,29 @@ def test_inbox_is_private_complete_and_triage_keeps_original_note(workspace):
     assert [r["id"] for r in client.get("/api/inbox").json()["items"]]==[9]
     client.headers.pop("X-Telegram-Init-Data")
     assert client.get("/api/inbox").status_code in (401,403)
+
+
+def test_quick_snooze_accepts_exact_expected_occurrence_but_rejects_stale_one(workspace):
+    (client, _, _, _, database, _), _, _ = workspace
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    old = int(time.time())+3600
+    created = create(client, '/api/reminders', {'text':'Перенос','at_ts':old}, token='rem-snooze-create-0001').json()
+    assert created['ok']
+    rid=created['id']
+    with sqlite3.connect(database) as connection:
+        due=connection.execute('SELECT next_run_utc_ts FROM reminders WHERE id=?',(rid,)).fetchone()[0]
+    target=datetime.fromtimestamp(due+3600,ZoneInfo('Europe/Moscow')).strftime('%Y-%m-%dT%H:%M')
+    base={'text':'Перенос','next_run_utc_ts':due,'kind':'once'}
+    packet={'path':f'/api/reminders/{rid}','method':'PATCH','base':base,
+            'body':{'datetime':target,'expected_next_run_utc_ts':due},'request_id':'rem-snooze-exact-0001'}
+    first=client.post('/api/workspace/update',json=packet)
+    assert first.status_code==200 and first.json()['ok']
+    with sqlite3.connect(database) as connection:
+        new=connection.execute('SELECT next_run_utc_ts FROM reminders WHERE id=?',(rid,)).fetchone()[0]
+    assert new>due
+    packet['request_id']='rem-snooze-stale-0001'
+    stale=client.post('/api/workspace/update',json=packet)
+    assert stale.status_code==409 and stale.json()['review']
+    with sqlite3.connect(database) as connection:
+        assert connection.execute('SELECT next_run_utc_ts FROM reminders WHERE id=?',(rid,)).fetchone()[0]==new

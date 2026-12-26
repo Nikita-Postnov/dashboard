@@ -3014,3 +3014,21 @@ test('online conflict receipt shows review status instead of pretending it await
    assert.equal(f.toasts.at(-1),'Правка на устройстве · нужно проверить синхронизацию');
  }finally{await f.close();}
 });
+
+
+test('quick snooze preserves the occurrence shown on the card in a durable offline request',async()=>{
+ const server=state(),due=Math.floor(Date.now()/1000)+3600;
+ server.reminders=[{id:14,text:'Reminder',kind:'once',status:'active',next_run_utc_ts:due}];
+ const f=await fixture({server});try{
+   await f.W.readJson('/api/reminders');
+   // The cache may have been refreshed since the user saw the card.
+   const displayedDue=due-600;
+   f.w.navigator.onLine=false;
+   await f.w.snoozeMin(14,60,displayedDue);
+   const op=(await f.W.operations())[0];
+   assert.equal(op.base.next_run_utc_ts,displayedDue);
+   assert.equal(op.body.expected_next_run_utc_ts,displayedDue);
+   assert.equal(op.state,'waiting');
+   assert.ok(f.toasts.includes('Сохранено на устройстве · ждёт отправки'));
+ }finally{await f.close();}
+});

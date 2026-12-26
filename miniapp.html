@@ -374,6 +374,8 @@ html.npcore-android-compact #checks-list input { min-width:0; }
 }
 .rem-status.active { background: rgba(46,204,113,0.18); color: #2ecc71; }
 .rem-status.paused { background: rgba(241,196,15,0.18); color: #f1c40f; }
+.rem-status.overdue { background:rgba(255,107,107,.15);color:#ff6b6b; }
+#npcore-miniapp body .np-rem-delivery-link {min-height:44px;max-width:100%;margin-top:5px;}
 .fab {
   position: fixed; bottom: 16px; right: 16px;
   width: 52px; height: 52px; border-radius: 50%;
@@ -2438,7 +2440,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=aeb3f817279c0614" defer></script>
+<script src="/miniapp/records.js?v=6dce5009d7e0e3b3" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2686,7 +2688,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:aeb3f817279c0614dda0896e47cc5459eae6975c73e3423219730ea4080f92c1 -->
+<!-- WORKSPACE-ASSETS:6dce5009d7e0e3b3d8962b250b54c6258b956ebb2d3f134e4d967e2af6a4bc4f -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -15151,31 +15153,43 @@ function _mskDatetimeStr(d) {
   });
   return fmt.format(d).replace(' ', 'T');
 }
-async function snoozeMin(id, mins, nextTs) {
-  const base = Math.max(Date.now(), (nextTs || 0) * 1000);
-  const target = _mskDatetimeStr(new Date(base + mins * 60 * 1000));
-  try {
-    await fetch('/api/reminders/' + id, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ datetime: target }),
-    });
-    loadReminders();
-  } catch (e) {}
+const _remScheduleLocks = new Set();
+function _remScheduleLock(id) {
+  id=Number(id);
+  if (_remScheduleLocks.has(id)) return null;
+  _remScheduleLocks.add(id);
+  const buttons=Array.from(document.getElementById('rem-'+id)?.querySelectorAll('.rem-snooze button,[data-rem-skip]') || []);
+  const previous=buttons.map(button=>button.disabled);
+  buttons.forEach(button=>button.disabled=true);
+  return ()=>{buttons.forEach((button,i)=>button.disabled=previous[i]);_remScheduleLocks.delete(id);};
 }
-async function snoozeTomorrow(id) {
-  const ymd = new Intl.DateTimeFormat('sv-SE', {
-    timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).format(new Date(Date.now() + 24 * 60 * 60 * 1000));
-  const target = ymd + 'T09:00';
+async function _snoozeReminder(id,target,nextTs) {
+  if(!Number.isSafeInteger(Number(nextTs)) || Number(nextTs)<=0) { toast('Обнови список напоминаний'); return; }
+  const unlock=_remScheduleLock(id);if(!unlock)return;
   try {
-    await fetch('/api/reminders/' + id, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ datetime: target }),
+    const response=await fetch('/api/reminders/' + id, {
+      method:'PATCH', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({datetime:target,expected_next_run_utc_ts:Number(nextTs)})
     });
-    loadReminders();
-  } catch (e) {}
+    const data=await response.json();
+    if(!response.ok || !data.ok)throw Error(data.error || data.detail || 'Сервер не подтвердил перенос');
+    const message='Перенесено на '+target.replace('T',' ')+' МСК';
+    if(window.NPWorkspace?.noticeSaved)window.NPWorkspace.noticeSaved(data,message);
+    else toast(data.queued?'Перенос ждёт отправки':message);
+    await loadReminders();
+  } catch(e) { toast(e.message || 'Не удалось перенести напоминание'); }
+  finally{unlock();}
+}
+async function snoozeMin(id, mins, nextTs) {
+  const base=Math.max(Date.now(), Number(nextTs)*1000);
+  if(!Number.isFinite(base)) { toast('Обнови список напоминаний'); return; }
+  return _snoozeReminder(id,_mskDatetimeStr(new Date(base+mins*60000)),nextTs);
+}
+async function snoozeTomorrow(id,nextTs) {
+  const ymd=new Intl.DateTimeFormat('sv-SE',{
+    timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'
+  }).format(new Date(Date.now()+24*60*60*1000));
+  return _snoozeReminder(id,ymd+'T09:00',nextTs);
 }
 // Сохраняет позицию прокрутки при перерисовке списка.
 // Список рендерится после await (fetch), поэтому ждём реального изменения
@@ -15260,6 +15274,7 @@ function _remCardButtonsHelpHtml() {
     ['📅', 'Пауза до даты', 'Приостановить до выбранной даты и времени (МСК).'],
     [_icon('skip'), 'Пропустить ближайшее', 'Пропустить одно ближайшее срабатывание повторяющегося напоминания.'],
     ['🕘', 'История расписания', 'Посмотреть, когда и кем изменялись время и состояние напоминания.'],
+    ['📨', 'История доставки', 'Проверить попытки отправки конкретного напоминания. Истёкший срок сам по себе не означает недоставку.'],
     [_icon('edit'), 'Изменить', 'Открыть редактор напоминания.'],
     ['⭐', 'Шаблон', 'Отметить или снять отметку шаблона. При создании шаблона напоминание ставится на паузу.'],
     ['⧉', 'Дублировать', 'Открыть создание нового напоминания с тем же текстом.'],
@@ -15267,7 +15282,7 @@ function _remCardButtonsHelpHtml() {
     [_icon('convert'), 'Перенести', 'Преобразовать напоминание в заметку или задачу.'],
     [_icon('trash'), 'Удалить', 'Удалить напоминание с возможностью отмены действия.'],
     ['🔗', 'Связанные записи', 'Открыть связанные с напоминанием заметки и другие записи.'],
-    [_icon('clock'), 'Быстро отложить', 'Изменить срок разового напоминания на 1 или 3 часа либо на завтра в 09:00 МСК.', ['+1ч', '+3ч', 'Завтра']]
+    [_icon('clock'), 'Быстро отложить', 'Сдвинуть ближайшее время разового напоминания на 1 или 3 часа (если срок прошёл, от текущего времени) либо установить завтра в 09:00 МСК.', ['+1ч', '+3ч', 'Завтра']]
   ];
   return '<details id="rem-card-buttons-help" class="rem-settings-details">' +
     '<summary>❔ Справка по кнопкам напоминаний</summary>' +
@@ -15484,9 +15499,10 @@ async function loadReminders() {
         : 'Напоминание без текста');
       const pauseExpiry = r.pause_until_utc_ts ? new Date(r.pause_until_utc_ts * 1000).toLocaleString('ru-RU', {timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}) : '';
       const _advanceMarked = Number(r.precompleted_due_ts) > Date.now() / 1000;
+      const overdue = !_isTpl && r.status==='active' && r.kind!=='geo' && !_advanceMarked && !r.pending_sync && Number(r.next_run_utc_ts)>0 && Number(r.next_run_utc_ts)<Date.now()/1000-60;
       const statusLabel = _isTpl ? 'шаблон'
         : r.status === 'completed' ? 'выполнено заранее'
-        : r.status === 'active' ? 'активно'
+        : r.status === 'active' ? (overdue?'срок прошёл':'активно')
         : r.status === 'paused' ? ('на паузе' + (pauseExpiry ? ' до ' + pauseExpiry : ' бессрочно')) : '';
       // У шаблона кнопки паузы/возобновления нет: он всегда «спит».
       const pauseBtn = _isTpl ? ''
@@ -15498,10 +15514,10 @@ async function loadReminders() {
       const snoozeBtns = (r.kind === 'once' && r.status === 'active')
         ? `<button title="Отложить на 1 час" onclick="snoozeMin(${r.id},60,${r.next_run_utc_ts})">+1ч</button>`
           + `<button title="Отложить на 3 часа" onclick="snoozeMin(${r.id},180,${r.next_run_utc_ts})">+3ч</button>`
-          + `<button title="Завтра в 9:00" onclick="snoozeTomorrow(${r.id})">Завтра</button>`
+          + `<button title="Завтра в 9:00" onclick="snoozeTomorrow(${r.id},${Number(r.next_run_utc_ts)})">Завтра</button>`
         : '';
-      const skipBtn = (r.kind !== 'once' && r.kind !== 'geo' && r.status === 'active' && !_advanceMarked)
-        ? `<button class="icon-btn" title="Пропустить ближайшее" data-record-action="Пропустить ближайшее" onclick="skipRem(${r.id})">${_icon('skip')}</button>`
+      const skipBtn = (['every','weekdays','weekly','monthly','yearly','multi_weekly'].includes(r.kind) && r.status === 'active' && !_advanceMarked)
+        ? `<button class="icon-btn" title="Пропустить ближайшее" data-record-action="Пропустить ближайшее" data-rem-skip onclick="skipRem(${r.id})">${_icon('skip')}</button>`
         : '';
 
       // НП: Галочка относится только к конкретному будущему срабатыванию.
@@ -15535,9 +15551,10 @@ async function loadReminders() {
         ${_noteAttachPreview(r, '/api/reminders')}
         ${window.NPWorkspace?.pendingMarkup?.(r) || ''}
         <div class="meta">
-          <span class="rem-status ${r.status}">${statusLabel}</span>
+          <span class="rem-status ${overdue?'overdue':r.status}">${statusLabel}</span>
           ${_isTpl ? '' : dtFmt + ' · '}#${r.id}${_isTpl ? '' : ' · ' + escHtml(recurLabel(r.kind, r.weekday_time_hhmm))}${(r.next_runs && r.next_runs.length) ? `<div class="rem-nextruns" style="margin-top:4px;font-size:12px;opacity:0.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;">🔁 след.: ${r.next_runs.map(escHtml).join(' · ')}</div>` : ''}
         </div>
+        ${!_isTpl ? `<button type="button" class="record-link-btn np-rem-delivery-link" onclick="NPMiniappOverview.openDelivery(${Number(r.id)})">📨 ${overdue?'Проверить отправку':'История доставки'}</button>` : ''}
         ${snoozeBtns ? `<div class="rem-snooze">${snoozeBtns}</div>` : ''}
       </div>`;
     });
@@ -16649,13 +16666,20 @@ async function setRemPrecompleted(id, completed, expectedDue, previousDue, input
 }
 
 async function skipRem(id) {
-  if (!confirm('Пропустить ближайшее срабатывание?')) return;
-  try {
-    const res = await fetch(`/api/reminders/${id}/skip`, { method: 'POST' });
-    const j = await res.json();
-    if (j.ok) { (typeof toast==='function'?toast('⏭ Пропущено'):0); loadReminders(); }
-    else alert('Ошибка: ' + (j.error||'?'));
-  } catch(e) { alert('Сбой: '+e); }
+  id=Number(id);
+  const rem=(window._remsCache || []).find(r=>Number(r.id)===id);
+  const due=Number(rem?.next_run_utc_ts);
+  if(!rem || !Number.isSafeInteger(due) || due<=0 || rem.status!=='active') { toast('Обнови список и проверь ближайшее срабатывание');return; }
+  const unlock=_remScheduleLock(id);if(!unlock)return;
+  try{
+    if(!confirm('Пропустить срабатывание '+_mskDatetimeStr(new Date(due*1000)).replace('T',' ')+' МСК?'))return;
+    const response=await fetch('/api/reminders/'+id+'/skip?expected_next_run_utc_ts='+due,{method:'POST'});
+    const data=await response.json();
+    if(!response.ok || !data.ok)throw Error(data.error || data.detail || 'Сервер не подтвердил пропуск');
+    toast('⏭ Пропущено. Следующее: '+_mskDatetimeStr(new Date(data.next_run*1000)).replace('T',' ')+' МСК');
+    await loadReminders();
+  }catch(e){toast(e.message || 'Не удалось пропустить срабатывание');}
+  finally{unlock();}
 }
 async function resumeRem(id) {
   try {
@@ -22549,7 +22573,7 @@ window.wdOwnSave = async function () {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    vault: {url:'/miniapp/vault-tools.js?v=aeb3f817279c0614',tab:'vault',label:'Пароли',
+    vault: {url:'/miniapp/vault-tools.js?v=6dce5009d7e0e3b3',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry) {

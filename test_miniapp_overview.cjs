@@ -366,3 +366,41 @@ test('automations open from existing all-actions menu and respect hidden Today',
     assert.equal(f.window.NPMiniappOverview.listActions().some(a=>a.id==='automations'),false);
   }finally{f.dom.window.close();}
 });
+
+
+test('delivery filter uses one read-only request for the selected reminder and counts failed attempts',async()=>{
+ const f=fixture(null);const w=f.window;
+ w.Telegram={WebApp:{initDataUnsafe:{user:{id:111}}}};
+ w.NPMiniappOverview.onTab('reminders');
+ await w.NPMiniappOverview.refreshDelivery(true);
+ w.fetch=async url=>{
+   f.requests.push(url);
+   return {ok:true,json:async()=>({ok:true,checked_at:2000,items:[
+     {id:2,text:'Wrong scope',telegram:'sent',vk:'unknown',attempted_ts:1000},
+     {id:7,text:'My reminder',telegram:'failed',vk:'not_configured',scheduled_ts:900,attempted_ts:1000},
+     {id:7,text:'My reminder',telegram:'uncertain',vk:'unknown',scheduled_ts:950,attempted_ts:1010}
+   ]})};
+ };
+ await w.NPMiniappOverview.openDelivery(7);
+ const panel=w.document.getElementById('np-delivery-history');
+ assert.ok(panel.open);assert.equal(f.requests.at(-1),'/api/delivery/reminders?reminder_id=7');
+ assert.match(panel.querySelector('summary').textContent,/#7.*ошибок: 1.*без подтверждения: 1/);
+ assert.doesNotMatch(panel.textContent,/Wrong scope/);assert.match(panel.textContent,/По расписанию:/);
+ assert.equal(panel.querySelector('#np-delivery-all').hidden,false);
+ f.dom.window.close();
+});
+
+test('late response for another reminder cannot overwrite current delivery journal',async()=>{
+ const f=fixture(null);const w=f.window;
+ w.Telegram={WebApp:{initDataUnsafe:{user:{id:111}}}};
+ let release;
+ const first=new Promise(r=>release=r);
+ const result=(id,text)=>({ok:true,json:async()=>({ok:true,items:[{id,text,telegram:'sent',vk:'unknown',attempted_ts:1000}]})});
+ w.fetch=async url=>url.endsWith('reminder_id=1')?first:result(2,'Second scope');
+ const old=w.NPMiniappOverview.openDelivery(1);
+ await w.NPMiniappOverview.openDelivery(2);
+ release(result(1,'First scope'));await old;
+ const panel=w.document.getElementById('np-delivery-history');
+ assert.match(panel.textContent,/Second scope/);assert.doesNotMatch(panel.textContent,/First scope/);
+ f.dom.window.close();
+});

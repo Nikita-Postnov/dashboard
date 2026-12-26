@@ -4,7 +4,7 @@
 
   var api = window.NPMiniappOverview = {};
   var lastDelivery = 0, pendingDelivery = null, deliveryHost = null;
-  var deliveryOwner = null;
+  var deliveryOwner = null, deliveryReminder = null, lastDeliveryKey = null;
 
   function ownerId() {
     var user = window.Telegram && window.Telegram.WebApp &&
@@ -392,11 +392,21 @@
   };
 
   function dateTime(ts) {
-    if (!Number.isFinite(Number(ts))) return '—';
+    if (ts == null || !Number.isFinite(Number(ts)) || Number(ts)<=0) return '—';
     return new Date(Number(ts) * 1000).toLocaleString('ru-RU', {
       timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit',
       hour: '2-digit', minute: '2-digit'
     });
+  }
+
+  function deliveryTitle(data) {
+    if (!deliveryHost) return;
+    var heading=deliveryHost.querySelector('summary');
+    if (!heading) return;
+    var items=Array.isArray(data?.items)?data.items:[], now=Math.floor(Date.now()/1000);
+    var failed=items.filter(item=>item.telegram==='failed').length;
+    var uncertain=items.filter(item=>item.telegram==='uncertain'||item.telegram==='sending'&&now-Number(item.attempted_ts)>120).length;
+    heading.textContent='📨 История доставки'+(deliveryReminder?' #'+deliveryReminder:' напоминаний')+(failed?' · ошибок: '+failed:'')+(uncertain?' · без подтверждения: '+uncertain:'');
   }
 
   function renderDelivery(data) {
@@ -404,9 +414,10 @@
     var content = deliveryHost.querySelector('#np-delivery-entries');
     if (!content) return;
     content.replaceChildren();
+    deliveryTitle(data);
     if (!data || !Array.isArray(data.items) || data.items.length === 0) {
       content.appendChild(create('p', 'np-overview-muted',
-        'Нет сохранённых попыток для существующих напоминаний'));
+        deliveryReminder?'Нет сохранённых попыток для этого напоминания. Это не означает недоставку.':'Нет сохранённых попыток для существующих напоминаний'));
       return;
     }
     data.items.forEach(function (item) {
@@ -416,6 +427,7 @@
         item.text || 'Напоминание без текста');
       var statuses = api.describe(item, Math.floor(Date.now() / 1000));
       card.append(name, text,
+        create('div', 'np-overview-muted', 'По расписанию: '+dateTime(item.scheduled_ts)+' МСК · попытка: '+dateTime(item.attempted_ts)+' МСК'),
         create('div', 'np-overview-muted', statuses.telegram),
         create('div', 'np-overview-muted', statuses.vk));
       if (item.error_type)
@@ -430,44 +442,61 @@
 
   api.refreshDelivery = async function (force) {
     if (!deliveryHost) return;
-    if (pendingDelivery) return pendingDelivery;
-    if (!force && lastDelivery && Date.now() - lastDelivery < 45000) return;
-    var status = deliveryHost.querySelector('#np-delivery-state');
-    if (status) status.textContent = 'Проверяю журнал…';
-    var requestedOwner = ownerId();
-    pendingDelivery = (async function () {
+    var requestedOwner=ownerId(), requestedReminder=deliveryReminder;
+    var key=requestedOwner+':'+(requestedReminder || '');
+    if (pendingDelivery?.key===key) return pendingDelivery.promise;
+    if (!force && lastDeliveryKey===key && Date.now()-lastDelivery<45000) return;
+    var status=deliveryHost.querySelector('#np-delivery-state');
+    if(status)status.textContent='Проверяю журнал…';
+    var current=()=>requestedOwner===ownerId() && requestedReminder===deliveryReminder;
+    var job={key:key};
+    job.promise=(async function(){
       try {
-        var response = await fetch('/api/delivery/reminders', {
-          credentials: 'same-origin', cache: 'no-store'
-        });
-        if (!response.ok) throw Error('HTTP ' + response.status);
-        var data = await response.json();
-        if (!data.ok) throw Error('invalid response');
-        if (requestedOwner !== ownerId()) return;
-        lastDelivery = Date.now();
+        var path='/api/delivery/reminders'+(requestedReminder?'?reminder_id='+requestedReminder:'');
+        var response=await fetch(path,{credentials:'same-origin',cache:'no-store'});
+        if(!response.ok)throw Error('HTTP '+response.status);
+        var data=await response.json();
+        if(!data.ok || !Array.isArray(data.items))throw Error('invalid response');
+        if(!current())return;
+        if(requestedReminder)data={...data,items:data.items.filter(item=>Number(item.id)===requestedReminder)};
+        lastDelivery=Date.now();lastDeliveryKey=key;
         renderDelivery(data);
-        if (status) status.textContent = 'Последние зарегистрированные попытки';
-      } catch (_) {
-        if (status)
-          status.textContent = 'Не удалось получить журнал. Попробуй обновить.';
-      } finally { pendingDelivery = null; }
+        if(status)status.textContent='Последние зарегистрированные попытки · '+dateTime(data.checked_at)+' МСК';
+      } catch(_) {
+        if(current() && status) {
+          deliveryTitle(null);deliveryHost.querySelector('summary').textContent+=' · не обновлено';
+          status.textContent='Не удалось получить журнал. Показаны только ранее полученные данные (если есть).';
+        }
+      } finally {if(pendingDelivery===job)pendingDelivery=null;}
     })();
-    return pendingDelivery;
+    pendingDelivery=job;
+    return job.promise;
   };
 
+  function selectDelivery(id) {
+    if (!deliveryHost) return;
+    deliveryReminder=id; lastDelivery=0;lastDeliveryKey=null;
+    deliveryHost.querySelector('#np-delivery-entries')?.replaceChildren();
+    var all=deliveryHost.querySelector('#np-delivery-all');if(all)all.hidden=!id;
+    deliveryTitle(null);
+  }
+  api.openDelivery = function(id) {
+    id=Number(id);if(!deliveryHost||!Number.isSafeInteger(id)||id<=0)return;
+    selectDelivery(id);deliveryHost.open=true;
+    deliveryHost.scrollIntoView?.({block:'start',behavior:'smooth'});
+    return api.refreshDelivery(true);
+  };
   api.onTab = function (tab) {
     if (tab !== 'today') closeActions();
     else if (actionMenu && !actionMenu.hidden) renderActions();
     if (deliveryHost) {
-      deliveryHost.style.display = tab === 'reminders' ? '' : 'none';
-      if (deliveryOwner !== ownerId()) {
-        deliveryOwner = ownerId();
-        lastDelivery = 0;
-        var entries = deliveryHost.querySelector('#np-delivery-entries');
-        if (entries) entries.replaceChildren();
+      deliveryHost.style.display=tab==='reminders'?'':'none';
+      if(deliveryOwner!==ownerId()){
+        deliveryOwner=ownerId();
+        selectDelivery(null);
       }
     }
-    if (tab === 'reminders') api.refreshDelivery(false);
+    if(tab==='reminders')api.refreshDelivery(false);
   };
 
   function addDelivery(host) {
@@ -481,9 +510,11 @@
     var refresh = create('button', 'np-overview-refresh', 'Обновить журнал');
     refresh.type = 'button';
     refresh.addEventListener('click', function () { api.refreshDelivery(true); });
+    var all=create('button','np-overview-refresh','Все напоминания');all.type='button';all.id='np-delivery-all';all.hidden=true;
+    all.addEventListener('click',function(){selectDelivery(null);api.refreshDelivery(true);});
     var entries = create('div');
     entries.id = 'np-delivery-entries';
-    outer.append(state, refresh, entries);
+    outer.append(state, refresh, all, entries);
     outer.addEventListener('toggle', function () {
       if (outer.open) api.refreshDelivery(false);
     });
@@ -502,7 +533,7 @@
   var css = create('style');
   css.textContent =
     '.np-overview-muted{font-size:12px;opacity:.78;overflow-wrap:anywhere}' +
-    '#np-actions-menu[hidden],#np-delivery-history[hidden]{display:none!important}' +
+    '#np-actions-menu[hidden],#np-delivery-history[hidden],#np-delivery-all[hidden]{display:none!important}' +
     '#np-actions-menu{grid-column:1/-1;display:block;min-width:0;max-height:min(65vh,560px);' +
     'overflow-y:auto;overscroll-behavior:contain;padding:10px;border:1px solid var(--border);' +
     'border-radius:12px;background:var(--bg)}' +

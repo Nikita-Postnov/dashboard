@@ -372,8 +372,10 @@ def register(app, env):
                         raise ValueError('Это действие требует связи')
                     value['expected_done'] = base.get('done', bool(current.get('done')))
                     return await env['api_shop_toggle'](rid, request, value)
-                if current.get('kind') != 'once' or set(value) - {'text','datetime','expected_text'}:
+                if current.get('kind') != 'once' or set(value) - {'text','datetime','expected_text','expected_next_run_utc_ts'}:
                     raise ValueError('Для правки повторяющегося или геонапоминания нужна связь')
+                if 'expected_next_run_utc_ts' in value and value['expected_next_run_utc_ts'] != base.get('next_run_utc_ts'):
+                    return JSONResponse({'ok':False,'conflict':True,'review':True,'error':'Срабатывание уже изменилось. Проверь ближайшее время'}, status_code=409)
                 value['expected_next_run_utc_ts'] = base.get('next_run_utc_ts', current.get('next_run_utc_ts'))
                 return await env['api_reminders_patch'](rid, env['_RemPatchBody'](**value), request)
             return await receipt(path, [method, value, base], token, request, invoke)
