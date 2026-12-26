@@ -1922,6 +1922,39 @@ body.sel-mode .icon-btn { pointer-events: none; opacity: 0.35; }
 }
 
 
+/* Keep existing long record labels readable at narrow widths / enlarged text. */
+@media(max-width:480px) {
+  #npcore-miniapp body #birthdays-list .bday-row {display:grid;grid-template-columns:minmax(0,1fr) 44px 44px;gap:6px 8px;min-height:44px;}
+  #npcore-miniapp body #birthdays-list .bday-row :is(.bday-name,.bday-when) {grid-column:1/-1;min-width:0;overflow-wrap:anywhere;}
+  #npcore-miniapp body #birthdays-list .bday-gift {grid-column:1;grid-row:3;}
+  #npcore-miniapp body #birthdays-list .bday-greet {grid-column:2;grid-row:3;}
+  #npcore-miniapp body #birthdays-list .bday-row > .del {grid-column:3;grid-row:3;}
+  #npcore-miniapp body #birthdays-list .bday-row > button {min-width:44px;min-height:44px;}
+  #npcore-miniapp body #birthdays-list #bday-search {min-height:44px;background:var(--input-bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px;font:inherit;}
+  #npcore-miniapp body #todos-list .todos-autoclean-toolbar {flex-wrap:wrap;}
+  #npcore-miniapp body #todos-list .todos-autoclean-toolbar label {flex:1 0 100%;min-width:0;min-height:44px;overflow-wrap:anywhere;}
+  #npcore-miniapp body #todos-list .todos-autoclean-toolbar input[type=checkbox] {flex:none;}
+  #npcore-miniapp body #todos-list #todos-autoclean-days {flex:none;min-height:44px;}
+  #npcore-miniapp body #todos-list #todos-autoclean-days + span {flex:1 1 0;min-width:0;overflow-wrap:anywhere;}
+  #npcore-miniapp body #system-list .sys-row {flex-wrap:wrap;}
+  #npcore-miniapp body #system-list .sys-row .sys-name {flex:1 1 8rem;min-width:0;overflow-wrap:anywhere;}
+  #npcore-miniapp body #system-list .sys-row > :not(.sys-dot) {min-width:0;max-width:100%;overflow-wrap:anywhere;}
+  #npcore-miniapp body #system-list .sys-row .sys-val {white-space:normal;}
+  #npcore-miniapp body #storage-list .sys-row > a {flex:1 1 100%!important;min-width:0;overflow-wrap:anywhere;}
+  #npcore-miniapp body #storage-list .sys-row > button {min-height:44px;}
+  #npcore-miniapp body #words-list .wd-card .h {flex-wrap:wrap;}
+  #npcore-miniapp body #words-list .wd-card .h .w {flex:1 0 100%;min-width:0;}
+  #npcore-miniapp body #words-list .wd-card .h .dt {white-space:normal;overflow-wrap:anywhere;}
+  #npcore-miniapp body #words-list .wd-bar {flex-wrap:wrap;gap:6px;}
+  #npcore-miniapp body #words-list .wd-bar-btns {flex:1 0 100%;flex-wrap:wrap;}
+  #npcore-miniapp body #words-list .wd-bar-btns button {flex:1 1 min-content;min-height:44px;overflow-wrap:normal;}
+  #npcore-miniapp body #watch-list .wt-top {flex-wrap:wrap;}
+  #npcore-miniapp body #watch-list .wt-title {flex:1 1 12rem;min-width:0;}
+  #npcore-miniapp body #watch-list .wt-val {max-width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere;margin-left:auto;}
+  #npcore-miniapp body #watch-list .wt-form .row:has(> #wt-int) {flex-wrap:wrap;}
+  #npcore-miniapp body #watch-list .wt-form .row > #wt-int {flex:1 0 100%;min-width:0;}
+}
+
 /* Finance sections: touch targets and readable names on phones. */
 @media(max-width:768px) {
   #npcore-miniapp body #subs-list :is(.subs-row,.subs-sum > button),
@@ -2508,7 +2541,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=ffd765999b4fd38b" defer></script>
+<script src="/miniapp/records.js?v=2bab501cf6622e89" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2756,7 +2789,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:ffd765999b4fd38b416db4f743232e0d284f159b4cbbb6525e490928135a0277 -->
+<!-- WORKSPACE-ASSETS:2bab501cf6622e899fef938c409e77d9de5df03e70c9b06357454c9efe940e82 -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -4011,11 +4044,11 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    reference: {url:'/miniapp/reference.js?v=ffd765999b4fd38b',tab:'help',label:'Команды и тестирование',exports:['help','qa']},
-    watch: {url:'/miniapp/watch.js?v=ffd765999b4fd38b',tab:'watch',label:'Слежение',exports:['watch']},
-    words: {url:'/miniapp/words.js?v=ffd765999b4fd38b',tab:'words',label:'Словарь',exports:['words']},
-    storage: {url:'/miniapp/storage-tools.js?v=ffd765999b4fd38b',tab:'storage',label:'Хранилище',exports:['storage']},
-    vault: {url:'/miniapp/vault-tools.js?v=ffd765999b4fd38b',tab:'vault',label:'Пароли',
+    reference: {url:'/miniapp/reference.js?v=2bab501cf6622e89',tab:'help',label:'Команды и тестирование',exports:['help','qa']},
+    watch: {url:'/miniapp/watch.js?v=2bab501cf6622e89',tab:'watch',label:'Слежение',exports:['watch']},
+    words: {url:'/miniapp/words.js?v=2bab501cf6622e89',tab:'words',label:'Словарь',exports:['words']},
+    storage: {url:'/miniapp/storage-tools.js?v=2bab501cf6622e89',tab:'storage',label:'Хранилище',exports:['storage']},
+    vault: {url:'/miniapp/vault-tools.js?v=2bab501cf6622e89',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry, target) {
@@ -17718,7 +17751,7 @@ async function loadTodos() {
     window._todosCache = todos;
     const _orderMode = window.NPRecords?.taskOrderMode(todos) || 'created';
     const _sortLbl = window._todosSortDir === 'asc' ? '\u2191 \u0441\u0442\u0430\u0440\u044b\u0435' : '\u2193 \u043d\u043e\u0432\u044b\u0435';
-    const toolbar = `<div class="rem-toolbar"><select aria-label="Порядок задач" onchange="NPRecords.sortChange(this.value)"><option value="created" ${_orderMode==='created'?'selected':''}>По созданию</option><option value="plan" ${_orderMode==='plan'?'selected':''}>По сроку и важности</option><option value="manual" ${_orderMode==='manual'?'selected':''}>Мой порядок</option></select><button ${_orderMode!=='created'?'hidden':''} onclick="todosToggleSort()" style="background:rgba(98,163,255,0.15);color:var(--link);border:none;padding:6px 12px;border-radius:6px;cursor:pointer;margin-right:6px;">${_sortLbl}</button><button onclick="enterSelMode('todo')">Выбрать</button><button onclick="openListsManager()" style="background:rgba(98,163,255,0.15);color:var(--link);border:none;padding:6px 12px;border-radius:6px;cursor:pointer;">📋 Списки</button><button onclick="clearDoneTodos()" style="background:rgba(255,107,107,0.15);color:#ff6b6b;border:none;padding:6px 12px;border-radius:6px;cursor:pointer;margin-left:6px;">🧹 Выполненные</button></div><div class="rem-toolbar" style="margin-top:6px;font-size:13px;align-items:center;gap:6px;"><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="todos-autoclean-on" onchange="saveTodosAutoclean()" style="width:16px;height:16px;accent-color:var(--btn);">🗑️ Авто-очистка выполненных старше</label><input type="number" id="todos-autoclean-days" min="1" max="3650" value="30" onchange="saveTodosAutoclean()" style="width:56px;text-align:center;padding:4px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--text);"><span style="opacity:0.6;">дней (безвозвратно)</span></div>`;
+    const toolbar = `<div class="rem-toolbar"><select aria-label="Порядок задач" onchange="NPRecords.sortChange(this.value)"><option value="created" ${_orderMode==='created'?'selected':''}>По созданию</option><option value="plan" ${_orderMode==='plan'?'selected':''}>По сроку и важности</option><option value="manual" ${_orderMode==='manual'?'selected':''}>Мой порядок</option></select><button ${_orderMode!=='created'?'hidden':''} onclick="todosToggleSort()" style="background:rgba(98,163,255,0.15);color:var(--link);border:none;padding:6px 12px;border-radius:6px;cursor:pointer;margin-right:6px;">${_sortLbl}</button><button onclick="enterSelMode('todo')">Выбрать</button><button onclick="openListsManager()" style="background:rgba(98,163,255,0.15);color:var(--link);border:none;padding:6px 12px;border-radius:6px;cursor:pointer;">📋 Списки</button><button onclick="clearDoneTodos()" style="background:rgba(255,107,107,0.15);color:#ff6b6b;border:none;padding:6px 12px;border-radius:6px;cursor:pointer;margin-left:6px;">🧹 Выполненные</button></div><div class="rem-toolbar todos-autoclean-toolbar" style="margin-top:6px;font-size:13px;align-items:center;gap:6px;"><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="todos-autoclean-on" onchange="saveTodosAutoclean()" style="width:16px;height:16px;accent-color:var(--btn);">🗑️ Авто-очистка выполненных старше</label><input type="number" id="todos-autoclean-days" min="1" max="3650" value="30" onchange="saveTodosAutoclean()" style="width:56px;text-align:center;padding:4px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--text);"><span style="opacity:0.6;">дней (безвозвратно)</span></div>`;
     if (!todos.length) {
       window._todosDisplayed=[];
       _patchTodosDOM(el, toolbar + '<div class="empty">Задач нет</div>');

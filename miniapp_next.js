@@ -79,6 +79,9 @@
 #npcore-miniapp body[data-np-ux] #np-next-pins{display:flex;flex-wrap:wrap;overflow-x:visible;gap:6px;max-width:100%;min-width:0}
 #npcore-miniapp body[data-np-ux] :is(#np-next-toolbar,#np-next-pins) button{min-width:0;max-width:100%;box-sizing:border-box;min-height:var(--np-nav-height,44px)!important;font-size:var(--np-nav-font,14px)!important;padding:6px 9px!important;white-space:normal;overflow-wrap:anywhere;line-height:1.25}
 #npcore-miniapp body[data-np-ux] #np-next-toolbar button{flex:1 1 0}
+@media(max-width:480px){
+  #npcore-miniapp body[data-np-ux] #np-next-toolbar > button{flex:1 1 min-content;min-width:min-content;padding-inline:4px!important;overflow-wrap:normal;word-break:normal}
+}
 #npcore-miniapp body[data-np-ux] #np-next-pins button{flex:0 1 auto;display:inline-flex;align-items:center;justify-content:center;gap:5px}
 #npcore-miniapp body[data-np-ux] #np-next-pins button[aria-pressed=true]{--np-control-background:var(--np-nav-accent,var(--btn));--np-control-foreground:var(--np-nav-accent-fg,var(--btn-text,#fff));border-color:var(--np-nav-accent,var(--btn));background:var(--np-nav-accent,var(--btn))!important;color:var(--np-nav-accent-fg,var(--btn-text,#fff))!important}
 #npcore-miniapp body[data-np-ux] .np-nav-count{display:inline-flex;justify-content:center;align-items:center;flex:none;border-radius:20px;min-width:18px;padding:2px 5px;background:var(--np-nav-accent,#315c90);color:#fff;font-size:11px;line-height:1.3;font-variant-numeric:tabular-nums}

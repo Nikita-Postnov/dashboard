@@ -3,7 +3,7 @@ on:
   push:
     branches: ['feature/miniapp-ux-suite-20261211', 'feature/personal-trash-20261211', master]
   pull_request:
-    paths: ['miniapp_next.js', 'miniapp_next.py', 'miniapp_workspace.js', 'workspace_api.py', 'miniapp.html', 'dashboard.py', 'test_miniapp_ux_suite.py', 'quick_recurring_creation.py', 'test_quick_recurring_creation.py', 'test_quick_recurring_ui.cjs', 'test_workspace.cjs', 'test_workspace_api.py', 'test_finance_mobile_browser.cjs', 'miniapp_reference.js', 'miniapp_watch.js', 'miniapp_words.js', 'miniapp_storage_tools.js', 'miniapp_asset_manifest.py', 'test_miniapp_lazy_performance.cjs', 'test_miniapp_first_frame.cjs', 'test_miniapp_cold_browser.cjs', '.github/workflows/miniapp-ux-suite.yml']
+    paths: ['miniapp_next.js', 'miniapp_next.py', 'miniapp_workspace.js', 'workspace_api.py', 'miniapp.html', 'dashboard.py', 'test_miniapp_ux_suite.py', 'quick_recurring_creation.py', 'test_quick_recurring_creation.py', 'test_quick_recurring_ui.cjs', 'test_workspace.cjs', 'test_workspace_api.py', 'test_finance_mobile_browser.cjs', 'miniapp_reference.js', 'miniapp_watch.js', 'miniapp_words.js', 'miniapp_storage_tools.js', 'miniapp_asset_manifest.py', 'test_miniapp_lazy_performance.cjs', 'test_miniapp_first_frame.cjs', 'test_miniapp_cold_browser.cjs', 'test_all_mobile_browser.cjs', '.github/workflows/miniapp-ux-suite.yml']
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -39,6 +39,7 @@ jobs:
       - run: node test_miniapp_ux_browser.cjs
       - run: node test_miniapp_visual_browser.cjs
       - run: node test_finance_mobile_browser.cjs
+      - run: node test_all_mobile_browser.cjs
   authenticated-trash:
     runs-on: ubuntu-latest
     steps:
