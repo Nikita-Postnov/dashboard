@@ -132,3 +132,12 @@ def test_no_vk_table_is_not_a_delivery_failure(tmp_path):
     mine = read_delivery(path, 10)
     status = next(x for x in mine["items"] if x["id"] == 1)
     assert status["vk"] == "unknown"
+
+
+def test_filter_specific_reminder_before_limit_and_preserve_owner_scope(tmp_path):
+    path = _database(tmp_path)
+    filtered = read_delivery(path, 10, limit=1, reminder_id=1)
+    assert [item["id"] for item in filtered["items"]] == [1]
+    assert read_delivery(path, 10, reminder_id=2)["items"] == []
+    assert read_delivery(path, 20, reminder_id=1)["items"] == []
+    assert read_delivery(path, 10, reminder_id=999)["items"] == []

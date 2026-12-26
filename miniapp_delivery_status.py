@@ -18,12 +18,14 @@ from fastapi.responses import JSONResponse
 _ERROR_TYPE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
 
 
-def read_delivery(db_path, uid: int, limit: int = 15) -> dict:
+def read_delivery(db_path, uid: int, limit: int = 15, reminder_id: int | None = None) -> dict:
     """No schema changes, network calls, retries, or message mutations."""
     target = Path(db_path)
     if not target.is_file():
         raise sqlite3.OperationalError("reminder database unavailable")
     limit = max(1, min(40, int(limit)))
+    if reminder_id is not None and (type(reminder_id) is not int or reminder_id <= 0):
+        raise ValueError("invalid reminder id")
     with closing(sqlite3.connect(
         f"file:{target.as_posix()}?mode=ro", uri=True, timeout=3
     )) as conn:
@@ -48,9 +50,9 @@ def read_delivery(db_path, uid: int, limit: int = 15) -> dict:
             f"{vk_sql} AS vk_recorded "
             "FROM reminder_delivery_attempts a "
             "JOIN reminders r ON r.id=a.reminder_id "
-            "WHERE r.user_id=? "
+            "WHERE r.user_id=? AND (? IS NULL OR a.reminder_id=?) "
             "ORDER BY a.created_ts DESC, a.id DESC LIMIT ?",
-            (int(uid), limit),
+            (int(uid), reminder_id, reminder_id, limit),
         ).fetchall()
 
     items = []
@@ -77,14 +79,16 @@ def read_delivery(db_path, uid: int, limit: int = 15) -> dict:
 
 def register(app, db_path):
     @app.get("/api/delivery/reminders")
-    async def api_reminder_delivery(request: Request, limit: int = 15):
+    async def api_reminder_delivery(request: Request, limit: int = 15, reminder_id: int | None = None):
         uid = getattr(request.state, "uid", None)
         if type(uid) is not int or uid <= 0:
             return JSONResponse({"ok": False, "error": "unauthorized"},
                                 status_code=403,
                                 headers={"Cache-Control": "no-store"})
+        if reminder_id is not None and reminder_id <= 0:
+            return JSONResponse({"ok": False, "error": "invalid_reminder_id"}, status_code=422, headers={"Cache-Control": "no-store"})
         try:
-            data = await asyncio.to_thread(read_delivery, db_path, uid, limit)
+            data = await asyncio.to_thread(read_delivery, db_path, uid, limit, reminder_id)
         except (sqlite3.Error, OSError, ValueError):
             return JSONResponse(
                 {"ok": False, "error": "delivery_log_unavailable"},

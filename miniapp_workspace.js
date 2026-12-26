@@ -1209,6 +1209,7 @@
         if(base){
           if(/^\/api\/shared\/items\//.test(url.pathname) && 'quantity' in body && Number.isInteger(body.version))base.version=body.version;
           if(typeof body.expected_text==='string')base.text=body.expected_text;
+          if(Number.isSafeInteger(body.expected_next_run_utc_ts) && url.pathname.startsWith('/api/reminders/'))base.next_run_utc_ts=body.expected_next_run_utc_ts;
           if(Array.isArray(body.expected_tags))base.tags=body.expected_tags;
           if(typeof body.expected_list==='string')base.list=body.expected_list;
           if(body.expected_planning){base.priority=body.expected_planning.priority;base.deadline_at=body.expected_planning.deadline_at;}

@@ -169,3 +169,25 @@ def test_concurrent_change_refuses_to_overwrite_next_run(reminder_done_api):
     assert result["ok"] is False
     assert read(path, 24)[0] == due + 1200
     assert cleanup == []
+
+
+def test_skip_guard_rejects_repeated_request_for_same_occurrence(reminder_done_api):
+    scope, path, _, skipped = reminder_done_api
+    due = add(path, 24)
+    assert asyncio.run(scope["api_reminder_skip"](24, request(), due))["ok"]
+    second = asyncio.run(scope["api_reminder_skip"](24, request(), due))
+    assert not second["ok"] and second["conflict"]
+    assert read(path, 24)[0] == due + 604800
+    assert skipped == [("weekly", due)]
+
+
+def test_skip_guard_does_not_resume_a_paused_reminder_or_cancel_precompletion(reminder_done_api):
+    scope, path, _, skipped = reminder_done_api
+    due = add(path, 24, enabled=2)
+    result = asyncio.run(scope["api_reminder_skip"](24, request(), due))
+    assert not result["ok"] and result["conflict"]
+    assert read(path, 24)[:2] == (due, 2)
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE reminders SET enabled=1,precompleted_due_ts=? WHERE id=24", (due,))
+    result = asyncio.run(scope["api_reminder_skip"](24, request(), due))
+    assert not result["ok"] and result["conflict"] and not skipped

@@ -29,15 +29,15 @@ test('в справке перечислены все действия реал�
   }
   for (const label of [
     'Пауза', 'Возобновить', 'Пауза до даты', 'Пропустить ближайшее',
-    'История расписания', 'Изменить', 'Шаблон', 'Дублировать',
+    'История расписания', 'История доставки', 'Изменить', 'Шаблон', 'Дублировать',
     'Копировать', 'Перенести', 'Удалить', 'Связанные записи', 'Быстро отложить'
   ]) {
     assert.ok(help.includes(label), 'Нет пояснения: ' + label);
   }
-  for (const symbol of ['📅','🕘','⭐','⧉','⎘','🔗']) {
+  for (const symbol of ['📅','🕘','📨','⭐','⧉','⎘','🔗']) {
     assert.ok(help.includes(symbol), 'Нет значка: ' + symbol);
   }
-  assert.equal((help.match(/class="rem-card-help-item"/g)||[]).length, 13);
+  assert.equal((help.match(/class="rem-card-help-item"/g)||[]).length, 14);
 });
 
 test('быстрое откладывание не переполняет квадратный значок', () => {
@@ -75,7 +75,7 @@ test('справка не содержит интерактивных дейст
 
 test('справка компактна, а неполная последняя строка растягивается по ширине', () => {
   const help = buildHelp();
-  assert.equal((help.match(/class="rem-card-help-item"/g) || []).length, 13);
+  assert.equal((help.match(/class="rem-card-help-item"/g) || []).length, 14);
   assert.match(html, /\.rem-card-help-grid\s*\{[^}]*align-items:stretch;/);
   assert.match(html, /\.rem-card-help-item\s*\{[^}]*min-width:min\(100%,250px\)/);
   assert.match(html, /\.rem-card-help-item\s*\{[^}]*padding:8px;/);

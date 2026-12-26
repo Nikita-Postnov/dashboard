@@ -10118,8 +10118,8 @@ async def api_reminders_patch(rid: int, body: _RemPatchBody, request: Request = 
         affected = cur.rowcount
     finally:
         conn.close()
-    if not affected and body.expected_text is not None:
-        return JSONResponse({"ok": False, "conflict": True, "error": "Напоминание изменено или удалено. Черновик сохранён"}, status_code=409)
+    if not affected and (body.expected_text is not None or body.expected_next_run_utc_ts is not None):
+        return JSONResponse({"ok": False, "conflict": True, "error": "Напоминание изменено или удалено. Обнови список перед повтором"}, status_code=409)
     return {"ok": affected > 0}
 
 
@@ -10271,28 +10271,34 @@ async def api_reminder_precomplete(
 
 
 @app.post("/api/reminders/{rid}/skip")
-async def api_reminder_skip(rid: int, request: Request = None):
+async def api_reminder_skip(rid: int, request: Request = None, expected_next_run_utc_ts: int | None = None):
     _uid = getattr(request.state, "uid", ADMIN_USER_ID_FOR_REMINDERS) if request is not None else ADMIN_USER_ID_FOR_REMINDERS
     """Пропустить ближайшее срабатывание повторяющегося: сдвинуть next_run на итерацию вперёд."""
     conn = sqlite3.connect(DB_PATH)
     try:
         row = conn.execute(
-            "SELECT kind, weekday_time_hhmm, interval_seconds, next_run_utc_ts "
+            "SELECT kind, weekday_time_hhmm, interval_seconds, next_run_utc_ts, enabled, precompleted_due_ts "
             "FROM reminders WHERE id = ? AND user_id = ? AND enabled IN (?, ?)",
             (rid, _uid, ENABLED_ACTIVE, ENABLED_PAUSED),
         ).fetchone()
         if not row:
             return {"ok": False, "error": "not found"}
-        kind, wt, interval, cur_ts = row[0], row[1], row[2], row[3]
+        kind, wt, interval, cur_ts, enabled, precompleted = row
+        if expected_next_run_utc_ts is not None and (cur_ts != expected_next_run_utc_ts or enabled != ENABLED_ACTIVE or (precompleted or 0) > time.time()):
+            return {"ok": False, "conflict": True, "error": "Срабатывание уже изменилось. Обнови список и проверь ближайшее время"}
         ok, res = _compute_skip_ts(kind, wt, interval, cur_ts)
         if not ok:
             return {"ok": False, "error": res}
         _tagged = _rem_audit.tag(conn, rid, "skip", "dashboard", _uid)
+        guard = " AND enabled = ? AND COALESCE(precompleted_due_ts,0) <= ?" if expected_next_run_utc_ts is not None else ""
+        params = (int(res), ENABLED_ACTIVE, rid, _uid, int(cur_ts))
+        if guard:
+            params += (ENABLED_ACTIVE, int(time.time()))
         cur = conn.execute(
             "UPDATE reminders SET next_run_utc_ts = ?, enabled = ?, "
             "precompleted_due_ts = NULL "
-            "WHERE id = ? AND user_id = ? AND next_run_utc_ts = ?",
-            (int(res), ENABLED_ACTIVE, rid, _uid, int(cur_ts)),
+            "WHERE id = ? AND user_id = ? AND next_run_utc_ts = ?" + guard,
+            params,
         )
         _rem_audit.clear(conn, rid, _tagged)
         conn.commit()
@@ -10300,7 +10306,7 @@ async def api_reminder_skip(rid: int, request: Request = None):
     finally:
         conn.close()
     if not affected:
-        return {"ok": False, "error": "not updated or changed concurrently"}
+        return {"ok": False, "conflict": True, "error": "Напоминание изменилось. Обнови список"}
     import logging as _rem_logging
     _rem_logging.getLogger("dashboard").info(
         "rem skip | id=%s user_id=%s kind=%s prev=%s next=%s",
