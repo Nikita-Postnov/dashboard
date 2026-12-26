@@ -2454,7 +2454,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=cdb510d732a77036" defer></script>
+<script src="/miniapp/records.js?v=e4945c599708e3f0" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2702,7 +2702,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:cdb510d732a770365c577b379534b92f5b1c4d008a587c6b5ae0a375448cc7e4 -->
+<!-- WORKSPACE-ASSETS:e4945c599708e3f0818038e8707237269d58462b8df057e37bbe6e1507311acf -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -2773,7 +2773,6 @@ html#npcore-miniapp.np-first-frame-pending body {
     revealed = true;
     clearTimeout(fallback);
     document.documentElement.classList.remove('np-first-frame-pending');
-    window.NPMiniappNext?.focusStartupSearch?.();
   }
   function check() {
     if (!domReady || !todayReady || scheduled || revealed) return;
@@ -18717,7 +18716,6 @@ if (window._appUpdRestore && window._appUpdRestore.tab && document.getElementByI
   //НП: Последняя вкладка и прокрутка из localStorage не меняют стартовую.
   //НП: Обновление уже открытой страницы выше сохраняет вкладку и черновики.
   window.NPBackNavigation?.setInitialTab('today');
-  window._npStartSearch = true;
   showTab('today');
   try { window.scrollTo(0, 0); } catch (_) {}
 }
@@ -22619,7 +22617,7 @@ window.wdOwnSave = async function () {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    vault: {url:'/miniapp/vault-tools.js?v=cdb510d732a77036',tab:'vault',label:'Пароли',
+    vault: {url:'/miniapp/vault-tools.js?v=e4945c599708e3f0',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry) {

@@ -375,10 +375,10 @@ function recentSearchPage(userId, sharedStorage) {
     doc.body.dataset.npView = id;
     w.NPMiniappNext.onTab(id);
   };
-  w._npStartSearch = true;
   w.eval(code);
   doc.dispatchEvent(new w.Event('DOMContentLoaded'));
   const api = w.NPMiniappNext;
+  api.openSearch(); // Exercise search only after an explicit opening.
   const find = selector => doc.querySelector(selector);
   return {
     w, api, links, find,

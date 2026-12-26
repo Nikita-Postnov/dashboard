@@ -56,59 +56,55 @@ function startup(flag,tab='today'){
   return w;
 }
 
-test('fresh Today opens existing unified search and focuses it',()=>{
+test('fresh Today stays visible even if an old page still has the startup-search flag', async()=>{
   const w=startup(true);
   try{
-    const panel=w.document.getElementById('np-next-panel');
-    assert.ok(panel&&!panel.hidden);
+    assert.equal(w.document.getElementById('np-next-panel'),null);
     w.document.documentElement.classList.remove('np-first-frame-pending');
-    w.NPMiniappNext.focusStartupSearch();
-    assert.equal(w.document.activeElement.id,'np-next-query');
-    w.NPMiniappNext.closeSearch();
-    w.NPMiniappNext.onTab('today');
-    assert.equal(panel.hidden,true);
-    assert.equal(w._npStartSearch,false);
+    w.dispatchEvent(new w.Event('focus'));
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    await new Promise(resolve=>w.setTimeout(resolve,200));
+    assert.equal(w.document.getElementById('np-next-panel'),null);
+    assert.equal(w.document.body.dataset.npView,'today');
+    assert.equal(w.document.activeElement,w.document.body);
   }finally{w.close();}
 });
 
 test('restored context and non-Today screens do not auto-open search',()=>{
-  for(const [flag,tab] of [[false,'today'],[true,'notes']]){
+  for(const [flag,tab] of [[false,'today'],[true,'notes'],[false,'reminders']]){
     const w=startup(flag,tab);
-    try{assert.equal(w.document.getElementById('np-next-panel'),null);}
-    finally{w.close();}
+    try{
+      assert.equal(w.document.getElementById('np-next-panel'),null);
+      assert.equal(w.document.body.dataset.npView,tab);
+    }finally{w.close();}
   }
 });
 
-test('startup focus retries after a WebView rejects the first focus and stops when search closes',async()=>{
-  const w=startup(true);
+test('explicit search button opens and focuses the same unified search',()=>{
+  const w=startup(false);
   try{
-    const field=w.document.getElementById('np-next-query');
-    const original=field.focus.bind(field);
-    let attempts=0;
-    field.focus=(...args)=>{if(++attempts>1)original(...args);};
-    w.NPMiniappNext.focusStartupSearch();
-    assert.equal(attempts,0,'must not focus while the initial screen is hidden');
     w.document.documentElement.classList.remove('np-first-frame-pending');
-    w.NPMiniappNext.focusStartupSearch();
-    assert.equal(attempts,1);
-    await new Promise(resolve=>w.setTimeout(resolve,130));
+    const button=w.document.getElementById('np-next-search-button');
+    assert.ok(button);button.click();
+    const panel=w.document.getElementById('np-next-panel'),field=w.document.getElementById('np-next-query');
+    assert.ok(panel&&!panel.hidden);
     assert.equal(w.document.activeElement,field);
     w.NPMiniappNext.closeSearch();
-    const count=attempts;
-    await new Promise(resolve=>w.setTimeout(resolve,250));
-    assert.equal(attempts,count);
+    assert.equal(panel.hidden,true);
     assert.equal(field.hasAttribute('autofocus'),false);
   }finally{w.close();}
 });
-test('startup retries never steal focus from a user interacting with another control',async()=>{
+
+test('opening and closing manual search never steals focus afterward',async()=>{
   const w=startup(true);
   try{
-    const field=w.document.getElementById('np-next-query');
     w.document.documentElement.classList.remove('np-first-frame-pending');
-    w.NPMiniappNext.focusStartupSearch();
-    const control=w.document.querySelector('#np-next-head button');
-    control.dispatchEvent(new w.Event('pointerdown',{bubbles:true}));
+    w.NPMiniappNext.openSearch();
+    const field=w.document.getElementById('np-next-query');
+    w.NPMiniappNext.closeSearch();
+    const control=w.document.querySelector('#np-next-toolbar button');
     control.focus();
+    w.dispatchEvent(new w.Event('focus'));
     await new Promise(resolve=>w.setTimeout(resolve,250));
     assert.equal(w.document.activeElement,control);
     assert.equal(field.hasAttribute('autofocus'),false);
