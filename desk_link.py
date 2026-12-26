@@ -313,10 +313,14 @@ def desk_items(result, original):
         error = result.get("error") if isinstance(result, dict) else ""
         return {"ok": False, "error": str(error or "Не удалось разобрать текст")[:200]}
     raw = [it for it in result.get("items") or [] if isinstance(it, dict)]
-    if result.get("direct"):
-        # Shared-list and «append to note» commands need a confirmation step that lives in MiniApp.
+    # Deterministic creation of ordinary notes/tasks/one-off reminders is
+    # supported by the same desktop preview as model-created records. Keep
+    # special direct commands and calendar repeats in the MiniApp workflow.
+    if result.get("direct") and (not raw or any(
+            it.get("type") not in {"note", "todo", "reminder"} or it.get("recurrence")
+            for it in raw)):
         return {"ok": True, "ai": False, "items": [{"type": "note", "text": original}],
-                "hint": "Команды общих списков и дописывания заметок — в Mini App"}
+                "hint": "Повторы и специальные команды — в Mini App"}
     items, other = [], False
     for it in raw[:10]:
         typ, text = it.get("type"), " ".join(str(it.get("text") or "").split())[:QUICK_LEN]
