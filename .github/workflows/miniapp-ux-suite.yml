@@ -3,7 +3,7 @@ on:
   push:
     branches: ['feature/miniapp-ux-suite-20261211', 'feature/personal-trash-20261211', master]
   pull_request:
-    paths: ['miniapp_next.js', 'miniapp_next.py', 'miniapp_workspace.js', 'workspace_api.py', 'miniapp.html', 'dashboard.py', 'test_miniapp_ux_suite.py', 'quick_recurring_creation.py', 'test_quick_recurring_creation.py', 'test_quick_recurring_ui.cjs', 'test_workspace.cjs']
+    paths: ['miniapp_next.js', 'miniapp_next.py', 'miniapp_workspace.js', 'workspace_api.py', 'miniapp.html', 'dashboard.py', 'test_miniapp_ux_suite.py', 'quick_recurring_creation.py', 'test_quick_recurring_creation.py', 'test_quick_recurring_ui.cjs', 'test_workspace.cjs', 'test_finance_mobile_browser.cjs']
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -36,6 +36,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: node test_miniapp_ux_browser.cjs
       - run: node test_miniapp_visual_browser.cjs
+      - run: node test_finance_mobile_browser.cjs
   authenticated-trash:
     runs-on: ubuntu-latest
     steps:
