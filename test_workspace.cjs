@@ -3032,3 +3032,55 @@ test('quick snooze preserves the occurrence shown on the card in a durable offli
    assert.ok(f.toasts.includes('Сохранено на устройстве · ждёт отправки'));
  }finally{await f.close();}
 });
+
+test('history mutations stay scoped to the original sheet and a stale conflict reloads only its own view',async()=>{
+ const server=state();server.notes=[{id:1,text:'Первая',tags:[],_revision:'r1'},{id:2,text:'Вторая',tags:[],_revision:'r2'}];
+ let release;let writes=0,reads=0,conflict=false;
+ server.managementTransport=(path,opt,json)=>{
+   if((opt.method||'GET')==='GET'){
+     reads++;
+     const first=path.includes('/note/1/');
+     return json({ok:true,revision:first?'r1':'r2',current:{state:{text:first?'Первая':'Вторая',tags:[]}},
+       versions:[{version:'old',at:1791694127,state:{text:'Старая версия',tags:[]}}]});
+   }
+   writes++;
+   if(conflict)return json({ok:false,detail:'Запись изменена'},409);
+   return new Promise(resolve=>{release=()=>resolve(json({ok:true}));});
+ };
+ const f=await fixture({server});
+ try{
+   f.w.confirm=()=>true;
+   await f.w.loadNotes();await f.w.NPRecords.history('note',1);
+   const old=f.$('records-sheet'),restore=old.querySelector('[data-restore-version]');
+   restore.click();await waitFor(()=>typeof release==='function','history request was not sent');
+   restore.click();assert.equal(writes,1);
+   await f.w.NPRecords.history('note',2);const newer=f.$('records-sheet');
+   release();await delay(60);
+   assert.equal(f.$('records-sheet'),newer);assert.match(newer.textContent,/Вторая/);
+   conflict=true;newer.querySelector('[data-restore-version]').click();
+   await waitFor(()=>newer.textContent.includes('История изменилась')&&reads===3,'conflict history did not reload');
+   assert.equal(f.$('records-sheet'),newer);
+   assert.equal(writes,2);
+   assert.equal(newer.querySelector('[data-restore-version]').disabled,false);
+   assert.deepEqual(f.errors,[]);
+ }finally{await f.close();}
+});
+test('task history shows current plan date and earlier undated version before confirmation',async()=>{
+ const server=state();server.todos=[{id:1,text:'Запланировано',list:'Планы на день',_revision:'r1'}];let writes=0;
+ server.managementTransport=(path,opt,json)=>{
+   if((opt.method||'GET')!=='GET'){writes++;return json({ok:true});}
+   return json({ok:true,revision:'r1',current:{state:{text:'Сейчас',list:'Планы на день',done:false,plan_day:'2027-01-02',plan_time:'13:30'}},
+     versions:[{version:'old',at:1791694127,state:{text:'Было',list:'default',done:false}}]});
+ };
+ const f=await fixture({server});
+ try{
+   f.w.confirm=()=>false;
+   await f.w.NPRecords.history('todo',1);
+   const sheet=f.$('records-sheet');
+   assert.equal(sheet.querySelector('details').open,true);
+   assert.match(sheet.textContent,/02\.01\.2027 13:30 МСК/);
+   assert.match(sheet.textContent,/План: дата не назначена/);
+   sheet.querySelector('[data-restore-version]').click();
+   assert.equal(writes,0);
+ }finally{await f.close();}
+});

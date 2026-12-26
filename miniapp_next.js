@@ -833,12 +833,12 @@
   N.openTrash=async function(){
     const sheet=actionDialog('Корзина');
     sheet.id='np-trash-sheet';
-    const owner=()=>String(window.Telegram?.WebApp?.initDataUnsafe?.user?.id||'');
-    const uid=owner();
-    const alive=()=>sheet.isConnected&&sheet.open&&uid&&owner()===uid;
+    const uid=ownerId();
+    const alive=()=>sheet.isConnected&&sheet.open&&uid&&ownerId()===uid;
+    const close=sheet.querySelector('button');
     const labels={note:'Заметки',todo:'Задачи',reminder:'Напоминания',expense:'Расходы',subscription:'Подписки',colleague:'Коллеги',calendar:'Календарь'};
     const selected=new Set();
-    let items=[],busy=false;
+    let items=[],busy=false,ready=false;
     const info=make('p','Записи можно восстановить в течение 30 дней. После окончательного удаления восстановление из корзины невозможно.');
     const filter=make('select');filter.setAttribute('aria-label','Тип записи');
     for(const [key,label] of [['','Все записи'],...Object.entries(labels)]){
@@ -846,20 +846,28 @@
     }
     const query=make('input');query.type='search';query.placeholder='Поиск в корзине';query.setAttribute('aria-label','Поиск в корзине');
     const status=make('p','Загрузка…');status.setAttribute('role','status');
+    const count=make('p','');count.setAttribute('aria-live','polite');
+    const refresh=make('button','Обновить корзину');refresh.type='button';
     const controls=make('div',null,'np-trash-controls');
     const all=make('button','Выбрать видимые');const restore=make('button','Восстановить');const purge=make('button','Удалить навсегда');
     for(const b of [all,restore,purge])b.type='button';
     purge.className='np-action-danger';
-    controls.append(all,restore,purge);
+    controls.append(all,restore,purge,refresh);
     const list=make('div');list.id='np-trash-list';
-    sheet.append(info,filter,query,controls,status,list);
+    sheet.append(info,filter,query,count,controls,status,list);
+    sheet.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
     function visible(){
       const q=query.value.trim().toLocaleLowerCase('ru');
       return items.filter(item=>(!filter.value||item.kind===filter.value)&&(!q||String(item.title+' '+(item.list||'')).toLocaleLowerCase('ru').includes(q)));
     }
     function sync(){
-      all.disabled=busy||!visible().length;
-      restore.disabled=purge.disabled=busy||!selected.size;
+      const rows=visible(),chosen=rows.filter(x=>selected.has(x.token)).length;
+      filter.disabled=query.disabled=busy;
+      refresh.disabled=close.disabled=busy;
+      all.disabled=busy||!ready||!rows.length;
+      all.textContent=rows.length&&chosen===Math.min(rows.length,100)?'Снять выбор':'Выбрать видимые';
+      restore.disabled=purge.disabled=busy||!ready||!selected.size;
+      count.textContent='Показано: '+rows.length+' из '+items.length+' · Выбрано: '+selected.size;
       restore.textContent='Восстановить'+(selected.size?' ('+selected.size+')':'');
       purge.textContent='Удалить навсегда'+(selected.size?' ('+selected.size+')':'');
     }
@@ -867,46 +875,59 @@
       if(!alive())return;
       list.replaceChildren();
       for(const item of visible()){
-        const card=make('label',null,'np-trash-card'),check=make('input');check.type='checkbox';check.checked=selected.has(item.token);check.disabled=busy;
-        check.onchange=()=>{if(check.checked){if(selected.size>=100){check.checked=false;notify('Не больше 100 записей за раз');return;}selected.add(item.token);}else selected.delete(item.token);sync();};
+        const card=make('label',null,'np-trash-card'),check=make('input');check.type='checkbox';check.checked=selected.has(item.token);check.disabled=busy||!ready;
+        check.onchange=()=>{if(!alive()||busy||!ready)return;if(check.checked){if(selected.size>=100){check.checked=false;notify('Не больше 100 записей за раз');return;}selected.add(item.token);}else selected.delete(item.token);sync();};
         const body=make('div');body.append(make('strong',item.title||'Без текста'));
         const date=new Date(item.deleted_at*1000),days=Math.max(0,Math.ceil((item.expires_at*1000-Date.now())/86400000));
-        body.append(make('small',(labels[item.kind]||item.kind)+' · '+date.toLocaleString('ru-RU')+' · осталось '+days+' дн.'+(item.list?' · '+item.list:'')+(item.attachments?' · вложений: '+item.attachments:'')));
+        body.append(make('small',(labels[item.kind]||item.kind)+' · '+date.toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК'+' · осталось '+days+' дн.'+(item.list?' · '+item.list:'')+(item.attachments?' · вложений: '+item.attachments:'')));
         card.append(check,body);list.append(card);
       }
-      if(!list.children.length)list.append(make('p',items.length?'Нет совпадений':'Корзина пуста'));
+      if(!list.children.length&&ready)list.append(make('p',items.length?'Нет совпадений':'Корзина пуста'));
       sync();
     }
     async function load(){
-      const response=await fetch('/api/trash',{cache:'no-store'});const data=await response.json();
+      const {response,data}=await navFetch('/api/trash');
       if(!response.ok||!data.ok||!Array.isArray(data.items))throw Error('load');
       if(!alive())return;
       items=data.items;for(const token of selected)if(!items.some(x=>x.token===token))selected.delete(token);
-      draw();
+      ready=true;draw();
     }
     async function change(action){
-      if(busy||!selected.size||!alive())return;
+      if(busy||!ready||!selected.size||!alive())return;
       const tokens=[...selected];
-      if(action==='purge'&&!window.confirm('Окончательно удалить '+tokens.length+' записей? Восстановление из корзины будет невозможно.'))return;
-      busy=true;status.textContent='Выполняется…';draw();
+      const changingReminder=items.some(x=>selected.has(x.token)&&['todo','reminder'].includes(x.kind));
+      const prompt=action==='purge'?'Окончательно удалить '+tokens.length+' записей? Восстановление из корзины будет невозможно.':
+        'Восстановить '+tokens.length+' записей?'+(changingReminder?' Будущие напоминания могут снова стать активными.':'');
+      if(!window.confirm(prompt))return;
+      if(!alive())return;
+      busy=true;ready=false;status.textContent='Выполняется…';draw();
       try{
-        const response=await fetch('/api/trash/batch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,tokens})});
-        const data=await response.json();if(!response.ok||!Array.isArray(data.results))throw Error('write');
-        if(!alive())return;
+        const {response,data}=await navFetch('/api/trash/batch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,tokens})});
+        if(!response.ok||!Array.isArray(data.results)||data.results.length!==tokens.length||
+          new Set(data.results.map(x=>x.token)).size!==tokens.length||
+          data.results.some(x=>!tokens.includes(x.token)||typeof x.ok!=='boolean'))throw Error('write');
+        if(ownerId()!==uid)return;
         const successes=data.results.filter(x=>x.ok),failed=data.results.filter(x=>!x.ok);
-        for(const x of successes)selected.delete(x.token);
         if(successes.length&&action==='restore')window.NPWorkspace?.sync?.();
-        await load();
+        if(!alive())return;
+        for(const x of successes)selected.delete(x.token);
         status.textContent='Успешно: '+successes.length+(failed.length?' · Ошибок: '+failed.length+' · '+String(failed[0].error||''):'')+(successes.some(x=>x.paused)?' · Просроченное напоминание на паузе':'');
-      }catch(_){if(alive())status.textContent='Не удалось подтвердить действие. Открой корзину заново для проверки.';}
+        try{await load();}catch(_){if(alive())status.textContent+=' · Не удалось обновить список. Нажми «Обновить корзину».';}
+      }catch(_){if(alive())status.textContent='Не удалось подтвердить действие. Нажми «Обновить корзину» перед повтором.';}
       finally{busy=false;if(alive())draw();}
     }
-    all.onclick=()=>{const rows=visible();if(rows.every(x=>selected.has(x.token)))rows.forEach(x=>selected.delete(x.token));else for(const item of rows){if(selected.size>=100)break;selected.add(item.token);}draw();};
+    all.onclick=()=>{if(!alive()||busy||!ready)return;const rows=visible();if(rows.filter(x=>selected.has(x.token)).length===Math.min(rows.length,100))rows.forEach(x=>selected.delete(x.token));else for(const item of rows){if(selected.size>=100)break;selected.add(item.token);}draw();};
     restore.onclick=()=>change('restore');purge.onclick=()=>change('purge');
-    filter.onchange=query.oninput=()=>{selected.clear();draw();};
-    sync();
-    try{await load();if(alive())status.textContent='Всего записей: '+items.length;}
-    catch(_){if(alive())status.textContent='Не удалось загрузить корзину. Проверь соединение.';}
+    filter.onchange=query.oninput=()=>{if(!alive()||busy)return;selected.clear();draw();};
+    async function refreshList(){
+      if(busy||!alive())return;
+      busy=true;ready=false;status.textContent='Загрузка…';draw();
+      try{await load();if(alive())status.textContent='Всего записей: '+items.length;}
+      catch(_){if(alive())status.textContent='Не удалось загрузить корзину. Проверь соединение и нажми «Обновить корзину».';}
+      finally{busy=false;if(alive())draw();}
+    }
+    refresh.onclick=refreshList;
+    await refreshList();
   };
   N.configureAppearance=function(){
     const sheet=actionDialog('Оформление'),owner=ownerId(),draft=appearance();
