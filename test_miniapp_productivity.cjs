@@ -526,6 +526,12 @@ test('day plans: weekly overview uses Moscow dates, live counts, no writes and p
     assert.equal(cell('2026-12-28').querySelector('.np-dayplans-week-count').textContent,'✓');
     assert.equal(cell('2026-12-29').querySelector('.np-dayplans-week-count').textContent,'—');
     assert.equal(cell('2027-01-03').querySelector('.np-dayplans-week-count').textContent,'1');
+    assert.equal(cell('2026-12-28').dataset.planStatus,'done');
+    assert.equal(cell('2026-12-29').dataset.planStatus,'empty');
+    assert.equal(cell('2027-01-03').dataset.planStatus,'open');
+    assert.equal(cell('2027-01-03').getAttribute('aria-pressed'),'false');
+    assert.equal(cell('2026-12-30').dataset.planStatus,'open');
+    assert.match(cell('2027-01-03').getAttribute('aria-label'),/осталось 1/);
     assert.equal(cell('2026-12-30').getAttribute('aria-pressed'),'true');
     assert.equal(get('date').value,'2026-12-30');
     cell('2027-01-03').focus();cell('2027-01-03').click();await settle();
@@ -547,12 +553,14 @@ test('day plans: weekly overview uses Moscow dates, live counts, no writes and p
     // Failed read must not claim there are no plans, nor show a previous snapshot as current.
     fail=true;await w.loadDayPlans();
     assert.match(stats(),/Не удалось/);assert.equal(cell('2026-12-30').querySelector('.np-dayplans-week-count').textContent,'…');
+    assert.ok([...d.querySelectorAll('[data-plan-week-day]')].every(b=>b.dataset.planStatus==='unavailable'));
     fail=false;await w.loadDayPlans();assert.match(stats(),/2 из 4/);
     // Delayed old owner response cannot fill a newly mounted view.
     let release;held=new Promise(resolve=>{release=resolve;});
     const old=w.loadDayPlans();
     w.Telegram.WebApp.initDataUnsafe.user.id=20;await w.loadDayPlans();release();await old;
     assert.equal(get('title').value,'');assert.equal(stats(),'За неделю: выполнено 0 из 0 · осталось 0');
+    assert.ok([...d.querySelectorAll('[data-plan-week-day]')].every(b=>b.dataset.planStatus==='empty'));
     // Mismatched Android identity clears the view without fetching.
     const n=requests.length;w.NPCoreAndroidUid=10;await w.loadDayPlans();
     assert.equal(requests.length,n);assert.equal(d.querySelector('.np-dayplans-week'),null);

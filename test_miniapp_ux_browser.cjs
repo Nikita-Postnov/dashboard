@@ -580,17 +580,34 @@ const fs = require('node:fs');
     const overview=layout.locator('.np-dayplans-week');
     await overview.getByText('За неделю: выполнено 1 из 4 · осталось 3',{exact:true}).waitFor();
     assert.equal(await overview.locator('[aria-pressed=true]').getAttribute('data-plan-week-day'),'2026-12-30');
+    const weekPlanned=overview.locator('[data-plan-status=open]');
+    assert.equal(await weekPlanned.count(),2);
+    assert.equal(await overview.locator('[data-plan-status=done]').count(),1);
+    assert.equal(await overview.locator('[data-plan-status=empty]').count(),4);
+    const weekMetrics=await weekPlanned.evaluateAll(cells=>cells.map(b=>{
+      const badge=b.querySelector('.np-dayplans-week-count'),s=getComputedStyle(badge),rect=badge.getBoundingClientRect();
+      return {bg:s.backgroundColor,color:s.color,weight:Number(s.fontWeight),height:rect.height,shadow:getComputedStyle(b).boxShadow};
+    }));
+    assert.ok(weekMetrics.every(m=>m.bg==='rgb(255, 207, 100)'&&m.color==='rgb(52, 33, 0)'&&m.weight>=700&&m.height>=20&&m.shadow.includes('rgb(230, 173, 59)')),JSON.stringify(weekMetrics));
+    assert.ok(await overview.locator('[data-plan-status=done]').evaluate(b=>getComputedStyle(b.querySelector('.np-dayplans-week-count')).backgroundColor==='rgb(184, 236, 198)'));
+    assert.equal(await overview.locator('[data-plan-week-day="2027-01-02"]').getAttribute('aria-pressed'),'false');
     for(const width of [320,360,400,768]){
       await layout.setViewportSize({width,height:800});
       assert.ok(await overview.evaluate(n=>{
         const cells=[...n.querySelectorAll('[data-plan-week-day]')].map(b=>b.getBoundingClientRect());
         const outer=n.getBoundingClientRect();
         const digits=[...n.querySelectorAll('[data-plan-week-day] strong')];
-        return digits.every(d=>{const range=document.createRange();range.selectNodeContents(d);return range.getClientRects().length===1&&range.getBoundingClientRect().width<=d.parentElement.clientWidth;})&&cells.length===7&&cells.every(c=>c.height>=44&&c.left>=outer.left&&c.right<=outer.right)&&
+        const badges=[...n.querySelectorAll('[data-plan-week-day] .np-dayplans-week-count')];
+        const badgeFit=badges.every(b=>{const r=b.getBoundingClientRect(),p=b.parentElement.getBoundingClientRect();return r.width>=20&&r.height>=20&&r.left>=p.left&&r.right<=p.right;});
+        return badgeFit&&digits.every(d=>{const range=document.createRange();range.selectNodeContents(d);return range.getClientRects().length===1&&range.getBoundingClientRect().width<=d.parentElement.clientWidth;})&&cells.length===7&&cells.every(c=>c.height>=44&&c.left>=outer.left&&c.right<=outer.right)&&
           n.scrollWidth<=n.clientWidth+1&&document.documentElement.scrollWidth<=innerWidth+1;
       }),'Week overview geometry '+width);
     }
     await layout.setViewportSize({width:400,height:850});
+    if(process.env.NPCORE_WEEK_BADGE_SCREENSHOT){
+      await layout.evaluate(()=>{document.activeElement?.blur();for(const id of ['qadd-fab','fab','scroll-top']){const el=document.getElementById(id);if(el)el.style.setProperty('display','none','important');}});
+      await overview.screenshot({path:process.env.NPCORE_WEEK_BADGE_SCREENSHOT});
+    }
     await overview.locator('[data-plan-week-day="2027-01-02"]').click();
     assert.equal(await dayView.inputValue(),'2027-01-02');
     await layout.getByText('Запланировать прогулку',{exact:true}).waitFor();
