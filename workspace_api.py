@@ -326,12 +326,12 @@ def register(app, env):
                 uid = request.state.uid
                 if shared:
                     version = base.get('version')
-                    if type(version) is not int or version < 1 or set(value) not in ({'text'}, {'done'}, {'quantity','unit'}, {'quantity','unit','version'}):
+                    if type(version) is not int or version < 1 or set(value) not in ({'text'}, {'text','version'}, {'done'}, {'done','version'}, {'quantity','unit'}, {'quantity','unit','version'}):
                         raise ValueError('Нужна версия пункта')
+                    if 'version' in value and (type(value['version']) is not int or value['version'] != version):
+                        raise ValueError('Неверная исходная версия пункта')
                     core = env['_shared']()
                     if 'quantity' in value:
-                        if 'version' in value and value['version'] != version:
-                            raise ValueError('Неверная исходная версия количества')
                         ok, result = await env['_shared_call'](core.set_quantity, int(shared[1]), uid, value['quantity'], value['unit'], version)
                         return {'ok': True, **result} if ok else JSONResponse(result, status_code=409 if result.get('conflict') else 422)
                     if 'done' in value:

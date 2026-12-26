@@ -1060,7 +1060,21 @@ html.npcore-android-compact #checks-list input { min-width:0; }
 .sh-add { display:flex; gap:7px; margin-bottom:12px; }
 .sh-add input { flex:1; min-width:0; background:var(--secondary); border:1px solid var(--overlay);
   color:var(--text); border-radius:9px; padding:10px 12px; font-size:14px; font-family:inherit; }
-.sh-by { font-size:11px; color:var(--hint); margin-left:6px; white-space:nowrap; }
+.sh-by { display:block; font-size:12px; color:var(--hint); margin-top:3px; white-space:normal; overflow-wrap:anywhere; }
+.sh-progress{background:var(--secondary);border-radius:12px;padding:10px 12px;margin:8px 0 12px;overflow-wrap:anywhere}
+.sh-progress progress{width:100%;height:8px;margin-top:8px;accent-color:var(--btn);display:block}
+.sh-progress small{display:block;color:var(--hint);margin-top:5px}
+.sh-people-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin:8px 0}
+.sh-people-heading button{min-height:44px;padding:6px 12px;border-radius:10px}
+.sh-people .sh-chip.pending{opacity:1;border:1px dashed var(--border)}
+#npcore-miniapp body #shared-list .shop-item.done{opacity:1}
+#npcore-miniapp body #shared-list .shop-item.done .shop-text{text-decoration:none}
+#npcore-miniapp body #shared-list .shop-item.done .sh-item-name{text-decoration:line-through;color:var(--hint)}
+#shared-list .shop-check[role=checkbox]:focus-visible{outline:2px solid var(--link);outline-offset:3px}
+#shared-list .shop-check[aria-busy=true]{opacity:.5;cursor:wait}
+#shared-list .sh-quantity-controls button{min-height:44px}
+#shared-list .sh-quantity-controls button[data-direction]{min-width:44px}
+.sh-quantity-controls small{color:var(--hint)}
 .sh-tools { display:flex; gap:6px; flex-wrap:wrap; margin-top:12px; }
 .sh-pick { background:var(--secondary); border-radius:12px; padding:12px 14px; margin-bottom:10px; }
 .sh-pick .row { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
@@ -2440,7 +2454,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=c28c3a1e8a0774fa" defer></script>
+<script src="/miniapp/records.js?v=05f87e6e87ae7dd3" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2524,7 +2538,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
     grid-column:2/-1;grid-row:1;min-width:0;word-break:normal;overflow-wrap:anywhere;line-height:1.35;
   }
   html#npcore-miniapp.npcore-android-compact body #shared-list .shop-text .sh-by {
-    display:inline-block;max-width:100%;overflow-wrap:anywhere;white-space:normal;
+    display:block;max-width:100%;overflow-wrap:anywhere;white-space:normal;
   }
   html#npcore-miniapp.npcore-android-compact body #shared-list .shop-item > .sh-item-order {
     grid-column:1/3;grid-row:2;display:flex;flex-direction:row;flex-wrap:nowrap!important;gap:4px;
@@ -2688,7 +2702,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:c28c3a1e8a0774fa0c31e584da10dd998b496cfd4067ba73d16f4b5f05d47967 -->
+<!-- WORKSPACE-ASSETS:05f87e6e87ae7dd3bcbfa6b4c248f5e2cb70ddc40b45a9f8d29aa6bc725b9c7b -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -7670,11 +7684,13 @@ async function _shLoadList(force) {
   var box = document.getElementById('shared-list');
   if (!box || !_shOpen) return;
   var id = _shOpen;
-  var requestedRev = _shRev;
+  var requestedRev = _shRev, requestedPicker = _shPicker;
   try {
     var url='/api/shared/' + id + (force ? '' : '?rev=' + _shRev);
-    var d = window.NPWorkspace?.readJson ? await window.NPWorkspace.readJson(url) : await (await fetch(url)).json();
-    if (_shOpen !== id) return;
+    var d;
+    if (window.NPWorkspace?.readJson) d=await window.NPWorkspace.readJson(url);
+    else {var response=await fetch(url);if(!response.ok){var failure=Error('Данные недоступны');failure.status=response.status;throw failure;}d=await response.json();}
+    if (_shOpen !== id || _shPicker !== requestedPicker) return;
     if (!d.unchanged && Number(d.rev) < Number(_shRev)) return;
     if (!d.ok) { toast(d.error || 'Ошибка'); return; }
     if (d.unchanged) {
@@ -7688,12 +7704,18 @@ async function _shLoadList(force) {
       return;
     }
     var people = _shPicker && d.role === 'owner' ? await _shInvitable(id) : null;
-    if (_shOpen !== id || Number(d.rev) < Number(_shRev)) return;
+    if (_shOpen !== id || _shPicker !== requestedPicker || Number(d.rev) < Number(_shRev)) return;
     if (window.NPWorkspace?.deferRender("shared")) return;
     _shRenderList(box, d, people);
     _shRev = d.rev;
   } catch (e) {
+    if (_shOpen !== id) return;
     window.NPWorkspace?.snapshot(box);
+    if ([401,403,404].includes(e.status)) {
+      _shOpen=null;_shRev=-1;_shPicker=false;window._shCurrentDetail=null;
+      box.innerHTML='<div class="empty">Список больше недоступен. Возможно, изменился состав участников.</div><button type="button" onclick="loadShared()">К спискам</button>';
+      return;
+    }
     toast('Не удалось обновить список. Введённый текст остаётся в форме');
   }
 }
@@ -7702,8 +7724,8 @@ async function _shInvitable(id) {
   try {
     var r = await fetch('/api/shared/' + id + '/invitable');
     var d = await r.json();
-    return d.ok ? d.items : [];
-  } catch (e) { return []; }
+    return r.ok && d.ok && Array.isArray(d.items) ? d.items : false;
+  } catch (e) { return false; }
 }
 
 function shQuantityValue(value) {
@@ -7792,22 +7814,27 @@ function _shRenderList(box, d, people) {
   window._shCurrentDetail=d;
   var open = d.items.filter(function (i) { return !i.done; });
   var done = d.items.filter(function (i) { return i.done; });
+  var pending=d.items.filter(i=>i.pending_sync).length;
+  var accepted=d.members.filter(m=>m.status!=='invited').length,invited=d.members.length-accepted;
   var html =
     '<div class="sh-head"><button class="back" onclick="shBack()">‹ Списки</button>' +
       '<div class="title">' + (d.kind === 'todo' ? '✅ ' : '🛒 ') + escHtml(d.title) + '</div></div>' +
+    '<div class="sh-progress"><strong>Выполнено '+done.length+' из '+d.items.length+' · Осталось '+open.length+'</strong><progress aria-label="Выполнение списка" max="'+Math.max(1,d.items.length)+'" value="'+done.length+'"></progress>'+(pending?'<small>Есть изменения в очереди: '+pending+'</small>':'')+'</div>'+
+    '<div class="sh-people-heading"><span>Участники: '+accepted+(invited?' · ожидают ответа: '+invited:'')+'</span>'+(d.role==='owner'&&people==null?'<button type="button" class="np-action-primary" onclick="shPicker()">➕ Пригласить</button>':'')+'</div>'+
     '<div class="sh-people">' + d.members.map(function (m) {
       var kick = d.role === 'owner' && !m.me
-        ? '<button class="sh-chip-remove" onclick="shKick(' + d.id + ',' + m.uid + ')" aria-label="Убрать">✕</button>' : '';
+        ? '<button class="sh-chip-remove" onclick="shKick(' + d.id + ',' + m.uid + ')" aria-label="Убрать участника">✕</button>' : '';
       return '<span class="sh-chip' + (m.status === 'invited' ? ' pending' : '') + '">' +
-        (m.role === 'owner' ? '👨‍💻 ' : '') + escHtml(m.name) + (m.me ? ' (ты)' : '') +
-        (m.status === 'invited' ? ' · ждём' : '') + kick + '</span>';
+        escHtml(m.name) + (m.me ? ' (ты)' : '') + (m.role==='owner'?' · владелец':'') +
+        (m.status === 'invited' ? ' · приглашён' : '') + kick + '</span>';
     }).join('') + '</div>' + _shReminderBadge(d);
-  if (people) {
+  if (people === false) html += '<div class="sh-pick" role="status">Не удалось загрузить доступных участников.<div class="row"><button type="button" onclick="shPicker()">Повторить</button><button type="button" onclick="shPickerClose()">Закрыть</button></div></div>';
+  else if (people) {
     html += '<div class="sh-pick">Кого позвать?' + (people.length
       ? '<div class="row">' + people.map(function (p) {
           return '<button class="pri" onclick="shInvite(' + d.id + ',' + p.uid + ')">➕ ' + escHtml(p.name) + '</button>';
         }).join('') + '<button onclick="shPickerClose()">Готово</button></div>'
-      : '<div class="row"><span style="font-size:13px;color:var(--hint)">Все уже здесь</span>' +
+      : '<div class="row"><span style="font-size:13px;color:var(--hint)">Нет доступных участников для приглашения</span>' +
         '<button onclick="shPickerClose()">Ок</button></div>') + '</div>';
   }
   html += '<div class="sh-add"><input id="sh-add-in" maxlength="600" placeholder="' +
@@ -7819,9 +7846,9 @@ function _shRenderList(box, d, people) {
   function renderItem(it) {
     var group = (it.done ? done : open).filter(value=>(value.group_id || null)===(it.group_id || null)), index = group.indexOf(it);
     var row='<div id="sh-item-'+it.id+'" data-sh-image-item="'+it.id+'" class="shop-item' + (it.done ? ' done' : '') + '">' +
-      '<div class="shop-check' + (it.done ? ' done' : '') + '" onclick="shDone(' + it.id + ',' + (!it.done) + ')"></div>' +
-      '<div class="shop-text" onclick="shDone(' + it.id + ',' + (!it.done) + ')">' + escHtml(it.text) +
-        '<span class="sh-by">' + escHtml(it.done ? '✓ ' + it.done_by : it.added_by) + '</span>' + (window.NPWorkspace?.pendingMarkup?.(it) || '') + '</div>' +
+      '<div class="shop-check' + (it.done ? ' done' : '') + '" role="checkbox" tabindex="0" aria-checked="'+!!it.done+'" aria-label="'+(it.done?'Вернуть в работу':'Отметить выполненным')+'" onclick="shDone(' + it.id + ',' + (!it.done) + ')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();this.click()}"></div>' +
+      '<div class="shop-text" onclick="shDone(' + it.id + ',' + (!it.done) + ')"><span class="sh-item-name">' + escHtml(it.text) + '</span>' +
+        '<span class="sh-by">' + escHtml(it.done ? (it.pending_sync&&!it.done_by?'Отметка ждёт отправки':'Выполнил: ' + (it.done_by||'участник')) : 'Добавил: ' + (it.added_by||'участник')) + '</span>' + (window.NPWorkspace?.pendingMarkup?.(it) || '') + '</div>' +
       '<div class="sh-item-order"><button class="icon-btn sh-item-move" onclick="shMoveItem(' + it.id + ',-1)" aria-label="Переместить пункт вверх"' + (index === 0 ? ' disabled' : '') + '>↑</button>' +
       '<button class="icon-btn sh-item-move" onclick="shMoveItem(' + it.id + ',1)" aria-label="Переместить пункт вниз"' + (index === group.length - 1 ? ' disabled' : '') + '>↓</button></div>' +
       //НП: Связи пункта открываются в общем интерфейсе связанных записей.
@@ -7833,7 +7860,7 @@ function _shRenderList(box, d, people) {
     return '<div class="sh-shop-entry">'+row+'<div class="sh-quantity-controls"><button data-quantity-item="'+it.id+'" data-direction="-1" onclick="shQuantityAdjust('+it.id+',-1)" aria-label="Уменьшить количество"'+(locked||shQuantityStep(it,-1)<=0?' disabled':'')+'>−</button><button data-quantity-item="'+it.id+'" onclick="shQuantityEdit('+it.id+')" aria-label="Изменить количество и единицу"'+locked+'>'+escHtml(shQuantityCaption(it))+'</button><button data-quantity-item="'+it.id+'" data-direction="1" onclick="shQuantityAdjust('+it.id+',1)" aria-label="Увеличить количество"'+locked+'>+</button></div></div>';
   }
   var groups = d.groups || [];
-  if (!groups.length) html += open.concat(done).map(renderItem).join('');
+  if (!groups.length) html += open.map(renderItem).join('')+(done.length?'<h3 class="sh-completed-title">Выполнено ('+done.length+')</h3>'+done.map(renderItem).join(''):'');
   else {
     var sections = [{id:null,title:'Без группы'}].concat(groups);
     sections.forEach(function(group) {
@@ -7846,7 +7873,7 @@ function _shRenderList(box, d, people) {
         (entries.length ? entries.map(renderItem).join('') : '<p class="sh-group-empty">Нет открытых пунктов</p>') + '</section>';
     });
     if (done.length) {
-      html += '<h3 class="sh-completed-title">Выполнено</h3>';
+      html += '<h3 class="sh-completed-title">Выполнено ('+done.length+')</h3>';
       sections.forEach(function(group) {
         var entries=done.filter(item=>(item.group_id || null)===group.id);if(!entries.length)return;
         html += '<section class="sh-item-group" data-np-key="group-done:' + (group.id || 0) + '"><div class="sh-group-head"><h3>' + escHtml(group.title) + '</h3></div>' + entries.map(renderItem).join('') + '</section>';
@@ -7860,7 +7887,6 @@ function _shRenderList(box, d, people) {
     '<button onclick="shListSchedules(' + d.id + ')">🔔 Напоминания</button>' +
     '<button onclick="shAndroidWidget(' + d.id + ')">На рабочий стол Android</button>' +
     (done.length ? '<button class="np-action-danger" onclick="shClear(' + d.id + ')">🧹 Убрать отмеченное (' + done.length + ')</button>' : '') +
-    (d.role === 'owner' && !people ? '<button class="np-action-primary" onclick="shPicker()">➕ Позвать</button>' : '') +
     '<button onclick="shMute(' + d.id + ',' + (!d.muted) + ')">' + (d.muted ? '🔔 Включить уведомления' : '🔕 Без уведомлений') + '</button>' +
     (d.role === 'owner'
       ? '<button class="np-action-danger" onclick="shArchive(' + d.id + ')">🗑 Удалить список</button>'
@@ -8177,6 +8203,7 @@ window.shPersonalReminders = function (listId) {
 // Shared shopping quantities: absolute values make queued retries safe.
 window.shQuantityEdit=function(iid) {
   var detail=window._shCurrentDetail,item=detail?.items.find(value=>value.id===iid);
+  if(_shQuantityBusy.has(iid))return;
   if(!item||detail.id!==_shOpen||detail.kind!=='shop'){toast('Пункт недоступен. Черновик остаётся в «Мои черновики»');return;}
   window.NPWorkspace?.captureAll();document.getElementById('shared-quantity-sheet')?.remove();
   var root=document.createElement('div');root.id='shared-quantity-sheet';root.className='workspace-sheet';root.dataset.list=String(detail.id);root.dataset.record=String(iid);
@@ -8221,24 +8248,32 @@ window.shQuantityAdjust=async function(iid,direction) {
   finally{_shQuantityBusy.delete(iid);document.querySelectorAll('[data-quantity-item="'+iid+'"]').forEach(button=>button.disabled=button.dataset.direction==='-1'&&shQuantityStep(window._shCurrentDetail?.items.find(value=>value.id===iid)||item,-1)<=0);}
 };
 
+var _shAddBusy=new Set();
 window.shAdd = async function () {
-  var inp = document.getElementById('sh-add-in');
+  var inp = document.getElementById('sh-add-in'),listId=_shOpen;
   var v = inp ? inp.value.trim() : '';
-  if (!v || !_shOpen) { if (!v && window.NPSharedImages?.hasNewPhoto(_shOpen)) toast('Для фотографии сначала введи название пункта'); return; }
-  if (window.NPSharedImages && !window.NPSharedImages.beforeCreate(_shOpen,v)) return;
-  var body={text:v},quantity=document.getElementById('sh-add-quantity');
-  if(quantity){try{body.quantity=shQuantityValue(quantity.value);body.unit=shQuantityUnit(document.getElementById('sh-add-unit'),document.getElementById('sh-add-unit-custom'));}catch(error){toast(error.message);return;}}
-  var d = await _shPost('/api/shared/' + _shOpen + '/items', 'POST', body);
-  if (!d) return;
-  if (inp.value.trim() === v) inp.value = '';
-  if (d.queued) {
-    window.NPSharedImages?.queuedNewPhoto(_shOpen);
-    toast('Сохранено на устройстве · ждёт отправки'); return;
-  }
-  if (window.NPSharedImages) await window.NPSharedImages.afterCreate(_shOpen,d);
-  await _shLoadList(true);
-  var again = document.getElementById('sh-add-in');
-  if (again) try { again.focus(); } catch (e) {}
+  if (!v || !listId) { if (!v && window.NPSharedImages?.hasNewPhoto(listId)) toast('Для фотографии сначала введи название пункта'); return; }
+  if(_shAddBusy.has(listId))return;
+  if (window.NPSharedImages && !window.NPSharedImages.beforeCreate(listId,v)) return;
+  var body={text:v},quantity=document.getElementById('sh-add-quantity'),unit=document.getElementById('sh-add-unit'),custom=document.getElementById('sh-add-unit-custom');
+  if(quantity){try{body.quantity=shQuantityValue(quantity.value);body.unit=shQuantityUnit(unit,custom);}catch(error){toast(error.message);return;}}
+  var originalQuantity=quantity?.value,originalUnit=unit?.value,originalCustom=custom?.value;
+  var controls=[inp.parentElement?.querySelector('.sh-add-submit'),document.getElementById('sh-add-photo'),document.getElementById('sh-add-photo-clear')].filter(Boolean);
+  _shAddBusy.add(listId);controls.forEach(button=>button.disabled=true);
+  try{
+    var d = await _shPost('/api/shared/' + listId + '/items', 'POST', body);
+    if (!d) return;
+    if(inp.value.trim()===v){inp.value='';if(quantity&&quantity.value===originalQuantity&&unit.value===originalUnit&&custom.value===originalCustom){quantity.value='1';unit.value='шт';custom.value='';custom.hidden=true;}}
+    if (d.queued) {
+      window.NPSharedImages?.queuedNewPhoto(listId);
+      toast('Сохранено на устройстве · ждёт отправки'); return;
+    }
+    if (window.NPSharedImages) await window.NPSharedImages.afterCreate(listId,d);
+    if(_shOpen!==listId)return;
+    await _shLoadList(true);
+    var again = document.getElementById('sh-add-in');
+    if (_shOpen===listId&&again) try { again.focus(); } catch (e) {}
+  }finally{_shAddBusy.delete(listId);controls.forEach(button=>button.disabled=false);}
 };
 
 window.shGroupEdit = function (groupId) {
@@ -8318,10 +8353,12 @@ window.shMoveItem = async function (iid, direction) {
 };
 
 window.shEdit = async function(iid) {
-  var item=window._shCurrentDetail?.items.find(value=>value.id===iid);if(!item)return;
+  var detail=window._shCurrentDetail,item=detail?.items.find(value=>value.id===iid);if(!item||detail.id!==_shOpen)return;
   var text=prompt('Изменить пункт',item.text);if(text===null || text.trim()===item.text)return;
-  var result=await _shPost('/api/shared/items/'+iid,'PATCH',{text:text.trim()});
-  if(result){if(result.queued)toast('Правка сохранена на устройстве · ждёт отправки');_shLoadList(true);}
+  var body={text:text.trim()};if(Number.isInteger(item.version))body.version=item.version;
+  var result=await _shPost('/api/shared/items/'+iid,'PATCH',body);
+  if(result?.queued)toast('Правка сохранена на устройстве · ждёт отправки');
+  if(_shOpen===detail.id)await _shLoadList(true);
 };
 // SHARED-LINK-ACTIONS:START
 //НП: Показываем только личные связи участника; чужие личные записи недоступны.
@@ -8372,13 +8409,14 @@ window.shDone = async function (iid, done) {
   if (_shLinkBusy.has(iid)) return;
   var item = _shLinkItem(iid);
   if (!item || !!item.done === !!done) return;
-  _shLinkBusy.add(iid);
+  var listId=_shOpen, checkbox=document.querySelector('#sh-item-'+iid+' .shop-check');
+  _shLinkBusy.add(iid);checkbox?.setAttribute('aria-busy','true');
   try {
-    var result = await _shPost('/api/shared/items/' + iid, 'PATCH', {done:done});
-    if (!result) return;
-    _shLoadList(true);
-    if (done && result.changed === true) await _shOfferLinkedReminderCompletion(item);
-  } finally { _shLinkBusy.delete(iid); }
+    var body={done:done};if(Number.isInteger(item.version))body.version=item.version;
+    var result = await _shPost('/api/shared/items/' + iid, 'PATCH', body);
+    if(_shOpen===listId)await _shLoadList(true);
+    if (done && result?.changed === true && _shOpen===listId) await _shOfferLinkedReminderCompletion(item);
+  } finally { _shLinkBusy.delete(iid);checkbox?.removeAttribute('aria-busy'); }
 };
 window.shDel = async function (iid) {
   if (_shLinkBusy.has(iid)) return;
@@ -8438,15 +8476,23 @@ window.shMute = async function (id, muted) {
 };
 window.shPicker = function () { _shPicker = true; _shLoadList(true); };
 window.shPickerClose = function () { _shPicker = false; _shLoadList(true); };
+var _shMemberBusy = new Set();
 window.shInvite = async function (id, uid) {
-  if (await _shPost('/api/shared/' + id + '/invite', 'POST', { uid: uid })) {
-    toast('Позвал');
-    _shLoadList(true);
-  }
+  var detail=window._shCurrentDetail,key=id+':'+uid;
+  if(_shOpen!==id||detail?.id!==id||detail.role!=='owner'||_shMemberBusy.has(key))return;
+  _shMemberBusy.add(key);
+  try{if (await _shPost('/api/shared/' + id + '/invite', 'POST', { uid: uid })) toast('Приглашение отправлено');
+      if(_shOpen===id)await _shLoadList(true);
+  }finally{_shMemberBusy.delete(key);}
 };
 window.shKick = async function (id, uid) {
-  if (!confirm('Убрать участника из списка?')) return;
-  if (await _shPost('/api/shared/' + id + '/members/' + uid, 'DELETE')) _shLoadList(true);
+  var detail=window._shCurrentDetail,member=detail?.members.find(m=>m.uid===uid),key=id+':'+uid;
+  if(_shOpen!==id||detail?.id!==id||detail.role!=='owner'||!member||member.me||_shMemberBusy.has(key))return;
+  if (!confirm((member.status==='invited'?'Отозвать приглашение: ':'Убрать участника: ')+member.name+'?')) return;
+  _shMemberBusy.add(key);
+  try{if (await _shPost('/api/shared/' + id + '/members/' + uid, 'DELETE'))toast(member.status==='invited'?'Приглашение отозвано':'Участник удалён');
+      if(_shOpen===id)await _shLoadList(true);
+  }finally{_shMemberBusy.delete(key);}
 };
 window.shLeave = async function (id) {
   if (!confirm('Выйти из списка? Вернуться можно только по новому приглашению.')) return;
@@ -22573,7 +22619,7 @@ window.wdOwnSave = async function () {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    vault: {url:'/miniapp/vault-tools.js?v=c28c3a1e8a0774fa',tab:'vault',label:'Пароли',
+    vault: {url:'/miniapp/vault-tools.js?v=05f87e6e87ae7dd3',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry) {

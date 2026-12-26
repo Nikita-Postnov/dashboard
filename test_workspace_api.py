@@ -369,3 +369,36 @@ def test_quick_snooze_accepts_exact_expected_occurrence_but_rejects_stale_one(wo
     assert stale.status_code==409 and stale.json()['review']
     with sqlite3.connect(database) as connection:
         assert connection.execute('SELECT next_run_utc_ts FROM reminders WHERE id=?',(rid,)).fetchone()[0]==new
+
+
+def test_shared_explicit_versions_preserve_stale_intent_through_direct_and_queued_api(workspace, monkeypatch):
+    (client,*_), _, _ = workspace
+    class Core:
+        class Conflict(Exception): pass
+        class AccessDenied(Exception): pass
+        class NotFound(Exception): pass
+        def __init__(self): self.version=4; self.done=False; self.text='Новый текст'
+        def set_done(self, iid, uid, done, version=None):
+            if uid!=111: raise self.AccessDenied('Нет доступа')
+            if version is not None and version!=self.version: raise self.Conflict('Пункт изменился')
+            self.done=done;self.version+=1;return {'changed':True,'version':self.version}
+        def edit_item(self, iid, uid, text, version=None):
+            if uid!=111: raise self.AccessDenied('Нет доступа')
+            if version!=self.version: raise self.Conflict('Пункт изменился')
+            self.text=text;self.version+=1;return self.version
+    core=Core();monkeypatch.setattr(D,'_shared_mod',core)
+    path='/api/shared/items/7'
+    assert client.patch(path,json={'done': 'false'}).status_code==422
+    assert client.patch(path,json={'done': True,'version':3}).json()['conflict']
+    assert not core.done and core.version==4
+    def enqueue(body,base,token):
+        return client.post('/api/workspace/update',json={'path':path,'method':'PATCH','body':body,'base':{'version':base},'request_id':token})
+    assert enqueue({'done':True,'version':3},4,'shared-stale-done-1').status_code==422
+    assert enqueue({'done':True,'version':3},3,'shared-stale-done-2').status_code==409
+    assert not core.done
+    good=enqueue({'done':True,'version':4},4,'shared-valid-done-1');assert good.json()['ok'] and core.done
+    assert enqueue({'done':True,'version':4},4,'shared-valid-done-1').json()==good.json() and core.version==5
+    assert enqueue({'text':'Старый текст','version':4},4,'shared-stale-edit-1').status_code==409 and core.text=='Новый текст'
+    assert enqueue({'text':'Исправление','version':5},5,'shared-valid-edit-1').json()['ok'] and core.text=='Исправление'
+    client.headers['X-Telegram-Init-Data']='uid:333'
+    assert client.patch(path,json={'done':False,'version':6}).status_code==403
