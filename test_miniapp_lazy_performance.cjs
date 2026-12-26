@@ -152,7 +152,7 @@ test('HTML was split into independent compilable modules with registered routes'
   assert.doesNotMatch(html,/\/\/ ─────── EXPENSES v1:/);
   assert.doesNotMatch(html,/\/\/ ─────── SPELLTAB v1:/);
   assert.match(html,/\/\/ ─────── BDAYGIFT v1:/,'birthday helpers remain eager');
-  assert.match(html,/\/miniapp\/performance\.js\?/);
+  assert.match(html,/\/miniapp\/performance\.js\?v=[a-f0-9]{16}/);
   assert.doesNotThrow(()=>new Function(finance));
   assert.doesNotThrow(()=>new Function(spell));
   assert.doesNotThrow(()=>new Function(perf));

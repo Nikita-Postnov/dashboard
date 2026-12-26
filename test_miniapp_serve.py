@@ -204,7 +204,7 @@ def test_cold_module_assets_are_versioned_gzipped_and_revalidated(monkeypatch):
     page = client.get("/miniapp")
     assert page.status_code == 200
     digest = asset_digest(asset_paths(HERE))[:16]
-    for name in ("reference", "watch", "words", "storage-tools"):
+    for name in ("reference", "watch", "words", "storage-tools", "performance"):
         route = f"/miniapp/{name}.js?v={digest}"
         assert route.encode() in page.content
         response = client.get(route, headers={"Accept-Encoding": "gzip"})

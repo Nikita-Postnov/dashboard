@@ -2541,7 +2541,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=2bab501cf6622e89" defer></script>
+<script src="/miniapp/records.js?v=3a9098ef09a0bd54" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2789,7 +2789,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:2bab501cf6622e899fef938c409e77d9de5df03e70c9b06357454c9efe940e82 -->
+<!-- WORKSPACE-ASSETS:3a9098ef09a0bd54c4d555be813ef738ffeaf5908e093424b698efaec2040953 -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -4044,11 +4044,11 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    reference: {url:'/miniapp/reference.js?v=2bab501cf6622e89',tab:'help',label:'Команды и тестирование',exports:['help','qa']},
-    watch: {url:'/miniapp/watch.js?v=2bab501cf6622e89',tab:'watch',label:'Слежение',exports:['watch']},
-    words: {url:'/miniapp/words.js?v=2bab501cf6622e89',tab:'words',label:'Словарь',exports:['words']},
-    storage: {url:'/miniapp/storage-tools.js?v=2bab501cf6622e89',tab:'storage',label:'Хранилище',exports:['storage']},
-    vault: {url:'/miniapp/vault-tools.js?v=2bab501cf6622e89',tab:'vault',label:'Пароли',
+    reference: {url:'/miniapp/reference.js?v=3a9098ef09a0bd54',tab:'help',label:'Команды и тестирование',exports:['help','qa']},
+    watch: {url:'/miniapp/watch.js?v=3a9098ef09a0bd54',tab:'watch',label:'Слежение',exports:['watch']},
+    words: {url:'/miniapp/words.js?v=3a9098ef09a0bd54',tab:'words',label:'Словарь',exports:['words']},
+    storage: {url:'/miniapp/storage-tools.js?v=3a9098ef09a0bd54',tab:'storage',label:'Хранилище',exports:['storage']},
+    vault: {url:'/miniapp/vault-tools.js?v=3a9098ef09a0bd54',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry, target) {
@@ -4074,7 +4074,9 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
       script.src = item.url;
       script.onload = function () {
         if ((item.ready && !item.ready()) || (item.exports && !modules[which])) { script.remove(); reject(Error('Модуль не инициализирован')); return; }
-        window.NPMiniappPerformance?.moduleLoaded(item.label,performance.now()-started);
+        const elapsed=performance.now()-started;
+        if(window.NPMiniappPerformance?.moduleLoaded)window.NPMiniappPerformance.moduleLoaded(item.label,elapsed);
+        else (window._npcoreEarlyLazy ||= {})[item.label]=elapsed;
         resolve();
       };
       script.onerror = function () {
@@ -4905,8 +4907,12 @@ async function _cachedJson(url, options) {
     return d;
   } catch (e) {
     if (e.noCache) throw e;
-    const c = _cacheGet(url);
-    if (c) { _offlineBar(c.t, url); return c.d; }
+    const cacheStarted=performance.now(), c = _cacheGet(url);
+    if (c) {
+      if(window.NPMiniappPerformance?.localRead)window.NPMiniappPerformance.localRead(performance.now()-cacheStarted);
+      else window._npcoreEarlyCache=(window._npcoreEarlyCache||0)+1;
+      _offlineBar(c.t, url); return c.d;
+    }
     throw e;
   }
 }
@@ -10369,7 +10375,7 @@ function _renderSystemResources(sys, ts) {
     + '<div class="sys-ts" style="font-size:11px;opacity:.65;margin-bottom:6px;">Обновлено: '
     + escHtml(String(ts || '—')) + '</div>';
   var metrics = [
-    ['CPU', (sys.cpu || '—') + (sys.cpu ? '%' : '')],
+    ['CPU', Number.isFinite(sys.cpu_pct) ? sys.cpu_pct.toFixed(1) + '%' : '—'],
     ['RAM', (sys.mem || '—') + (sys.mem ? ' MB' : '')],
     ['Диск', sys.disk || '—'],
     ['Load', sys.load || '—'],
@@ -10387,7 +10393,7 @@ function _renderSystemResources(sys, ts) {
     return '<div class="sys-bar" style="height:4px;border-radius:3px;background:var(--overlay);margin-top:5px;overflow:hidden;">' +
       '<div style="height:100%;width:' + Math.min(100, Math.max(0, p)) + '%;background:' + c + ';"></div></div>';
   }
-  var _pcts = { 'CPU': sys.cpu_pct, 'RAM': sys.mem_pct, 'Диск': sys.disk_pct };
+  var _pcts = { 'CPU': Number.isFinite(sys.cpu_pct) ? sys.cpu_pct : null, 'RAM': sys.mem_pct, 'Диск': sys.disk_pct };
   html += metrics.map(function (m) {
     var p = _pcts[m[0]];
     var col = (p != null) ? (';color:' + _pctColor(p)) : '';
@@ -10395,6 +10401,7 @@ function _renderSystemResources(sys, ts) {
       '<span class="sys-val" style="' + col.slice(1) + '">' + escHtml(String(m[1])) +
       ((p != null && String(m[1]).indexOf('%') === -1) ? ' · ' + p + '%' : '') + '</span>' +
       ((p != null) ? '<div style="flex-basis:100%;">' + _bar(p) + '</div>' : '') +
+      (m[0] === 'CPU' && p != null && Number.isFinite(sys.cpu_sample_seconds) ? '<div style="flex-basis:100%;font-size:11px;opacity:.7">Среднее за ' + sys.cpu_sample_seconds.toFixed(1) + ' с' + (Number.isFinite(sys.cpu_steal_pct) ? ' · steal ' + sys.cpu_steal_pct.toFixed(1) + '%' : '') + '</div>' : '') +
       '</div>';
   }).join('');
   return html + '</div>';
@@ -10590,7 +10597,7 @@ function _renderSystem(d) {
   // Метрики обновляются без перезагрузки всей вкладки.
   html += _renderSystemResources(sys, d.ts);
   html += _systemFoldStart('system-metrics-guide', '❓ Что значат метрики')
-    + '<details class="tab-help"><summary>CPU — загрузка процессора</summary><div class="tab-help-body">Сколько процессора занято прямо сейчас, в процентах. Кратковременные всплески при задачах — норма. Постоянно высокое значение — стоит проверить, что грузит систему. Цвет: зелёный до 70%, жёлтый 70–90%, красный выше 90%.</div></details><details class="tab-help"><summary>RAM — оперативная память</summary><div class="tab-help-body">Занятая память в мегабайтах и процентах. Текущий объём оперативной памяти отображается в «Ресурсах». Длительное заполнение выше 90% увеличивает риск нехватки памяти.</div></details><details class="tab-help"><summary>Диск — место на диске</summary><div class="tab-help-body">Сколько занято на диске. Выше 90% (красный) — пора чистить: старые логи, бэкапы. Бэкапы и так ротируются автоматически, но ручная проверка не помешает.</div></details><details class="tab-help"><summary>Load — средняя нагрузка</summary><div class="tab-help-body">Средняя загрузка системы за последнюю минуту (очередь задач к процессору). Сопоставляйте Load с числом логических процессоров. Значение выше доступного числа CPU означает очередь выполняемых задач.</div></details><details class="tab-help"><summary>Uptime — время работы</summary><div class="tab-help-body">Сколько сервер работает без перезагрузки. Сброс на ноль означает, что сервер недавно перезагружался.</div></details>' + '</details>';
+    + '<details class="tab-help"><summary>CPU — загрузка процессора</summary><div class="tab-help-body">Средняя загрузка за указанный интервал без простоя и ожидания диска, включая steal (время, недоступное VPS). Краткие всплески — норма. Постоянно высокое значение — стоит проверить, что грузит систему. Цвет: зелёный до 70%, жёлтый 70–90%, красный выше 90%.</div></details><details class="tab-help"><summary>RAM — оперативная память</summary><div class="tab-help-body">Занятая память в мегабайтах и процентах. Текущий объём оперативной памяти отображается в «Ресурсах». Длительное заполнение выше 90% увеличивает риск нехватки памяти.</div></details><details class="tab-help"><summary>Диск — место на диске</summary><div class="tab-help-body">Сколько занято на диске. Выше 90% (красный) — пора чистить: старые логи, бэкапы. Бэкапы и так ротируются автоматически, но ручная проверка не помешает.</div></details><details class="tab-help"><summary>Load — средняя нагрузка</summary><div class="tab-help-body">Средняя загрузка системы за последнюю минуту (очередь задач к процессору). Сопоставляйте Load с числом логических процессоров. Значение выше доступного числа CPU означает очередь выполняемых задач.</div></details><details class="tab-help"><summary>Uptime — время работы</summary><div class="tab-help-body">Сколько сервер работает без перезагрузки. Сброс на ноль означает, что сервер недавно перезагружался.</div></details>' + '</details>';
 
   html += _systemFoldStart('system-aiops', '🤖 AI-Ops') + '<div id="aiops-box"><div class="loading" style="padding:8px">Загрузка…</div></div></details>';
   setTimeout(function () { if (typeof _aiopsLoad === 'function') _aiopsLoad(); }, 60);
@@ -12530,11 +12537,12 @@ async function loadToday() {
   if (!box) return;
   window.NPTodayTasks?.prepare(box,owner);
   if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.today-sec,.empty')) box.innerHTML = '<div class="loading">Загрузка...</div>';
-  var fxSequence = ++_todayFxSequence;
+  var fxSequence = ++_todayFxSequence, renderMs=null;
   try {
     var d = await _cachedJson('/api/today');
     if (sequence !== _todayLoadSequence || owner !== _todayIdentity()) return;
     if (window.NPWorkspace?.deferRender('today')) return;
+    const renderStarted=performance.now();
     window._npcoreTodayPayload = d;
     window._npcoreTodayOwner = window.Telegram?.WebApp?.initDataUnsafe?.user?.id ?? null;
     if (d.fx) _todayFxApply(d.fx, fxSequence);
@@ -12564,6 +12572,8 @@ async function loadToday() {
     // Восстанавливаем блок сразу, а не через секундный интервал.
     _tmTick();
     _updateTodayBadge(d);
+    renderMs=performance.now()-renderStarted;
+    window.NPMiniappPerformance?.todayRendered?.(renderMs);
   } catch (e) {
     if (sequence !== _todayLoadSequence || owner !== _todayIdentity()) return;
     window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.today-sec,.empty')) box.innerHTML = '<div class="empty">Ошибка загрузки</div>';
@@ -12571,6 +12581,7 @@ async function loadToday() {
     // НП: Первый экран уже получил данные либо обработал ошибку.
     // НП: Фоновые загрузки могут начинаться после первичного отображения.
     if (sequence === _todayLoadSequence && owner === _todayIdentity() && !window._npcoreTodaySettled) {
+      window._npcoreTodayPerf={settled:performance.now(),render:renderMs};
       window._npcoreTodaySettled = true;
       window.dispatchEvent(new Event('npcore-today-settled'));
     }
@@ -12625,15 +12636,17 @@ async function _todayAction(kind,id,path) {
   const owner = _todayIdentity(), key = owner + ':' + kind + ':' + id;
   if (_todayActionsPending.has(key)) return;
   _todayActionsPending.add(key);
+  const actionStarted=performance.now();let outcome='failed';
   try {
     const response = await fetch(path, {method:'POST'});
     const data = await response.json();
     if (owner !== _todayIdentity()) return;
+    if(response.ok&&data.ok===true)outcome=data.queued?'queued':'confirmed';
     if (!response.ok || !data.ok) toast('Не удалось выполнить: ' + (data.error || 'ошибка'));
   } catch (e) { if (owner === _todayIdentity()) toast('Ошибка сети'); }
   finally {
     _todayActionsPending.delete(key);
-    if (owner === _todayIdentity()) loadToday();
+    if (owner === _todayIdentity()) {window.NPMiniappPerformance?.action?.(outcome,performance.now()-actionStarted);loadToday();}
   }
 }
 window.todayDoneRem = id => _todayAction('reminder',id,'/api/reminders/'+id+'/done');
@@ -13027,6 +13040,7 @@ function showTab(tab, focusId) {
   if (tab !== (_monitorOwner() ? 'system' : 'help')) _androidConnectClear();
   var recordLoad;
   if (tab === 'recall') tab = 'search';
+  const perfTab=window.NPMiniappPerformance?.tabStarted?.(tab);
   if (tab !== 'memes') { window.NPMemes?.leave(); document.getElementById('online-meme-view')?.remove(); }
   window.NPWorkspace?.captureAll();
   _clearCardFocus();
@@ -13179,6 +13193,7 @@ function showTab(tab, focusId) {
     _scrollToCard(tab === 'reminders' ? ('rem-' + focusId) : ('todo-' + focusId));
   }
   window.NPCoreAndroidAfterTab?.(tab);
+  window.NPMiniappPerformance?.tabFinished?.(perfTab,recordLoad);
   return recordLoad;
 }
 
@@ -22757,7 +22772,7 @@ window.loadDev = async function _devLazy () {
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
 })();
 </script>
-<script src="/miniapp/performance.js?v=20261123-lazy1" defer></script>
+<script src="/miniapp/performance.js?v=3a9098ef09a0bd54" defer></script>
 <script src="/miniapp/record-edit.js" defer></script>
 <script src="/miniapp/resilience.js" defer></script>
 <script src="/miniapp/overview.js?v=20261225-inbox" defer></script>
