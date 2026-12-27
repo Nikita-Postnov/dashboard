@@ -4195,6 +4195,12 @@ async def api_shared_clear(list_id: int, request: Request = None):
     return {"ok": True, "count": r} if ok else r
 
 
+@app.get("/api/shared/{list_id}/repeat-purchases")
+async def api_shared_repeat_purchases(list_id: int, request: Request):
+    ok, items = await _shared_call(_shared().repeat_purchases, list_id, _shared_uid(request))
+    return {"ok": True, "items": items} if ok else JSONResponse(items, status_code=422)
+
+
 @app.get("/api/shared/{list_id}/history")
 async def api_shared_history(list_id: int, before: int = 0, request: Request = None):
     ok, result = await _shared_call(_shared().list_history, list_id, _shared_uid(request), before)

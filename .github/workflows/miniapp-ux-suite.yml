@@ -41,6 +41,7 @@ jobs:
       - run: node test_finance_mobile_browser.cjs
       - run: node test_all_mobile_browser.cjs
       - run: node test_miniapp_performance_browser.cjs
+      - run: node test_shared_repeat_purchases_browser.cjs
   authenticated-trash:
     runs-on: ubuntu-latest
     steps:
@@ -50,3 +51,4 @@ jobs:
           python-version: '3.11'
       - run: pip install -r requirements.txt pytest
       - run: python -m pytest -q test_record_trash_api.py test_record_management.py test_attachment_cleanup.py test_quick_recurring_creation.py test_workspace_api.py test_system_resources_cpu.py test_system_resources_refresh.py test_miniapp_serve.py
+      - run: NPCORE_BOT_DIR=qa_bot_snapshot python -m pytest -q test_shared_repeat_purchases_api.py test_shared_history_offline.py test_shared_quantity.py
