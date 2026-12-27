@@ -2608,68 +2608,31 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #npcore-miniapp body button.sh-image-preview{width:80px;height:60px;padding:0!important;overflow:hidden}
 .sh-image-preview img{display:block;width:100%;height:100%;object-fit:cover}
 #shared-image-sheet input[type=file]{max-width:100%;width:100%;box-sizing:border-box}
-/* Phone records: reserve the first line for text and let actions wrap underneath.
-   Telegram/VK do not have the native Android compact capability class. */
-@media(max-width:600px) {
-  #npcore-miniapp:not(.npcore-android-compact) body #shared-list :is(.sh-shop-entry,.sh-task-entry) > .shop-item,
-  #npcore-miniapp body #shop-list .shop-item,
-  #npcore-miniapp body :is(#checks-list,#checks2-list) .todo-item {
-    flex-wrap:wrap!important;gap:8px;
-  }
-  #npcore-miniapp:not(.npcore-android-compact) body #shared-list .shop-item > .shop-text,
-  #npcore-miniapp body #shop-list .shop-item > .shop-text,
-  #npcore-miniapp body :is(#checks-list,#checks2-list) .todo-item > .text {
-    flex:1 0 calc(100% - 38px)!important;min-width:0;word-break:normal;overflow-wrap:anywhere;
-  }
-  #npcore-miniapp:not(.npcore-android-compact) body #shared-list .sh-item-order {
-    flex-direction:row;gap:8px;max-width:100%;
-  }
-  #npcore-miniapp:not(.npcore-android-compact) body #shared-list .shop-item .icon-btn,
-  #npcore-miniapp body #shop-list .shop-item > .icon-btn,
-  #npcore-miniapp:not(.npcore-android-compact) body :is(#checks-list,#checks2-list) .todo-item > .icon-btn {
-    flex:0 0 44px;min-width:44px;min-height:44px;width:44px;height:44px;padding:0!important;
-  }
-  #npcore-miniapp body :is(#checks-list,#checks2-list) .check-list-heading {flex-wrap:wrap;gap:6px;}
-  #npcore-miniapp body :is(#checks-list,#checks2-list) .check-list-heading > b {flex:1 1 10rem;min-width:0;overflow-wrap:anywhere;}
-  #npcore-miniapp body :is(#checks-list,#checks2-list) .check-list-heading > .meta {flex:none;margin-left:0!important;}
-  #npcore-miniapp body #todos-list .todo-item > div:not(.check) {min-width:0;}
+/* Phone records: text first, actions below; preserve native compact density. */
+@media(max-width:600px){
+ #npcore-miniapp :is(#shared-list,#shop-list) .shop-item,
+ #npcore-miniapp :is(#checks-list,#checks2-list) .todo-item{flex-wrap:wrap!important;gap:8px}
+ #npcore-miniapp :is(#shared-list,#shop-list) .shop-item>.shop-text,
+ #npcore-miniapp :is(#checks-list,#checks2-list) .todo-item>.text{flex:1 0 calc(100% - 38px)!important;min-width:0;word-break:normal;overflow-wrap:anywhere}
+ #shared-list .sh-item-order{flex-direction:row;gap:8px;max-width:100%}
+ #npcore-miniapp:not(.npcore-android-compact) :is(#shared-list,#shop-list,#checks-list,#checks2-list) :is(.shop-item,.todo-item) .icon-btn{flex:0 0 44px;min-width:44px;min-height:44px;padding:0!important}
+ #npcore-miniapp .check-list-heading{flex-wrap:wrap;gap:6px}
+ #npcore-miniapp .check-list-heading>b{flex:1 1 10rem;min-width:0;overflow-wrap:anywhere}
+ #npcore-miniapp .check-list-heading>.meta{flex:none;margin-left:0!important}
+ #todos-list .todo-item>div:not(.check){min-width:0}
 }
-/* Narrow Android shared cards: reserve the whole first line for the record name,
-   put both order buttons side by side, and preserve explicit touch targets. */
-@media (max-width:520px) {
-  html#npcore-miniapp.npcore-android-compact body #shared-list :is(.sh-shop-entry,.sh-task-entry) > .shop-item {
-    display:grid;
-    grid-template-columns:22px minmax(0,1fr) repeat(3,36px);
-    grid-template-rows:auto auto;
-    align-items:center;
-    column-gap:5px;
-    row-gap:6px;
-    padding:8px;
-  }
-  html#npcore-miniapp.npcore-android-compact body #shared-list .shop-item > .shop-check {grid-column:1;grid-row:1;width:20px;height:20px;}
-  html#npcore-miniapp.npcore-android-compact body #shared-list .shop-item > .shop-text {
-    grid-column:2/-1;grid-row:1;min-width:0;word-break:normal;overflow-wrap:anywhere;line-height:1.35;
-  }
-  html#npcore-miniapp.npcore-android-compact body #shared-list .shop-text .sh-by {
-    display:block;max-width:100%;overflow-wrap:anywhere;white-space:normal;
-  }
-  html#npcore-miniapp.npcore-android-compact body #shared-list .shop-item > .sh-item-order {
-    grid-column:1/3;grid-row:2;display:flex;flex-direction:row;flex-wrap:nowrap!important;gap:4px;
-  }
-  html#npcore-miniapp.npcore-android-compact body #shared-list .shop-item > button.icon-btn {grid-row:2;}
-  html#npcore-miniapp.npcore-android-compact body #shared-list .shop-item > button.icon-btn:nth-of-type(1) {grid-column:3;}
-  html#npcore-miniapp.npcore-android-compact body #shared-list .shop-item > button.icon-btn:nth-of-type(2) {grid-column:4;}
-  html#npcore-miniapp.npcore-android-compact body #shared-list .shop-item > button.icon-btn:nth-of-type(3) {grid-column:5;}
-  html#npcore-miniapp.npcore-android-compact body #shared-list .shop-item .icon-btn {
-    width:36px;height:36px;min-width:36px;min-height:36px;flex:0 0 36px;
-    max-width:36px;padding:0!important;
-  }
-  html#npcore-miniapp.npcore-android-compact body #shared-list .sh-quantity-controls {gap:5px;padding:0 8px 7px;}
-  html#npcore-miniapp.npcore-android-compact body #shared-list .sh-quantity-controls > button {min-height:36px;}
-  html#npcore-miniapp.npcore-android-compact body #shared-list :is(.sh-shop-entry,.sh-task-entry) > .sh-images {padding:0 8px 8px;}
-  html#npcore-miniapp.npcore-android-compact body #shared-list .sh-images > button.sh-photo-add {min-height:34px;}
+@media(max-width:520px){
+ #npcore-miniapp.npcore-android-compact #shared-list .shop-item{display:grid;grid-template-columns:22px minmax(0,1fr) repeat(3,36px);gap:6px 5px;padding:8px}
+ .npcore-android-compact #shared-list .shop-check{grid-area:1/1;width:20px;height:20px}
+ .npcore-android-compact #shared-list .shop-text{grid-area:1/2/2/-1;line-height:1.35}
+ .npcore-android-compact #shared-list .sh-item-order{grid-area:2/1/3/3;flex-wrap:nowrap!important;gap:4px}
+ .npcore-android-compact #shared-list .shop-item>button{grid-row:2}
+ .npcore-android-compact #shared-list .shop-item .icon-btn{width:36px;height:36px;min-width:36px;min-height:36px;flex:0 0 36px;max-width:36px;padding:0!important}
+ .npcore-android-compact #shared-list .sh-quantity-controls{gap:5px;padding:0 8px 7px}
+ #npcore-miniapp.npcore-android-compact #shared-list .sh-quantity-controls>button{min-height:36px}
+ #npcore-miniapp.npcore-android-compact #shared-list :is(.sh-shop-entry,.sh-task-entry)>.sh-images{padding:0 8px 8px}
+ #npcore-miniapp.npcore-android-compact #shared-list .sh-images>.sh-photo-add{min-height:34px}
 }
-
 </style>
 <style>
 /* Постнов Никита
