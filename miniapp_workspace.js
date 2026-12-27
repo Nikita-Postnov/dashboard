@@ -1158,6 +1158,55 @@
     if(!found)throw Error('Для просмотра сначала открыть этот раздел при связи');
     window._offlineBar?.(updated);return result;
   };
+  W.repeatPurchases = async function(listId) {
+    const current = () => owned() && document.body.dataset.npView === 'shared' &&
+      window._shCurrentDetail?.id === listId && window._shCurrentDetail.kind === 'shop' && window._shOpen === listId;
+    if (!current()) return;
+    $('records-sheet')?.remove();
+    const overlay=document.createElement('div');overlay.id='records-sheet';overlay.className='workspace-sheet';
+    const box=document.createElement('div');box.className='workspace-sheet-box';box.setAttribute('role','dialog');
+    box.setAttribute('aria-modal','true');box.setAttribute('aria-label','Повторить покупки');
+    const heading=document.createElement('h2');heading.textContent='Повторить покупки';
+    const status=document.createElement('p');status.setAttribute('role','status');status.textContent='Загружаю…';
+    const rows=document.createElement('div'),close=button('Закрыть',()=>overlay.remove());
+    box.append(heading,status,rows,close);overlay.append(box);document.body.append(overlay);close.focus();
+    overlay.addEventListener('keydown',e=>{if(e.key==='Escape')overlay.remove();});
+    const alive=()=>overlay.isConnected&&current();
+    const nameKey=text=>String(text||'').trim().replace(/\s+/g,' ').toLocaleLowerCase('ru');
+    function choose(item) {
+      if(!alive())return;
+      const text=$('sh-add-in'),quantity=$('sh-add-quantity'),unit=$('sh-add-unit'),custom=$('sh-add-unit-custom');
+      if(!text||!quantity||!unit||!custom)return;
+      if(W.isWriting()||$('shared-list')?.querySelector('[data-restore-draft]')||text.value.trim()||quantity.value!=='1'||unit.value!=='шт'||custom.value.trim()||
+        window.NPSharedImages?.hasNewPhoto(listId)){
+        status.textContent='Сначала сохрани или очисти текущий черновик покупки.';return;
+      }
+      if(window._shCurrentDetail.items.some(row=>!row.done&&nameKey(row.text)===nameKey(item.text))){
+        status.textContent='Этот товар уже есть среди невыполненных покупок.';return;
+      }
+      text.value=item.text;
+      const known=typeof item.quantity==='string'&&typeof item.unit==='string'&&item.quantity&&item.unit;
+      quantity.value=known?item.quantity:'';
+      unit.value=known&&[...unit.options].some(o=>o.value===item.unit&&o.value!=='custom')?item.unit:known?'custom':'';
+      custom.value=unit.value==='custom'?item.unit:'';custom.hidden=unit.value!=='custom';
+      W.snapshot($('shared-list'),true);overlay.remove();(known?text:quantity).focus();
+      notify(known?'Покупка подготовлена. Проверь количество и нажми +.':'Старое количество не сохранено. Укажи количество и единицу, затем нажми +.');
+    }
+    try{
+      const response=await fetch('/api/shared/'+listId+'/repeat-purchases',{cache:'no-store'});
+      const data=await response.json();if(!alive())return;
+      if(!response.ok||!data.ok||!Array.isArray(data.items))throw Error(data.error||data.detail||'Не удалось загрузить покупки');
+      status.textContent=data.items.length?'Выбери товар, проверь количество и нажми +. Уже открытые покупки скрыты.':'Нет предыдущих покупок для повторения.';
+      for(const item of data.items){
+        if(typeof item.text!=='string'||!item.text.trim())continue;
+        const row=document.createElement('div');row.className='workspace-card';
+        const title=document.createElement('p');title.textContent=item.text;
+        const caption=document.createElement('small');caption.textContent=item.quantity&&item.unit?
+          String(item.quantity).replace('.',',')+' '+item.unit:'Количество ранее не сохранялось';
+        row.append(title,caption,button('Повторить',()=>choose(item)));rows.append(row);
+      }
+    }catch(error){if(alive())status.textContent=error.message||'Нет связи. Повтори при подключении.';}
+  };
   W.showSharedHistory = function(listId) {
     $('records-sheet')?.remove();
     const overlay=document.createElement('div');overlay.id='records-sheet';overlay.className='workspace-sheet';

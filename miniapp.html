@@ -7532,6 +7532,7 @@ function _shRenderList(box, d, people) {
       '" onkeydown="if(event.key===\'Enter\')shAdd()"><button type="button" id="sh-add-photo" onclick="NPSharedImages.chooseNewPhoto()" aria-label="Прикрепить фото к новому пункту" title="Прикрепить фото">📎</button><button class="sh-add-submit" onclick="shAdd()" aria-label="Добавить">+</button></div>' +
       '<div id="sh-new-photo-meta" aria-live="polite"><span id="sh-new-photo-status"></span><button type="button" id="sh-add-photo-clear" onclick="NPSharedImages.clearNewPhoto()" hidden>Убрать фото</button></div>';
   if(d.kind==='shop')html+='<div class="sh-add-quantity"><label for="sh-add-quantity">Количество каждого пункта</label><input id="sh-add-quantity" inputmode="decimal" value="1" maxlength="13" aria-label="Количество каждого пункта"><select id="sh-add-unit" aria-label="Единица измерения" onchange="shAddUnit()">'+shUnitOptions('шт')+'</select><input id="sh-add-unit-custom" maxlength="20" placeholder="Своя единица" aria-label="Своя единица измерения" hidden></div>';
+  if(d.kind==='shop')html+='<button type="button" onclick="NPWorkspace.repeatPurchases('+d.id+')">↻ Повторить покупки</button>';
   if (!d.items.length) html += '<div class="empty">Пусто</div>';
   function renderItem(it) {
     var group = (it.done ? done : open).filter(value=>(value.group_id || null)===(it.group_id || null)), index = group.indexOf(it);
