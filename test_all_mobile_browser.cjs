@@ -6,12 +6,12 @@ const fixture=fs.readFileSync('test_workspace.cjs','utf8');
 const mock=fixture.slice(fixture.indexOf('const fetchMock=async'),fixture.indexOf('// НП: Тестовый XMLHttpRequest'));
 const prelude=String.raw`
 const w=window,uid=507121583;
-const long='Синтетическое длинное название для проверки мобильного интерфейса';
+const long='Огнетушитель Синтетическое длинное название для проверки мобильного интерфейса';
 const unbroken='Сверхдлинноетестовоеназваниедляпроверкипереносовбезпробелов';
 const server=window.__browserServer={
   notes:[{id:1,text:long+' '+unbroken,user_id:uid,tags:['длиннаяметка'],source:'tg',created_at:'2026-01-01T10:00:00'},{id:2,text:long,user_id:uid,tags:['входящие'],source:'tg',created_at:'2026-01-01T10:00:00'}],
   todos:[{id:1,text:long+' '+unbroken,done:false,list:'default',priority:'high',tags:[],created_at:'2026-01-01 09:00'}],
-  shop:[{id:1,text:long+' '+unbroken,done:false}],checks:[{name:long,kind:'sport',total:1,done:0,items:[{t:long+' '+unbroken,d:false}]},{name:long,kind:'general',total:1,done:0,items:[{t:long,d:false}]}],
+  shop:[{id:1,text:long+' '+unbroken,done:false}],checks:[{name:long,kind:'sport',total:1,done:0,items:[{t:long+' '+unbroken,d:false,s:[{t:long+' 2 '+unbroken,d:false}]}]},{name:long,kind:'general',total:1,done:0,items:[{t:long,d:false,s:[{t:long+' 2 '+unbroken,d:false}]}]}],
   revision:'one',prefs:{today:{order:[],hidden:[],compact:false},version:'one',ok:true},uiPrefs:{personal:{hidden_tabs:[],rest_seconds:90},details:{}},
   receipts:new Map(),id:0,requests:[],loseReply:false,status:0,waitShop:null
 };
@@ -39,7 +39,7 @@ window.fetch=async (input,opt={})=>{
  if(p==='/api/meters')return json({ok:true,today:'2027-01-02',prefs:{day:15,hhmm:'10:00'},copy_text:'synthetic',meters:[{id:1,kind:'cold',name:long,emoji:'💧',unit:'киловатт-час',last:{day:'2027-01-02',value_label:'123 456 789,123'},history:[{id:1,day:'2027-01-02',value_label:'123 456 789,123',usage_label:'12 345 678,123'}]}]});
  if(p==='/api/reminders')return json({ok:true,items:[{id:1,text:long,when:'2027-01-02 12:00',active:true,status:'active',source:'tg'}]});
  if(p==='/api/shared')return json({ok:true,lists:[{id:1,title:long,kind:'shop',role:'owner',rev:1,items:[],members:[]}],invites:[]});
- if(p==='/api/shared/1')return json({ok:true,id:1,title:long,kind:'shop',role:'owner',rev:1,items:[{id:1,text:long,done:false}],members:[]});
+ if(p==='/api/shared/1')return json({ok:true,id:1,title:long,kind:'shop',role:'owner',rev:1,items:[{id:1,text:long,done:false,quantity:'1',unit:'шт',version:1}],groups:[],members:[]});
  if(p.startsWith('/api/')||p==='/miniapp/version')return fetchMock(input,opt);
  return nativeFetch(input,opt);
 };
@@ -66,7 +66,7 @@ window.fetch=async (input,opt={})=>{
  await page.addStyleTag({content:'html#npcore-miniapp, html#npcore-miniapp body { -webkit-text-size-adjust:150% !important;text-size-adjust:150% !important; font-family:Georgia,serif!important; }'});
  const tabs=await page.locator('.tab[data-tab]').evaluateAll(nodes=>nodes.map(e=>e.dataset.tab));
  const chosen=process.env.NPCORE_AUDIT_TABS?process.env.NPCORE_AUDIT_TABS.split(','):tabs;
- const found=[];const focused=[];const keyboard=[];const skipped=[];
+ const found=[];const focused=[];const keyboard=[];const skipped=[];const wordChecks=[];
  for(const tab of chosen){
   if(tab==='game'){console.log('SKIP game (external)');continue;}
   try{
@@ -74,6 +74,7 @@ window.fetch=async (input,opt={})=>{
    await page.locator('.tab[data-tab="'+tab+'"]').click({timeout:3000});
    await page.waitForFunction(tab=>document.body.dataset.npView===tab,tab,{timeout:3000});
    await page.waitForTimeout(125);
+   if(tab==='shared'){await page.locator('#shared-list .sh-card').first().click();await page.locator('#shared-list .sh-item-name').first().waitFor();}
    if(tab==='system'){const summary=page.locator('#system-backups > summary');if(await summary.isVisible())await summary.click();}
    const one=await page.evaluate(tab=>{
     const host=document.getElementById(tab+'-list');
@@ -83,6 +84,25 @@ window.fetch=async (input,opt={})=>{
    for(const width of [320,360,400]){
     await page.setViewportSize({width,height:800});
     await page.evaluate(()=>window.scrollTo(0,0));await page.waitForTimeout(50);
+    const selectors={today:'#today-list .today-card .text',notes:'#notes-list .card .text',todos:'#todos-list .card .text',reminders:'#reminders-list .card .text',
+     shop:'#shop-list .shop-text',shared:'#shared-list .sh-item-name',checks:'#checks-list .todo-item > .text',checks2:'#checks2-list .todo-item > .text'};
+    if(selectors[tab]){
+     const words=await page.locator(selectors[tab]).evaluateAll(nodes=>nodes.flatMap(el=>{
+       const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let node;
+       while((node=walker.nextNode())){
+        const start=node.textContent.indexOf('Огнетушитель');if(start<0)continue;
+        const old=el.style.fontSize;el.style.fontSize='20px';
+        const range=document.createRange();range.setStart(node,start);range.setEnd(node,start+'Огнетушитель'.length);
+        const boxes=[...range.getClientRects()].filter(r=>r.width>0&&r.height>0);
+        const lines=new Set(boxes.map(r=>Math.round(r.top))).size;
+        const result={lines,width:Math.round(el.getBoundingClientRect().width),scroll:el.scrollWidth,client:el.clientWidth};
+        el.style.fontSize=old;return [result];
+       }
+       return [];
+      }));
+     console.log('WORD_WRAP',width,tab,JSON.stringify(words));
+     wordChecks.push({tab,width,words});
+    }
     const out=await page.evaluate(tab=>{
       const host=document.getElementById(tab+'-list');if(!host)return [];
       const results=[];
@@ -138,6 +158,12 @@ window.fetch=async (input,opt={})=>{
  if(!process.env.NPCORE_AUDIT_MEASURE_ONLY){
    assert.deepEqual(skipped,[],'unexpected skipped sections');
    assert.deepEqual(errors,[],'unexpected browser errors');
+   for(const check of wordChecks){
+    assert.ok(check.words.length>0,'Missing record fixture '+check.tab);
+    assert.ok(check.words.every(x=>x.lines===1&&(!x.client||x.scroll<=x.client+1)),JSON.stringify(check));
+   }
+   assert.equal(wordChecks.length,chosen.filter(t=>['today','notes','todos','reminders','shop','shared','checks','checks2'].includes(t)).length*3);
+
    assert.equal(focused.length,chosen.filter(t=>['birthdays','todos','system','storage','words','watch'].includes(t)).length*3,'all affected widths must be measured');
    for(const k of keyboard)assert.ok(k.hit&&k.top>=0&&k.bottom<=k.height+1,'field obscured when keyboard is open: '+k.tab+' '+k.id);
    assert.equal(found.filter(f=>['birthdays','todos','system','storage','words','watch'].includes(f.tab)&&['offscreen','squeezed','clipped'].includes(f.kind)).length,0,'repaired sections contain a horizontal or squeezed-label regression');

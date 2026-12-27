@@ -2608,6 +2608,32 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #npcore-miniapp body button.sh-image-preview{width:80px;height:60px;padding:0!important;overflow:hidden}
 .sh-image-preview img{display:block;width:100%;height:100%;object-fit:cover}
 #shared-image-sheet input[type=file]{max-width:100%;width:100%;box-sizing:border-box}
+/* Phone records: reserve the first line for text and let actions wrap underneath.
+   Telegram/VK do not have the native Android compact capability class. */
+@media(max-width:600px) {
+  #npcore-miniapp:not(.npcore-android-compact) body #shared-list :is(.sh-shop-entry,.sh-task-entry) > .shop-item,
+  #npcore-miniapp body #shop-list .shop-item,
+  #npcore-miniapp body :is(#checks-list,#checks2-list) .todo-item {
+    flex-wrap:wrap!important;gap:8px;
+  }
+  #npcore-miniapp:not(.npcore-android-compact) body #shared-list .shop-item > .shop-text,
+  #npcore-miniapp body #shop-list .shop-item > .shop-text,
+  #npcore-miniapp body :is(#checks-list,#checks2-list) .todo-item > .text {
+    flex:1 0 calc(100% - 38px)!important;min-width:0;word-break:normal;overflow-wrap:anywhere;
+  }
+  #npcore-miniapp:not(.npcore-android-compact) body #shared-list .sh-item-order {
+    flex-direction:row;gap:8px;max-width:100%;
+  }
+  #npcore-miniapp:not(.npcore-android-compact) body #shared-list .shop-item .icon-btn,
+  #npcore-miniapp body #shop-list .shop-item > .icon-btn,
+  #npcore-miniapp:not(.npcore-android-compact) body :is(#checks-list,#checks2-list) .todo-item > .icon-btn {
+    flex:0 0 44px;min-width:44px;min-height:44px;width:44px;height:44px;padding:0!important;
+  }
+  #npcore-miniapp body :is(#checks-list,#checks2-list) .check-list-heading {flex-wrap:wrap;gap:6px;}
+  #npcore-miniapp body :is(#checks-list,#checks2-list) .check-list-heading > b {flex:1 1 10rem;min-width:0;overflow-wrap:anywhere;}
+  #npcore-miniapp body :is(#checks-list,#checks2-list) .check-list-heading > .meta {flex:none;margin-left:0!important;}
+  #npcore-miniapp body #todos-list .todo-item > div:not(.check) {min-width:0;}
+}
 /* Narrow Android shared cards: reserve the whole first line for the record name,
    put both order buttons side by side, and preserve explicit touch targets. */
 @media (max-width:520px) {
@@ -5190,7 +5216,7 @@ async function loadChecks(kindFilter, elId) {
         + '<button class="icon-btn" title="Дублировать" onclick="dupCheck(' + li + ')">\u29c9</button>'
         + '<button class="icon-btn del" title="Удалить" onclick="dropCheck(' + li + ')">' + _icon('trash') + '</button>'
         + '</div>'
-        + '<div style="display:flex;align-items:center;margin-bottom:6px;padding-right:120px;">'
+        + '<div class="check-list-heading" style="display:flex;align-items:center;margin-bottom:6px;">'
         + '<b>📋 ' + escHtml(cl.name) + '</b>'
         + '<span class="meta" style="margin-left:8px;" id="cl-cnt-' + li + '">' + cl.done + '/' + cl.total + '</span></div>'
         + (rows || '<div class="empty" style="padding:4px 0;">Пусто</div>')
