@@ -3987,7 +3987,10 @@ async def _shared_call(fn, *args):
     except S.AccessDenied as e:
         raise HTTPException(status_code=403, detail=str(e))
     except S.Conflict as e:
-        return False, {"ok": False, "conflict": True, "error": str(e)}
+        result = {"ok": False, "conflict": True, "error": str(e)}
+        if isinstance(getattr(e, "duplicate_names", None), list):
+            result["duplicate_names"] = e.duplicate_names
+        return False, result
     except (S.NotFound, ValueError) as e:
         return False, {"ok": False, "error": str(e)}
 
@@ -4184,7 +4187,17 @@ async def api_shared_add(list_id: int, body: dict, request: Request = None):
     uid = _shared_uid(request)
     args = [list_id, uid, [str(body.get("text") or "")]]
     if "quantity" in body or "unit" in body: args.extend([body.get("quantity"), body.get("unit")])
-    ok, r = await _shared_call(_shared().add_items, *args)
+    add = _shared().add_items
+    if "confirmed_duplicates" in body:
+        from functools import partial
+        confirmed = body["confirmed_duplicates"]
+        if not isinstance(confirmed, list):
+            return JSONResponse({"ok": False, "error": "Неверное подтверждение повторов"}, status_code=422)
+        add = partial(add, confirmed_duplicates=confirmed)
+    ok, r = await _shared_call(add, *args)
+    if not ok and r.get("duplicate_names") and "confirmed_duplicates" in body:
+        # A duplicate check aborts before any write, not an uncertain delivery.
+        return JSONResponse(r, status_code=422)
     return {"ok": True, "ids": r} if ok else r
 
 
