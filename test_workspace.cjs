@@ -190,7 +190,8 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
       if(path==='/api/shared')return json({ok:true,lists:[],invites:[]});
       if(/^\/api\/shared\/\d+\/remind-all$/.test(path) && server.sharedBroadcastTransport)return server.sharedBroadcastTransport(path,opt,json);
       if(/^\/api\/shared\/\d+\/reminders(?:\/\d+)?$/.test(path) && server.personalReminderTransport)return server.personalReminderTransport(path,opt,json);
-      if(/^\/api\/shared\/\d+$/.test(path))return json({ok:true,id:Number(path.split('/').at(-1)),items:[],members:[],title:'Общий',kind:'shop',role:'owner',rev:1});
+      if(/^\/api\/shared\/\d+\/store-visit$/.test(path)&&server.storeVisitTransport)return server.storeVisitTransport(path,opt,json);
+      if(/^\/api\/shared\/\d+$/.test(path))return json(server.sharedDetail ? await server.sharedDetail(path) : {ok:true,id:Number(path.split('/').at(-1)),items:[],members:[],title:'Общий',kind:'shop',role:'owner',rev:1});
       if(path==='/api/system')return json(server.system || {ok:true,services:[],system:{},healthchecks:{},errors:[],ts:'2026-10-10 17:55'});
       if(path==='/api/monitor') {if(opt.method==='POST'){server.monitorWrites ||= [];const body=JSON.parse(opt.body);server.monitorWrites.push(body);server.monitorEnabled=body.enabled;}return json({ok:true,enabled:!!server.monitorEnabled});}
       if(path==='/api/metrics')return json({ok:true,points:server.metrics || []});
@@ -3242,5 +3243,40 @@ test('online duplicate race leaves the shopping draft and no phantom queued oper
    assert.equal(f.$('sh-add-in').value,'Молоко');
    assert.equal((await f.W.operations()).length,0);
    assert.ok(f.toasts.some(x=>x.includes('Уже есть в списке')));
+ }finally{await f.close();}
+});
+
+
+test('manual store visit uses authenticated online request once, preserves draft, and hides bought items only while active',async()=>{
+ const server=state(),requests=[];let active=false,rev=1;
+ const uid=507121583,until=Date.now()/1000+3600;
+ const items=[{id:7,text:'Хлеб',done:false,quantity:'1',unit:'шт',version:1,added_by:'Я'},
+  {id:8,text:'Сыр',done:true,quantity:'1',unit:'шт',version:1,done_by:'Я'}];
+ server.sharedDetail=()=>({ok:true,id:9,items:items.slice(),members:[{uid,name:'Я',status:'active',role:'owner',me:true}],
+  groups:[],title:'Продукты',kind:'shop',role:'owner',rev,store_visits:active?
+  [{uid,name:'Я',me:true,session_id:requests[0].body.request_id,start_item_id:8,expires_at:until,started_at:until-3600}]:[]});
+ server.storeVisitTransport=(path,opt,json)=>{
+  requests.push({path,body:JSON.parse(opt.body),auth:new Headers(opt.headers).get('X-Telegram-Init-Data')});
+  active=requests.at(-1).body.action==='start';rev++;
+  return json({ok:true,active,changed:true,recipients:active?1:0});
+ };
+ const f=await fixture({server});try{
+   f.w.showTab('shared');await f.w.shOpen(9);f.type('sh-add-in','Черновик');
+   assert.ok(f.$('sh-item-8'));
+   f.w.confirm=()=>false;await f.W.changeStoreVisit(9);assert.equal(requests.length,0);
+   f.w.confirm=()=>true;f.w.navigator.onLine=false;await f.W.changeStoreVisit(9);assert.equal(requests.length,0);
+   f.w.navigator.onLine=true;
+   await Promise.all([f.W.changeStoreVisit(9),f.W.changeStoreVisit(9)]);
+   assert.equal(requests.length,1);assert.equal(requests[0].auth,'signed');assert.equal(requests[0].body.action,'start');
+   assert.match(requests[0].body.request_id,/^[a-f0-9]{32}$/);
+   assert.equal(f.$('sh-add-in').value,'Черновик');assert.equal(f.$('sh-item-8'),null);
+   items.push({id:9,text:'Молоко',done:false,quantity:'1',unit:'л',version:1,added_by:'Другой'});rev++;
+   await f.w._shLoadList(true);
+   assert.ok(f.$('sh-item-9').querySelector('.np-store-new-tag'));
+   assert.ok(!f.$('sh-item-7').querySelector('.np-store-new-tag'));
+   await f.W.changeStoreVisit(9);
+   assert.deepEqual(requests[1].body,{action:'finish',session_id:requests[0].body.request_id});
+   assert.ok(f.$('sh-item-8'));assert.equal(f.$('sh-add-in').value,'Черновик');
+   assert.equal((await f.W.operations()).length,0);
  }finally{await f.close();}
 });

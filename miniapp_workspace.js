@@ -1182,6 +1182,66 @@
     if(!found)throw Error('Для просмотра сначала открыть этот раздел при связи');
     window._offlineBar?.(updated);return result;
   };
+  const storeBusy = new Set(), storeIntents = new Map();
+  W.storeVisitState = detail => {
+    const all = detail?.kind==='shop' && Array.isArray(detail.store_visits) ?
+      detail.store_visits.filter(v=>Number(v.expires_at)>Date.now()/1000) : [];
+    return {all,mine:all.find(v=>v.me)||null};
+  };
+  W.storeVisitMarkup = function(detail) {
+    if (detail.kind!=='shop'||!Array.isArray(detail.store_visits)) return '';
+    const {all,mine}=W.storeVisitState(detail), id=Number(detail.id);
+    if (!Number.isSafeInteger(id)||id<=0) return '';
+    const escape=value=>{const el=document.createElement('span');el.textContent=String(value||'');return el.innerHTML;};
+    const names=all.filter(v=>!v.me).map(v=>escape(v.name));
+    const status=names.length?'<p role="status">В магазине: '+names.join(', ')+'</p>':'';
+    const newCount=mine?(detail.items||[]).filter(i=>!i.done&&Number(i.id)>Number(mine.start_item_id)).length:0;
+    return '<section class="np-store-panel">'+status+(mine?
+      '<strong>🛒 Ты в магазине · Новых товаров: '+newCount+'</strong><p>Показываем только некупленные товары. Режим выключится через 3 часа.</p>':
+      '<p>Сообщи участникам, что можно добавить товары.</p>')+
+      '<button class="np-store-action np-action-primary" type="button" onclick="NPWorkspace.changeStoreVisit('+id+')"'+
+      (storeBusy.has(id)?' disabled':'')+'>'+(mine?'Завершить покупки':'🛒 Я в магазине')+'</button></section>';
+  };
+  W.storeNewBadge = (detail,item) => {
+    const mine=W.storeVisitState(detail).mine;
+    return mine&&!item.done&&Number(item.id)>Number(mine.start_item_id)?
+      '<span class="np-store-new-tag">🆕 Добавлено после начала</span>':'';
+  };
+  W.changeStoreVisit = async function(id) {
+    const current=()=>owned()&&document.body.dataset.npView==='shared'&&window._shOpen===id&&window._shCurrentDetail?.id===id;
+    if(!current()||storeBusy.has(id))return;
+    if(navigator.onLine===false){notify('Для режима магазина нужна связь');return;}
+    const before=W.storeVisitState(window._shCurrentDetail).mine;
+    if(!before&&!window.confirm('Включить режим магазина и отправить уведомление другим участникам с включёнными уведомлениями?'))return;
+    if(!current())return;
+    let body;
+    try{
+      if(before)body={action:'finish',session_id:before.session_id};
+      else {let token=storeIntents.get(id);if(!token){token=key();storeIntents.set(id,token);}
+        body={action:'start',request_id:token};}
+    }catch(error){notify(error.message);return;}
+    storeBusy.add(id);
+    const button=$('shared-list')?.querySelector('.np-store-action');if(button)button.disabled=true;
+    try{
+      const response=await timedFetch('/api/shared/'+id+'/store-visit',{method:'POST',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'}).finally(invalidateCoalescedReads);
+      const data=await response.json();
+      if(!current())return;
+      if(!response.ok||!data.ok)throw Error(data.error||data.detail||'Не удалось изменить режим');
+      storeIntents.delete(id);
+      notify(data.active?(data.changed?'Режим магазина включён'+(data.recipients?' · уведомления подготовлены: '+data.recipients:' · без новой рассылки'):'Режим магазина уже включён'):
+        before?'Покупки завершены':'Предыдущее посещение завершено');
+    }catch(error){if(current())notify(error.message||'Нет связи; проверь статус и повтори');}
+    finally{
+      storeBusy.delete(id);
+      if(current()){
+        if(button)button.disabled=false;
+        const live=$('shared-list')?.querySelector('.np-store-action');if(live)live.disabled=false;
+        await window._shLoadList?.(true);
+      }
+    }
+  };
+
   // Warn without merging quantities or deleting anything. Include only explicitly confirmed names.
   W.confirmSharedDuplicates = function(body, listId) {
     const detail = window._shCurrentDetail;
@@ -1414,6 +1474,8 @@
     separatorStyle.textContent += '#workspace-today #today-ocr{border-color:var(--overlay-strong)!important;background:var(--card)}';
     document.head.appendChild(separatorStyle);
     const style = document.createElement('style'); style.textContent = '#workspace-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 12px;font-size:12px;color:var(--hint)}#workspace-bar button,#workspace-today-settings,.workspace-sheet button{padding:8px 12px;border-radius:9px;border:1px solid var(--border);background:var(--secondary);color:var(--text);cursor:pointer}#workspace-today{display:flex;flex-direction:column}#workspace-today[hidden],[data-workspace-block][hidden]{display:none!important}#workspace-today #today-list:not([style*="display: none"]){display:contents}#workspace-today-settings{align-self:flex-end;margin-bottom:8px;order:-2}#workspace-today .today-head,#workspace-today .today-sum,#workspace-today .today-empty{order:-1}.workspace-compact .today-item{padding:7px 9px}.workspace-compact .today-sec{margin-bottom:6px}.workspace-sheet{position:fixed;inset:0;z-index:99990;background:#0009;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}.workspace-sheet-box{font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:540px;width:100%;max-height:85dvh;overflow:auto;background:var(--bg);color:var(--text);border-radius:16px;padding:18px;box-sizing:border-box}.workspace-sheet-box h2{font-size:18px}.workspace-sheet-box p{overflow-wrap:anywhere}.workspace-sheet-box button{font:inherit;min-height:44px;margin:4px}.workspace-sheet-box button:disabled{opacity:.6;cursor:wait}.workspace-sheet-box [data-remove-confirm]{margin-top:8px;padding:10px;border:1px solid var(--border);border-radius:10px}.workspace-sheet-box textarea{width:95%;min-height:90px}.workspace-card{padding:10px 0;border-bottom:1px solid var(--border)}.workspace-row{display:flex;align-items:center;gap:4px}.workspace-row label{flex:1}.workspace-row input{width:auto}'; document.head.appendChild(style);
+    style.textContent += '.np-store-panel{padding:10px 12px;border:1px solid var(--border);border-radius:12px;margin:10px 0;background:var(--secondary);overflow-wrap:anywhere}.np-store-panel p{margin:5px 0;font-size:13px}.np-store-action{min-height:44px;width:100%;margin-top:5px;border-radius:10px;padding:8px 12px}.np-store-new-tag{display:block;color:var(--link);font-size:12px;font-weight:650;margin-top:3px}';
+    style.textContent += '#npcore-miniapp body #shared-list.np-store-mode .shop-item{display:grid!important;grid-template-columns:48px minmax(0,1fr)!important;gap:8px 10px;align-items:center}#npcore-miniapp body #shared-list.np-store-mode .shop-check{grid-area:1/1;width:44px!important;height:44px!important;box-sizing:border-box}#npcore-miniapp body #shared-list.np-store-mode .shop-text{grid-area:1/2;min-height:44px;display:flex;flex-direction:column;justify-content:center}#npcore-miniapp body #shared-list.np-store-mode :is(.shop-item>.icon-btn,.sh-item-order,.sh-tools,.sh-group-head>.icon-btn){display:none!important}#npcore-miniapp body #shared-list.np-store-mode .sh-quantity-controls>button{min-height:44px!important}';
     style.textContent += '#workspace-bar[hidden]{display:none!important}.np-sync-label{display:block;color:var(--link);font-size:12px;line-height:1.4;margin:4px 0;overflow-wrap:anywhere}';
     style.textContent += '.workspace-sheet-box .workspace-compact-toggle{display:flex;align-items:center;gap:8px;margin-top:12px}.workspace-compact-toggle input{width:auto;margin:0;flex-shrink:0}.workspace-sheet-box button.workspace-today-save{display:block;width:100%;box-sizing:border-box;margin:14px 0 0;background:var(--btn);color:var(--btn-text);border-color:var(--btn)}';
     document.addEventListener('input',event => { const root = event.target.closest(ROOT_SELECTOR); if (root) { if (root.id === 'modal-overlay' && event.target.id === 'rem-text') root._workspaceTextEdited = true; W.snapshot(root,true); if (root.id === 'qadd-ov') W.scheduleFiles(); } });

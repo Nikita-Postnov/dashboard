@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),fs=require('node:fs');
 const {chromium}=require('playwright');
-const source=fs.readFileSync('miniapp.html','utf8');
+const source=fs.readFileSync('miniapp.html','utf8'),workspace=fs.readFileSync('miniapp_workspace.js','utf8');
 const extract=(a,b)=>{const start=source.indexOf(a),end=source.indexOf(b,start);assert.ok(start>=0&&end>start);return source.slice(start,end);};
 (async()=>{
  const browser=await chromium.launch({headless:true,...(process.env.NPCORE_CHROMIUM_PATH?{executablePath:process.env.NPCORE_CHROMIUM_PATH}:{})});
@@ -61,6 +61,40 @@ const extract=(a,b)=>{const start=source.indexOf(a),end=source.indexOf(b,start);
   assert.equal(await page.locator('#sh-item-7').evaluate(el=>getComputedStyle(el).opacity),'1');
   assert.equal(await page.locator('#sh-item-7 .shop-text').evaluate(el=>getComputedStyle(el).textDecorationLine),'none');
   assert.equal(await page.locator('#sh-item-7 .sh-item-name').evaluate(el=>getComputedStyle(el).textDecorationLine),'line-through');
+  // A store visit is a separate, explicit mode, without reducing title width or hiding new products.
+  const start=workspace.indexOf('  const storeBusy = new Set()'),end=workspace.indexOf('  // Warn without merging quantities',start);
+  const cssLines=workspace.split('\n').filter(line=>line.includes("style.textContent += '.np-store-panel")||line.includes("style.textContent += '#npcore-miniapp body #shared-list.np-store-mode"));
+  await page.evaluate(({module,cssLines})=>{
+    const W=window.NPWorkspace={snapshot:()=>{},formOpened:()=>{document.getElementById('shared-list')._workspaceContext='shared-list:9';}};
+    window.eval('(function(){const W=NPWorkspace;'+module+'})()');
+    const style=document.createElement('style');document.head.append(style);
+    new Function('style',cssLines.join('\n'))(style);
+    document.body.dataset.npView='shared';
+    detail.items=[{id:7,text:'Огнетушитель',done:false,quantity:'1',unit:'шт',version:1,added_by:'Я'},
+     {id:8,text:'Куплено',done:true,quantity:'1',unit:'шт',version:1,done_by:'Я'},
+     {id:9,text:'Новый товар',done:false,quantity:'2',unit:'шт',version:1,added_by:'Другой'}];
+    detail.store_visits=[{uid:1,name:'Я',me:true,start_item_id:8,session_id:'a'.repeat(32),expires_at:Date.now()/1000+3600},
+      {uid:2,name:'<b>Мария</b>',me:false,expires_at:Date.now()/1000+3600}];
+    _shRenderList(document.getElementById('shared-list'),detail,null);
+  },{module:workspace.slice(start,end),cssLines});
+  assert.equal(await page.locator('#sh-item-8').count(),0);
+  assert.equal(await page.locator('#sh-item-9 .np-store-new-tag').count(),1);
+  assert.equal(await page.locator('#sh-item-7 .np-store-new-tag').count(),0);
+  assert.match(await page.locator('.np-store-panel').textContent(),/<b>Мария<\/b>/);
+  assert.equal(await page.locator('.np-store-panel b').count(),0);
+  assert.equal(await page.getByRole('button',{name:'Завершить покупки'}).count(),1);
+  for(const compact of [false,true])for(const width of [320,360,400,768]){
+    await page.evaluate(compact=>document.documentElement.classList.toggle('npcore-android-compact',compact),compact);
+    await page.setViewportSize({width,height:800});
+    const geo=await page.locator('#sh-item-7').evaluate(el=>({check:el.querySelector('.shop-check').getBoundingClientRect().toJSON(),
+      title:el.querySelector('.shop-text').getBoundingClientRect().toJSON(),row:el.getBoundingClientRect().toJSON(),
+      overflow:document.documentElement.scrollWidth>innerWidth+1}));
+    assert.ok(geo.check.width>=43&&geo.check.height>=43&&geo.title.width>geo.row.width*.55&&!geo.overflow,JSON.stringify(geo));
+    assert.equal(await page.locator('#sh-item-7 .sh-item-order').isVisible(),false);
+  }
+  await page.evaluate(()=>{detail.store_visits=[];_shRenderList(document.getElementById('shared-list'),detail,null);});
+  assert.equal(await page.locator('#sh-item-8').count(),1);
+  assert.equal(await page.getByRole('button',{name:'🛒 Я в магазине'}).count(),1);
   assert.equal(errors.length,0,errors.join('\n'));
   if(process.env.NPCORE_SHARED_SCREENSHOT)await page.screenshot({path:process.env.NPCORE_SHARED_SCREENSHOT,fullPage:false});
   console.log('SHARED_POLISH_BROWSER_PASS');
