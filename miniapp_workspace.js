@@ -393,6 +393,8 @@
       row.querySelector('[data-operation-summary]').textContent = operationSummary(op);
       row.querySelectorAll('[data-review]').forEach(node => { node.hidden = op.state !== 'review'; });
       const correct = row.querySelector('[data-correct]'); if (correct) correct.hidden = op.state !== 'error';
+      const duplicates = row.querySelector('[data-confirm-duplicates]');
+      if (duplicates) duplicates.hidden = op.state !== 'error' || !op.duplicateNames?.length;
       const retry = row.querySelector('[data-retry]');
       if (retry) { retry.disabled = sending.has(op.id); retry.textContent = retry.disabled ? 'Отправляю…' : 'Отправить сейчас'; }
     });
@@ -494,6 +496,8 @@
         window.NPRecords?.summaryDrop(); await del(op.id); deferred = true; W.refreshReadCache?.(op.path,op.body.type); return response; }
       op.state = response.status === 401 || response.status === 403 && response.headers.get('X-NPCore-Auth') === 'reopen' ? 'auth' : value.review || response.status === 409 ? 'review' : value.processing || response.status >= 500 || response.ok && value.ok !== false ? 'waiting' : 'error';
       op.error = value.error || value.detail || 'Проверить отправку'; op.attempts = (op.attempts || 0)+1;
+      op.duplicateNames = response.status===422 && Array.isArray(value.duplicate_names) &&
+        /^\/api\/shared\/\d+\/items$/.test(op.path) ? value.duplicate_names : [];
       return await updateOperation(op) ? response : cancelledResponse();
     } catch (e) {
       if (!owned()) throw e;
@@ -537,6 +541,11 @@
     if (navigator.onLine !== false) { try { response = await transmit(op); } catch (_) {} }
     const result = response && await response.clone().json().catch(() => ({}));
     const current = await operation(op.id);
+    // An online duplicate rejection made no writes. Keep the mounted draft,
+    // not a second failed operation; offline replays retain the queue entry.
+    if (!previous && current?.state==='error' && current.duplicateNames?.length &&
+        source?.id==='shared-list' && sourceContext && source._workspaceContext===sourceContext &&
+        JSON.stringify(fields(source))===sourceFields) await del(op.id);
     const uncertain = !result?.cancelled && (!response || current?.state !== 'error' && !(response.ok && result?.ok === true));
     if (uncertain) response = queued(op,current?.state || 'waiting');
     const value = await response.clone().json().catch(() => ({}));
@@ -846,7 +855,7 @@
         const body = Object.assign({},op.body,changes);
         if (changes.datetime !== undefined && changes.datetime !== op.body.datetime) delete body.at_ts;
         if (op.files) body.request_id = token;
-        next = Object.assign({},op,{id:prefix+'op:'+token,token,body,state:'waiting',error:''});
+        next = Object.assign({},op,{id:prefix+'op:'+token,token,body,state:'waiting',error:'',duplicateNames:[]});
         store.delete(id); store.put(next);
       };
     }).catch(e => { if (rejected) throw Error('Сначала проверить отправку. Нельзя создать второй запрос с неизвестным результатом'); throw e; });
@@ -941,6 +950,21 @@
         catch (e) { notify(e.message || 'Нет ответа сервера. Запись остаётся в очереди'); }
         finally { await badge(); if (retry.isConnected) { retry.disabled = false; retry.textContent = 'Отправить сейчас'; } }
       }); retry.dataset.retry = '1'; retry.disabled = sending.has(op.id); if (retry.disabled) retry.textContent = 'Отправляю…'; row.append(retry);
+      if (/^\/api\/shared\/\d+\/items$/.test(op.path)) {
+        const confirmDuplicates=button('Всё равно добавить',async()=>{
+          try {
+            const current=await operation(op.id);
+            if (!current || current.state!=='error' || !current.duplicateNames?.length || !owned()) return;
+            if (!window.confirm(current.error+'\n\nДобавить отдельные покупки?')) return;
+            await W.correctRejected(op.id,{confirmed_duplicates:[...new Set([
+              ...(current.body.confirmed_duplicates||[]),...current.duplicateNames])]});
+            await W.flush(); await W.showDrafts();
+          } catch(e) { notify(e.message || 'Не удалось сохранить подтверждение'); }
+        });
+        confirmDuplicates.dataset.confirmDuplicates='1';
+        confirmDuplicates.hidden=op.state!=='error'||!op.duplicateNames?.length;
+        row.append(confirmDuplicates);
+      }
       const correct = button('Исправить',async () => {
         try {
         const current = await operation(op.id); if (!current || current.state !== 'error' || !row.isConnected) return;
@@ -1158,6 +1182,30 @@
     if(!found)throw Error('Для просмотра сначала открыть этот раздел при связи');
     window._offlineBar?.(updated);return result;
   };
+  // Warn without merging quantities or deleting anything. Include only explicitly confirmed names.
+  W.confirmSharedDuplicates = function(body, listId) {
+    const detail = window._shCurrentDetail;
+    if (!detail || detail.id !== listId || detail.kind !== 'shop') return true;
+    const key = text => String(text).trim().replace(/\s+/g,' ').toLowerCase();
+    const seen = new Map(), duplicates = new Map();
+    for (const item of detail.items || []) {
+      if (item.done) continue;
+      const name = key(item.text);
+      const caption = item.text + (item.quantity && item.unit ? ' · '+item.quantity+' '+item.unit : '');
+      seen.set(name, caption);
+    }
+    for (const raw of String(body.text).split(/[,\n]/)) {
+      const text = raw.trim(), name = key(text);
+      if (!name) continue;
+      if (seen.has(name)) duplicates.set(name, seen.get(name));
+      else seen.set(name,text+' · повтор в новом вводе');
+    }
+    if (duplicates.size && !window.confirm('Похожие позиции уже есть:\n'+[...duplicates.values()].join('\n')+
+        '\n\nДобавить отдельные покупки'+(body.quantity&&body.unit?' · '+body.quantity+' '+body.unit+' на позицию':'')+'?')) return false;
+    body.confirmed_duplicates = [...duplicates.keys()];
+    return true;
+  };
+
   W.repeatPurchases = async function(listId) {
     const current = () => owned() && document.body.dataset.npView === 'shared' &&
       window._shCurrentDetail?.id === listId && window._shCurrentDetail.kind === 'shop' && window._shOpen === listId;
@@ -1197,13 +1245,21 @@
       const data=await response.json();if(!alive())return;
       if(!response.ok||!data.ok||!Array.isArray(data.items))throw Error(data.error||data.detail||'Не удалось загрузить покупки');
       status.textContent=data.items.length?'Выбери товар, проверь количество и нажми +. Уже открытые покупки скрыты.':'Нет предыдущих покупок для повторения.';
-      for(const item of data.items){
-        if(typeof item.text!=='string'||!item.text.trim())continue;
-        const row=document.createElement('div');row.className='workspace-card';
-        const title=document.createElement('p');title.textContent=item.text;
-        const caption=document.createElement('small');caption.textContent=item.quantity&&item.unit?
-          String(item.quantity).replace('.',',')+' '+item.unit:'Количество ранее не сохранялось';
-        row.append(title,caption,button('Повторить',()=>choose(item)));rows.append(row);
+      const frequent=data.items.filter(item=>Number.isSafeInteger(item.purchase_count)&&item.purchase_count>=2)
+        .sort((a,b)=>b.purchase_count-a.purchase_count).slice(0,5);
+      const recent=data.items.filter(item=>!frequent.includes(item));
+      for(const [label,items] of [['⭐ Рекомендуем повторить',frequent],['Недавние покупки',recent]]){
+        if(!items.length)continue;
+        const section=document.createElement('h3');section.textContent=label;rows.append(section);
+        for(const item of items){
+          if(typeof item.text!=='string'||!item.text.trim())continue;
+          const row=document.createElement('div');row.className='workspace-card';
+          const title=document.createElement('p');title.textContent=item.text;
+          const caption=document.createElement('small');caption.textContent=item.quantity&&item.unit?
+            String(item.quantity).replace('.',',')+' '+item.unit:'Количество ранее не сохранялось';
+          if(frequent.includes(item))caption.textContent+=' · покупок в истории: '+item.purchase_count;
+          row.append(title,caption,button('Повторить',()=>choose(item)));rows.append(row);
+        }
       }
     }catch(error){if(alive())status.textContent=error.message||'Нет связи. Повтори при подключении.';}
   };

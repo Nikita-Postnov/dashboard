@@ -2541,7 +2541,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=1bd56d19a9b4a31d" defer></script>
+<script src="/miniapp/records.js?v=285d0db4408c22ee" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2778,7 +2778,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:1bd56d19a9b4a31d71275fe6d2438f2b3b8de195c642241049ac4426c3e6e1eb -->
+<!-- WORKSPACE-ASSETS:285d0db4408c22ee77183c2171464e93930ca1b1005bea9a222bb54128efef26 -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -4033,11 +4033,11 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    reference: {url:'/miniapp/reference.js?v=1bd56d19a9b4a31d',tab:'help',label:'Команды и тестирование',exports:['help','qa']},
-    watch: {url:'/miniapp/watch.js?v=1bd56d19a9b4a31d',tab:'watch',label:'Слежение',exports:['watch']},
-    words: {url:'/miniapp/words.js?v=1bd56d19a9b4a31d',tab:'words',label:'Словарь',exports:['words']},
-    storage: {url:'/miniapp/storage-tools.js?v=1bd56d19a9b4a31d',tab:'storage',label:'Хранилище',exports:['storage']},
-    vault: {url:'/miniapp/vault-tools.js?v=1bd56d19a9b4a31d',tab:'vault',label:'Пароли',
+    reference: {url:'/miniapp/reference.js?v=285d0db4408c22ee',tab:'help',label:'Команды и тестирование',exports:['help','qa']},
+    watch: {url:'/miniapp/watch.js?v=285d0db4408c22ee',tab:'watch',label:'Слежение',exports:['watch']},
+    words: {url:'/miniapp/words.js?v=285d0db4408c22ee',tab:'words',label:'Словарь',exports:['words']},
+    storage: {url:'/miniapp/storage-tools.js?v=285d0db4408c22ee',tab:'storage',label:'Хранилище',exports:['storage']},
+    vault: {url:'/miniapp/vault-tools.js?v=285d0db4408c22ee',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry, target) {
@@ -7946,12 +7946,13 @@ window.shAdd = async function () {
   if (window.NPSharedImages && !window.NPSharedImages.beforeCreate(listId,v)) return;
   var body={text:v},quantity=document.getElementById('sh-add-quantity'),unit=document.getElementById('sh-add-unit'),custom=document.getElementById('sh-add-unit-custom');
   if(quantity){try{body.quantity=shQuantityValue(quantity.value);body.unit=shQuantityUnit(unit,custom);}catch(error){toast(error.message);return;}}
+  if(window.NPWorkspace?.confirmSharedDuplicates&&!NPWorkspace.confirmSharedDuplicates(body,listId))return;
   var originalQuantity=quantity?.value,originalUnit=unit?.value,originalCustom=custom?.value;
   var controls=[inp.parentElement?.querySelector('.sh-add-submit'),document.getElementById('sh-add-photo'),document.getElementById('sh-add-photo-clear')].filter(Boolean);
   _shAddBusy.add(listId);controls.forEach(button=>button.disabled=true);
   try{
     var d = await _shPost('/api/shared/' + listId + '/items', 'POST', body);
-    if (!d) return;
+    if (!d) {if(body.confirmed_duplicates&&_shOpen===listId)await _shLoadList(true);return;}
     if(inp.value.trim()===v){inp.value='';if(quantity&&quantity.value===originalQuantity&&unit.value===originalUnit&&custom.value===originalCustom){quantity.value='1';unit.value='шт';custom.value='';custom.hidden=true;}}
     if (d.queued) {
       window.NPSharedImages?.queuedNewPhoto(listId);
@@ -22771,7 +22772,7 @@ window.loadDev = async function _devLazy () {
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
 })();
 </script>
-<script src="/miniapp/performance.js?v=1bd56d19a9b4a31d" defer></script>
+<script src="/miniapp/performance.js?v=285d0db4408c22ee" defer></script>
 <script src="/miniapp/record-edit.js" defer></script>
 <script src="/miniapp/resilience.js" defer></script>
 <script src="/miniapp/overview.js?v=20261225-inbox" defer></script>

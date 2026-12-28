@@ -413,3 +413,58 @@ def test_dayplans_navigation_and_reminder_lifecycle_wiring():
     assert 'await asyncio.to_thread(env[\'_todo_sync_reminder\'], uid, saved)' in queue
     assert '"/api/todo_done/{todo_id}"' in server
     assert "deadline_at:deadline" in script and "expected_plan" in script
+
+
+def test_claim_shared_item_is_atomic_and_uses_authenticated_actor(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+    from miniapp_productivity import register
+    from qa_bot_snapshot import shared_core as core
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "shared.db")
+    monkeypatch.setattr(core, "USERS_PATH", tmp_path / "users.json")
+    core.USERS_PATH.write_text('{"10":{"name":"Первый"},"20":{"name":"Второй"},"30":{"name":"Чужой"}}')
+    core.init_db()
+    lid = core.create_list(10, "Покупки")
+    core.invite(lid, 10, 20)
+    core.respond_invite(lid, 20, True)
+    iid = core.add_items(lid, 10, ["Хлеб"])[0]
+    st = Store(core.DB_PATH, {})
+    st.connect().close()
+    before = core.list_rev(lid, 10)
+    def take(user):
+        try:
+            st.claim(user, lid, iid, core)
+            return user
+        except Conflict:
+            return None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(take, [10, 20]))
+    winner, = [u for u in outcomes if u]
+    assert outcomes.count(None) == 1
+    assert core.list_rev(lid, 10) == before + 1
+    assert st.assignments(10, lid, core)["items"][0]["assigned_uid"] == winner
+    st.claim(winner, lid, iid, core)
+    assert core.list_rev(lid, 10) == before + 1
+
+    app = FastAPI()
+    @app.middleware("http")
+    async def signed(request: Request, call_next):
+        request.state.uid = int(request.headers.get("X-Test-Uid", "0"))
+        return await call_next(request)
+    register(app, {"DB_PATH": str(core.DB_PATH), "_shared": lambda: core,
+                   "_gate_uid_ok": lambda uid: uid in (10, 20, 30)})
+    with TestClient(app) as client:
+        route = "/api/productivity/assignments/claim"
+        body = {"list_id": lid, "item_id": iid, "assigned_uid": 30}
+        loser = 20 if winner == 10 else 10
+        assert client.post(route, json=body, headers={"X-Test-Uid": str(loser)}).status_code == 409
+        assert client.post(route, json=body, headers={"X-Test-Uid": "30"}).status_code == 403
+        assert client.post(route, json=body).status_code == 403
+        core.set_done(iid, 10, True)
+        assert client.post(route, json=body, headers={"X-Test-Uid": str(winner)}).status_code == 409
+        new = core.add_items(lid, 10, ["Сыр"])[0]
+        assert client.post(route, json=dict(body, item_id=new), headers={"X-Test-Uid": "10"}).json()["ok"]
+        assignees = {x["id"]: x["assigned_uid"] for x in st.assignments(10, lid, core)["items"]}
+        assert assignees[new] == 10
+        assert client.post(route, json=dict(body, item_id=99999), headers={"X-Test-Uid": "10"}).status_code == 404

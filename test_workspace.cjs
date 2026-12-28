@@ -3200,3 +3200,47 @@ test('same-window account change blocks stale mutations instead of bypassing que
    assert.equal(f.server.requests.slice(before).filter(([path,method])=>path==='/api/notes'&&method==='POST'||path==='/api/workspace/create').length,0);
  }finally{f.w.Telegram.WebApp.initDataUnsafe.user.id=507121583;await f.close();}
 });
+
+test('offline shared duplicate rejection never silently resends and can be confirmed with a new receipt',async()=>{
+ const server=state(),requests=[];let writes=0,confirmations=0;
+ server.workspaceTransport=opt=>{
+  const envelope=JSON.parse(opt.body);requests.push(envelope);
+  return envelope.body.confirmed_duplicates.includes('Молоко')
+    ? (writes++,new Response(JSON.stringify({ok:true,ids:[7]}),{status:200}))
+    : new Response(JSON.stringify({ok:false,duplicate_names:['Молоко'],error:'Уже есть в списке: Молоко'}),{status:422});
+ };
+ const f=await fixture({server,offline:true});try{
+  const path='/api/shared/9/items',body={text:'Молоко',quantity:'1',unit:'л',confirmed_duplicates:[]};
+  const saved=await post(f,path,body);assert.equal(saved.status,202);
+  await f.W.showDrafts();const row=f.w.document.querySelector('[data-operation-id]');
+  f.w.navigator.onLine=true;await f.W.flush();
+  assert.equal(writes,0);assert.equal((await f.W.operations())[0].state,'error');
+  const confirm=row.querySelector('[data-confirm-duplicates]');assert.equal(confirm.hidden,false);
+  await f.W.flush();assert.equal(requests.length,1);
+  f.w.confirm=()=>{confirmations++;return false;};await confirm.onclick();
+  assert.equal(requests.length,1);
+  f.w.confirm=()=>{confirmations++;return true;};await confirm.onclick();
+  assert.equal(writes,1);assert.equal(requests.length,2);assert.equal(confirmations,2);
+  assert.notEqual(requests[0].request_id,requests[1].request_id);
+  assert.deepEqual(requests[1].body.confirmed_duplicates,['Молоко']);
+  assert.equal((await f.W.operations()).length,0);
+ }finally{await f.close();}
+});
+
+test('online duplicate race leaves the shopping draft and no phantom queued operation',async()=>{
+ const server=state(),requests=[];
+ server.workspaceTransport=opt=>{
+  requests.push(JSON.parse(opt.body));
+  return new Response(JSON.stringify({ok:false,duplicate_names:['Молоко'],error:'Уже есть в списке: Молоко'}),{status:422});
+ };
+ const f=await fixture({server});try{
+   f.w.showTab('shared');await f.w.shOpen(9);
+   f.type('sh-add-in','Молоко');
+   await f.w.shAdd();
+   assert.equal(requests.length,1);
+   assert.deepEqual(requests[0].body.confirmed_duplicates,[]);
+   assert.equal(f.$('sh-add-in').value,'Молоко');
+   assert.equal((await f.W.operations()).length,0);
+   assert.ok(f.toasts.some(x=>x.includes('Уже есть в списке')));
+ }finally{await f.close();}
+});

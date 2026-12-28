@@ -607,6 +607,37 @@ class Store:
                         "updated_ts=excluded.updated_ts",
                         (list_id, item_id, assignee, due_on, uid, int(time.time())))
 
+    def claim(self, uid, list_id, item_id, core):
+        """Take only a still-open, unassigned item; use the authenticated actor."""
+        positive_id(list_id, "списка")
+        positive_id(item_id, "пункта")
+        # Store and shared_core use the same reminders database.
+        with closing(self.connect()) as c, c:
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                core._require(c, list_id, uid)
+            except core.AccessDenied as exc:
+                raise HTTPException(403, "Нет доступа к общему списку") from exc
+            item = c.execute("SELECT done FROM shared_items WHERE list_id=? AND id=?",
+                             (list_id, item_id)).fetchone()
+            if item is None:
+                raise LookupError("Пункт не найден")
+            if item["done"]:
+                raise Conflict("Пункт уже выполнен")
+            old = c.execute("SELECT a.assigned_uid, m.status FROM np_shared_assignments a "
+                            "LEFT JOIN shared_members m ON a.list_id=m.list_id AND a.assigned_uid=m.uid "
+                            "WHERE a.list_id=? AND a.item_id=?", (list_id, item_id)).fetchone()
+            if old and old["status"] == "active":
+                if old["assigned_uid"] == uid:
+                    return
+                raise Conflict("Другой участник уже занимается этим пунктом")
+            c.execute("INSERT INTO np_shared_assignments "
+                      "(list_id,item_id,assigned_uid,due_on,actor_uid,updated_ts) VALUES(?,?,?,NULL,?,?) "
+                      "ON CONFLICT(list_id,item_id) DO UPDATE SET assigned_uid=excluded.assigned_uid,"
+                      "due_on=NULL,actor_uid=excluded.actor_uid,updated_ts=excluded.updated_ts",
+                      (list_id, item_id, uid, uid, int(time.time())))
+            core._bump(c, list_id)
+
     def plan(self, uid, day):
         """Backward-compatible list of suggested tasks."""
         return self.plan_overview(uid, day)["items"]
@@ -955,6 +986,15 @@ def register(app, env):
                          body.get("assigned_uid"), body.get("due_on"), env["_shared"]())
             return {"ok": True}
         except (ValueError, LookupError) as exc:
+            return fail(exc)
+
+    @app.post("/api/productivity/assignments/claim")
+    async def assignment_claim(request: Request, body: dict):
+        user = uid(request)
+        try:
+            await asyncio.to_thread(store.claim, user, body.get("list_id"), body.get("item_id"), env["_shared"]())
+            return {"ok": True}
+        except (ValueError, LookupError, Conflict) as exc:
             return fail(exc)
 
     @app.get("/api/productivity/plan")

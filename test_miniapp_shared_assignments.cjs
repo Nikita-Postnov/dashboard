@@ -122,6 +122,12 @@ function setup(options={}) {
         members:[{uid:100,name:'Мария',me:false},{uid:200,name:'Никита',me:true}],
         items:[{id:19,text:'Купить молоко',done:false,assigned_uid:assigned.uid,due_on:assigned.due}]
       })};
+    if (url==='/api/productivity/assignments/claim' && method==='POST') {
+      assert.deepEqual(JSON.parse(init.body),{list_id:81,item_id:19});
+      if(assigned.uid && assigned.uid!==200)return {ok:false,json:async()=>({ok:false,error:'Уже назначен'})};
+      assigned.uid=200;
+      return {ok:true,json:async()=>({ok:true})};
+    }
     if (url==='/api/productivity/assignments' && method==='PUT') {
       assert.equal(init.headers['Content-Type'],'application/json');
       assigned.uid=init.body?JSON.parse(init.body).assigned_uid:null;
@@ -233,4 +239,29 @@ test('failed request shows retry banner without repeated network requests',async
   await ui.flush();
   assert.equal(ui.box.querySelector('#np-sh-assignment-error'),null);
   assert.ok(ui.getBar());
+});
+
+
+test('claim takes the free item once and hides after server acknowledgement',async()=>{
+  const ui=setup();
+  await ui.flush();
+  const claim=ui.getBar().querySelector('.np-sh-assignment-claim');
+  assert.equal(claim.hidden,false);
+  await claim.click();await ui.flush();
+  assert.equal(ui.assigned.uid,200);
+  assert.equal(claim.hidden,true);
+  assert.match(ui.getBar().querySelector('.np-sh-assignment-summary').textContent,/Никита/);
+  await claim.click();
+  assert.equal(ui.requests.filter(r=>r.method==='POST').length,1);
+});
+test('already reserved or stale context never sends claim',async()=>{
+  const ui=setup({assignee:100});
+  await ui.flush();
+  const claim=ui.getBar().querySelector('.np-sh-assignment-claim');
+  assert.equal(claim.hidden,true);
+  await claim.click();
+  assert.equal(ui.requests.filter(r=>r.method==='POST').length,0);
+  ui.setTab('today');
+  await claim.click();
+  assert.equal(ui.requests.filter(r=>r.method==='POST').length,0);
 });

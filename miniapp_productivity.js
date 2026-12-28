@@ -734,6 +734,23 @@
     bar.appendChild(editor);
   }
 
+  async function claimShared(ctx, bar, button) {
+    const current = sharedContext();
+    const item = bar._npAssignmentItem;
+    const local = current?.detail.items?.find(row=>Number(row.id)===Number(item?.id));
+    if (!current || current.signature !== ctx.signature || !item || item.done ||
+        item.pending_sync || local?.done || local?.pending_sync || item.assigned_uid != null || button.disabled) return;
+    button.disabled = true;
+    try {
+      await call('/api/productivity/assignments/claim','POST',{list_id:ctx.id,item_id:item.id});
+    } catch (error) {
+      if (sharedContext()?.signature === ctx.signature) window.toast?.(error.message || 'Не удалось назначить себя');
+    } finally {
+      if (sharedContext()?.signature === ctx.signature) api.refreshSharedAssignments();
+      button.disabled = false;
+    }
+  }
+
   function renderSharedAssignments(ctx) {
     if (!sharedData || Number(sharedData.id)!==ctx.id) return;
     ctx.box.querySelector('#np-sh-assignment-error')?.remove();
@@ -763,11 +780,19 @@
           }
         });
         toggle.dataset.npAssignmentToggle = '';
-        bar.append(summary,toggle);
+        const claim = assignButton('Я занимаюсь этим',()=>claimShared(bar._npAssignmentContext,bar,claim),true);
+        claim.className += ' np-sh-assignment-claim';
+        bar.append(summary,claim,toggle);
         entry.appendChild(bar);
       }
       bar._npAssignmentItem = item;
       bar._npAssignmentMembers = members;
+      bar._npAssignmentContext = ctx;
+      const claim = bar.querySelector('.np-sh-assignment-claim');
+      const local = ctx.detail.items?.find(row=>Number(row.id)===id);
+      claim.hidden = !!item.done || !!item.pending_sync || !!local?.done || !!local?.pending_sync ||
+        item.assigned_uid != null || !members.some(m=>m.me);
+
       const summary = bar.querySelector('.np-sh-assignment-summary');
       const title = assignedTitle(item,members);
       if (summary.textContent !== title) summary.textContent = title;
@@ -993,6 +1018,8 @@
     'min-height:34px;padding:6px 10px;background:var(--bg);color:var(--text);',
     'border:1px solid var(--border);border-radius:8px}',
     '.np-sh-assignment-button.primary{background:var(--btn);color:var(--btn-text)}',
+    '.np-sh-assignment-claim{min-height:44px;max-width:100%;white-space:normal}',
+    '.np-sh-assignment-claim[hidden]{display:none!important}',
     '.np-sh-assignment-editor{display:flex;flex-wrap:wrap;gap:8px;',
     'width:100%;align-items:end;padding:6px 0 0}',
     '.np-sh-assignment-editor .np-productivity-field{display:flex;flex:1 1 140px;',
