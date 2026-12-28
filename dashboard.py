@@ -4242,6 +4242,21 @@ async def api_shared_personal_reminders(list_id: int, request: Request = None):
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
+@app.post("/api/shared/{list_id}/store-visit")
+async def api_shared_store_visit(list_id: int, body: dict, request: Request = None):
+    uid = _shared_uid(request)
+    core = _shared()
+    if body.get("action") == "start":
+        ok, result = await _shared_call(core.store_visit_start, list_id, uid, body.get("request_id"))
+    elif body.get("action") == "finish":
+        ok, result = await _shared_call(core.store_visit_finish, list_id, uid, body.get("session_id"))
+    else:
+        return JSONResponse({"ok": False, "error": "Выбери действие"}, status_code=422)
+    return JSONResponse({"ok": True, **result} if ok else result,
+                        status_code=200 if ok else 409 if result.get("conflict") else 422,
+                        headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/shared/{list_id}/remind-all")
 async def api_shared_remind_all(list_id: int, body: dict, request: Request = None):
     uid = _shared_uid(request)

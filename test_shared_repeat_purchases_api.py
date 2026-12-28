@@ -48,3 +48,28 @@ def test_duplicate_rejection_is_a_durable_receipt_without_writes(cl):
     approved["request_id"] = "guarded-duplicate-0002"
     assert cl(M, "POST", "/api/workspace/create", approved)[1]["ok"]
     assert len(cl(M, "GET", f"/api/shared/{lid}")[1]["items"]) == 2
+
+
+def test_store_visit_exact_actor_revision_and_new_products(cl):
+    lid = _setup(cl)
+    item=cl(O,"POST",f"/api/shared/{lid}/items",{"text":"Хлеб"})[1]["ids"][0]
+    path=f"/api/shared/{lid}/store-visit"
+    initial=cl(M,"GET",f"/api/shared/{lid}")[1]["rev"]
+    body={"action":"start","request_id":"a"*32,"uid":O}
+    assert cl(X,"POST",path,body)[0]==403
+    assert cl(None,"POST",path,body)[0]==403
+    assert cl(M,"POST",path,body)==(200,{"ok":True,"active":True,"changed":True,"recipients":1})
+    other=cl(O,"GET",f"/api/shared/{lid}?rev={initial}")[1]
+    assert other["rev"] == initial+1 and not other.get("unchanged")
+    assert other["store_visits"][0]["uid"]==M and "session_id" not in other["store_visits"][0]
+    own=cl(M,"GET",f"/api/shared/{lid}")[1]["store_visits"][0]
+    assert own["me"] and own["start_item_id"]==item and own["session_id"]=="a"*32
+    new=cl(O,"POST",f"/api/shared/{lid}/items",{"text":"Молоко"})[1]["ids"][0]
+    assert new>own["start_item_id"]
+    assert cl(M,"POST",path,body)[1]["changed"] is False
+    finish={"action":"finish","session_id":own["session_id"]}
+    assert cl(O,"POST",path,finish)[0]==409
+    assert cl(M,"POST",path,finish)[1]["active"] is False
+    assert cl(M,"GET",f"/api/shared/{lid}")[1]["store_visits"]==[]
+    assert len(cl(M,"GET",f"/api/shared/{lid}")[1]["items"])==2
+    assert cl(M,"POST",path,body)[1]["active"] is False
