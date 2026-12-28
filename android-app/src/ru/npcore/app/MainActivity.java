@@ -92,6 +92,37 @@ public final class MainActivity extends Activity {
         try{android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);if(cm!=null)cm.unregisterNetworkCallback(offlineNetwork);}catch(RuntimeException ignored){}
         offlineNetwork=null;
     }
+    private final WorkoutFocus workoutFocus = new WorkoutFocus();
+    private final class WorkoutFocus {
+        private android.media.AudioFocusRequest current;
+        private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+        private final Runnable timeout = this::release;
+        void release() {
+            handler.removeCallbacks(timeout);
+            android.media.AudioFocusRequest old = current;
+            current = null;
+            if (old != null) {
+                try { getSystemService(android.media.AudioManager.class).abandonAudioFocusRequest(old); }
+                catch (RuntimeException ignored) {}
+            }
+        }
+        boolean begin() {
+            release();
+            try {
+                android.media.AudioAttributes attrs = new android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build();
+                android.media.AudioFocusRequest req = new android.media.AudioFocusRequest.Builder(
+                    android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(attrs).build();
+                if (getSystemService(android.media.AudioManager.class).requestAudioFocus(req)
+                    != android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false;
+                current = req;
+                handler.postDelayed(timeout,12000);
+                return true;
+            } catch (RuntimeException ignored) { release(); return false; }
+        }
+    }
     private boolean quickReady(WebView view) { return quickResumed && view!=null && view==web && !privacyBlocked() && workspaceReady && trustedWorkspace(view,view.getUrl()) && token!=null && !vaultVisible; }
     private void pumpQuick() { if(nativeIntake!=null && web!=null)nativeIntake.pump(web); }
     private void acceptQuick(Intent intent) { if(nativeIntake!=null&&token!=null)nativeIntake.receive(intent); setIntent(new Intent(this,MainActivity.class)); }
@@ -745,6 +776,7 @@ public final class MainActivity extends Activity {
                 return true;
             }
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+        workoutFocus.release();
                 if(view==web)clearChatRecorder();
                 if(view!=web)return;
                 if(nativeIntake!=null)nativeIntake.cancel();
@@ -762,7 +794,8 @@ public final class MainActivity extends Activity {
                 if(view!=web)return;
                 workspaceReady = trusted(url);
                 if(trustedWorkspace(view,url)){
-                    captureReady=true;
+                    view.evaluateJavascript("window.npWorkoutFocusV1=true",null);
+                     captureReady=true;
                     String restore=captureRestoreTab;
                     captureRestoreTab=null;
                     String script="";
@@ -790,7 +823,14 @@ public final class MainActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onJsPrompt(WebView view,String url,String message,String value,JsPromptResult result){
                 if(privacyBlocked()){result.cancel();return true;}
-                if("NPCore:privacy:v1".equals(message)){
+                if("NPCore:workoutFocus:v1".equals(message)){
+                     if(!quickReady(view)||!trustedWorkspace(view,url)){result.cancel();return true;}
+                     if("end".equals(value)){workoutFocus.release();result.confirm("ok");}
+                     else if("begin".equals(value))result.confirm(workoutFocus.begin()?"ok":"denied");
+                     else result.cancel();
+                     return true;
+                 }
+                 if("NPCore:privacy:v1".equals(message)){
                     if(nativePrivacy==null||token==null||!trustedWorkspace(view,url)||!"settings".equals(value)){result.cancel();return true;}
                     result.confirm("ok");view.post(()->{if(!privacyBlocked()&&trustedWorkspace(view,url))nativePrivacy.showSettings();});return true;
                 }
@@ -1269,6 +1309,7 @@ public final class MainActivity extends Activity {
         TodayWidget.refresh(this);
     }
     @Override protected void onPause() {
+        workoutFocus.release();
         clearChatRecorder();
         quickResumed=false;
         if(web!=null&&trustedWorkspace(web,web.getUrl()))web.evaluateJavascript("if(window.NPCoreTelegramSuspendRecording)window.NPCoreTelegramSuspendRecording()",null);
@@ -1287,6 +1328,7 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy() {
+        workoutFocus.release();
         clearChatRecorder();
         if(offlineEditForm!=null)offlineEditForm.dismiss();
         stopOfflineNetwork();queueRefresh=null;
