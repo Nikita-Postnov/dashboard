@@ -741,6 +741,15 @@ class Store:
 def register(app, env):
     store = Store(env["DB_PATH"], env)
 
+    @app.get("/miniapp/workout.js")
+    async def workout_script(request: Request):
+        from pathlib import Path
+        path = Path(__file__).resolve().parent / "miniapp_modules" / "workout.js"
+        return env["_app_html_response"](
+            request, str(path), media_type="application/javascript; charset=utf-8",
+            cache="no-cache",
+        )
+
     def uid(request):
         value = getattr(request.state, "uid", None)
         if type(value) is not int or value <= 0 or not env["_gate_uid_ok"](value):
