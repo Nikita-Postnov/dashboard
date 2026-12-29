@@ -196,13 +196,37 @@ window.fetch=async (input,opt={})=>{
   await page.evaluate(async()=>{window.__workout.items.push({t:'Пресс',d:false});await loadChecks('sport','checks-list')});
   if(!(await page.locator('#checks-list .npw-groups').evaluate(e=>e.open)))await page.locator('#checks-list .npw-groups summary').click();
   await page.getByRole('button',{name:'Объединить упражнения',exact:true}).click();
-  await page.locator('.npwg-choice input').first().check();
-  await page.locator('.npwg-choice input').last().check();
+  assert.ok(await page.locator('.npw-group-dialog textarea').isHidden());
+  await page.getByRole('button',{name:'Отмена',exact:true}).click();
+  await page.getByRole('button',{name:'Новый суперсет',exact:true}).click();
+  assert.ok(await page.getByText('Выбрать готовые упражнения', {exact:true}).isVisible());
+  assert.equal(await page.locator('.npwg-choice input:disabled').count(),1);
+  await page.locator('.npwg-choice input:enabled').first().check();
+  await page.locator('.npwg-choice input:enabled').last().check();
+  for(const width of [320,360,400]){
+   await page.setViewportSize({width,height:800});
+   assert.ok(await page.locator('.npw-group-dialog').evaluate(e=>e.scrollWidth<=e.clientWidth+2));
+  }
   await page.locator('.npwg-rounds').fill('3');
   page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:'Сохранить',exact:true}).click();
   await page.waitForFunction(()=>window._checksCache[0].items.length===3&&window._checksCache[0].items[1].superset?.rounds===3);
   assert.deepEqual(await page.evaluate(()=>window._checksCache[0].items[1].s.map(x=>x.t)),['Планка','Пресс']);
+  // The same new-group form accepts a selected source plus a new exercise.
+  await page.evaluate(async()=>{window.__workout.items.push({t:'Тяга',d:false,s:[{t:'12',d:false},{t:'12',d:false}]});await loadChecks('sport','checks-list')});
+  if(!(await page.locator('#checks-list .npw-groups').evaluate(e=>e.open)))await page.locator('#checks-list .npw-groups summary').click();
+  await page.getByRole('button',{name:'Новый суперсет',exact:true}).click();
+  await page.locator('.npwg-choice input:enabled').check();
+  assert.equal(await page.locator('.npwg-rounds').inputValue(),'2');
+  await page.locator('.npw-group-dialog textarea').fill('Наклоны — 10');
+  page.once('dialog',dialog=>dialog.dismiss());
+  await page.getByRole('button',{name:'Сохранить',exact:true}).click();
+  assert.ok(await page.locator('.npw-group-dialog').isVisible());
+  assert.equal(await page.evaluate(()=>window._checksCache[0].items.at(-1).t),'Тяга');
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Сохранить',exact:true}).click();
+  await page.waitForFunction(()=>window._checksCache[0].items.at(-1).superset?.rounds===2);
+  assert.deepEqual(await page.evaluate(()=>window._checksCache[0].items.at(-1).s.map(x=>x.t)),['Тяга — 12','Наклоны — 10']);
   assert.deepEqual(errors,[]);
   console.log('WEEKLY_WORKOUT_SUPERSET_BROWSER_OK');
  }finally{await browser.close()}
