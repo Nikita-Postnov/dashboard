@@ -75,7 +75,11 @@ test('all inline scripts remain valid and new tab joins help, switching and swip
   scripts.forEach((match, index) => new vm.Script(match[2], { filename: 'miniapp-' + index + '.js' }));
   assert.match(html, /data-tab="translator" onclick="showTab\('translator'\)"/);
   assert.match(html, /else if \(tab === 'translator'\) loadTranslator\(\)/);
-  assert.match(html, /\['translator', '🌐 Переводчик'/);
+  const reference = fs.readFileSync(path.join(__dirname, 'miniapp_reference.js'), 'utf8');
+  const guide = JSON.parse(reference.match(/const GUIDE = (\[[\s\S]*?\n\]);/)[1]);
+  const article = guide.find(row => row.tab === 'translator');
+  assert.equal(article?.title, '🌐 Переводчик');
+  assert.ok(article.topics.length && article.images.length);
   assert.doesNotMatch(html, /const _SWIPE_TABS =/);
   assert.match(html, /document\.addEventListener\('touchstart'/);
   assert.match(source, /textarea id="translator-output" dir="auto" readonly/);

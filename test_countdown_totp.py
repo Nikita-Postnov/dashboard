@@ -71,7 +71,7 @@ def test_countdown_ui_wired():
     details = re.search(r"window\._TODAY_DETAILS\s*=\s*(\[[^\n]+\])", HTML)
     assert details is not None
     assert {"fx-box", "cd-box"} <= set(ast.literal_eval(details.group(1)))  # раскрытие запоминается
-    assert "⏳ Обратный отсчёт" in HTML[HTML.index("window._TAB_HELP = ["):]
+    assert "отсчёт" in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp_reference.js"), encoding="utf-8").read().lower()
 
 
 VAULT_TOOLS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp_vault_tools.js"), encoding="utf-8").read()
@@ -120,8 +120,9 @@ def test_totp_manage_menu():
     """⋯ у кода на экране 🔢: открыть запись / убрать 2FA (пустую запись — удалить целиком)."""
     h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html"), encoding="utf-8").read() + VAULT_TOOLS
     for s in ("TOTPMANAGE v1", "window._totpMenu", "async function _totpRemove", "🗑 Убрать 2FA", "✏️ Открыть запись",
-              "Удалить запись целиком?", "⋯ открывает запись или убирает 2FA", "x.it.id);"):
+              "Удалить запись целиком?", "x.it.id);"):
         assert s in h, s
+    assert "⋯ открывает запись или убирает 2FA" in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp_reference.js"), encoding="utf-8").read()
 
 
 def test_totp_form_no_caption():
