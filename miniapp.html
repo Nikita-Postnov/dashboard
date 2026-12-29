@@ -2871,8 +2871,9 @@ html#npcore-miniapp.np-first-frame-pending body {
 </script>
 <noscript><style>html#npcore-miniapp.np-first-frame-pending body{visibility:visible!important}</style></noscript>
 <style id="npcore-nav-first-paint">
-/* Hide tab grid before deferred JavaScript mounts the two-button toolbar. */
-html#npcore-miniapp body.np-next-compact:not(.np-next-nav-open) .tabs {
+/* Until a working toolbar is mounted, the original tabs are the fallback.
+   First-frame CSS already hides the page while deferred scripts initialize. */
+html#npcore-miniapp body.np-next-compact:not(.np-next-nav-open) #np-next-toolbar ~ .tabs {
   display: none !important;
 }
 </style>

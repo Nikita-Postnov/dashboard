@@ -59,10 +59,10 @@ test('unified navigation stays in document flow below the Telegram safe inset', 
 });
 
 
-test('tabs are hidden at first paint on every screen size', () => {
+test('tabs collapse only after the toolbar is mounted', () => {
   const head = html.slice(0,html.indexOf('</head>'));
   assert.match(head,/<style id="npcore-nav-first-paint">/);
-  assert.match(head,/body\.np-next-compact:not\(\.np-next-nav-open\) \.tabs\s*\{\s*display:\s*none\s*!important/);
+  assert.match(head,/body\.np-next-compact:not\(\.np-next-nav-open\) #np-next-toolbar ~ \.tabs\s*\{\s*display:\s*none\s*!important/);
   assert.match(html,/<body class="np-next-compact">/);
   assert.ok(html.indexOf('npcore-nav-first-paint') < html.indexOf('<div class="tabs">'));
 });
