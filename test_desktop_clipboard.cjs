@@ -5,7 +5,9 @@ const test = require('node:test');
 const vm = require('node:vm');
 const html = fs.readFileSync(path.join(__dirname, 'miniapp.html'), 'utf8');
 const start = html.indexOf('// ─────── UXPACK v1: своё меню');
-const source = html.slice(start, html.indexOf('// ─────── UXPACK v1: «📚 Словарь»', start));
+const end = html.indexOf('// Own-word editor and offline draft restoration', start);
+assert.ok(start >= 0 && end > start);
+const source = html.slice(start, end);
 function fixture({platform = 'tdesktop', clipboard = {}, command = () => false, storage = new Map(), uid = 111} = {}) {
   const listeners = {}, toasts = [], commands = [], nodes = [];
   function element(tag) {

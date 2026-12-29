@@ -3280,3 +3280,43 @@ test('manual store visit uses authenticated online request once, preserves draft
    assert.equal((await f.W.operations()).length,0);
  }finally{await f.close();}
 });
+
+test('stalled shared GET releases the read slot, uses cached records and then recovers',async()=>{
+ const server=state();server.notes=[{id:1,text:'Сохранённая копия',user_id:507121583}];
+ const f=await fixture({server});const old=f.w.fetch,oldTimer=f.w.setTimeout;
+ try{
+  await f.W.readJson('/api/notes');
+  f.w.setTimeout=(fn,ms,...rest)=>oldTimer.call(f.w,fn,ms===12000?25:ms,...rest);
+  let calls=0;
+  f.w.fetch=(path,opt)=>{
+   if(path!=='/api/notes')return old(path,opt);
+   calls++;
+   return new Promise((resolve,reject)=>{
+    assert.ok(opt.signal);
+    opt.signal.addEventListener('abort',()=>reject(Error('timed out')),{once:true});
+   });
+  };
+  const [a,b]=await Promise.all([f.W.readJson('/api/notes'),f.W.readJson('/api/notes')]);
+  assert.equal(calls,1);assert.equal(a[0].text,'Сохранённая копия');assert.deepEqual(a,b);
+  f.w.fetch=old;server.notes[0].text='Свежая копия';
+  assert.equal((await f.W.readJson('/api/notes'))[0].text,'Свежая копия');
+ }finally{f.w.fetch=old;f.w.setTimeout=oldTimer;await f.close();}
+});
+
+test('first shopping load failure offers a working retry and preserves existing input on subsequent failure',async()=>{
+ const f=await fixture();const old=f.w.fetch;
+ try{
+  await f.W.clearReadCache();
+  f.w.fetch=(path,opt)=>path==='/api/shop'?Promise.reject(Error('offline')):old(path,opt);
+  f.w.showTab('shop');await f.w.loadShop();
+  const box=f.$('shop-list');
+  assert.match(box.textContent,/Ошибка загрузки/);
+  assert.equal(box.querySelector('.loading'),null);
+  const retry=box.querySelector('button');assert.equal(retry.textContent,'Повторить');
+  f.w.fetch=old;retry.click();await waitFor(()=>f.$('shop-in'),'Retry did not render the shopping list');
+  f.type('shop-in','Не потерять текст');
+  await f.W.clearReadCache();
+  f.w.fetch=(path,opt)=>path==='/api/shop'?Promise.reject(Error('offline')):old(path,opt);
+  await f.w.loadShop();assert.equal(f.$('shop-in').value,'Не потерять текст');
+ }finally{f.w.fetch=old;await f.close();}
+});

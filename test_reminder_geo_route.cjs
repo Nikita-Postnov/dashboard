@@ -16,7 +16,9 @@ test('геонапоминание направляется прямо в API',(
 
   assert.match(branch,/nativeFetch\(input,options\)/);
   assert.doesNotMatch(branch,/enqueue\(/);
-  assert.match(branch,/W\.clearContext\(root\.id\)/);
+  assert.match(branch,/clearDraft\(sourceContext\)/);
+  assert.match(branch,/root\._workspaceContext===sourceContext/);
+  assert.match(branch,/JSON\.stringify\(fields\(root\)\)===sourceFields/);
 });
 
 test('обычная очередь изменения записей сохранена',()=>{

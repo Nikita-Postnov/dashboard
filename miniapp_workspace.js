@@ -1027,9 +1027,14 @@
   async function readJsonOriginal(input, options, onCached, generation) {
     const current=()=>generation==null||generation===readGeneration;
     const url=new URL(input,location.href);
-    if(!owned() || !cacheable(url)) { const r=await fetch(input,options);if(!r.ok)throw Error('Данные недоступны');return r.json(); }
+    // A stalled GET must release the in-flight slot and permit offline
+    // fallback or a retry. Preserve an explicit caller cancellation signal.
+    const controller=options?.signal ? null : new AbortController();
+    const timeout=controller ? setTimeout(()=>controller.abort(),12000) : null;
+    const init=controller ? Object.assign({},options,{signal:controller.signal}) : options;
     try {
-      const response=await window.fetch(input,options);
+      if(!owned() || !cacheable(url)) { const r=await fetch(input,init);if(!r.ok)throw Error('Данные недоступны');return await r.json(); }
+      const response=await window.fetch(input,init);
       if(!owned())throw Error('Пользователь изменился');
       if(response.status===401 || response.status===403) {readAuthBlocked=true;await W.clearReadCache().catch(()=>{});const failure=Error('Открыть приложение заново для входа');failure.noCache=true;failure.status=response.status;throw failure;}
       const data=await response.json();
@@ -1037,7 +1042,7 @@
       if(!readAuthBlocked&&current())await saveRead(url,data,generation).catch(()=>{});
       if(current())window._offlineBar?.(null, url.pathname + url.search);return previewRead(url.pathname,data);
     } catch(error) {
-      if(error.noCache || !owned() || readAuthBlocked)throw error;
+      if(error.noCache || !owned() || !cacheable(url) || readAuthBlocked)throw error;
       const cacheStarted=performance.now();
       const saved=await transaction('readonly',store=>store.get(prefix+'cache:'+cacheKey(url))).catch(()=>null);
       if(!owned() || !saved || saved.uid!==bootUID || saved.kind!=='read-cache')throw error;
@@ -1046,7 +1051,7 @@
         else window._npcoreEarlyCache=(window._npcoreEarlyCache||0)+1;
       }
       if(current()){window._offlineBar?.(saved.updated, url.pathname + url.search);onCached?.(saved.updated);}return previewRead(url.pathname,saved.data);
-    }
+    } finally { if(timeout!==null)clearTimeout(timeout); }
   }
 
   // Объединяем параллельные запросы только безопасного чтения.

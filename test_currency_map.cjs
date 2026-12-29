@@ -58,7 +58,7 @@ function fixture() {
     _todayHuman(value) { return value; },
     loadSharedWidget() {}, // widget has its own interaction suite
     toast(message) { toasts.push(message); },
-    setTimeout, clearTimeout,
+    setTimeout, clearTimeout, performance,
     Event: class Event { constructor(type) { this.type = type; } },
     dispatchEvent(event) { assert.equal(event.type, 'npcore-today-settled'); },
   };
