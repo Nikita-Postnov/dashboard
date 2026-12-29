@@ -87,7 +87,7 @@ async function begin(browser,origin,{baseline=false,tab='',width=360,throttle=fa
  const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
  if(throttle){const cdp=await context.newCDPSession(page);await cdp.send('Network.enable');await cdp.send('Network.emulateNetworkConditions',{offline:false,latency:75,downloadThroughput:250000,uploadThroughput:125000,connectionType:'cellular4g'});await cdp.send('Emulation.setCPUThrottlingRate',{rate:2});}
  await page.goto(origin+'/miniapp',{waitUntil:'domcontentloaded'});
- await page.waitForFunction(()=>window.NPWorkspace?.ready&&document.getElementById('np-next-menu-button'));
+ await page.waitForFunction(requireToolbar=>window.NPWorkspace?.ready&&(!requireToolbar||document.getElementById('np-next-menu-button')), malformed!=='/miniapp/next.js');
  await page.waitForFunction(()=>!document.documentElement.classList.contains('np-first-frame-pending'),{},{timeout:10000});
  if(await page.getByRole('button',{name:'Закрыть поиск',exact:true}).isVisible())await page.getByRole('button',{name:'Закрыть поиск',exact:true}).click();
  await page.evaluate(async()=>{await NPWorkspace.ready;});
@@ -135,6 +135,19 @@ async function measure(browser,origin,baseline){
      assert.equal(summary.candidate.initial.requests,summary.base.initial.requests);
      console.log('MEDIANS '+JSON.stringify(summary));
    }
+   // A missing navigation script must never hide the inline tab grid.
+   const broken=await begin(browser,origin,{malformed:'/miniapp/next.js',width:320});
+   try{
+     assert.equal(await broken.page.locator('#np-next-menu-button').count(),0);
+     assert.equal(await broken.page.locator('.tab[data-tab="help"]').isVisible(),true,'fallback tab grid is missing');
+     await broken.page.locator('.tab[data-tab="help"]').click();
+     await broken.page.locator('#help-search').waitFor({state:'visible'});
+     await broken.page.locator('.tab[data-tab="today"]').click();
+     assert.equal(await broken.page.evaluate(()=>document.body.dataset.npView),'today');
+     assert.ok(await broken.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+     assert.deepEqual(broken.errors,[]);
+   }finally{await broken.context.close();}
+   if(process.env.NPCORE_NAV_FALLBACK_ONLY==='1'){console.log('NAV_FALLBACK_BROWSER_OK');return;}
    for(const [tab,width] of [['help',320],['qa',360],['watch',400],['words',768],['storage',320]]){
      const f=await begin(browser,origin,{tab,width});
      try{

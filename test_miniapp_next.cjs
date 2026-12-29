@@ -302,7 +302,7 @@ test('only unified search is offered, legacy field and handlers are absent', () 
 });
 
 
-test('first paint hides tabs before deferred scripts and toolbar initialization', () => {
+test('critical CSS keeps fallback tabs visible if the toolbar cannot mount', () => {
   const html = fs.readFileSync(require('node:path').join(__dirname, 'miniapp.html'), 'utf8');
   const closeHead = html.indexOf('</head>');
   const body = html.indexOf('<body class="np-next-compact">');
@@ -311,7 +311,7 @@ test('first paint hides tabs before deferred scripts and toolbar initialization'
   assert.ok(critical > 0 && critical < closeHead, 'critical CSS belongs in the head');
   assert.ok(closeHead < body && body < tabs, 'collapsed class exists before tab grid');
   const style = html.slice(critical,closeHead);
-  assert.match(style,/body\.np-next-compact:not\(\.np-next-nav-open\) \.tabs/);
+  assert.match(style,/body\.np-next-compact:not\(\.np-next-nav-open\) #np-next-toolbar ~ \.tabs/);
   assert.match(style,/display:\s*none\s*!important/);
   assert.match(html,/src="\/miniapp\/next\.js\?v=[a-zA-Z0-9-]+"/);
 });
