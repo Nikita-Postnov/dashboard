@@ -4917,14 +4917,14 @@ window._repsParse = function (t) {
   var m = String(t || '').match(/[x\u0445\u00d7]\s*(\d+)/i);
   return m ? parseInt(m[1], 10) : 0;
 };
-window._repsKey = function (listName, itemText) {
-  return 'reps|' + (listName || '') + '|' + (itemText || '');
+window._repsKey = function (listName, itemText,it) {
+  return window.NPWorkout?.repKey?.(listName,itemText,it)||'reps|' + (listName || '') + '|' + (itemText || '');
 };
-window._repsGet = function (listName, itemText) {
-  try { var v = parseInt(localStorage.getItem(window._repsKey(listName, itemText)), 10); return isNaN(v) ? 0 : v; } catch (e) { return 0; }
+window._repsGet = function (listName, itemText,it) {
+  try { var v = parseInt(localStorage.getItem(window._repsKey(listName, itemText,it)), 10); return isNaN(v) ? 0 : v; } catch (e) { return 0; }
 };
-window._repsSet = function (listName, itemText, n) {
-  try { localStorage.setItem(window._repsKey(listName, itemText), String(n)); } catch (e) {}
+window._repsSet = function (listName, itemText, n,it) {
+  try { localStorage.setItem(window._repsKey(listName, itemText,it), String(n)); } catch (e) {}
 };
 
 // NPCORE_YANDEX_MUSIC_START
@@ -5135,7 +5135,7 @@ async function loadChecks(kindFilter, elId) {
         const subs = Array.isArray(it.s) ? it.s : [];
         setText(byId('cnt-' + key), subs.filter(sb => sb.d).length + '/' + subs.length);
         const reps = byId('reps-' + key);
-        if (reps) setText(reps, '[' + window._repsGet(cl.name, it.t) + '/' + window._repsParse(it.t) + ']');
+        if (reps) setText(reps, '[' + window._repsGet(cl.name, it.t,it) + '/' + window._repsParse(it.t) + ']');
         subs.forEach((sb, si) => {
           const row = byId('sub-' + key + '-' + si);
           mark(row, sb.d);
@@ -5171,7 +5171,7 @@ async function loadChecks(kindFilter, elId) {
           + '<button onclick="addSubCheck(' + li + ',' + ii + ')" style="background:rgba(98,163,255,0.12);color:var(--link);border:none;padding:4px 10px;border-radius:6px;cursor:pointer;">＋</button></div>';
         return '<div class="todo-item ' + (it.d ? 'done' : '') + '" id="itm-' + li + '-' + ii + '" style="display:flex;align-items:center;gap:8px;padding:4px 0;">'
         + '<div class="check ' + (it.d ? 'done' : '') + '" onclick="toggleCheck(' + li + ',' + ii + ')"></div>'
-        + '<div class="text" style="flex:1">' + escHtml(it.t || '') + (subs.length ? ' <span class="meta" id="cnt-' + li + '-' + ii + '">' + subs.filter(x => x.d).length + '/' + subs.length + '</span>' : '') + (window._repsParse(it.t) ? ' <span class="meta" id="reps-' + li + '-' + ii + '" style="color:var(--link);">[' + window._repsGet(cl.name, it.t) + '/' + window._repsParse(it.t) + ']</span>' : '') + '</div>'
+        + '<div class="text" style="flex:1">' + escHtml(it.t || '') + (subs.length ? ' <span class="meta" id="cnt-' + li + '-' + ii + '">' + subs.filter(x => x.d).length + '/' + subs.length + '</span>' : '') + (window._repsParse(it.t) ? ' <span class="meta" id="reps-' + li + '-' + ii + '" style="color:var(--link);">[' + window._repsGet(cl.name, it.t,it) + '/' + window._repsParse(it.t) + ']</span>' : '') + '</div>'
         + '<button class="icon-btn" title="Изменить" onclick="editCheckItem(' + li + ',' + ii + ')">' + _icon('edit') + '</button>'
         + '<button class="icon-btn del" title="Удалить" onclick="delCheckItem(' + li + ',' + ii + ')">' + _icon('trash') + '</button>'
         + '</div>' + '<div id="subs-' + li + '-' + ii + '">' + subRows + subAdd;
@@ -5229,7 +5229,7 @@ async function loadChecks(kindFilter, elId) {
     }
     if (!unchanged) el.dataset.checksSignature = _signature;
     if(elId==='checks-list'){
-      if(!window.NPWorkout)try{await import('/miniapp/workout.js?v=1.0.11')}catch{window.toast?.('Тренировка доступна без подсказок')}
+      if(!window.NPWorkout)try{await import('/miniapp/workout.js?v=1.0.12')}catch{window.toast?.('Тренировка доступна без подсказок')}
       window.NPWorkout?.sync();
     }
     } catch (e) {
@@ -5263,9 +5263,9 @@ async function toggleSubCheck(li, ii, si){
   // Подходы x[N]: при полном наборе — засчитать подход и (если не последний) сбросить.
   var _reps = window._repsParse(it.t);
   if (_reps > 0 && val && allDone) {
-    var _cur = window._repsGet(cl.name, it.t);
+    var _cur = window._repsGet(cl.name, it.t,it);
     _cur = _cur + 1;
-    window._repsSet(cl.name, it.t, _cur);
+    window._repsSet(cl.name, it.t, _cur,it);
     var _rspan = document.getElementById('reps-' + li + '-' + ii);
     if (_rspan) _rspan.textContent = '[' + Math.min(_cur, _reps) + '/' + _reps + ']';
     if (_cur < _reps) {
@@ -5284,14 +5284,14 @@ async function toggleSubCheck(li, ii, si){
   const startRest=window.NPWorkout?.mark(cl,val,true,ii);window.NPWorkout?.pending(1);
   try {
     const r = await fetch('/api/checks/sub_toggle', {method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({name: cl.name, idx: ii, sidx: si})});
+      body: JSON.stringify({name: cl.name, idx: ii, sidx: si,week:it.weekly_period,more:!!_resetAfterToggle})});
     const j = await r.json();
     if (j && j.ok === false) {
       loadChecks();
       return;
     }
     if(!r.ok){loadChecks();return}
-    if (_resetAfterToggle) {
+    if (_resetAfterToggle&&!it.weekly) {
       const reset = await fetch('/api/checks/sub_reset_item', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
@@ -5435,20 +5435,19 @@ async function resetCheck(li) {
   const cl = (window._checksCache || [])[li];
   if (!cl) return;
   // Если отмечено хоть что-то — снимаем всё; если пусто — отмечаем всё.
-  // DAY-PIN v1: пункты с днём недели (ПН…ВС) очистка не трогает — и в решении
-  // «снять/отметить» их не учитываем, иначе «отметить всё» стало бы недоступно.
+  // Skip day-pinned and weekly exercises.
   const _dayPin = function (t) {
     return /(^|[^А-Яа-яЁё])(ПН|ВТ|СР|ЧТ|ПТ|СБ|ВС|Пн|Вт|Ср|Чт|Пт|Сб|Вс)(?![А-Яа-яЁё])/.test(String(t || ''));
   };
   const _hasD = Array.isArray(cl.items) && cl.items.some(function (it) { return it && typeof it.d === 'boolean'; });
   const done = _hasD
-    ? !cl.items.some(function (it) { return it && it.d && !_dayPin(it.t); })
+    ? !cl.items.some(function (it) { return it && it.d && !it.weekly && !_dayPin(it.t); })
     : (cl.done || 0) === 0;
   if (done && !confirm('Отметить все пункты списка «' + cl.name + '»?')) return;
   try {
     const r = await fetch('/api/checks/reset', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: cl.name, done: done })
+      body: JSON.stringify({ name: cl.name, done: done,week:cl.items?.find(i=>i.weekly)?.weekly_period })
     });
     const j = await r.json();
     if (j && j.ok === false) { toast('Ошибка: ' + (j.error || '')); return; }
@@ -5457,7 +5456,7 @@ async function resetCheck(li) {
   // сброс всего листа -> обнулить подходы x[N] всех пунктов
   if (!done && window._repsParse && Array.isArray(cl.items)) {
     cl.items.forEach(function (it) {
-      if (it && !_dayPin(it.t) && window._repsParse(it.t)) window._repsSet(cl.name, it.t, 0);
+      if (it && !(it.weekly&&it.d) && !_dayPin(it.t) && window._repsParse(it.t)) window._repsSet(cl.name, it.t, 0,it);
     });
   }
   loadChecks();
@@ -5511,7 +5510,7 @@ async function toggleCheck(li, ii) {
   _chkMark('itm-' + li + '-' + ii, val);
   // _repsResetOnUncheck: сняли галочку пункта -> обнулить подходы x[N]
   if (!val && window._repsParse && window._repsParse(it.t)) {
-    window._repsSet(cl.name, it.t, 0);
+    window._repsSet(cl.name, it.t, 0,it);
     var _rs = document.getElementById('reps-' + li + '-' + ii);
     if (_rs) _rs.textContent = '[0/' + window._repsParse(it.t) + ']';
   }
@@ -5525,7 +5524,7 @@ async function toggleCheck(li, ii) {
   _chkRefreshCounts(li, ii);
   const startRest=window.NPWorkout?.mark(cl,val,!it.s?.length,ii);window.NPWorkout?.pending(1);
   try {
-    const r = await fetch('/api/checks/toggle', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name: cl.name, idx: ii})});
+    const r = await fetch('/api/checks/toggle', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name: cl.name, idx: ii,week:it.weekly_period})});
     const j = await r.json();
     if (!r.ok || j?.ok===false) loadChecks();else startRest?.();
   } catch (e) { loadChecks(); } finally {window.NPWorkout?.pending(-1)}

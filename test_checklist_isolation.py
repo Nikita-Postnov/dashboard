@@ -171,3 +171,89 @@ def test_all_private_api_routes_reject_unsigned_requests(checks):
                 continue  # These routes have scoped-token authentication tests.
             with TestClient(D.app) as client:
                 assert client.request(method, path, json={}).status_code == 403, (method, path)
+
+
+def test_weekly_workout_cycle_reset_copy_and_account_isolation(checks, monkeypatch):
+    week = ['2026-12-28']
+    monkeypatch.setattr(D, '_checks_week', lambda uid: week[0])
+    def post(path, **body):
+        status, result = checks(X, 'POST', '/api/checks/' + path, {'name': 'Same', **body})
+        assert status == 200 and result['ok'], result
+        return result
+    post('add', text='Приседания: 10, 12')
+    post('set_weekly', idx=1, text='Приседания', weekly=True)
+    post('sub_toggle', idx=1, sidx=0, week=week[0])
+    post('sub_toggle', idx=1, sidx=1, week=week[0], more=True)
+    assert not item(checks, X)['items'][1]['d']
+    post('sub_toggle', idx=1, sidx=0, week=week[0])
+    post('sub_toggle', idx=1, sidx=1, week=week[0])
+    post('toggle', idx=0)
+    post('reset', done=False)
+    rows = item(checks, X)['items']
+    assert not rows[0]['d']
+    assert rows[1]['d'] and rows[1]['weekly_done'] == week[0] == rows[1]['weekly_reported']
+    assert all(s['d'] for s in rows[1]['s'])
+    assert 'weekly' not in item(checks, O)['items'][0]
+    post('copy', **{'from': 'Same', 'to': 'Copy'})
+    copy = next(r for r in checks(X,'GET','/api/checks')[1] if r['name']=='Copy')
+    assert copy['items'][1]['weekly'] and not copy['items'][1]['d']
+    assert 'weekly_done' not in copy['items'][1]
+    # A legacy reset of the shared JSON cannot erase a recorded weekly completion.
+    path = checks.tmp / 'checks.json'
+    data = json.loads(path.read_text())
+    row = data[str(X)]['Same'][1]
+    row['d'] = False
+    for sub in row['s']:
+        sub['d'] = False
+    path.write_text(json.dumps(data))
+    assert item(checks, X)['items'][1]['d']
+    week[0] = '2027-01-04'
+    fresh = item(checks, X)['items'][1]
+    assert fresh['weekly'] and not fresh['d']
+    assert all(not sub['d'] for sub in fresh['s'])
+    assert 'weekly_reported' not in fresh
+    assert checks(X,'POST','/api/checks/toggle',{'name':'Same','idx':1,'week':'2026-12-28'})[1]['ok'] is False
+    post('toggle', idx=1, week=week[0])
+    post('toggle', idx=1, week=week[0])
+    assert not item(checks,X)['items'][1]['d']
+    post('set_weekly', idx=1, text='Приседания', weekly=False)
+    assert 'weekly' not in item(checks,X)['items'][1]
+
+
+def test_weekly_metadata_rejects_general_foreign_or_stale_item(checks, monkeypatch):
+    monkeypatch.setattr(D, '_checks_week', lambda uid:'2026-12-28')
+    route='/api/checks/set_weekly'
+    for uid, body in [(O, {'name':'Same','idx':0,'text':SECRET,'weekly':True}),
+                     (X, {'name':'Owner only','idx':0,'text':SECRET,'weekly':True}),
+                     (X, {'name':'Same','idx':0,'text':'stale','weekly':True}),
+                     (X, {'name':'Same','idx':0,'text':'mine','weekly':'true'})]:
+        assert checks(uid,'POST',route,body)[1]['ok'] is False
+
+
+def test_weekly_monday_boundary_in_user_timezone(monkeypatch):
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    class Clock(datetime):
+        instant = datetime(2026,12,27,20,59,tzinfo=timezone.utc)
+        @classmethod
+        def now(cls, tz=None):
+            return cls.instant.astimezone(tz)
+    monkeypatch.setattr(D,'datetime',Clock)
+    monkeypatch.setattr(D,'_quick_user_tz',lambda uid:ZoneInfo('Europe/Moscow'))
+    assert D._checks_week(1)=='2026-12-21'
+    Clock.instant = datetime(2026,12,27,21,0,tzinfo=timezone.utc)
+    assert D._checks_week(1)=='2026-12-28'
+
+
+def test_weekly_stale_reset_has_no_effect_and_kind_conversion_clears_flag(checks, monkeypatch):
+    week = ['2026-12-28']
+    monkeypatch.setattr(D, '_checks_week', lambda uid: week[0])
+    def call(route, **body):
+        return checks(X,'POST','/api/checks/'+route,{'name':'Same',**body})[1]
+    assert call('set_weekly',idx=0,text='mine',weekly=True)['ok']
+    assert call('toggle',idx=0,week=week[0])['ok']
+    week[0]='2027-01-04'
+    assert call('reset',done=True,week='2026-12-28')['ok'] is False
+    assert not item(checks,X)['items'][0]['d']
+    assert call('set_kind',kind='general')['ok']
+    assert 'weekly' not in item(checks,X)['items'][0]
