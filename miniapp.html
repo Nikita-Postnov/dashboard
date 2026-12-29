@@ -4255,7 +4255,7 @@ const tg = window.Telegram?.WebApp;
   }
 })();
 
-// Подписываем запросы API.
+// Глобальная обёртка fetch.
 (function () {
   const _origFetch = window.fetch.bind(window);
   function _getInitData() {
