@@ -24,7 +24,11 @@ const defaults = () => ({today:{order:[],hidden:[],compact:false},version:'one',
 test('details can toggle before the late save helper loads, then persist user changes',async()=>{
   // Use the actual static markup and generated System markup, without the later scripts.
   const tags=[...new Set(htmlSource.match(/<details\b[^>]*\bontoggle="[^"]*"[^>]*>/g))];
-  assert.ok(tags.length>=7,'Expected all seven static collapsible settings sections');
+  for(const id of ['fx-box','cd-box','since-box','shared-widget','personal-tabs-section']) {
+    assert.ok(tags.some(tag=>tag.includes('id="'+id+'"')), 'Missing collapsible section: '+id);
+  }
+  assert.ok(tags.some(tag=>tag.includes('sys-sec')&&tag.includes('escHtml(id)')));
+  assert.ok(!tags.some(tag=>tag.includes('system-tab-help')), 'Old help accordion must not remain');
   assert.ok(tags.some(tag=>/id="shared-widget"/.test(tag)));
   assert.ok(tags.some(tag=>/id="fx-box"/.test(tag)));
   const errors=[],writes=[],fx=[];
