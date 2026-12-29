@@ -2,8 +2,8 @@
 (function () {
   'use strict';
   const W = window.NPWorkspace = {};
-  const BLOCKS = ['reminders','upcoming_plans','todos','birthdays','weather','shared','countdown','since','fx','time','qr','ocr','overdue','calendar_events','upcoming_subscriptions','separator1','separator2','separator3','separator4','separator5','separator6','separator7','separator8','separator9','separator10','separator11','separator12','separator13'];
-  const LABELS = ['Напоминания','Ближайшие планы','Задачи','Дни рождения','Погода','Общий список','Отсчёты','С даты прошло','Валюты','Расчёт времени','QR','Текст с изображения','Просроченные задачи','Ближайшие события','Ближайшие платежи','Разделитель 1','Разделитель 2','Разделитель 3','Разделитель 4','Разделитель 5','Разделитель 6','Разделитель 7','Разделитель 8','Разделитель 9','Разделитель 10','Разделитель 11','Разделитель 12','Разделитель 13'];
+  const BLOCKS = ['reminders','upcoming_plans','week_overview','todos','birthdays','weather','shared','countdown','since','fx','time','qr','ocr','overdue','calendar_events','upcoming_subscriptions','separator1','separator2','separator3','separator4','separator5','separator6','separator7','separator8','separator9','separator10','separator11','separator12','separator13'];
+  const LABELS = ['Напоминания','Ближайшие планы','Моя неделя','Задачи','Дни рождения','Погода','Общий список','Отсчёты','С даты прошло','Валюты','Расчёт времени','QR','Текст с изображения','Просроченные задачи','Ближайшие события','Ближайшие платежи','Разделитель 1','Разделитель 2','Разделитель 3','Разделитель 4','Разделитель 5','Разделитель 6','Разделитель 7','Разделитель 8','Разделитель 9','Разделитель 10','Разделитель 11','Разделитель 12','Разделитель 13'];
   const ROOTS = ['shared-quantity-sheet','shared-template-sheet','shared-group-sheet','colleagues-sheet','colleague-import-sheet','qc-overlay','modal-overlay','rec-overlay','bday-overlay','subs-overlay','exp-overlay','mtr-add-overlay','mtr-overlay','shop-edit-overlay','wd-ed-ov','qadd-ov','inbox-list','notes-list','todos-list','shop-list','shared-list','cd-box','watch-list','expenses-list','subs-list','birthdays-list','checks-list','checks2-list','translator-list','gpt-list','recall-list','words-list','qa-list','dev-list'];
   const ROOT_IDS = new Set(ROOTS);
   const ROOT_SELECTOR = ROOTS.map(id => '#' + id).join(',');
@@ -738,6 +738,10 @@
       if(reminders>=0)items.splice(reminders+1,0,'upcoming_plans');
       else if(todos>=0)items.splice(todos,0,'upcoming_plans');
     }
+    if(BLOCKS.includes('week_overview')&&!items.includes('week_overview')){
+      const plans=items.indexOf('upcoming_plans');
+      if(plans>=0)items.splice(plans+1,0,'week_overview');
+    }
     const anchor = items.indexOf('countdown');
     if (anchor < 0) return Array.from(new Set([...items, ...BLOCKS]));
     return Array.from(new Set([
@@ -753,6 +757,7 @@
     if (host.hidden === show) host.hidden = !show;
     host.classList.toggle('workspace-compact',today.compact);
     const order = _workspaceTodayOrder(today.order);
+    window.NPWeekOverview?.apply(host,today,show);
     host.querySelectorAll('[data-workspace-block]').forEach(node => {
       const id = node.dataset.workspaceBlock,
         hide = today.hidden.includes(id) ||
@@ -789,8 +794,11 @@
       label.append(check,document.createTextNode(' '+LABELS[BLOCKS.indexOf(id)])); row.append(label);
       row.append(button('↑',() => { if (i) { [value.order[i-1],value.order[i]] = [id,value.order[i-1]]; draw(); } }),button('↓',() => { if (i < value.order.length-1) { [value.order[i+1],value.order[i]] = [id,value.order[i+1]]; draw(); } })); rows.appendChild(row);
     }); }
-    draw(); const compact = document.createElement('input'); compact.type = 'checkbox'; compact.checked = value.compact; const label = document.createElement('label'); label.className = 'workspace-compact-toggle'; label.append(compact,document.createTextNode(' Компактный вид')); box.appendChild(label);
-    const save = button('Сохранить мой экран',async () => { value.compact = compact.checked; try { await W.saveToday(value); $('workspace-sheet')?.remove(); } catch (e) { notify(e.message); } });
+    draw();
+    const hideExpenses=document.createElement('input');hideExpenses.type='checkbox';hideExpenses.checked=value.hide_week_expenses===true;
+    const expenseLabel=document.createElement('label');expenseLabel.className='workspace-week-expenses-toggle';expenseLabel.append(hideExpenses,document.createTextNode(' Скрыть расходы в «Моя неделя»'));box.appendChild(expenseLabel);
+    const compact = document.createElement('input'); compact.type = 'checkbox'; compact.checked = value.compact; const label = document.createElement('label'); label.className = 'workspace-compact-toggle'; label.append(compact,document.createTextNode(' Компактный вид')); box.appendChild(label);
+    const save = button('Сохранить мой экран',async () => { value.compact = compact.checked; if(hideExpenses.checked)value.hide_week_expenses=true;else delete value.hide_week_expenses; try { await W.saveToday(value); $('workspace-sheet')?.remove(); } catch (e) { notify(e.message); } });
     save.className = 'workspace-today-save'; box.appendChild(save);
   };
   W.openDraft = async function (id) {
@@ -1370,7 +1378,7 @@
   function init() {
     bootUID = owner(); if (!bootUID) return; prefix = 'npcore_workspace_v1:'+bootUID+':'; nativeFetch = window.fetch.bind(window);
     const cached = read('preferences',prefs);
-    function safeToday(value) { return {order:Array.isArray(value?.order) ? Array.from(new Set(value.order.filter(x => BLOCKS.includes(x)))) : [],hidden:Array.isArray(value?.hidden) ? Array.from(new Set(value.hidden.filter(x => BLOCKS.includes(x)))) : [],compact:value?.compact === true}; }
+    function safeToday(value) { return {order:Array.isArray(value?.order) ? Array.from(new Set(value.order.filter(x => BLOCKS.includes(x)))) : [],hidden:Array.isArray(value?.hidden) ? Array.from(new Set(value.hidden.filter(x => BLOCKS.includes(x)))) : [],compact:value?.compact === true,...(value?.hide_week_expenses===true?{hide_week_expenses:true}:{})}; }
     prefs = {today:safeToday(cached?.today),version:typeof cached?.version === 'string' ? cached.version : undefined}; pendingPrefs = read('pending-today',null); if (pendingPrefs) { pendingPrefs = safeToday(pendingPrefs); prefs.today = pendingPrefs; prefsDirty = true; }
     const originalToast = window.toast;
     let explicitNotice=false;
@@ -1482,7 +1490,7 @@
     style.textContent += '.np-store-panel{padding:10px 12px;border:1px solid var(--border);border-radius:12px;margin:10px 0;background:var(--secondary);overflow-wrap:anywhere}.np-store-panel p{margin:5px 0;font-size:13px}.np-store-action{min-height:44px;width:100%;margin-top:5px;border-radius:10px;padding:8px 12px}.np-store-new-tag{display:block;color:var(--link);font-size:12px;font-weight:650;margin-top:3px}';
     style.textContent += '#npcore-miniapp body #shared-list.np-store-mode .shop-item{display:grid!important;grid-template-columns:48px minmax(0,1fr)!important;gap:8px 10px;align-items:center}#npcore-miniapp body #shared-list.np-store-mode .shop-check{grid-area:1/1;width:44px!important;height:44px!important;box-sizing:border-box}#npcore-miniapp body #shared-list.np-store-mode .shop-text{grid-area:1/2;min-height:44px;display:flex;flex-direction:column;justify-content:center}#npcore-miniapp body #shared-list.np-store-mode :is(.shop-item>.icon-btn,.sh-item-order,.sh-tools,.sh-group-head>.icon-btn){display:none!important}#npcore-miniapp body #shared-list.np-store-mode .sh-quantity-controls>button{min-height:44px!important}';
     style.textContent += '#workspace-bar[hidden]{display:none!important}.np-sync-label{display:block;color:var(--link);font-size:12px;line-height:1.4;margin:4px 0;overflow-wrap:anywhere}';
-    style.textContent += '.workspace-sheet-box .workspace-compact-toggle{display:flex;align-items:center;gap:8px;margin-top:12px}.workspace-compact-toggle input{width:auto;margin:0;flex-shrink:0}.workspace-sheet-box button.workspace-today-save{display:block;width:100%;box-sizing:border-box;margin:14px 0 0;background:var(--btn);color:var(--btn-text);border-color:var(--btn)}';
+    style.textContent += '.workspace-sheet-box .workspace-compact-toggle,.workspace-sheet-box .workspace-week-expenses-toggle{display:flex;align-items:center;gap:8px;margin-top:12px}.workspace-compact-toggle input,.workspace-week-expenses-toggle input{width:auto;margin:0;flex-shrink:0}.workspace-sheet-box button.workspace-today-save{display:block;width:100%;box-sizing:border-box;margin:14px 0 0;background:var(--btn);color:var(--btn-text);border-color:var(--btn)}';
     document.addEventListener('input',event => { const root = event.target.closest(ROOT_SELECTOR); if (root) { if (root.id === 'modal-overlay' && event.target.id === 'rem-text') root._workspaceTextEdited = true; W.snapshot(root,true); if (root.id === 'qadd-ov') W.scheduleFiles(); } });
     document.addEventListener('change',event => { const root = event.target.closest(ROOT_SELECTOR); if (root) { W.snapshot(root,true); W.scheduleFiles(); } });
     // НП: Несвязанные изменения DOM больше не запускают обработку всех форм.
@@ -1517,6 +1525,7 @@
       const target=type ? {note:'/api/notes',todo:'/api/todos',reminder:'/api/reminders'}[type] : /(?:todos|todo_done|todo\/)/.test(path)?'/api/todos':/notes|note\//.test(path)?'/api/notes':/reminders/.test(path)?'/api/reminders':/shop/.test(path)?'/api/shop':null;
       if(path.startsWith('/api/shared/')){Promise.all([W.readJson('/api/shared'),...(/^\/api\/shared\/\d+\/items$/.test(path)?[W.readJson(path.replace('/items',''))]:[])]).catch(()=>{});if(typeof window.loadShared==='function')window.loadShared();}
       if(target) Promise.all([W.readJson(target),W.readJson('/api/today')]).catch(()=>{});
+      if(target==='/api/todos'||path.startsWith('/api/expenses')||path.startsWith('/api/checks'))window.NPWeekOverview?.invalidate();
     };
     W.ready = restoreFiles().then(() => { filesRestored = true; }).catch(() => status('Файлы черновиков недоступны')).finally(async () => {
       filesReady = true;
@@ -1589,4 +1598,119 @@ window.NPQuickRecurring = (() => {
     return _qaPost('/api/reminders/recurring',body,item);
   }
   return {markup,set,save,complete};
+})();
+
+// Week overview is independent of the primary Today request.
+window.NPWeekOverview=(()=>{
+  let card, body, title, nav, selected=null, payload=null, owner='', hiddenExpenses=false;
+  let active=false, timer, request=null, lastRead=0, failed=false, installed=false;
+  const identity=()=>JSON.stringify([window.Telegram?.WebApp?.initDataUnsafe?.user?.id||0,window.NPCoreAndroidUid||0]);
+  const el=(tag,text)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;};
+  const button=(label,action)=>{const n=el('button',label);n.type='button';n.onclick=action;return n;};
+  const dateLabel=iso=>new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(iso+'T12:00:00Z'));
+  const earlier=iso=>{const d=new Date(iso+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-7);return d.toISOString().slice(0,10);};
+  function workouts(start,end,who){
+    // Confirmed reports live on this device. Drafts are deliberately excluded.
+    try{
+      const prefix='npw2:'+who+':history:';let count=0;
+      for(let i=0;i<localStorage.length;i++){
+        const key=localStorage.key(i);if(!key?.startsWith(prefix))continue;
+        const rows=JSON.parse(localStorage.getItem(key));
+        if(!Array.isArray(rows))return null;
+        for(const row of rows)if(Number.isFinite(row?.time)&&row.time>=start&&row.time<end)count++;
+      }
+      return count;
+    }catch(_){return null;}
+  }
+  function navigate(tab){
+    if(!active||owner!==identity()||!payload)return;
+    if(tab==='dayplans'&&typeof window.openTodayPlanDay==='function')window.openTodayPlanDay(payload.start);
+    else if(typeof window.showTab==='function')window.showTab(tab);
+  }
+  function render(){
+    if(!card)return;
+    const data=payload;
+    title.textContent='📊 Моя неделя'+(data?' · '+dateLabel(data.start)+' – '+dateLabel(data.end):'');
+    body.replaceChildren();nav.replaceChildren();
+    const previous=button('‹',()=>choose(earlier(data.start)));previous.setAttribute('aria-label','Предыдущая неделя');
+    const next=button('›',()=>{const d=new Date(data.start+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+7);const iso=d.toISOString().slice(0,10);choose(iso===data.current_start?null:iso);});next.setAttribute('aria-label','Следующая неделя');
+    previous.disabled=!data||data.start<'2000-01-10';next.disabled=!data||data.start>=data.current_start;
+    const refresh=button('↻',()=>{lastRead=0;schedule(true);});refresh.setAttribute('aria-label','Обновить неделю');
+    nav.append(previous,next,refresh);
+    const grid=el('div');grid.className='np-week-grid';body.append(grid);
+    const pair=v=>v&&Number.isSafeInteger(v.done)&&Number.isSafeInteger(v.total)&&v.done>=0&&v.total>=v.done?v.done+' из '+v.total:'—';
+    const tile=(label,value,tab,detail)=>{
+      const b=button('',()=>navigate(tab));b.disabled=!data;
+      b.append(el('span',label),el('strong',value));if(detail)b.append(el('small',detail));grid.append(b);
+    };
+    tile('✅ Задачи',pair(data?.tasks),'todos');
+    tile('🗓 Планы',pair(data?.plans),'dayplans');
+    const training=data?workouts(data.start_ms,data.end_ms,owner):null;
+    tile('🏋️ Тренировки',training===null?'—':String(training),'checks','На этом устройстве');
+    if(!hiddenExpenses){
+      const amount=data?.expenses;
+      tile('💰 Расходы',typeof amount==='number'&&Number.isFinite(amount)?new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',maximumFractionDigits:2}).format(amount):'—','expenses');
+    }
+    const note=el('small',failed?'Не удалось обновить. Нажми ↻.':data?'Задачи: созданные, со сроком или завершённые за неделю. Планы — по дате. Только сохранившиеся записи. — нет данных.':'Статистика загрузится после основных данных.');
+    note.className='np-week-note';body.append(note);
+  }
+  function choose(week){
+    if(!active||owner!==identity())return;
+    selected=week;payload=null;failed=false;lastRead=0;
+    request?.abort();request=null;render();schedule(true);
+  }
+  async function load(){
+    timer=null;
+    if(!active||!card?.open||owner!==identity()||document.hidden||!window._npcoreTodaySettled||request)return;
+    const who=owner,week=selected,hide=hiddenExpenses,controller=new AbortController();
+    request=controller;lastRead=Date.now();
+    const timeout=setTimeout(()=>controller.abort(),10000);
+    try{
+      const query=new URLSearchParams({expenses:!hide?'true':'false'});if(week)query.set('monday',week);
+      const response=await fetch('/api/workspace/week?'+query,{cache:'no-store',signal:controller.signal});
+      if(!response.ok)throw Error('week request');
+      const data=await response.json();
+      const iso=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x);
+      if(!data.ok||!iso(data.start)||!iso(data.end)||!iso(data.current_start)||!Number.isFinite(data.start_ms)||!Number.isFinite(data.end_ms)||data.end_ms<=data.start_ms||week&&data.start!==week)throw Error('week response');
+      if(request!==controller||who!==identity()||who!==owner||!active||hide!==hiddenExpenses||week!==selected)return;
+      payload=data;failed=false;render();
+    }catch(_){
+      if(request===controller&&who===identity()&&active){failed=true;payload=null;render();}
+    }finally{clearTimeout(timeout);if(request===controller)request=null;}
+  }
+  function schedule(force=false){
+    if(!active||!card?.open||!window._npcoreTodaySettled||document.hidden||request||timer)return;
+    if(!force&&Date.now()-lastRead<30000)return;
+    timer=setTimeout(load,force?0:450);
+  }
+  function apply(host,prefs,show){
+    if(!installed){
+      installed=true;
+      window.addEventListener('npcore-today-settled',()=>schedule());
+      window.addEventListener('online',()=>{lastRead=0;schedule();});
+      document.addEventListener('visibilitychange',()=>{if(!document.hidden){lastRead=0;schedule();}});
+      setInterval(()=>schedule(),60000);
+    }
+    const who=identity(),hide=prefs.hide_week_expenses===true;
+    const allowed=show&&!prefs.hidden.includes('week_overview')&&Boolean(window.Telegram?.WebApp?.initDataUnsafe?.user?.id);
+    const newOwner=who!==owner,changed=newOwner||hide!==hiddenExpenses;
+    if(changed){request?.abort();request=null;clearTimeout(timer);timer=null;lastRead=0;payload=null;failed=false;if(who!==owner)selected=null;owner=who;hiddenExpenses=hide;}
+    if(!card||card.parentElement!==host){
+      card=el('details');card.className='today-sec np-week';card.dataset.workspaceBlock='week_overview';card.open=true;
+      card.addEventListener('toggle',()=>{if(owner!==identity())return;try{localStorage.setItem('np-week-open:'+owner,card.open?'1':'0');}catch(_){}if(card.open){schedule();}else{request?.abort();request=null;clearTimeout(timer);timer=null;lastRead=0;}});
+      title=el('summary');nav=el('div');nav.className='np-week-nav';body=el('div');card.append(title,nav,body);host.append(card);
+      if(!document.getElementById('np-week-style')){
+        const style=el('style');style.id='np-week-style';style.textContent='#workspace-today .np-week{padding:10px;border:1px solid var(--border);border-radius:11px;min-width:0;box-sizing:border-box}#workspace-today .np-week summary{cursor:pointer;min-height:44px;line-height:1.4;overflow-wrap:anywhere;align-content:center}#workspace-today .np-week-nav{display:flex;gap:6px;justify-content:space-between;margin:5px 0}#workspace-today .np-week button{font:inherit;min-height:44px;color:var(--text);background:var(--secondary);border:1px solid var(--border);border-radius:9px;padding:8px;max-width:100%;overflow-wrap:anywhere}#workspace-today .np-week-nav button{min-width:44px}#workspace-today .np-week-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}#workspace-today .np-week-grid button{display:flex;align-items:flex-start;flex-direction:column;gap:4px;text-align:left;min-width:0}#workspace-today .np-week small{display:block;color:var(--hint);line-height:1.4;font-size:.8em}#workspace-today .np-week-note{margin-top:7px}';
+        document.head.append(style);
+      }
+      render();
+    }else if(changed)render();
+    if(newOwner){try{card.open=localStorage.getItem('np-week-open:'+owner)!=='0';}catch(_){card.open=true;}}
+    if(!active&&allowed)lastRead=0;
+    active=allowed;
+    if(!active){request?.abort();request=null;clearTimeout(timer);timer=null;return;}
+    schedule();
+  }
+  function invalidate(){lastRead=0;request?.abort();request=null;schedule();}
+  return {apply,workouts,invalidate};
 })();
