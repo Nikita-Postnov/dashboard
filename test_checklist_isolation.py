@@ -355,6 +355,33 @@ def test_superset_select_existing_and_new_exercises(checks):
     assert item(checks,X)['items']==result
 
 
+def test_superset_expand_existing_block_keeps_named_exercises(checks):
+    def call(route,**body):
+        return checks(X,'POST','/api/checks/'+route,{'name':'Same',**body})[1]
+    names=['Скалолаз 30','Боковая планка левая и правая стороны 30','Скручивания 20']
+    assert call('add',text='Пресс: '+', '.join(names))['ok']
+    assert call('add',text='Отжимания: 15, 12')['ok']
+    rows=item(checks,X)['items']
+    source={'idx':1,'expected':rows[1],'expand':True}
+    body={'title':'Пресс','rounds':2,'exercises':names,'sources':[source],
+          'request_id':'expandnamedblock123'}
+    assert not call('superset_save',**{**body,'exercises':names[:2]})['ok']
+    assert not call('superset_save',**{**body,'exercises':names[::-1]})['ok']
+    assert item(checks,X)['items']==rows
+    assert call('superset_save',**body)['ok']
+    assert call('superset_save',**body)['ok']
+    result=item(checks,X)['items']
+    assert len(result)==3 and result[0]==rows[0] and result[2]==rows[2]
+    assert [s['t'] for s in result[1]['s']]==names and result[1]['superset']['rounds']==2
+    source2={'idx':2,'expected':result[2],'expand':True}
+    assert call('superset_save',title='Разные повторения',rounds=1,
+                exercises=['Отжимания — 15','Отжимания — 12'],sources=[source2])['ok']
+    assert [s['t'] for s in item(checks,X)['items'][2]['s']]==['Отжимания — 15','Отжимания — 12']
+    # Stale/started sources cannot be converted or removed.
+    assert not call('superset_save',**{**body,'request_id':'anotherexpandnamed1'})['ok']
+    assert checks(O,'POST','/api/checks/superset_save',{'name':'Same',**body})[1]['ok'] is False
+
+
 def test_superset_creation_retries_do_not_duplicate(checks):
     body={'name':'Same','title':'Суперсет','rounds':3,'exercises':['a','b'],'request_id':'abcdef1234567890'}
     route='/api/checks/superset_save'

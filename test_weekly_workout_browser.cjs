@@ -227,6 +227,30 @@ window.fetch=async (input,opt={})=>{
   await page.getByRole('button',{name:'Сохранить',exact:true}).click();
   await page.waitForFunction(()=>window._checksCache[0].items.at(-1).superset?.rounds===2);
   assert.deepEqual(await page.evaluate(()=>window._checksCache[0].items.at(-1).s.map(x=>x.t)),['Тяга — 12','Наклоны — 10']);
+  // Real-world source: a parent named Press has named children, not varying reps.
+  const children=['Скалолаз 30','Боковая планка левая и правая стороны 30','Скручивания 20'];
+  await page.evaluate(async children=>{window.__workout.items.push({t:'Пресс',d:false,s:children.map(t=>({t,d:false}))});await loadChecks('sport','checks-list')},children);
+  if(!(await page.locator('#checks-list .npw-groups').evaluate(e=>e.open)))await page.locator('#checks-list .npw-groups summary').click();
+  await page.getByRole('button',{name:'Новый суперсет',exact:true}).click();
+  const press=page.locator('.npwg-choice').filter({hasText:'Пресс · 3 упражнений'});
+  assert.equal(await press.locator('input').isEnabled(),true);
+  assert.match(await press.innerText(),/Скалолаз 30/);
+  await press.locator('input').check();
+  assert.equal(await page.locator('.npwg-title').inputValue(),'Пресс');
+  await page.locator('.npwg-rounds').fill('2');
+  for(const [width,height] of [[320,600],[360,800],[400,800]]){
+   await page.setViewportSize({width,height});
+   assert.ok(await page.locator('.npw-group-dialog').evaluate(e=>e.scrollWidth<=e.clientWidth+2));
+   const b=await page.locator('.npwg-body').boundingBox(),f=await page.locator('.npw-group-dialog footer').boundingBox();
+   assert.ok(b.height>0&&b.y+b.height<=f.y+2);
+   await page.locator('.npw-group-dialog textarea').scrollIntoViewIfNeeded();
+   const input=await page.locator('.npw-group-dialog textarea').boundingBox(),footer=await page.locator('.npw-group-dialog footer').boundingBox();
+   assert.ok(input.y<footer.y&&input.y+Math.min(input.height, b.height)<=footer.y+2);
+  }
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Сохранить',exact:true}).click();
+  await page.waitForFunction(()=>window._checksCache[0].items.at(-1).superset?.rounds===2);
+  assert.deepEqual(await page.evaluate(()=>window._checksCache[0].items.at(-1).s.map(x=>x.t)),children);
   assert.deepEqual(errors,[]);
   console.log('WEEKLY_WORKOUT_SUPERSET_BROWSER_OK');
  }finally{await browser.close()}
