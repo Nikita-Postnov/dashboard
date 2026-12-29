@@ -796,7 +796,24 @@ test('offline quick capture offers a manual type and persists the parsed draft',
  const f=await fixture({offline:true});try{f.w.qaddOpen();await delay(10);f.type('qadd-in','Записать как задачу');await f.w.qaddGo();await delay(20);assert.equal(f.w.eval('_qaItems')[0].text,'Записать как задачу');assert.equal(f.w.eval('_qaItems')[0].type,'note');assert.equal(f.w._qaNoAi,true);assert.ok(f.W.drafts()['qadd-ov']);}finally{await f.close();}
 });
 test('today blocks can be hidden, reordered, compacted and shared across devices',async()=>{
- const f=await fixture();try{f.w.showTab('today');await f.w.loadToday();await delay(15);await f.W.saveToday({order:['qr','shared'],hidden:['weather','countdown'],compact:true});assert.equal(f.$('cd-box').hidden,true);assert.equal(f.$('today-qr').style.order,'0');assert.ok(f.$('workspace-today').classList.contains('workspace-compact'));const r=await fixture({server:f.server});try{assert.deepEqual(Array.from(r.W.preferences().today.hidden),['weather','countdown']);}finally{await r.close();}}finally{await f.close();}
+ const f=await fixture();try{
+   f.w.showTab('today');await f.w.loadToday();await delay(15);
+   const week=f.$('workspace-today').querySelector('[data-workspace-block="week_overview"]');
+   assert.ok(week);assert.ok(!week.hidden);
+   f.W.showToday();
+   const sheet=f.$('workspace-sheet');
+   assert.ok(sheet.textContent.includes('Моя неделя'));
+   assert.ok(sheet.textContent.includes('Скрыть расходы в «Моя неделя»'));
+   sheet.remove();
+   await f.W.saveToday({order:['qr','week_overview','shared'],hidden:['weather','countdown','week_overview'],compact:true,hide_week_expenses:true});
+   assert.equal(f.$('cd-box').hidden,true);assert.equal(f.$('today-qr').style.order,'0');
+   assert.equal(week.style.order,'1');assert.equal(week.hidden,true);
+   assert.ok(f.$('workspace-today').classList.contains('workspace-compact'));
+   const r=await fixture({server:f.server});try{
+    assert.deepEqual(Array.from(r.W.preferences().today.hidden),['weather','countdown','week_overview']);
+    assert.equal(r.W.preferences().today.hide_week_expenses,true);
+   }finally{await r.close();}
+ }finally{await f.close();}
 });
 test('unchanged workspace preferences skip redundant storage and DOM updates',async()=>{
  const f=await fixture();

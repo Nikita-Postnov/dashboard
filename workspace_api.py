@@ -1,12 +1,14 @@
 """Personal workspace: preferences, revisions and durable creation receipts."""
 import asyncio
+from contextlib import closing
 import hashlib
 import inspect
 import json
+import math
 import re
 import sqlite3
 import time
-from datetime import datetime
+from datetime import date, datetime, time as day_time, timedelta
 from pathlib import Path
 
 from fastapi import HTTPException, Request
@@ -15,7 +17,7 @@ from fastapi.responses import JSONResponse
 import quick_notes
 import record_attachments
 
-BLOCKS = ('reminders', 'upcoming_plans', 'todos', 'birthdays', 'weather', 'shared', 'quiet', 'countdown', 'since', 'fx', 'time', 'qr', 'ocr', 'overdue', 'calendar_events', 'upcoming_subscriptions', 'separator1', 'separator2', 'separator3', 'separator4', 'separator5', 'separator6', 'separator7', 'separator8', 'separator9', 'separator10', 'separator11', 'separator12', 'separator13')
+BLOCKS = ('reminders', 'upcoming_plans', 'week_overview', 'todos', 'birthdays', 'weather', 'shared', 'quiet', 'countdown', 'since', 'fx', 'time', 'qr', 'ocr', 'overdue', 'calendar_events', 'upcoming_subscriptions', 'separator1', 'separator2', 'separator3', 'separator4', 'separator5', 'separator6', 'separator7', 'separator8', 'separator9', 'separator10', 'separator11', 'separator12', 'separator13')
 CREATORS = {
     '/api/shop': 'api_shop_create', '/api/expenses': 'api_expenses_add',
     '/api/subs': 'api_subs_create', '/api/birthdays': 'api_birthday_create',
@@ -35,7 +37,7 @@ def digest(value):
 
 
 def preferences(value):
-    if not isinstance(value, dict) or set(value) - {'order', 'hidden', 'compact'}:
+    if not isinstance(value, dict) or set(value) - {'order', 'hidden', 'compact', 'hide_week_expenses'}:
         raise ValueError('Неверные настройки моего экрана')
     result = {'order': [], 'hidden': [], 'compact': False}
     for key in ('order', 'hidden'):
@@ -47,7 +49,83 @@ def preferences(value):
     if type(value.get('compact', False)) is not bool:
         raise ValueError('Неверный режим экрана')
     result['compact'] = value.get('compact', False)
+    if type(value.get('hide_week_expenses', False)) is not bool:
+        raise ValueError('Неверная настройка расходов недели')
+    if value.get('hide_week_expenses'):
+        result['hide_week_expenses'] = True
     return result
+
+
+def week_dates(monday, now):
+    current = now.date() - timedelta(days=now.weekday())
+    if monday:
+        start = date.fromisoformat(monday)
+        if start.isoformat() != monday or start.weekday() != 0 or start > current or start.year < 2000:
+            raise ValueError('Выбери понедельник прошедшей или текущей недели')
+    else:
+        start = current
+    return start, start + timedelta(days=7), current
+
+
+def _record_day(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        # Dates and timestamps saved by the existing task API use Moscow time.
+        day = date.fromisoformat(value[:10])
+        return day if day.isoformat() == value[:10] else None
+    except ValueError:
+        return None
+
+
+def week_task_counts(owner, start, end, zone, current):
+    tasks = {'done': 0, 'total': 0}
+    plans = {'done': 0, 'total': 0}
+    if not isinstance(owner, dict):
+        return tasks, plans
+    for items in owner.values():
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            plan = _record_day(item.get('plan_day'))
+            completed = _record_day(item.get('done_at')) if item.get('done') is True else None
+            if plan is not None:
+                if start <= plan < end:
+                    plans['total'] += 1
+                    # Legacy records without a completion date can only be
+                    # described as done in the current week, not a past week.
+                    plans['done'] += int(item.get('done') is True and
+                                         (completed < end if completed else start == current))
+                continue
+            deadline = item.get('deadline_at')
+            if type(deadline) is int:
+                try:
+                    deadline = datetime.fromtimestamp(deadline, zone).date()
+                except (ValueError, OSError, OverflowError):
+                    deadline = None
+            else:
+                deadline = _record_day(deadline)
+            created = _record_day(item.get('created_at'))
+            if any(d is not None and start <= d < end for d in (created, deadline, completed)):
+                tasks['total'] += 1
+                tasks['done'] += int(item.get('done') is True and
+                                     (completed < end if completed else start == current))
+    return tasks, plans
+
+
+def week_expenses(path, uid, start, end):
+    # Read-only: never create a database/table, and never fetch financial notes.
+    uri = Path(path).resolve().as_uri() + '?mode=ro'
+    with closing(sqlite3.connect(uri, uri=True, timeout=3)) as conn:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='expenses'").fetchone():
+            return 0
+        amount = conn.execute('SELECT COALESCE(SUM(amount),0) FROM expenses WHERE user_id=? AND day>=? AND day<?',
+                              (uid, start.isoformat(), end.isoformat())).fetchone()[0]
+        if not math.isfinite(amount):
+            raise ValueError('Неверная сумма расходов')
+        return round(amount, 2)
 
 
 def register(app, env):
@@ -86,6 +164,42 @@ def register(app, env):
             return await asyncio.to_thread(commit)
         except ValueError as error:
             return JSONResponse({'ok': False, 'error': str(error)}, status_code=422)
+
+    @app.get('/api/workspace/week')
+    async def get_week(request: Request, monday: str = '', expenses: bool = True):
+        uid = getattr(request.state, 'uid', None)
+        if type(uid) is not int or uid <= 0:
+            raise HTTPException(status_code=403, detail='Нет пользователя')
+        try:
+            zone = env['MSK']
+            now = datetime.now(zone)
+            start, end, current_start = week_dates(monday, now)
+        except (ValueError, OverflowError):
+            raise HTTPException(status_code=422, detail='Неверная неделя') from None
+        def snapshot():
+            result = {'ok': True, 'start': start.isoformat(),
+                      'end': (end - timedelta(days=1)).isoformat(),
+                      'current_start': current_start.isoformat(),
+                      'start_ms': int(datetime.combine(start, day_time.min, zone).timestamp()*1000),
+                      'end_ms': int(datetime.combine(end, day_time.min, zone).timestamp()*1000),
+                      'tasks': None, 'plans': None}
+            try:
+                data = env['_read_json'](env['_TODOS_PATH'])
+                owner = data.get(str(uid), {}) if isinstance(data, dict) else {}
+                if uid == env['_ADMIN_USER_ID'] and isinstance(data, dict):
+                    # Existing migration is in-memory only, matching the tasks API.
+                    owner = env['_todos_container'](data, uid)
+                result['tasks'], result['plans'] = week_task_counts(owner, start, end, zone, current_start)
+            except Exception:
+                pass
+            if expenses:
+                try:
+                    if not current(uid)['today'].get('hide_week_expenses'):
+                        result['expenses'] = week_expenses(env['DB_PATH'], uid, start, end)
+                except Exception:
+                    result['expenses'] = None
+            return result
+        return JSONResponse(await asyncio.to_thread(snapshot), headers={'Cache-Control': 'no-store'})
 
     @app.get('/api/workspace/revision')
     async def revision(request: Request):

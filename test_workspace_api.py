@@ -427,3 +427,56 @@ def test_workspace_plan_guard_survives_update_race(workspace, monkeypatch):
     result = client.post('/api/workspace/update', json=packet)
     assert result.status_code == 409, result.text
     assert json.loads(todos.read_text())['111']['default'][0]['plan_day'] == '2027-01-03'
+
+
+def test_week_overview_is_read_only_scoped_and_crosses_new_year(workspace, monkeypatch):
+    from datetime import datetime
+    import workspace_api as WA
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2027, 1, 3, 12, tzinfo=tz)
+    monkeypatch.setattr(WA, 'datetime', Clock)
+    (client, _, todos, _, database, _), prefs, _ = workspace
+    todos.write_text(json.dumps({
+        '111':{'main':[
+            {'id':1,'created_at':'2026-12-28 08:00','done':True,'done_at':'2026-12-30 09:00'},
+            {'id':2,'created_at':'2026-12-27 08:00','deadline_at':int(Clock(2027,1,1,15,tzinfo=D.MSK).timestamp()),'done':False},
+            {'id':3,'created_at':'2026-12-18 08:00','done':True,'done_at':'2027-01-03 09:00'},
+            {'id':4,'created_at':'2026-12-20 08:00','plan_day':'2027-01-02','done':True,'done_at':'2027-01-02 09:00'},
+            {'id':5,'created_at':'2026-12-28 08:00','plan_day':'2027-01-03','done':False},
+            {'id':6,'created_at':'2026-12-27 08:00','done':False},
+            {'id':7,'created_at':'2027-01-04 08:00','done':False},
+            {'id':8,'created_at':'2026-12-21 08:00','done':True,'done_at':'2026-12-28 09:00'},
+        ]},
+        '333':{'main':[{'id':9,'created_at':'2026-12-28 08:00','done':True,'done_at':'2026-12-29 08:00'}]}
+    }))
+    with sqlite3.connect(database) as c:
+        c.execute('CREATE TABLE expenses(user_id INTEGER, day TEXT, amount REAL, note TEXT)')
+        c.executemany('INSERT INTO expenses VALUES (?,?,?,?)',[
+            (111,'2026-12-28',100.2,'private'),(111,'2027-01-03',50.3,'private'),
+            (111,'2027-01-04',999,'future'),(333,'2026-12-31',999,'foreign'),
+            (111,'2026-12-27',44,'previous')])
+    original=(todos.read_bytes(),prefs.read_bytes(),database.read_bytes())
+    r=client.get('/api/workspace/week')
+    assert r.status_code==200 and r.headers['Cache-Control']=='no-store'
+    x=r.json()
+    assert x['start']=='2026-12-28' and x['end']=='2027-01-03' and x['current_start']==x['start']
+    assert x['end_ms']-x['start_ms']==7*86400000
+    assert x['tasks']=={'done':3,'total':4} and x['plans']=={'done':1,'total':2}
+    assert x['expenses']==150.5 and 'private' not in r.text and 'foreign' not in r.text
+    previous=client.get('/api/workspace/week?monday=2026-12-21').json()
+    assert previous['tasks']=={'done':0,'total':3} and previous['expenses']==44
+    assert 'expenses' not in client.get('/api/workspace/week?expenses=false').json()
+    other=client.get('/api/workspace/week',headers={'X-Telegram-Init-Data':'uid:333'}).json()
+    assert other['tasks']=={'done':1,'total':1} and other['expenses']==999
+    for monday in ('2026-12-29','2027-01-04','bad','1999-12-27'):
+        assert client.get('/api/workspace/week',params={'monday':monday}).status_code==422
+    assert client.get('/api/workspace/week',headers={'X-Telegram-Init-Data':'bad'}).status_code in (401,403)
+    assert (todos.read_bytes(),prefs.read_bytes(),database.read_bytes())==original
+    version=client.get('/api/workspace/preferences').json()['version']
+    saved=client.put('/api/workspace/preferences',json={'version':version,'today':{'order':['week_overview'],'hide_week_expenses':True}})
+    assert saved.status_code==200 and saved.json()['today']['hide_week_expenses'] is True
+    assert 'expenses' not in client.get('/api/workspace/week').json()
+    assert client.get('/api/workspace/week',headers={'X-Telegram-Init-Data':'uid:333'}).json()['expenses']==999
+    assert client.put('/api/workspace/preferences',json={'version':saved.json()['version'],'today':{'hide_week_expenses':1}}).status_code==422
