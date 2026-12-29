@@ -27,6 +27,7 @@ const extract=(a,b)=>{const start=source.indexOf(a),end=source.indexOf(b,start);
     document.documentElement.classList.toggle('npcore-android-compact',compact);
     detail.kind=kind;detail.groups=grouped?[{id:1,title:'Покупки'}]:[];detail.items.forEach(item=>item.group_id=grouped?1:null);_shRenderList(document.getElementById('shared-list'),detail,null);
     document.querySelectorAll('.sh-item-name').forEach(e=>{e.style.fontSize=font+'px';e.style.fontFamily='Georgia,serif';});
+    for(const e of document.querySelectorAll('label[for=sh-add-in],#sh-add-in')){e.style.setProperty('font-size',font+'px','important');e.style.fontFamily='Georgia,serif';}
    },{compact,kind,grouped,font});
    for(const width of [320,360,400,520,768]){
     await page.setViewportSize({width,height:800});
@@ -37,6 +38,16 @@ const extract=(a,b)=>{const start=source.indexOf(a),end=source.indexOf(b,start);
      return {row:rect(row),title:rect(title),lines:range.getClientRects().length,
       buttons:[...row.querySelectorAll('button')].map(rect),overflow:document.documentElement.scrollWidth>innerWidth+1};
     });
+    const entry=await page.locator('#sh-add-in').evaluate(input=>{
+     const label=input.labels[0],root=input.closest('#shared-list').getBoundingClientRect(),r=input.getBoundingClientRect(),style=getComputedStyle(input);
+     const ctx=document.createElement('canvas').getContext('2d');ctx.font=style.fontSize+' '+style.fontFamily;
+     const range=document.createRange();range.selectNodeContents(label);
+     return {text:label.textContent,placeholder:input.placeholder,inside:[...range.getClientRects()].every(x=>x.left>=root.left-.5&&x.right<=root.right+.5),space:input.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight),needed:ctx.measureText(input.placeholder).width,
+       buttons:[...input.parentElement.querySelectorAll('button')].map(b=>b.getBoundingClientRect().toJSON()),input:r.toJSON()};
+    });
+    assert.equal(entry.text,(kind==='shop'?'Что купить':'Что сделать')+' · несколько через запятую');
+    assert.ok(entry.inside&&entry.space>=entry.needed,JSON.stringify({compact,kind,grouped,font,width,entry}));
+    assert.ok(entry.buttons.every(b=>b.left>=entry.input.right-.5&&b.width>=43),JSON.stringify(entry));
     const label=JSON.stringify({compact,kind,grouped,font,width,geometry});
     assert.ok(!geometry.overflow,label);
     assert.ok(geometry.lines===1,label);
