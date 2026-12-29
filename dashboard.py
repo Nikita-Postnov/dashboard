@@ -8116,13 +8116,20 @@ async def api_checks_superset_save(body: dict, request: Request = None):
                 subs = old.get("s") or []
                 if old.get("d") or old.get("weekly") or old.get("superset") or any(sb.get("d") for sb in subs):
                     return {"ok": False, "error": "source already used"}
-                reps = {str(sb.get("t", "")).strip() for sb in subs}
-                if len(reps) > 1:
-                    return {"ok": False, "error": "different reps"}
+                texts = [str(sb.get("t", "")).strip() for sb in subs]
                 label = _re_daypin.sub(r"\s*[xх×]\s*\d+\s*$", "", str(old.get("t", "")), flags=_re_daypin.I).strip()
-                if reps:
-                    label += " — " + next(iter(reps))
-                labels.append(label)
+                if source.get("expand") is True:
+                    if not texts or any(not text for text in texts):
+                        return {"ok": False, "error": "invalid source"}
+                    # Named subitems are complete exercises; a bare count needs its parent name.
+                    for text in texts:
+                        count_only = _re_daypin.fullmatch(r"[0-9]+(?:[.,][0-9]+)?(?:\s*(?:раз(?:а)?|повтор(?:ов|ений|а)?|сек(?:унд[аы]?)?\.?|мин(?:ут[аы]?)?\.?|с|м))?", text, flags=_re_daypin.I)
+                        labels.append(label + " — " + text if count_only else text)
+                else:
+                    reps = set(texts)
+                    if len(reps) > 1:
+                        return {"ok": False, "error": "different reps"}
+                    labels.append(label + (" — " + next(iter(reps)) if reps else ""))
                 indices.append(i)
             if indices != sorted(indices) or labels != [x["t"] for x in item["s"][:len(labels)]]:
                 return {"ok": False, "error": "source labels changed"}
