@@ -1,8 +1,15 @@
 document.head.insertAdjacentHTML('beforeend',"<style>\n/* Workout rows keep controls alongside the label. */\n@media(max-width:600px){\n #npcore-miniapp body #checks-list .todo-item:is([id^=\"itm-\"],[id^=\"sub-\"]){display:flex!important;flex-wrap:nowrap!important;align-items:center;gap:4px!important}\n #npcore-miniapp body #checks-list .todo-item[id^=\"sub-\"]{padding-left:clamp(0px,calc(20vw - 64px),16px)!important}\n #npcore-miniapp body #checks-list .todo-item:is([id^=\"itm-\"],[id^=\"sub-\"])>.text{flex:1 1 0%!important;min-width:0;white-space:normal;overflow-wrap:anywhere}\n #npcore-miniapp body #checks-list .todo-item:is([id^=\"itm-\"],[id^=\"sub-\"])>button.icon-btn{flex:0 0 clamp(34px,10vw,44px)!important;min-width:0!important;min-height:40px!important;padding:0!important;margin:0!important}\n}\n</style>\n<style id=\"np-workout-v1\">\n/* npw-superset-v1 */\n#checks-list .npw-supers summary{cursor:pointer;padding:12px 0;color:var(--link,#68adff)}\n#checks-list .npw-supers label{display:flex;align-items:center;gap:12px;min-height:48px;cursor:pointer;overflow-wrap:anywhere}\n#npcore-miniapp body #checks-list .npw-supers input[type=checkbox]{width:24px!important;height:24px!important;flex:0 0 24px;min-height:0;accent-color:#36b88b}\n#checks-list .npw-no-rest>.text:after{content:\"Суперсет\";display:inline-block;font-size:12px;line-height:1.6;padding:0 6px;margin-left:4px;background:rgba(60,193,138,.18);color:var(--text);border-radius:8px}\n\n#checks-list .npw{background:var(--bg,#18202a);padding:8px;border-radius:12px;margin:6px 0;display:grid;gap:6px}\n#checks-list .npw progress{width:100%;height:9px;accent-color:#54c597}\n#checks-list .npw-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:space-between}\n#npcore-miniapp body #checks-list .npw :is(button,select){min-height:44px;width:auto;min-width:0;padding:6px 10px!important;border-radius:10px;font-size:14px;color:var(--text);background:var(--secondary-bg,#394960);border:1px solid var(--border,#788899)}\n#npcore-miniapp body #checks-list .npw .npw-mode{background:#2768ad;color:white}\n#checks-list .npw-clock{font:600 22px monospace;color:var(--link,#64aaff)}\n#checks-list .npw [hidden]{display:none!important}\n#checks-list .npw-live .npw{position:sticky;top:var(--npw-top,0px);z-index:5}\n#checks-list .npw-live{overflow:visible!important}\n#npcore-miniapp body #checks-list.npw-focus>.rem-toolbar,\n#npcore-miniapp body #checks-list.npw-focus>[id^=\"check-card-\"]:not(.npw-live),\n#npcore-miniapp body #checks-list .npw-live>.actions,\n#npcore-miniapp body #checks-list .npw-live>.todo-item~div:last-child,\n#npcore-miniapp body #checks-list .npw-live>.npw+div:last-child:not(.todo-item),\n#npcore-miniapp body #checks-list .npw-live>[id^=\"subs-\"]+div:not(.todo-item),\n#npcore-miniapp body #checks-list .npw-live .todo-item>button.icon-btn,\n#npcore-miniapp body #checks-list .npw-live .npw-options{display:none!important}\n#npcore-miniapp body #checks-list .npw-live .todo-item{min-height:56px!important;margin:6px 0;border-radius:12px;font-size:18px}\n#npcore-miniapp body #checks-list .npw-live .todo-item>.text{font-size:18px!important;line-height:1.3}\n#npcore-miniapp body #checks-list .npw-live .todo-item[role=button]{cursor:pointer;background:rgba(95,165,240,.12);padding:8px 12px!important;box-sizing:border-box;touch-action:manipulation}\n#checks-list .npw-live .todo-item[role=button].done{background:rgba(60,193,138,.18)!important}\n#npcore-miniapp body #checks-list .npw-live .todo-item>.check{width:30px!important;height:30px!important;flex:0 0 30px}\n#checks-list .npw-live .todo-item:not([role])>.check{display:none!important}\ndialog.npw-dialog{box-sizing:border-box;width:min(92vw,420px);max-height:80vh;border:none;border-radius:20px;padding:20px;background:var(--bg,#18202a);color:var(--text,#eee);overflow:auto;overflow-wrap:anywhere}\ndialog.npw-dialog::backdrop{background:#0009}\ndialog.npw-dialog div{white-space:pre-line;line-height:1.55}\ndialog.npw-dialog footer{position:sticky;bottom:0;background:inherit;display:flex;gap:8px;padding-top:12px}\n#npcore-miniapp body dialog.npw-dialog button{flex:1;min-width:0;min-height:48px;color:white;background:#2465aa;border-radius:12px;border:0}\n#checks-list .npw-controls{display:flex;gap:6px;flex-wrap:wrap}\n#npcore-miniapp body #checks-list .npw .npw-end{background:#176d52;color:white;flex:1 0 100%}\n</style>\n");
 
+document.head.insertAdjacentHTML('beforeend', '<style>#checks-list .npw-weekly summary{cursor:pointer;padding:12px 0;color:var(--link)}#checks-list .npw-weekly label{display:flex;align-items:center;gap:12px;min-height:48px;overflow-wrap:anywhere}#checks-list .npw-weekly input{width:24px!important;height:24px!important;flex:0 0 24px;min-height:0}#checks-list .npw-week-label{display:block;color:var(--link);font-size:12px;line-height:1.4;margin-top:3px}</style>');
 window.NPWorkout=(()=>{
  let saving=0,finishing=false;
  const uid=()=>JSON.stringify([window.Telegram?.WebApp?.initDataUnsafe?.user?.id||0,window.NPCoreAndroidUid||0]);
+ const carried=i=>i.weekly===true&&i.d&&i.weekly_reported===i.weekly_period;
+ const repKey=(name,title,item)=>{
+  const items=window._checksCache?.find(c=>c.name===name)?.items||[];
+  const it=item||items.find(i=>i.t===title);
+  return it?.weekly?key(JSON.stringify([name,title,items.slice(0,items.indexOf(it)).filter(i=>i.t===title).length,it.weekly_period]),'weekly-reps'):null;
+ };
  const key=(name,k)=>'npw2:'+uid()+':'+k+':'+name;
  function read(name,k,def){try{return JSON.parse(localStorage.getItem(key(name,k)))??def}catch{return def}}
  function begin(c){try{if(!read(c.name,'start',0))localStorage.setItem(key(c.name,'start'),Date.now())}catch{}}
@@ -75,10 +82,10 @@ window.NPWorkout=(()=>{
  }
  function report(c){
   let [done,total,percent]=stats(c),reps=0,known=0,ex=0;
-  const items=c.items||[],records=[];
+  const items=(c.items||[]).filter(i=>!carried(i)),records=[];
   for(const i of items){
    const subs=i.s||[],m=subs.length?Math.max(1,window._repsParse(i.t)):1;
-   let cycles=i.d?m:Math.min(m-1,m>1?window._repsGet(c.name,i.t):0);
+   let cycles=i.d?m:Math.min(m-1,m>1?window._repsGet(c.name,i.t,i):0);
    if(i.d)ex++;
    let sum=0;
    for(const a of subs.length?subs:[i]){
@@ -123,7 +130,7 @@ window.NPWorkout=(()=>{
   const draft=read(name,'draft',[])[0];
   dialog('История · '+name,(draft?'Сброс не подтверждён\n'+describe(draft,past)+'\n\n':'')+(past.map((x,j)=>describe(x,past.slice(j+1))).join('\n\n')||'Завершённых тренировок пока нет.'));
  }
- const signature=c=>JSON.stringify(c.items.map(i=>[i.t,!!i.d,(i.s||[]).map(s=>[s.t,!!s.d])]));
+ const signature=c=>JSON.stringify(c.items.map(i=>[i.t,!!i.d,i.weekly===true,i.weekly_period||null,i.weekly_reported||null,(i.s||[]).map(s=>[s.t,!!s.d])]));
  async function server(name){
   const resp=await fetch('/api/checks',{cache:'no-store',signal:AbortSignal.timeout(12000)});
   if(!resp.ok)throw Error('Не удалось проверить отметки');
@@ -137,7 +144,7 @@ window.NPWorkout=(()=>{
   const c=lookup();if(!c||finishing||saving)return notify('Дождись сохранения отметок');
   const r=report(c),snap=signature(c),owner=uid();
   if(!r.done)return notify('Сначала отметь выполненный подход');
-  dialog('Завершить «'+name+'»?', 'Выполнено '+r.done+' из '+r.total+'. Сохранить отчёт и снять все отметки только в этой тренировке? Упражнения и числа останутся.', 'Завершить',async()=>{
+  dialog('Завершить «'+name+'»?', 'Выполнено '+r.done+' из '+r.total+'. Сохранить отчёт и снять обычные отметки? Выполненные недельные упражнения останутся отмеченными.', 'Завершить',async()=>{
    if(finishing||saving||owner!==uid()||!lookup()||signature(lookup())!==snap)return notify('Данные изменились. Проверь отметки.');
    finishing=true;root().inert=true;
    const pending=key(name,'draft'),hist=key(name,'history'),past=read(name,'history',[]);
@@ -148,16 +155,19 @@ window.NPWorkout=(()=>{
     const saved=JSON.stringify([r,...past].slice(0,100));
     localStorage.setItem(pending,saved);
     posted=true;
-    const res=await fetch('/api/checks/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,done:false}),signal:AbortSignal.timeout(15000)});
+    const res=await fetch('/api/checks/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,done:false,week:c.items.find(i=>i.weekly)?.weekly_period}),signal:AbortSignal.timeout(15000)});
     if(!res.ok||(await res.json()).ok!==true)throw Error('Сброс не подтверждён сервером');
     const fresh=await server(name);
-    if(owner!==uid()||fresh.items.some(i=>i.d||i.s?.some(a=>a.d)))throw Error('Не все отметки сняты. Проверь список.');
+    if(owner!==uid()||fresh.items.length!==c.items.length||fresh.items.some((i,j)=>{
+     const prior=c.items[j];return i.t!==prior.t||i.weekly!==prior.weekly||
+       (prior.weekly&&prior.d ? !carried(i) : i.d||i.s?.some(a=>a.d));
+    }))throw Error('Отметки после завершения изменились. Проверь список.');
     localStorage.setItem(hist,saved);localStorage.removeItem(pending);
     localStorage.removeItem(key(name,'start'));
-    c.items.forEach(i=>{if(window._repsParse(i.t))window._repsSet(name,i.t,0)});
+    c.items.forEach(i=>{if(!(i.weekly&&i.d)&&window._repsParse(i.t))window._repsSet(name,i.t,0,i)});
     if(rest?.name===name)stop();serial++;focus=null;
     const current=lookup();
-    if(current){current.items.forEach((i,j)=>{i.d=false;(i.s||[]).forEach(a=>a.d=false);_chkRefreshCounts(window._checksCache.indexOf(current),j)})}
+    if(current){current.items=fresh.items;current.items.forEach((i,j)=>_chkRefreshCounts(window._checksCache.indexOf(current),j))}
     sync();say('Тренировка завершена. Выполнено подходов. '+r.done);
     dialog('🏆 Тренировка завершена · '+name,describe(r,past));
    }catch(e){dialog('Завершение не подтверждено',e.message+(posted?'\nСверь отметки с сервером. Копия отчёта доступна в истории.':'')+'\n\n'+describe(r,past))}
@@ -175,11 +185,12 @@ window.NPWorkout=(()=>{
  function stats(c){
  let n=0,d=0;
  for(const i of c.items||[]){
+ if(carried(i))continue;
  const a=Array.isArray(i.s)?i.s:[];
  if(!a.length){n++;d+=i.d?1:0;continue}
  const m=Math.max(1,window._repsParse(i.t)||1);
  n+=a.length*m;
- d+=i.d?a.length*m:Math.min(m-1,m>1?window._repsGet(c.name,i.t):0)*a.length+a.filter(s=>s.d).length;
+ d+=i.d?a.length*m:Math.min(m-1,m>1?window._repsGet(c.name,i.t,i):0)*a.length+a.filter(s=>s.d).length;
  }
  return [d,n,n===0?0:d===n?100:Math.min(99,Math.round(100*d/n))];
  }
@@ -231,7 +242,7 @@ window.NPWorkout=(()=>{
  const voice=panel.querySelector('.npw-voice');
  voice.textContent=read('','voice',false)?'Голос · вкл':'Голос · выкл';
  panel.querySelector('.npw-end').hidden=!live&&!d;
- superMenu(card,panel,c,live);
+ superMenu(card,panel,c,live);weeklyMenu(card,panel,c,live);
  active=active||live;card.classList.toggle('npw-live',live);
  panel.querySelector('strong').textContent=p+'% · '+d+'/'+n;
  panel.querySelector('progress').value=p;
@@ -275,8 +286,49 @@ window.NPWorkout=(()=>{
  });
  menu.querySelector('summary').textContent=count?'Суперсеты · '+count:'Суперсеты';
  }
+ function weeklyMenu(card,panel,c,live){
+  const owner=uid();
+  let menu=panel.querySelector('.npw-weekly');
+  if(!menu){
+   menu=document.createElement('details');menu.className='npw-weekly';
+   menu.innerHTML='<summary>Раз в неделю</summary><small>Пн–Вс. Выполненные упражнения сохраняются до следующей недели.</small>';
+   panel.querySelector('.npw-supers').after(menu);
+   c.items.forEach((item,ii)=>{
+    const label=document.createElement('label'),box=document.createElement('input');
+    box.type='checkbox';label.append(box,document.createTextNode(item.t));menu.append(label);
+    box.onchange=async()=>{
+     const liveItem=window._checksCache?.find(x=>x.name===c.name)?.items?.[ii];
+     if(saving||finishing||owner!==uid()||!liveItem||liveItem.t!==item.t){box.checked=!box.checked;return}
+     saving++;box.disabled=true;const host=root();host.inert=true;
+     try{
+      const response=await fetch('/api/checks/set_weekly',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:c.name,idx:ii,text:item.t,weekly:box.checked}),signal:AbortSignal.timeout(12000)});
+      if(!response.ok||(await response.json()).ok!==true)throw Error('Не удалось сохранить периодичность');
+      await loadChecks('sport','checks-list');
+     }catch(e){notify(e.message);box.checked=!!liveItem.weekly;await loadChecks('sport','checks-list')}
+     finally{saving--;box.disabled=false;host.inert=false}
+    };
+   });
+  }
+  menu.hidden=live||!c.items.length;
+  let count=0;
+  menu.querySelectorAll('input').forEach((box,ii)=>{
+   const it=c.items[ii],enabled=it.weekly===true;
+   box.checked=enabled;if(enabled)count++;
+   const row=card.querySelector('#itm-'+card.id.slice(11)+'-'+ii);
+   const text=row?.querySelector('.text');if(!text)return;
+   let badge=text.querySelector('.npw-week-label');
+   if(enabled){
+    if(!badge){badge=document.createElement('span');badge.className='npw-week-label';text.append(badge)}
+    badge.textContent=it.d?'✓ Выполнено на неделе':'Раз в неделю';
+    const reps=row.querySelector('[id^="reps-"]');
+    if(reps)reps.textContent='['+(it.d?window._repsParse(it.t):window._repsGet(c.name,it.t,it))+'/'+window._repsParse(it.t)+']';
+   }else badge?.remove();
+  });
+  menu.querySelector('summary').textContent=count?'Раз в неделю · '+count:'Раз в неделю';
+ }
  function mark(c,val,leaf,ii){
  if((c.kind||'sport')!=='sport')return ()=>{};
+ if(!val&&c.items[ii]?.weekly)delete c.items[ii].weekly_reported;
  if(val)begin(c);sync();const id=++serial,[d,n]=stats(c);
  if(val&&isSuper(c,ii)){if(rest?.name===c.name)stop();return ()=>{}}
  if(d===n||!val||rest?.name!==c.name)stop();
@@ -292,8 +344,9 @@ window.NPWorkout=(()=>{
  e.preventDefault();e.stopImmediatePropagation();
  if(row.getAttribute('role')!=='button')return;
  const [kind,l,i,s]=row.id.split('-');
+ if(carried(window._checksCache?.[+l]?.items?.[+i]||{}))return notify('Уже выполнено на этой неделе');
  if(kind==='sub')toggleSubCheck(+l,+i,+s);else toggleCheck(+l,+i);
  }
  document.addEventListener('click',tap,true);document.addEventListener('keydown',tap,true);
- return {sync,mark,clearStart:name=>{try{localStorage.removeItem(key(name,'start'))}catch{}if(rest?.name===name)stop()},pending:v=>saving+=v};
+ return {sync,mark,repKey,clearStart:name=>{try{localStorage.removeItem(key(name,'start'))}catch{}if(rest?.name===name)stop()},pending:v=>saving+=v};
 })();

@@ -7490,12 +7490,53 @@ def _write_checks_kind(kinds, uid=None):
 _CHECKS_UID = "507121583"
 
 
+def _checks_week(uid):
+    today = datetime.now(_quick_user_tz(uid)).date()
+    return (today - timedelta(days=today.weekday())).isoformat()
+
+
+def _chk_set_done(it, done):
+    it["d"] = done
+    for sub in it.get("s", []) if isinstance(it.get("s"), list) else []:
+        if isinstance(sub, dict):
+            sub["d"] = done
+
+
+def _chk_week_normalize(it, week):
+    if it.get("weekly") is not True:
+        return
+    if it.get("weekly_period") != week:
+        _chk_set_done(it, False)
+        it["weekly_period"] = week
+        it.pop("weekly_done", None)
+        it.pop("weekly_reported", None)
+    elif it.get("weekly_done") == week:
+        # A regular checklist reset (including legacy clients) must not
+        # erase the completed weekly exercise.
+        _chk_set_done(it, True)
+
+
+def _chk_week_sync(it):
+    if it.get("weekly") is True:
+        if it.get("d"):
+            it["weekly_done"] = it["weekly_period"]
+        else:
+            it.pop("weekly_done", None)
+            it.pop("weekly_reported", None)
+
+
 def _read_checks(uid=None):
     _key = str(uid) if uid is not None else _CHECKS_UID
     d = json_storage.read(_CHECKS_PATH, default={}, expected_type=dict)
     u = d.get(_key)
     if not isinstance(u, dict):
         u = {}
+    weekly = [it for items in u.values() if isinstance(items, list)
+              for it in items if isinstance(it, dict) and it.get("weekly") is True]
+    if weekly:
+        week = _checks_week(_key)
+        for it in weekly:
+            _chk_week_normalize(it, week)
     return d, u
 
 
@@ -7667,6 +7708,8 @@ async def api_checks_copy(body: dict, request: Request = None):
         if isinstance(subs, list) and subs:
             ni["s"] = [{"t": sb.get("t", ""), "d": False}
                        for sb in subs if isinstance(sb, dict)]
+        if it.get("weekly") is True:
+            ni.update(weekly=True, weekly_period=it["weekly_period"])
         new_items.append(ni)
     u[dst] = new_items
     _write_checks(d, u, _uid)
@@ -7793,6 +7836,7 @@ async def api_checks_sub_add(body: dict, request: Request = None):
             it["s"] = subs
         subs.append({"t": text, "d": False})
         _chk_sync_parent(it)
+        _chk_week_sync(it)
         _write_checks(d, u, _uid)
         return {"ok": True}
     return {"ok": False, "error": "not found"}
@@ -7811,8 +7855,14 @@ async def api_checks_sub_toggle(body: dict, request: Request = None):
         it = items[idx]
         subs = it.get("s")
         if isinstance(subs, list) and isinstance(sidx, int) and 0 <= sidx < len(subs):
+            if it.get("weekly") and body.get("week") is not None and body["week"] != it["weekly_period"]:
+                return {"ok": False, "error": "week changed"}
             subs[sidx]["d"] = not subs[sidx].get("d", False)
             _chk_sync_parent(it)
+            # Persist an intermediate xN round atomically, not as weekly completion.
+            if it.get("weekly") and body.get("more") is True and it.get("d"):
+                _chk_set_done(it, False)
+            _chk_week_sync(it)
             _write_checks(d, u, _uid)
             return {"ok": True}
     return {"ok": False, "error": "not found"}
@@ -7858,6 +7908,7 @@ async def api_checks_sub_delete(body: dict, request: Request = None):
                 it.pop("s", None)
             else:
                 _chk_sync_parent(it)
+            _chk_week_sync(it)
             _write_checks(d, u, _uid)
             return {"ok": True}
     return {"ok": False, "error": "not found"}
@@ -7952,13 +8003,43 @@ async def api_checks_set_kind(body: dict, request: Request = None):
         kind = "sport"
     if not name:
         return {"ok": False, "error": "empty name"}
-    _, lists = _read_checks(uid)
+    checks_data, lists = _read_checks(uid)
     if name not in lists:
         return {"ok": False, "error": "not found"}
     d = _read_checks_kind(uid)
+    if kind == "general" and isinstance(lists[name], list):
+        weekly = [it for it in lists[name] if isinstance(it, dict) and it.get("weekly") is True]
+        if weekly:
+            for it in weekly:
+                for key in ("weekly", "weekly_period", "weekly_done", "weekly_reported"):
+                    it.pop(key, None)
+            _write_checks(checks_data, lists, uid)
     d[name] = kind
     _write_checks_kind(d, uid)
     return {"ok": True, "kind": kind}
+
+
+@app.post("/api/checks/set_weekly")
+async def api_checks_set_weekly(body: dict, request: Request = None):
+    uid = _req_uid(request)
+    name, idx, enabled = body.get("name"), body.get("idx"), body.get("weekly")
+    if not isinstance(name, str) or type(idx) is not int or type(enabled) is not bool:
+        return {"ok": False, "error": "invalid"}
+    d, u = _read_checks(uid)
+    items = u.get(name)
+    if _read_checks_kind(uid).get(name, "sport") != "sport" or not isinstance(items, list) or not 0 <= idx < len(items):
+        return {"ok": False, "error": "not found"}
+    it = items[idx]
+    if not isinstance(it, dict) or it.get("t") != body.get("text"):
+        return {"ok": False, "error": "changed"}
+    if enabled and it.get("weekly") is not True:
+        it.update(weekly=True, weekly_period=_checks_week(uid))
+        _chk_week_sync(it)
+    elif not enabled:
+        for key in ("weekly", "weekly_period", "weekly_done", "weekly_reported"):
+            it.pop(key, None)
+    _write_checks(d, u, uid)
+    return {"ok": True}
 
 
 @app.post("/api/checks/sub_reset_item")
@@ -7977,6 +8058,7 @@ async def api_checks_sub_reset_item(body: dict, request: Request = None):
                 if isinstance(sb, dict):
                     sb["d"] = False
             _chk_sync_parent(it)
+            _chk_week_sync(it)
             _write_checks(d, u, _uid)
             return {"ok": True}
     return {"ok": False, "error": "not found"}
@@ -7999,17 +8081,22 @@ async def api_checks_reset(body: dict, request: Request = None):
     items = u.get(name)
     if not isinstance(items, list):
         return {"ok": False, "error": "not found"}
+    if body.get("week") is not None and any(
+        isinstance(it, dict) and it.get("weekly") is True and it["weekly_period"] != body["week"]
+        for it in items
+    ):
+        return {"ok": False, "error": "week changed"}
     for it in items:
         if not isinstance(it, dict):
             continue
-        if not done and _CHECK_DAY_RE.search(str(it.get("t") or "")):
+        if not done and it.get("weekly") is True and it.get("d"):
+            _chk_week_sync(it)
+            it["weekly_reported"] = it["weekly_period"]
+            continue
+        if not done and it.get("weekly") is not True and _CHECK_DAY_RE.search(str(it.get("t") or "")):
             continue  # DAY-PIN v1: день недели в названии — очистка не трогает
-        it["d"] = done
-        subs = it.get("s")
-        if isinstance(subs, list):
-            for sb in subs:
-                if isinstance(sb, dict):
-                    sb["d"] = done
+        _chk_set_done(it, done)
+        _chk_week_sync(it)
     _write_checks(d, u, _uid)
     return {"ok": True}
 
@@ -8023,13 +8110,11 @@ async def api_checks_toggle(body: dict, request: Request = None):
     items = u.get(name)
     if isinstance(items, list) and isinstance(idx, int) and 0 <= idx < len(items):
         _it = items[idx]
+        if _it.get("weekly") and body.get("week") is not None and body["week"] != _it["weekly_period"]:
+            return {"ok": False, "error": "week changed"}
         _new = not _it.get("d", False)
-        _it["d"] = _new
-        _subs = _it.get("s")
-        if isinstance(_subs, list):
-            for _sb in _subs:
-                if isinstance(_sb, dict):
-                    _sb["d"] = _new
+        _chk_set_done(_it, _new)
+        _chk_week_sync(_it)
         _write_checks(d, u, _uid)
         return {"ok": True}
     return {"ok": False, "error": "not found"}
