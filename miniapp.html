@@ -2543,7 +2543,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=f8a4f4c4448e605a" defer></script>
+<script src="/miniapp/records.js?v=d41d35fdc35eaa2f" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2780,7 +2780,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:f8a4f4c4448e605ae0c9c95cde02a7fcc66401459c034fa2e347fa2c51ecf92d -->
+<!-- WORKSPACE-ASSETS:d41d35fdc35eaa2f21a7a3e8a1832983fdd1330aa53fe487e0e978cd3aea3cfb -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -4040,11 +4040,11 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    reference: {url:'/miniapp/reference.js?v=f8a4f4c4448e605a',tab:'help',label:'Команды и тестирование',exports:['help','qa']},
-    watch: {url:'/miniapp/watch.js?v=f8a4f4c4448e605a',tab:'watch',label:'Слежение',exports:['watch']},
-    words: {url:'/miniapp/words.js?v=f8a4f4c4448e605a',tab:'words',label:'Словарь',exports:['words']},
-    storage: {url:'/miniapp/storage-tools.js?v=f8a4f4c4448e605a',tab:'storage',label:'Хранилище',exports:['storage']},
-    vault: {url:'/miniapp/vault-tools.js?v=f8a4f4c4448e605a',tab:'vault',label:'Пароли',
+    reference: {url:'/miniapp/reference.js?v=d41d35fdc35eaa2f',tab:'help',label:'Команды и тестирование',exports:['help','qa']},
+    watch: {url:'/miniapp/watch.js?v=d41d35fdc35eaa2f',tab:'watch',label:'Слежение',exports:['watch']},
+    words: {url:'/miniapp/words.js?v=d41d35fdc35eaa2f',tab:'words',label:'Словарь',exports:['words']},
+    storage: {url:'/miniapp/storage-tools.js?v=d41d35fdc35eaa2f',tab:'storage',label:'Хранилище',exports:['storage']},
+    vault: {url:'/miniapp/vault-tools.js?v=d41d35fdc35eaa2f',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry, target) {
@@ -4255,13 +4255,9 @@ const tg = window.Telegram?.WebApp;
   }
 })();
 
-// Глобальная обёртка fetch: ко всем запросам на /api/ добавляем подпись
-// Telegram (initData) в заголовок X-Telegram-Init-Data. Сервер проверяет
-// её и пускает только владельца. Без неё MiniApp получит 403.
+// Подписываем запросы API.
 (function () {
   const _origFetch = window.fetch.bind(window);
-  // Читаем initData динамически: в Telegram Desktop объект WebApp
-  // инициализируется позже, чем выполняется этот скрипт.
   function _getInitData() {
     try {
       var t = window.Telegram && window.Telegram.WebApp;
@@ -4574,7 +4570,7 @@ const tg = window.Telegram?.WebApp;
           window._authReopenShown = true;
           if (typeof toast === 'function') toast('Закрыть приложение и открыть его заново из бота, чтобы обновить вход');
         }
-      }).catch(function () { _connFail(); });
+      }).catch(function () { if (!init.signal?.aborted || !/^\/api\/shared\/\d+\/changes\?rev=/.test(url)) _connFail(); });
     }
     return _p;
   };
@@ -7135,6 +7131,7 @@ async function loadShared() {
   var box = document.getElementById('shared-list');
   if (!box) return;
   _shStartPoll();
+  window.NPWorkspace?.sharedLive?.();
   if (_shOpen) return _shLoadList(true);
   _keepScroll('shared-list');
   if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.sh-card, .sh-new')) box.innerHTML = '<div class="loading">Загрузка...</div>';
@@ -7288,7 +7285,7 @@ window.shRespond = async function (id, accept) {
   if (accept) { _shOpen = id; _shRev = -1; _shLoadList(true); } else loadShared();
 };
 
-window.shOpen = function (id) { window.NPWorkspace?.captureAll(); if(_shOpen!==id){var box=document.getElementById('shared-list');if(box)box.innerHTML='<div class="loading">Загрузка...</div>';} _shOpen = id; _shRev = -1; _shPicker = false; return _shLoadList(true); };
+window.shOpen = function (id) { window.NPWorkspace?.captureAll(); if(_shOpen!==id){var box=document.getElementById('shared-list');if(box)box.innerHTML='<div class="loading">Загрузка...</div>';} _shOpen = id; _shRev = -1; _shPicker = false; window.NPWorkspace?.sharedLive?.(); return _shLoadList(true); };
 window.shBack = function () { window.NPWorkspace?.captureAll(); _shOpen = null; _shPicker = false; loadShared(); };
 
 // Pairing data is short-lived and stays outside all workspace draft roots.
@@ -7403,11 +7400,13 @@ async function _shLoadList(force) {
     if (window.NPWorkspace?.deferRender("shared")) return;
     _shRenderList(box, d, people);
     _shRev = d.rev;
+    window.NPWorkspace?.sharedLive?.();
   } catch (e) {
     if (_shOpen !== id) return;
     window.NPWorkspace?.snapshot(box);
     if ([401,403,404].includes(e.status)) {
       _shOpen=null;_shRev=-1;_shPicker=false;window._shCurrentDetail=null;
+      window.NPWorkspace?.sharedLive?.();
       box.innerHTML='<div class="empty">Список больше недоступен. Возможно, изменился состав участников.</div><button type="button" onclick="loadShared()">К спискам</button>';
       return;
     }
@@ -8201,13 +8200,13 @@ window.shArchive = async function (id) {
   if (await _shPost('/api/shared/' + id, 'DELETE')) { toast('Список удалён'); shBack(); }
 };
 
-// Опрос раз в 15 с, пока вкладка видна: чужие изменения появляются сами.
+// Резервный опрос и личные напоминания.
 function _shStartPoll() {
   if (_shTimer) return;
   _shTimer = setInterval(function () {
     if (typeof currentTab !== 'undefined' && currentTab !== 'shared') return;
     if (document.hidden) return;
-    if (_shOpen) _shLoadList(false);
+    if (_shOpen) { window.NPWorkspace?.sharedLive?.(); _shLoadList(false); }
     else loadShared();
   }, 15000);
 }
@@ -13060,6 +13059,7 @@ function showTab(tab, focusId) {
   }
   currentTab = tab;
   document.body.dataset.npView = tab;
+  window.NPWorkspace?.sharedLive?.();
   window.NPMiniappNext?.onTab(tab);
   window.NPMiniappOverview?.onTab(tab);
   window.NPProductivity?.onTab(tab);
@@ -22782,7 +22782,7 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
 })();
 </script>
-<script src="/miniapp/performance.js?v=f8a4f4c4448e605a" defer></script>
+<script src="/miniapp/performance.js?v=d41d35fdc35eaa2f" defer></script>
 <script src="/miniapp/record-edit.js" defer></script>
 <script src="/miniapp/resilience.js" defer></script>
 <script src="/miniapp/overview.js?v=20261225-inbox" defer></script>
