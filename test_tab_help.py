@@ -83,3 +83,14 @@ def test_help_shots_route_is_static_and_bounded():
     assert r.headers['cache-control'] == 'no-cache'
     for name in ('missing', 'invalid_name', '..', '%2e%2e%2fminiapp'):
         assert c.get('/miniapp/help-shot/' + name + '.jpg').status_code == 404
+
+def test_all_guide_instructions_have_individual_practice():
+    practices = json.JSONDecoder().raw_decode(REFERENCE.split('const GUIDE_PRACTICE = ', 1)[1])[0]
+    multi = set(re.findall(r"^  '([a-z0-9]+:\d+)':\{goal:", REFERENCE, re.MULTILINE))
+    topics = {f"{row['id']}:{i}" for row in GUIDE for i, _ in enumerate(row['topics'])}
+    assert len(topics) == 111 and len(multi) == 6 and len(practices) == 105
+    assert topics == multi | set(practices)
+    assert not multi & set(practices)
+    for question, correct, wrong, explanation in practices.values():
+        assert all(value.strip() for value in (question, correct, wrong, explanation))
+        assert correct != wrong
