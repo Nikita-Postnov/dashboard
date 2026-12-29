@@ -82,6 +82,8 @@
 @media(max-width:480px){
   #npcore-miniapp body[data-np-ux] #np-next-toolbar > button{flex:1 1 min-content;min-width:min-content;padding-inline:4px!important;overflow-wrap:normal;word-break:normal}
 }
+#npcore-miniapp body #np-next-toolbar>#np-next-settings-button{flex:0 0 44px!important;width:44px!important;min-width:44px!important;max-width:44px!important;padding:0!important;font-size:20px!important;display:inline-flex;align-items:center;justify-content:center;height:44px!important;min-height:44px!important;max-height:44px!important;align-self:center;margin-left:auto}
+@media(max-width:340px){#npcore-miniapp body #np-next-toolbar{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))}#np-next-menu-button{grid-row:1;grid-column:1/4}#np-next-settings-button{grid-row:1;grid-column:4;justify-self:end}#np-next-search-button{grid-row:2;grid-column:1/3}#np-next-add-button{grid-row:2;grid-column:3/5}}
 #npcore-miniapp body[data-np-ux] #np-next-pins button{flex:0 1 auto;display:inline-flex;align-items:center;justify-content:center;gap:5px}
 #npcore-miniapp body[data-np-ux] #np-next-pins button[aria-pressed=true]{--np-control-background:var(--np-nav-accent,var(--btn));--np-control-foreground:var(--np-nav-accent-fg,var(--btn-text,#fff));border-color:var(--np-nav-accent,var(--btn));background:var(--np-nav-accent,var(--btn))!important;color:var(--np-nav-accent-fg,var(--btn-text,#fff))!important}
 #npcore-miniapp body[data-np-ux] .np-nav-count{display:inline-flex;justify-content:center;align-items:center;flex:none;border-radius:20px;min-width:18px;padding:2px 5px;background:var(--np-nav-accent,#315c90);color:#fff;font-size:11px;line-height:1.3;font-variant-numeric:tabular-nums}
@@ -134,7 +136,8 @@
     search.id='np-next-search-button';
     search.type='button';search.onclick=()=>N.openSearch();
     const add=make('button','＋ Добавить');add.type='button';add.id='np-next-add-button';add.onclick=()=>N.openAdd();
-    toolbar.append(navBtn,search,add);
+    const settings=make('button','⚙');settings.id='np-next-settings-button';settings.type='button';settings.setAttribute('aria-label','Настроить быстрые вкладки');settings.title='Настройки';settings.onclick=()=>N.configurePins();
+    toolbar.append(navBtn,search,add,settings);
     const pins=make('div');pins.id='np-next-pins';
     tabsMenu.parentNode.insertBefore(pins,tabsMenu);
     N.refreshPins();
@@ -755,7 +758,6 @@
       const b=make('button',(tab.querySelector('.tab-icon')?.textContent||'')+' '+(tab.querySelector('.tab-label')?.textContent||''));
       b.type='button';b.dataset.pinId=tab.dataset.tab;b.setAttribute('aria-pressed',String(tab.dataset.tab===activeTab));b.onclick=()=>{if(searchableTabs().includes(tab))tab.click();};host.append(b);
     }
-    const settings=make('button','⚙');settings.type='button';settings.setAttribute('aria-label','Настроить быстрые вкладки');settings.onclick=()=>N.configurePins();host.append(settings);
     const trash=make('button','🗑 Корзина');trash.type='button';trash.id='np-next-trash-button';trash.onclick=()=>N.openTrash();host.append(trash);renderCounts();
   };
   N.refreshContinue=function(){

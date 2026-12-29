@@ -123,15 +123,15 @@ window.fetch=async (input,opt={})=>{
     },tab);
     if(out.length){console.log(width,tab,JSON.stringify(out));found.push(...out.map(x=>({...x,tab,width})));}
     const detail=await page.evaluate(tab=>{
-      const dim=sel=>{const e=document.querySelector(sel);if(!e)return null;const r=e.getBoundingClientRect();return {w:Math.round(r.width),h:Math.round(r.height),right:Math.round(r.right),left:Math.round(r.left),scroll:e.scrollWidth};};
-      const nav=[...document.querySelectorAll('#np-next-toolbar > button')].map(e=>{
+      const dim=sel=>{const e=document.querySelector(sel);if(!e)return null;const r=e.getBoundingClientRect();return {w:Math.round(r.width),h:Math.round(r.height),right:Math.round(r.right),left:Math.round(r.left),top:Math.round(r.top),bottom:Math.round(r.bottom),scroll:e.scrollWidth};};
+      const nav=[...document.querySelectorAll('#np-next-toolbar > button:not(#np-next-settings-button)')].map(e=>{
         const node=[...e.childNodes].find(x=>x.nodeType===3&&x.textContent.trim());
         if(!node)return {parts:0};
         const word=node.textContent.match(/[А-Яа-яЁё]+$/)?.[0];if(!word)return {parts:0};
         const range=document.createRange();range.setStart(node,node.textContent.length-word.length);range.setEnd(node,node.textContent.length);
         return {word,parts:range.getClientRects().length};
       });
-      return {nav,birthday:tab==='birthdays'?dim('.bday-row .bday-name'):null,todo:tab==='todos'?dim('#todos-autoclean-days+span'):null,
+      return {nav,gear:dim('#np-next-toolbar>#np-next-settings-button'),menu:dim('#np-next-menu-button'),birthday:tab==='birthdays'?dim('.bday-row .bday-name'):null,todo:tab==='todos'?dim('#todos-autoclean-days+span'):null,
         system:tab==='system'?dim('#system-backups .sys-val'):null,storage:tab==='storage'?dim('#storage-drop .sys-row a'):null,
         birthdaySearch:tab==='birthdays'?dim('#bday-search'):null,word:tab==='words'?dim('.wd-card .w'):null,watch:tab==='watch'?dim('.wt-title'):null,interval:tab==='watch'?dim('#wt-int'):null};
     },tab);
@@ -171,6 +171,7 @@ window.fetch=async (input,opt={})=>{
     if(d.birthdaySearch)assert.ok(d.birthdaySearch.h>=44,'birthday search is too small');
     if(d.interval)assert.ok(d.interval.w>=d.width-60,'watch interval label is squeezed');
     assert.ok(d.nav.length===3&&d.nav.every(n=>n.parts===1),'toolbar breaks a word at '+d.width+' '+d.tab);
+    assert.ok(d.gear&&d.gear.w===44&&d.gear.h===44&&d.gear.right<=d.width+1&&d.gear.left>=0&&d.gear.top>=d.menu.top-1&&d.gear.bottom<=d.menu.bottom+1,'settings control is missing, clipped or outside the menu row');
     for(const key of ['birthday','todo','system','storage','word','watch'])if(d[key]){
       assert.ok(d[key].right<=d.width+1&&d[key].left>=-1,key+' extends beyond the viewport at '+d.width);
       if(['birthday','storage','word','watch'].includes(key))assert.ok(d[key].w>=Math.min(140,d.width/2-12),key+' is squeezed at '+d.width);

@@ -235,7 +235,10 @@ test('twelve pinned sections preserve previous five, order, and separate setting
     const expected=[...existing,'todos','checks','calendar','colleagues','gifts','birthdays','map'];
     assert.deepEqual(f.pinNames(),expected);
     assert.deepEqual(JSON.parse(f.storage.get('111:'+f.key)),expected);
-    assert.equal(f.host().querySelectorAll('button').length,14);
+    assert.equal(f.host().querySelectorAll('button').length,13);
+    assert.ok(f.doc.querySelector('#np-next-toolbar>#np-next-settings-button'));
+    assert.equal(f.host().querySelector('#np-next-settings-button'),null);
+    assert.equal(f.host().querySelector('#np-next-trash-button').textContent,'🗑 Корзина');
     f.host().querySelectorAll('button')[7].click();
     assert.deepEqual(f.opened,['calendar']);
     f.api.configurePins();f.check('calendar').click();f.check('expenses').click();f.save();

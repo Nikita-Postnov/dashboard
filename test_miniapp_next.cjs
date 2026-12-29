@@ -100,11 +100,18 @@ function mountNavigation(options={}) {
   const windowCallbacks=new Map([['pageshow',data=>w.dispatchEvent(new w.PageTransitionEvent('pageshow',data))]]);
   return {toolbar,body:doc.body,style:doc.getElementById('np-next-style'),menu:doc.querySelector('.tabs'),api,pref,windowCallbacks};
 }
-test('main navigation has three equal, large, bold buttons', () => {
+test('main navigation has three large actions and a separate settings button', () => {
   const {toolbar, style} = mountNavigation();
-  assert.equal(toolbar.children.length, 3);
+  assert.equal(toolbar.children.length, 4);
   assert.deepEqual(Array.from(toolbar.children,button => button.textContent),
-    ['☰ Разделы', '🔎 Поиск', '＋ Добавить']);
+    ['☰ Разделы', '🔎 Поиск', '＋ Добавить','⚙']);
+  const settings=toolbar.querySelector('#np-next-settings-button');
+  assert.equal(settings.getAttribute('aria-label'),'Настроить быстрые вкладки');
+  assert.equal(toolbar.ownerDocument.querySelector('#np-next-pins #np-next-settings-button'),null);
+  const api=toolbar.ownerDocument.defaultView.NPMiniappNext;let opened=0;
+  api.configurePins=()=>opened++;settings.click();api.refreshPins();
+  assert.equal(opened,1);assert.equal(toolbar.querySelector('#np-next-settings-button'),settings);
+  assert.match(style.textContent, /flex:0 0 44px!important/);
   assert.match(style.textContent, /flex:1 1 0/);
   assert.match(style.textContent, /min-height:56px/);
   assert.match(style.textContent, /font-weight:750/);
@@ -273,7 +280,7 @@ test('navigation suggestion uses text nodes, not raw user-controlled HTML',()=>{
 
 test('compact navigation works without legacy tab-search widget', () => {
   const {toolbar,body,menu} = mountNavigation();
-  assert.equal(toolbar.children.length, 3);
+  assert.equal(toolbar.children.length, 4);
   assert.equal(menu.id, 'np-next-tab-menu');
   assert.match(code, /tabsMenu\.parentNode\.insertBefore\(toolbar,pins\)/);
   assert.doesNotMatch(code, /np-tab-search|NPTabSearch/);
@@ -289,7 +296,7 @@ test('only unified search is offered, legacy field and handlers are absent', () 
   assert.match(html, /<div class="tabs">/);
   assert.match(html,/src="\/miniapp\/next\.js\?v=[a-zA-Z0-9-]+"/);
   const {toolbar,api} = mountNavigation();
-  assert.equal(toolbar.children.length, 3);
+  assert.equal(toolbar.children.length, 4);
   assert.equal(toolbar.children[1].textContent,'🔎 Поиск');
   assert.equal(typeof api.openSearch,'function');
 });
