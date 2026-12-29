@@ -1602,7 +1602,7 @@ window.NPQuickRecurring = (() => {
 // Week overview is independent of the primary Today request.
 window.NPWeekOverview=(()=>{
   let card, body, title, nav, selected=null, payload=null, owner='', hiddenExpenses=false;
-  let active=false, timer, request=null, lastRead=0, failed=false;
+  let active=false, timer, request=null, lastRead=0, failed=false, installed=false;
   const identity=()=>JSON.stringify([window.Telegram?.WebApp?.initDataUnsafe?.user?.id||0,window.NPCoreAndroidUid||0]);
   const el=(tag,text)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;};
   const button=(label,action)=>{const n=el('button',label);n.type='button';n.onclick=action;return n;};
@@ -1683,6 +1683,13 @@ window.NPWeekOverview=(()=>{
     timer=setTimeout(load,force?0:450);
   }
   function apply(host,prefs,show){
+    if(!installed){
+      installed=true;
+      window.addEventListener('npcore-today-settled',()=>schedule());
+      window.addEventListener('online',()=>{lastRead=0;schedule();});
+      document.addEventListener('visibilitychange',()=>{if(!document.hidden){lastRead=0;schedule();}});
+      setInterval(()=>schedule(),60000);
+    }
     const who=identity(),hide=prefs.hide_week_expenses===true;
     const allowed=show&&!prefs.hidden.includes('week_overview')&&Boolean(window.Telegram?.WebApp?.initDataUnsafe?.user?.id);
     const newOwner=who!==owner,changed=newOwner||hide!==hiddenExpenses;
@@ -1703,10 +1710,6 @@ window.NPWeekOverview=(()=>{
     if(!active){request?.abort();request=null;clearTimeout(timer);timer=null;return;}
     schedule();
   }
-  window.addEventListener('npcore-today-settled',()=>schedule());
-  window.addEventListener('online',()=>{lastRead=0;schedule();});
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden){lastRead=0;schedule();}});
   function invalidate(){lastRead=0;request?.abort();request=null;schedule();}
-  setInterval(()=>schedule(),60000);
   return {apply,workouts,invalidate};
 })();
