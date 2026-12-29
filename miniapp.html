@@ -1059,6 +1059,7 @@ html.npcore-android-compact #checks-list input { min-width:0; }
 .sh-chip.pending { opacity:.6; }
 .sh-chip button { background:none; border:none; color:var(--hint); cursor:pointer; padding:0 0 0 4px; }
 .sh-add { display:flex; gap:7px; margin-bottom:12px; }
+label[for=sh-add-in]{display:block;margin-bottom:6px;color:var(--hint)}
 .sh-add input { flex:1; min-width:0; background:var(--secondary); border:1px solid var(--overlay);
   color:var(--text); border-radius:9px; padding:10px 12px; font-size:14px; font-family:inherit; }
 .sh-by { display:block; font-size:12px; color:var(--hint); margin-top:3px; white-space:normal; overflow-wrap:anywhere; }
@@ -7533,9 +7534,7 @@ function _shRenderList(box, d, people) {
       : '<div class="row"><span style="font-size:13px;color:var(--hint)">Нет доступных участников для приглашения</span>' +
         '<button onclick="shPickerClose()">Ок</button></div>') + '</div>';
   }
-  html += '<div class="sh-add"><input id="sh-add-in" maxlength="600" placeholder="' +
-      (d.kind === 'todo' ? 'Записать, что сделать (через запятую — несколько)' : 'Записать, что купить (через запятую — несколько)') +
-      '" onkeydown="if(event.key===\'Enter\')shAdd()"><button type="button" id="sh-add-photo" onclick="NPSharedImages.chooseNewPhoto()" aria-label="Прикрепить фото к новому пункту" title="Прикрепить фото">📎</button><button class="sh-add-submit" onclick="shAdd()" aria-label="Добавить">+</button></div>' +
+  html += '<label for="sh-add-in">'+(d.kind==='todo'?'Что сделать':'Что купить')+' · несколько через запятую</label><div class="sh-add"><input id="sh-add-in" maxlength="600" placeholder="Пункт" onkeydown="if(event.key===\'Enter\')shAdd()"><button type="button" id="sh-add-photo" onclick="NPSharedImages.chooseNewPhoto()" aria-label="Прикрепить фото к новому пункту" title="Прикрепить фото">📎</button><button class="sh-add-submit" onclick="shAdd()" aria-label="Добавить">+</button></div>' +
       '<div id="sh-new-photo-meta" aria-live="polite"><span id="sh-new-photo-status"></span><button type="button" id="sh-add-photo-clear" onclick="NPSharedImages.clearNewPhoto()" hidden>Убрать фото</button></div>';
   if(d.kind==='shop')html+='<div class="sh-add-quantity"><label for="sh-add-quantity">Количество каждого пункта</label><input id="sh-add-quantity" inputmode="decimal" value="1" maxlength="13" aria-label="Количество каждого пункта"><select id="sh-add-unit" aria-label="Единица измерения" onchange="shAddUnit()">'+shUnitOptions('шт')+'</select><input id="sh-add-unit-custom" maxlength="20" placeholder="Своя единица" aria-label="Своя единица измерения" hidden></div>';
   if(d.kind==='shop')html+='<button type="button" onclick="NPWorkspace.repeatPurchases('+d.id+')">↻ Повторить покупки</button>';
