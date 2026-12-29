@@ -14,6 +14,7 @@ function fixture(initialTodaySettled = false, initialDomReady = false, tab = 'to
   const classes = new Set(['np-first-frame-pending']);
   const timers = new Map();
   const rafQueue = [];
+  const delays = [];
   let nextTimerId = 0;
   const document = {
     readyState: initialDomReady ? 'complete' : 'loading',
@@ -30,7 +31,7 @@ function fixture(initialTodaySettled = false, initialDomReady = false, tab = 'to
   };
   const context = {
     document, window,
-    setTimeout(fn) { const id = ++nextTimerId; timers.set(id, fn); return id; },
+    setTimeout(fn, ms) { delays.push(ms); const id = ++nextTimerId; timers.set(id, fn); return id; },
     clearTimeout(id) { timers.delete(id); },
     requestAnimationFrame(fn) { rafQueue.push(fn); }
   };
@@ -39,7 +40,7 @@ function fixture(initialTodaySettled = false, initialDomReady = false, tab = 'to
     while (rafQueue.length) rafQueue.shift()();
   }
   return {
-    classes, timers, callbacks, flushPaint,
+    classes, timers, callbacks, flushPaint, delays,
     domReady() { callbacks.document.DOMContentLoaded(); },
     todayReady() { callbacks.window['npcore-today-settled'](); }
   };
@@ -88,4 +89,16 @@ test('restored cold tab is visible without waiting for absent Today request', ()
   f.domReady();f.flushPaint();
   assert.equal(f.classes.has('np-first-frame-pending'),false);
   assert.equal(f.timers.size,0);
+});
+
+test('slow Today data no longer keeps the loaded navigation invisible for eight seconds', () => {
+  const f = fixture();
+  f.domReady();
+  assert.equal(f.delays.at(-1), 750);
+  assert.equal(f.classes.has('np-first-frame-pending'), true);
+  assert.equal(f.timers.size, 1);
+  for (const cb of [...f.timers.values()]) cb();
+  assert.equal(f.classes.has('np-first-frame-pending'), false);
+  f.todayReady();f.flushPaint();
+  assert.equal(f.classes.has('np-first-frame-pending'), false);
 });

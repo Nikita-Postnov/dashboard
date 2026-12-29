@@ -327,6 +327,7 @@ body {
 #conn-pop .cbad { color: #ff6b6b; font-weight: 600; }
 .tags { margin-top: 6px; }
 .empty { color: var(--hint); text-align: center; padding: 30px 0; }
+.empty>button[onclick^="load"]{min-height:44px;margin-inline-start:6px}
 .loading { color: var(--hint); text-align: center; padding: 20px 0; }
 .todo-item { display: flex; gap: 10px; align-items: flex-start; }
 /* Android density: reduce spacing without transforming the viewport or changing touch coordinates.
@@ -2541,7 +2542,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=e9ff2ba80618793c" defer></script>
+<script src="/miniapp/records.js?v=11ade262a30eda2b" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2778,7 +2779,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:e9ff2ba80618793cd0b6f2048327f8a3279b9a5708ab541773c1dfdb16088f77 -->
+<!-- WORKSPACE-ASSETS:11ade262a30eda2ba67ac175f32af1214df17e7f7cc2c5b2e145b602a6b77d60 -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -2854,7 +2855,12 @@ html#npcore-miniapp.np-first-frame-pending body {
     // Restoring an already open non-Today tab must not wait eight seconds
     // for a Today request that is intentionally not started.
     var target = document.body?.dataset?.npView;
-    if (!domReady || (!todayReady && (!target || target === 'today')) || scheduled || revealed) return;
+    if (!domReady || scheduled || revealed) return;
+    if (!todayReady && (!target || target === 'today')) {
+      clearTimeout(fallback);
+      fallback = setTimeout(reveal, 750);
+      return;
+    }
     scheduled = true;
     requestAnimationFrame(function () {
       requestAnimationFrame(reveal);
@@ -4033,11 +4039,11 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    reference: {url:'/miniapp/reference.js?v=e9ff2ba80618793c',tab:'help',label:'Команды и тестирование',exports:['help','qa']},
-    watch: {url:'/miniapp/watch.js?v=e9ff2ba80618793c',tab:'watch',label:'Слежение',exports:['watch']},
-    words: {url:'/miniapp/words.js?v=e9ff2ba80618793c',tab:'words',label:'Словарь',exports:['words']},
-    storage: {url:'/miniapp/storage-tools.js?v=e9ff2ba80618793c',tab:'storage',label:'Хранилище',exports:['storage']},
-    vault: {url:'/miniapp/vault-tools.js?v=e9ff2ba80618793c',tab:'vault',label:'Пароли',
+    reference: {url:'/miniapp/reference.js?v=11ade262a30eda2b',tab:'help',label:'Команды и тестирование',exports:['help','qa']},
+    watch: {url:'/miniapp/watch.js?v=11ade262a30eda2b',tab:'watch',label:'Слежение',exports:['watch']},
+    words: {url:'/miniapp/words.js?v=11ade262a30eda2b',tab:'words',label:'Словарь',exports:['words']},
+    storage: {url:'/miniapp/storage-tools.js?v=11ade262a30eda2b',tab:'storage',label:'Хранилище',exports:['storage']},
+    vault: {url:'/miniapp/vault-tools.js?v=11ade262a30eda2b',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry, target) {
@@ -6261,7 +6267,9 @@ async function loadShop() {
     }
     _shopPatchDOM(box, html);
   } catch (e) {
-    window.NPWorkspace?.snapshot(box); window.NPWorkspace?.refreshFailed(); toast('Не удалось обновить списки. Введённый текст остаётся в форме');
+    window.NPWorkspace?.snapshot(box); window.NPWorkspace?.refreshFailed();
+    if (!box.querySelector('.shop-add')) box.innerHTML = '<div class="empty">Ошибка загрузки <button type="button" onclick="loadShop()">Повторить</button></div>';
+    else toast('Не удалось обновить списки. Введённый текст остаётся в форме');
   }
 }
 window.shopAdd = async function () {
@@ -12579,7 +12587,7 @@ async function loadToday() {
     window.NPMiniappPerformance?.todayRendered?.(renderMs);
   } catch (e) {
     if (sequence !== _todayLoadSequence || owner !== _todayIdentity()) return;
-    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.today-sec,.empty')) box.innerHTML = '<div class="empty">Ошибка загрузки</div>';
+    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing() && !box.querySelector('.today-sec,.empty')) box.innerHTML = '<div class="empty">Ошибка загрузки <button type="button" onclick="loadToday()">Повторить</button></div>';
   } finally {
     // НП: Первый экран уже получил данные либо обработал ошибку.
     // НП: Фоновые загрузки могут начинаться после первичного отображения.
@@ -14874,7 +14882,7 @@ async function loadReminders() {
       : '';
     _npPatchList(el, _tplHtml + _rsBar + _rems.map(_renderRemCard).join(''));
   } catch (e) {
-    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.card,.empty,.rem-toolbar')) el.innerHTML = '<div class="empty">Ошибка загрузки</div>';
+    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.card,.empty,.rem-toolbar')) el.innerHTML = '<div class="empty">Ошибка загрузки <button type="button" onclick="loadReminders()">Повторить</button></div>';
   }
 }
 function _localNowDatetime() {
@@ -16991,8 +16999,7 @@ async function loadNotes() {
     const requestedSort = _noteSort;
     const notesRequest = _cachedJson('/api/notes');
     const summaryRequest = Promise.resolve().then(() => window.NPRecords?.loadSummary());
-    const sortRequest = Promise.resolve().then(() => fetch('/api/notes/sort'))
-      .then(response => response.json()).catch(() => null);
+    const sortRequest = Promise.resolve().then(() => window.NPWorkspace?.readJson ? NPWorkspace.readJson('/api/notes/sort') : fetch('/api/notes/sort').then(r=>r.json())).catch(() => null);
     const [data, ,sortData] = await Promise.all([notesRequest,summaryRequest,sortRequest]);
     if (window.NPWorkspace?.deferRender('notes')) return;
     const notes = Array.isArray(data) ? data : (data.notes || []);
@@ -17013,7 +17020,7 @@ async function loadNotes() {
     renderNoteChips();
     renderNotes();
   } catch (e) {
-    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing()) el.innerHTML = '<div class="empty">\u041e\u0448\u0438\u0431\u043a\u0430 \u0437\u0430\u0433\u0440\u0443\u0437\u043a\u0438</div>';
+    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing()) el.innerHTML = '<div class="empty">\u041e\u0448\u0438\u0431\u043a\u0430 \u0437\u0430\u0433\u0440\u0443\u0437\u043a\u0438 <button type="button" onclick="loadNotes()">Повторить</button></div>';
   }
 }
 let _noteFilter = null;
@@ -17851,7 +17858,7 @@ async function loadTodos() {
     });
     _patchTodosDOM(el, toolbar + _body);
   } catch (e) {
-    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.card,.empty,.rem-toolbar')) el.innerHTML = '<div class="empty">Ошибка загрузки</div>';
+    window.NPWorkspace?.refreshFailed(); if (!window.NPWorkspace?.isRefreshing() && !el.querySelector('.card,.empty,.rem-toolbar')) el.innerHTML = '<div class="empty">Ошибка загрузки <button type="button" onclick="loadTodos()">Повторить</button></div>';
   }
 }
 async function doneTodo(id) {
@@ -22775,7 +22782,7 @@ window.loadDev = async function _devLazy () {
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
 })();
 </script>
-<script src="/miniapp/performance.js?v=e9ff2ba80618793c" defer></script>
+<script src="/miniapp/performance.js?v=11ade262a30eda2b" defer></script>
 <script src="/miniapp/record-edit.js" defer></script>
 <script src="/miniapp/resilience.js" defer></script>
 <script src="/miniapp/overview.js?v=20261225-inbox" defer></script>

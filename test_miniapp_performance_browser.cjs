@@ -32,16 +32,23 @@ window.fetch=async (input,opt={})=>{
  return nativeFetch(input,opt);
 };
 `;
-const requests=[],notes=[];let failNotes=false,done=false,posts=0;
+const requests=[],notes=[];let failNotes=false,stallNotes=false,stallToday=false,done=false,posts=0;
 const json=(res,value,status=200)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
 const server=http.createServer(async(req,res)=>{
  const path=new URL(req.url,'http://local').pathname;
  requests.push({path,method:req.method});
  if(path==='/api/today'){
-  await new Promise(r=>setTimeout(r,65));
+  await new Promise(r=>setTimeout(r,stallToday?2400:65));
   return json(res,{ok:true,date:'2026-12-26',reminders:[],birthdays:[],todos:done?[]:[{id:987654321,text:'SYNTHETIC_TODAY_TASK',list:'Test',priority:'normal',done:false}]});
  }
  if(path==='/api/notes'){
+  if(stallNotes){
+   res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});
+   res.write('['); // Headers arrive, but the JSON body does not.
+   await new Promise(r=>setTimeout(r,700));
+   if(!res.destroyed)res.end(']');
+   return;
+  }
   await new Promise(r=>setTimeout(r,35));
   return failNotes?json(res,{ok:false,error:'Synthetic unavailable'},503):json(res,notes);
  }
@@ -114,6 +121,21 @@ const server=http.createServer(async(req,res)=>{
    // Query markers must never show up in the local performance report.
    const cached=await page.evaluate(()=>NPWorkspace.readJson('/api/notes',{cache:'no-store'}));
    assert.ok(cached.some(n=>n.text==='SYNTHETIC_PRIVATE_NOTE'));failNotes=false;
+   // An actual HTTP stream that stalls after its headers must fall back,
+   // free the coalesced read and allow a fresh request. Shorten only the
+   // production 12-second deadline for this isolated browser regression.
+   stallNotes=true;
+   const stalled=await page.evaluate(async()=>{
+    const orig=window.setTimeout;
+    window.setTimeout=(fn,ms,...rest)=>orig(fn,ms===12000?180:ms,...rest);
+    try{return await NPWorkspace.readJson('/api/notes',{cache:'no-store'});}
+    finally{window.setTimeout=orig;}
+   });
+   assert.ok(stalled.some(n=>n.text==='SYNTHETIC_PRIVATE_NOTE'));
+   stallNotes=false;
+   const recovered=await page.evaluate(()=>NPWorkspace.readJson('/api/notes',{cache:'no-store'}));
+   assert.ok(recovered.some(n=>n.text==='SYNTHETIC_PRIVATE_NOTE'));
+
    // Disable actual browser transport, not just navigator.onLine: foreground sync may retry an offline queue.
    await context.setOffline(true);
    assert.equal(await page.evaluate(()=>navigator.onLine),false);
@@ -143,5 +165,21 @@ const server=http.createServer(async(req,res)=>{
    assert.deepEqual(errors,[]);
    console.log('PERFORMANCE_BROWSER_OK',JSON.stringify({api:after.api.count,network:after.api.traffic.network,local:after.localReads.count,confirmed:after.saves.confirmed.count,queued:after.saves.queued.count,action:after.actions.confirmed.count,switches:after.switches.count}));
   }finally{await context.close();}
+  // Navigation becomes usable on a genuinely slow initial Today request,
+  // rather than keeping the entire WebView invisible until it finishes.
+  stallToday=true;done=false;
+  const slow=await browser.newContext({viewport:{width:360,height:800},isMobile:true,hasTouch:true,serviceWorkers:'block'});
+  try{
+   await slow.addInitScript({content:'(()=>{'+prelude+mock+suffix+'})();'});
+   await slow.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+   const page=await slow.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
+   await page.goto(origin+'/miniapp',{waitUntil:'domcontentloaded'});
+   await page.waitForFunction(()=>!document.documentElement.classList.contains('np-first-frame-pending'),{},{timeout:2000});
+   assert.equal(await page.evaluate(()=>!!window._npcoreTodaySettled),false);
+   assert.ok(await page.locator('#np-next-menu-button').isVisible());
+   await page.locator('#today-list').getByText('SYNTHETIC_TODAY_TASK',{exact:true}).waitFor();
+   assert.deepEqual(errors,[]);
+   console.log('SLOW_FIRST_FRAME_OK');
+  }finally{await slow.close();}
  }finally{await browser.close();await new Promise(r=>server.close(r));}
 })().catch(err=>{console.error(err);server.close();process.exitCode=1;});

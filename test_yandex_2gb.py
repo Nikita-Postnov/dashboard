@@ -10,7 +10,7 @@ def test_yandex_limit_is_2_gib():
 
 
 def test_miniapp_matches_backend_limit():
-    html = Path("miniapp.html").read_text()
+    html = Path("miniapp_storage_tools.js").read_text()
     assert "files[i].size>2*1024*1024*1024" in html
     assert "Файлы в папке NPCore · до 2 ГБ за раз" in html
     assert "'Файл больше 2 ГБ: '" in html

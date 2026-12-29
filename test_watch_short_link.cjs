@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 
-const html = fs.readFileSync('miniapp.html', 'utf8');
+const html = fs.readFileSync('miniapp_watch.js', 'utf8');
 const body = html.split('window.wtAdd = async function () {')[1]
   .split('window.wtCheck = async function', 1)[0];
 

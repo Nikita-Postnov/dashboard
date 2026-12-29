@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -268,7 +269,10 @@ def test_devpolish_tools_explained_and_refresh_always():
         assert f"\n    {k}: '" in about, k
         assert f"k === '{k}'" in h, k
     assert "Показать на примере" in h and "DEVPOLISH v1" in h
-    assert "🆕 только что · " in h and h.count("(cached ? ") >= 2
+    # QA notes are now loaded from the cold reference module.
+    reference = Path(__file__).with_name("miniapp_reference.js").read_text(encoding="utf-8")
+    assert "🆕 только что · " in h and "(cached ? " in h
+    assert "🆕 только что" in reference and "(cached ? " in reference
     assert "🧪 Тесты <span" not in h and "Пока нет заметок с тегом Dev" not in h
     meters_start = h.index('data-tab="meters"')
     meters_tab = h[meters_start:h.index("</button>", meters_start)]
