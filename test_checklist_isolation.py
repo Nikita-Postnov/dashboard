@@ -333,6 +333,28 @@ def test_superset_combine_validates_exact_unused_exercises(checks):
     assert checks(O,'POST','/api/checks/superset_save',{'name':'Same','title':'x','rounds':3,'exercises':['a','b']})[1]['ok'] is False
 
 
+def test_superset_select_existing_and_new_exercises(checks):
+    def call(route,**body):
+        return checks(X,'POST','/api/checks/'+route,{'name':'Same',**body})[1]
+    assert call('add',text='Отжимания: 15, 15')['ok']
+    assert call('add',text='Пресс: 20, 20')['ok']
+    rows=item(checks,X)['items']
+    source={'idx':1,'expected':rows[1]}
+    body={'title':'Смешанный','rounds':2,'exercises':['Отжимания — 15','Планка — 30 сек'],
+          'sources':[source],'request_id':'mixedsuperset123456'}
+    assert not call('superset_save',**{**body,'exercises':['Планка — 30 сек','Отжимания — 15']})['ok']
+    assert not call('superset_save',**{**body,'sources':[]})['ok']
+    assert item(checks,X)['items']==rows
+    assert call('superset_save',**body)['ok']
+    assert call('superset_save',**body)['ok']
+    result=item(checks,X)['items']
+    assert len(result)==3 and result[0]==rows[0] and result[2]==rows[2]
+    assert [s['t'] for s in result[1]['s']]==body['exercises']
+    assert result[1]['superset']['rounds']==2
+    assert not call('superset_save',**{**body,'request_id':'mixedsuperset654321'})['ok']
+    assert item(checks,X)['items']==result
+
+
 def test_superset_creation_retries_do_not_duplicate(checks):
     body={'name':'Same','title':'Суперсет','rounds':3,'exercises':['a','b'],'request_id':'abcdef1234567890'}
     route='/api/checks/superset_save'

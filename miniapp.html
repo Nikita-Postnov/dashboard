@@ -5229,7 +5229,7 @@ async function loadChecks(kindFilter, elId) {
     }
     if (!unchanged) el.dataset.checksSignature = _signature;
     if(elId==='checks-list'){
-      if(!window.NPWorkout)try{await import('/miniapp/workout.js?v=1.0.14')}catch{window.toast?.('Тренировка доступна без подсказок')}
+      if(!window.NPWorkout)try{await import('/miniapp/workout.js?v=1.0.15')}catch{window.toast?.('Тренировка доступна без подсказок')}
       window.NPWorkout?.sync();
     }
     } catch (e) {

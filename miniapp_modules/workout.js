@@ -300,33 +300,38 @@ window.NPWorkout=(()=>{
   const expected=item?JSON.parse(JSON.stringify(item)):null,owner=uid(),request_id=window.crypto.randomUUID?.()||Array.from(window.crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
   if(item&&(item.d||item.superset.done||item.s.some(x=>x.d)))return notify('Сначала завершите или сбросьте суперсет');
   const d=document.createElement('dialog');d.className='npw-dialog npw-group-dialog';
-  d.innerHTML='<h3></h3><label>Название<input class="npwg-title" maxlength="120"></label><label>Кругов<input class="npwg-rounds" type="number" min="1" max="30" inputmode="numeric"></label><div class="npwg-source"></div><label class="npwg-lines">Упражнения (каждое с новой строки, укажи повторы)<textarea rows="5" placeholder="Отжимания — 15&#10;Подтягивания — 8"></textarea></label><p class="npwg-info"></p><footer><button type="button">Отмена</button><button type="button">Сохранить</button></footer>';
+  d.innerHTML='<h3></h3><label>Название<input class="npwg-title" maxlength="120"></label><label>Кругов<input class="npwg-rounds" type="number" min="1" max="30" inputmode="numeric"></label><div class="npwg-source"></div><label class="npwg-lines">Новые упражнения (по одному с новой строки, с повторами)<textarea rows="5" placeholder="Отжимания — 15&#10;Подтягивания — 8"></textarea></label><p class="npwg-info"></p><footer><button type="button">Отмена</button><button type="button">Сохранить</button></footer>';
   d.querySelector('h3').textContent=combine?'Объединить упражнения':item?'Изменить суперсет':'Новый суперсет';
   const title=d.querySelector('.npwg-title'),rounds=d.querySelector('.npwg-rounds'),lines=d.querySelector('textarea'),src=d.querySelector('.npwg-source'),info=d.querySelector('.npwg-info');
   title.value=item?.t||'Суперсет '+(c.items.filter(x=>x.superset).length+1);rounds.value=item?.superset.rounds||3;lines.value=item?.s.map(x=>x.t).join('\n')||'';
   const sources=[];
-  if(combine){
-   d.querySelector('.npwg-lines').hidden=true;
-   info.textContent='Выбранные упражнения заменятся одним суперсетом. Доступны ещё не начатые упражнения с одинаковыми повторами в подходах. Если повторы меняются от подхода к подходу, исходные упражнения не объединяются автоматически.';
+  if(!item){
+   d.querySelector('.npwg-lines').hidden=combine;
+   const caption=document.createElement('strong');caption.textContent='Выбрать готовые упражнения';src.append(caption);
+   const hint=document.createElement('small');hint.textContent='Выбранные упражнения переместятся в суперсет в порядке списка. Новые упражнения можно вписать ниже.';src.append(hint);
    c.items.forEach((it,i)=>{
-    const label=sourceLabel(it);
-    if(!label||(window._repsParse(it.t)&&window._repsGet(c.name,it.t,it)>0))return;
-    const row=document.createElement('label'),box=document.createElement('input');box.type='checkbox';
+    if(it.superset)return;
+    const label=sourceLabel(it),started=it.d||it.s?.some(x=>x.d)||(window._repsParse(it.t)&&window._repsGet(c.name,it.t,it)>0);
+    const reason=it.weekly?'раз в неделю':started?'уже начато':!label?'разные повторы':'';
+    const row=document.createElement('label'),box=document.createElement('input');box.type='checkbox';box.disabled=!!reason;
     const planned=Math.max(1,it.s?.length||1)*Math.max(1,window._repsParse(it.t)||1);
-    row.className='npwg-choice';row.append(box,document.createTextNode(label+' · '+planned+' подходов'));src.append(row);
+    row.className='npwg-choice';row.append(box,document.createTextNode(reason?it.t+' · '+reason:label+' · '+planned+' подходов'));src.append(row);
+    if(reason)return;
     sources.push({box,idx:i,label,planned,expected:JSON.parse(JSON.stringify(it))});
-    box.onchange=()=>{const chosen=sources.filter(x=>x.box.checked);if(chosen.length&&chosen.every(x=>x.planned===chosen[0].planned)&&chosen[0].planned<=30)rounds.value=chosen[0].planned};
+    box.onchange=()=>{const chosen=sources.filter(x=>x.box.checked);if(chosen.length&&chosen.every(x=>x.planned===chosen[0].planned)&&chosen[0].planned<=30&&!rounds.dataset.edited)rounds.value=chosen[0].planned};
    });
-   if(sources.length<2)info.textContent='Нет двух подходящих упражнений. Создай новый суперсет вручную.';
+   rounds.oninput=()=>{rounds.dataset.edited='1'};
+   if(!sources.length)hint.textContent='Нет доступных упражнений. '+(combine?'Используй «Новый суперсет».':'Впиши новые упражнения ниже.');
+   else if(combine)hint.textContent='Выбранные упражнения заменятся одним суперсетом в порядке списка.';
   }
   const [cancel,save]=d.querySelectorAll('footer button');cancel.onclick=()=>d.close();
   save.onclick=async()=>{
    if(saving||finishing||owner!==uid())return;
-   const selected=sources.filter(x=>x.box.checked),exercises=combine?selected.map(x=>x.label):lines.value.split(/\n/).map(x=>x.trim()).filter(Boolean);
+   const selected=sources.filter(x=>x.box.checked),manual=combine?[]:lines.value.split(/\n/).map(x=>x.trim()).filter(Boolean),exercises=[...selected.map(x=>x.label),...manual];
    const count=Number(rounds.value);
    if(!title.value.trim()||!Number.isInteger(count)||count<1||count>30||exercises.length<2||exercises.length>12||exercises.some(x=>x.length>250))return notify('Укажи название, 1–30 кругов и 2–12 упражнений');
    const body={name,title:title.value.trim(),rounds:count,exercises,idx:index,expected,request_id};
-   if(combine){body.sources=selected.map(({idx,expected})=>({idx,expected}));if(!window.confirm('Заменить '+selected.length+' отдельных упражнения одним суперсетом на '+count+' кругов?'))return}
+   if(selected.length){body.sources=selected.map(({idx,expected})=>({idx,expected}));if(!window.confirm('Перенести выбранные упражнения ('+selected.length+') в суперсет'+(manual.length?' и добавить новых: '+manual.length:'')+'? Кругов: '+count+'.'))return}
    saving++;save.disabled=true;
    try{await groupRequest('superset_save',body);d.close();await loadChecks('sport','checks-list')}
    catch(e){info.textContent=e.message;notify(e.message)}finally{saving--;save.disabled=false}

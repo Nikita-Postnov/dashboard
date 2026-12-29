@@ -8102,7 +8102,7 @@ async def api_checks_superset_save(body: dict, request: Request = None):
             item["superset"]["request_id"] = token
         sources = body.get("sources")
         if sources is not None:
-            if not isinstance(sources, list) or not 2 <= len(sources) == len(exercises) <= 12:
+            if not isinstance(sources, list) or not 1 <= len(sources) <= len(exercises) <= 12:
                 return {"ok": False, "error": "invalid sources"}
             indices = []
             labels = []
@@ -8124,7 +8124,7 @@ async def api_checks_superset_save(body: dict, request: Request = None):
                     label += " — " + next(iter(reps))
                 labels.append(label)
                 indices.append(i)
-            if indices != sorted(indices) or labels != [x["t"] for x in item["s"]]:
+            if indices != sorted(indices) or labels != [x["t"] for x in item["s"][:len(labels)]]:
                 return {"ok": False, "error": "source labels changed"}
             at = min(indices)
             for i in reversed(indices):
