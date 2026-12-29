@@ -1,4 +1,4 @@
-document.head.insertAdjacentHTML('beforeend',"<style>\n/* Workout rows keep controls alongside the label. */\n@media(max-width:600px){\n #npcore-miniapp body #checks-list .todo-item:is([id^=\"itm-\"],[id^=\"sub-\"]){display:flex!important;flex-wrap:nowrap!important;align-items:center;gap:4px!important}\n #npcore-miniapp body #checks-list .todo-item[id^=\"sub-\"]{padding-left:clamp(0px,calc(20vw - 64px),16px)!important}\n #npcore-miniapp body #checks-list .todo-item:is([id^=\"itm-\"],[id^=\"sub-\"])>.text{flex:1 1 0%!important;min-width:0;white-space:normal;overflow-wrap:anywhere}\n #npcore-miniapp body #checks-list .todo-item:is([id^=\"itm-\"],[id^=\"sub-\"])>button.icon-btn{flex:0 0 clamp(34px,10vw,44px)!important;min-width:0!important;min-height:40px!important;padding:0!important;margin:0!important}\n}\n</style>\n<style id=\"np-workout-v1\">\n/* npw-superset-v1 */\n#checks-list .npw-supers summary{cursor:pointer;padding:12px 0;color:var(--link,#68adff)}\n#checks-list .npw-supers label{display:flex;align-items:center;gap:12px;min-height:48px;cursor:pointer;overflow-wrap:anywhere}\n#npcore-miniapp body #checks-list .npw-supers input[type=checkbox]{width:24px!important;height:24px!important;flex:0 0 24px;min-height:0;accent-color:#36b88b}\n#checks-list .npw-no-rest>.text:after{content:\"Суперсет\";display:inline-block;font-size:12px;line-height:1.6;padding:0 6px;margin-left:4px;background:rgba(60,193,138,.18);color:var(--text);border-radius:8px}\n\n#checks-list .npw{background:var(--bg,#18202a);padding:8px;border-radius:12px;margin:6px 0;display:grid;gap:6px}\n#checks-list .npw progress{width:100%;height:9px;accent-color:#54c597}\n#checks-list .npw-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:space-between}\n#npcore-miniapp body #checks-list .npw :is(button,select){min-height:44px;width:auto;min-width:0;padding:6px 10px!important;border-radius:10px;font-size:14px;color:var(--text);background:var(--secondary-bg,#394960);border:1px solid var(--border,#788899)}\n#npcore-miniapp body #checks-list .npw .npw-mode{background:#2768ad;color:white}\n#checks-list .npw-clock{font:600 22px monospace;color:var(--link,#64aaff)}\n#checks-list .npw [hidden]{display:none!important}\n#checks-list .npw-live .npw{position:sticky;top:var(--npw-top,0px);z-index:5}\n#checks-list .npw-live{overflow:visible!important}\n#npcore-miniapp body #checks-list.npw-focus>.rem-toolbar,\n#npcore-miniapp body #checks-list.npw-focus>[id^=\"check-card-\"]:not(.npw-live),\n#npcore-miniapp body #checks-list .npw-live>.actions,\n#npcore-miniapp body #checks-list .npw-live>.todo-item~div:last-child,\n#npcore-miniapp body #checks-list .npw-live>.npw+div:last-child:not(.todo-item),\n#npcore-miniapp body #checks-list .npw-live>[id^=\"subs-\"]+div:not(.todo-item),\n#npcore-miniapp body #checks-list .npw-live .todo-item>button.icon-btn,\n#npcore-miniapp body #checks-list .npw-live .npw-options{display:none!important}\n#npcore-miniapp body #checks-list .npw-live .todo-item{min-height:56px!important;margin:6px 0;border-radius:12px;font-size:18px}\n#npcore-miniapp body #checks-list .npw-live .todo-item>.text{font-size:18px!important;line-height:1.3}\n#npcore-miniapp body #checks-list .npw-live .todo-item[role=button]{cursor:pointer;background:rgba(95,165,240,.12);padding:8px 12px!important;box-sizing:border-box;touch-action:manipulation}\n#checks-list .npw-live .todo-item[role=button].done{background:rgba(60,193,138,.18)!important}\n#npcore-miniapp body #checks-list .npw-live .todo-item>.check{width:30px!important;height:30px!important;flex:0 0 30px}\n#checks-list .npw-live .todo-item:not([role])>.check{display:none!important}\ndialog.npw-dialog{box-sizing:border-box;width:min(92vw,420px);max-height:80vh;border:none;border-radius:20px;padding:20px;background:var(--bg,#18202a);color:var(--text,#eee);overflow:auto;overflow-wrap:anywhere}\ndialog.npw-dialog::backdrop{background:#0009}\ndialog.npw-dialog div{white-space:pre-line;line-height:1.55}\ndialog.npw-dialog footer{position:sticky;bottom:0;background:inherit;display:flex;gap:8px;padding-top:12px}\n#npcore-miniapp body dialog.npw-dialog button{flex:1;min-width:0;min-height:48px;color:white;background:#2465aa;border-radius:12px;border:0}\n#checks-list .npw-controls{display:flex;gap:6px;flex-wrap:wrap}\n#npcore-miniapp body #checks-list .npw .npw-end{background:#176d52;color:white;flex:1 0 100%}\n</style>\n");
+document.head.insertAdjacentHTML('beforeend',"<style>\n/* Workout rows keep controls alongside the label. */\n@media(max-width:600px){\n #npcore-miniapp body #checks-list .todo-item:is([id^=\"itm-\"],[id^=\"sub-\"]){display:flex!important;flex-wrap:nowrap!important;align-items:center;gap:4px!important}\n #npcore-miniapp body #checks-list .todo-item[id^=\"sub-\"]{padding-left:clamp(0px,calc(20vw - 64px),16px)!important}\n #npcore-miniapp body #checks-list .todo-item:is([id^=\"itm-\"],[id^=\"sub-\"])>.text{flex:1 1 0%!important;min-width:0;white-space:normal;overflow-wrap:anywhere}\n #npcore-miniapp body #checks-list .todo-item:is([id^=\"itm-\"],[id^=\"sub-\"])>button.icon-btn{flex:0 0 clamp(34px,10vw,44px)!important;min-width:0!important;min-height:40px!important;padding:0!important;margin:0!important}\n}\n</style>\n<style id=\"np-workout-v1\">\n/* npw-superset-v1 */\n#checks-list .npw-supers summary{cursor:pointer;padding:12px 0;color:var(--link,#68adff)}\n#checks-list .npw-supers label{display:flex;align-items:center;gap:12px;min-height:48px;cursor:pointer;overflow-wrap:anywhere}\n#npcore-miniapp body #checks-list .npw-supers input[type=checkbox]{width:24px!important;height:24px!important;flex:0 0 24px;min-height:0;accent-color:#36b88b}\n#checks-list .npw-no-rest>.text:after{content:\"Суперсет\";display:inline-block;font-size:12px;line-height:1.6;padding:0 6px;margin-left:4px;background:rgba(60,193,138,.18);color:var(--text);border-radius:8px}\n\n#checks-list .npw{background:var(--bg,#18202a);padding:8px;border-radius:12px;margin:6px 0;display:grid;gap:6px}\n#checks-list .npw progress{width:100%;height:9px;accent-color:#54c597}\n#checks-list .npw-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:space-between}\n#npcore-miniapp body #checks-list .npw :is(button,select){min-height:44px;width:auto;min-width:0;padding:6px 10px!important;border-radius:10px;font-size:14px;color:var(--text);background:var(--secondary-bg,#394960);border:1px solid var(--border,#788899)}\n#npcore-miniapp body #checks-list .npw .npw-mode{background:#2768ad;color:white}\n.npw #rest-timer{margin:0;padding:6px}.npw #rest-countdown{font-size:20px;margin:4px 0}.npw-rest-slot:empty{display:none}#rest-settings>label{display:flex;gap:8px;align-items:center;min-height:44px}#rest-auto{width:24px!important;height:24px;flex:0 0 24px}#rest-settings summary{cursor:pointer;padding:8px 0}\n#checks-list .npw [hidden]{display:none!important}\n#checks-list .npw-live .npw{position:sticky;top:var(--npw-top,0px);z-index:5}\n#checks-list .npw-live{overflow:visible!important}\n#npcore-miniapp body #checks-list.npw-focus>.rem-toolbar,\n#npcore-miniapp body #checks-list.npw-focus>[id^=\"check-card-\"]:not(.npw-live),\n#npcore-miniapp body #checks-list .npw-live>.actions,\n#npcore-miniapp body #checks-list .npw-live>.todo-item~div:last-child,\n#npcore-miniapp body #checks-list .npw-live>.npw+div:last-child:not(.todo-item),\n#npcore-miniapp body #checks-list .npw-live>[id^=\"subs-\"]+div:not(.todo-item),\n#npcore-miniapp body #checks-list .npw-live .todo-item>button.icon-btn{display:none!important}\n#npcore-miniapp body #checks-list .npw-live .todo-item{min-height:56px!important;margin:6px 0;border-radius:12px;font-size:18px}\n#npcore-miniapp body #checks-list .npw-live .todo-item>.text{font-size:18px!important;line-height:1.3}\n#npcore-miniapp body #checks-list .npw-live .todo-item[role=button]{cursor:pointer;background:rgba(95,165,240,.12);padding:8px 12px!important;box-sizing:border-box;touch-action:manipulation}\n#checks-list .npw-live .todo-item[role=button].done{background:rgba(60,193,138,.18)!important}\n#npcore-miniapp body #checks-list .npw-live .todo-item>.check{width:30px!important;height:30px!important;flex:0 0 30px}\n#checks-list .npw-live .todo-item:not([role])>.check{display:none!important}\ndialog.npw-dialog{box-sizing:border-box;width:min(92vw,420px);max-height:80vh;border:none;border-radius:20px;padding:20px;background:var(--bg,#18202a);color:var(--text,#eee);overflow:auto;overflow-wrap:anywhere}\ndialog.npw-dialog::backdrop{background:#0009}\ndialog.npw-dialog div{white-space:pre-line;line-height:1.55}\ndialog.npw-dialog footer{position:sticky;bottom:0;background:inherit;display:flex;gap:8px;padding-top:12px}\n#npcore-miniapp body dialog.npw-dialog button{flex:1;min-width:0;min-height:48px;color:white;background:#2465aa;border-radius:12px;border:0}\n#checks-list .npw-controls{display:flex;gap:6px;flex-wrap:wrap}\n#npcore-miniapp body #checks-list .npw .npw-end{background:#176d52;color:white;flex:1 0 100%}\n</style>\n");
 
 document.head.insertAdjacentHTML('beforeend', '<style>#checks-list .npw-weekly summary{cursor:pointer;padding:12px 0;color:var(--link)}#checks-list .npw-weekly label{display:flex;align-items:center;gap:12px;min-height:48px;overflow-wrap:anywhere}#checks-list .npw-weekly input{width:24px!important;height:24px!important;flex:0 0 24px;min-height:0}#checks-list .npw-week-label{display:block;color:var(--link);font-size:12px;line-height:1.4;margin-top:3px}</style>');
 window.NPWorkout=(()=>{
@@ -24,7 +24,7 @@ window.NPWorkout=(()=>{
    if(ctx.state!=='running')ctx.resume().catch(()=>{});
   }catch{}
  }
- document.addEventListener('click',e=>{if(e.target.closest?.('#checks-list'))unlockVoice()},true);
+ document.addEventListener('click',e=>{if(e.target.closest?.('#checks-list,#rest-timer')){unlockVoice();window.NPPersonal?.unlockRest?.()}},true);
  // npw-focus-android-v1
  let ducking=false;
  function duck(on){
@@ -165,7 +165,7 @@ window.NPWorkout=(()=>{
     localStorage.setItem(hist,saved);localStorage.removeItem(pending);
     localStorage.removeItem(key(name,'start'));
     c.items.forEach(i=>{if(!(i.weekly&&i.d)&&window._repsParse(i.t))window._repsSet(name,i.t,0,i)});
-    if(rest?.name===name)stop();serial++;focus=null;
+    window.NPPersonal?.stopAuto?.(name);serial++;focus=null;
     const current=lookup();
     if(current){current.items=fresh.items;current.items.forEach((i,j)=>_chkRefreshCounts(window._checksCache.indexOf(current),j))}
     sync();say('Тренировка завершена. Выполнено подходов. '+r.done);
@@ -175,13 +175,15 @@ window.NPWorkout=(()=>{
   });
  }
 
- let focus=null,rest=null,ticker=0,delay=90,serial=0;
+ let focus=null,serial=0;
  const root=()=>document.getElementById('checks-list');
- const opts=[0,30,45,60,90,120,180,300];
- try{const x=localStorage.getItem('npw.delay');if(x!==null&&opts.includes(+x))delay=+x;else{
- const t=60*Number(localStorage.getItem('tm_last_min_checks'))+Number(localStorage.getItem('tm_last_sec_checks'));if(t>0&&t<=3600)delay=t;
- }}catch(e){}
- if(!opts.includes(delay))opts.push(delay);
+ function placeRest(slot){
+  const card=window.NPPersonal?.restCard;if(!card)return;
+  const settings=card.querySelector('#rest-settings');
+  if(slot){if(card.parentElement!==slot){slot.append(card);settings.open=false}}
+  else if(card.nextElementSibling!==root()){root().before(card);settings.open=true}
+  window.NPPersonal.tabChanged();
+ }
  function stats(c){
  let n=0,d=0;
  for(const i of c.items||[]){
@@ -194,22 +196,11 @@ window.NPWorkout=(()=>{
  }
  return [d,n,n===0?0:d===n?100:Math.min(99,Math.round(100*d/n))];
  }
- function clock(){
- const left=rest?Math.ceil((rest.until-Date.now())/1000):0;
- if(rest&&left<=0){const name=rest.name;rest=null;try{if(!announce(name)&&typeof _tmBeep==='function')_tmBeep();if(typeof toast==='function')toast('Отдых завершён')}catch(e){}}
- if(!rest){clearInterval(ticker);ticker=0}
- root()?.querySelectorAll('.npw').forEach(panel=>{
- const line=panel.querySelector('.npw-rest');
- line.hidden=!rest||rest.name!==panel.dataset.name;
- if(!line.hidden)line.firstElementChild.textContent='Отдых '+Math.floor(left/60)+':'+String(left%60).padStart(2,'0');
- });
- }
- function stop(){rest=null;clock()}
  function panelFor(card,c){
  let panel=card.querySelector('.npw');
  if(panel)return panel;
  panel=document.createElement('div');panel.className='npw';panel.dataset.name=c.name;
- panel.innerHTML='<div class="npw-line"><strong></strong><button type="button" class="npw-mode"></button></div><progress max="100" aria-label="Прогресс тренировки"></progress><label class="npw-line npw-options">Автоотдых<select aria-label="Длительность отдыха"></select></label><div class="npw-line npw-rest" hidden><span class="npw-clock"></span><button type="button">Пропустить</button></div>';
+ panel.innerHTML='<div class="npw-line"><strong></strong><button type="button" class="npw-mode"></button></div><progress max="100" aria-label="Прогресс тренировки"></progress><div class="npw-rest-slot"></div>';
  panel.insertAdjacentHTML('beforeend','<div class="npw-controls"><button type="button" class="npw-voice"></button><button type="button" class="npw-history">История</button><button type="button" class="npw-end">Завершить тренировку</button></div>');
  panel.querySelector('.npw-end').onclick=()=>finish(c.name);
  panel.querySelector('.npw-history').onclick=()=>history(c.name);
@@ -220,10 +211,6 @@ window.NPWorkout=(()=>{
  if(on)say('Голосовые подсказки включены');else stopVoice();
  sync()
  };
- const sel=panel.querySelector('select');
- for(const s of opts)sel.add(new Option(s?s+' с':'Выкл.',s));
- sel.onchange=()=>{delay=+sel.value;try{localStorage.setItem('npw.delay',delay)}catch(e){}if(!delay)stop();sync()};
- panel.querySelector('.npw-rest button').onclick=stop;
  panel.querySelector('.npw-mode').onclick=()=>{
  if(card.querySelector('[data-editing]'))return;
  focus=focus===c.name?null:c.name;sync();
@@ -234,7 +221,7 @@ window.NPWorkout=(()=>{
  }
  function sync(){
  const el=root();if(!el)return;
- let active=false;
+ let active=false,restSlot=null;
  for(const card of el.querySelectorAll(':scope > [id^="check-card-"]')){
  const c=window._checksCache?.[+card.id.slice(11)];
  if(!c||(c.kind||'sport')!=='sport')continue;
@@ -246,7 +233,7 @@ window.NPWorkout=(()=>{
  active=active||live;card.classList.toggle('npw-live',live);
  panel.querySelector('strong').textContent=p+'% · '+d+'/'+n;
  panel.querySelector('progress').value=p;
- panel.querySelector('select').value=String(delay);
+ if(live)restSlot=panel.querySelector('.npw-rest-slot');
  const button=panel.querySelector('.npw-mode');button.textContent=live?'Выйти':'Тренироваться';button.setAttribute('aria-pressed',String(live));
  card.querySelectorAll('.todo-item').forEach(row=>{
  const leaf=!row.querySelector('[id^="cnt-"]');
@@ -254,7 +241,7 @@ window.NPWorkout=(()=>{
  else{row.removeAttribute('role');row.removeAttribute('tabindex');row.removeAttribute('aria-pressed')}
  });
  }
- el.classList.toggle('npw-focus',active);if(!active)focus=null;clock();
+ el.classList.toggle('npw-focus',active);if(!active)focus=null;placeRest(restSlot);
  }
  function superKey(c,ii){
  const title=c.items[ii].t;
@@ -266,7 +253,7 @@ window.NPWorkout=(()=>{
  if(!menu){
   menu=document.createElement('details');menu.className='npw-supers';
   menu.innerHTML='<summary></summary><small>После отмеченных упражнений отдых не запускается.</small>';
-  panel.querySelector('.npw-options').after(menu);
+  panel.querySelector('.npw-rest-slot').after(menu);
   (c.items||[]).forEach((item,ii)=>{
    const label=document.createElement('label'),box=document.createElement('input');
    box.type='checkbox';label.append(box,document.createTextNode(item.t));menu.append(label);
@@ -330,12 +317,13 @@ window.NPWorkout=(()=>{
  if((c.kind||'sport')!=='sport')return ()=>{};
  if(!val&&c.items[ii]?.weekly)delete c.items[ii].weekly_reported;
  if(val)begin(c);sync();const id=++serial,[d,n]=stats(c);
- if(val&&isSuper(c,ii)){if(rest?.name===c.name)stop();return ()=>{}}
- if(d===n||!val||rest?.name!==c.name)stop();
- if(!val||!leaf||d===n||!delay)return ()=>{};
- const until=Date.now()+delay*1000;
- return ()=>{if(id!==serial||!delay||until<=Date.now()||isSuper(c,ii))return;
- rest={name:c.name,until};if(!ticker)ticker=setInterval(clock,500);clock()};
+ const P=window.NPPersonal;
+ if(!P?.restDuration)return ()=>{};
+ if(val&&isSuper(c,ii)){P.stopAuto(c.name);return ()=>{}}
+ if(d===n||!val)P.stopAuto(c.name);
+ if(!val||!leaf||d===n)return ()=>{};
+ const until=Date.now()+P.restDuration()*1000,rev=P.restRevision();
+ return ()=>{if(id===serial&&!isSuper(c,ii))P.autoRest(c.name,until,rev)};
  }
  function tap(e){
  const row=e.target.closest?.('#checks-list .npw-live .todo-item');
@@ -348,5 +336,5 @@ window.NPWorkout=(()=>{
  if(kind==='sub')toggleSubCheck(+l,+i,+s);else toggleCheck(+l,+i);
  }
  document.addEventListener('click',tap,true);document.addEventListener('keydown',tap,true);
- return {sync,mark,repKey,clearStart:name=>{try{localStorage.removeItem(key(name,'start'))}catch{}if(rest?.name===name)stop()},pending:v=>saving+=v};
+ return {sync,mark,repKey,announce,clearStart:name=>{try{localStorage.removeItem(key(name,'start'))}catch{}window.NPPersonal?.stopAuto?.(name);serial++},pending:v=>saving+=v};
 })();

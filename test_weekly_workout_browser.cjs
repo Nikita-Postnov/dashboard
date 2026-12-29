@@ -67,10 +67,57 @@ window.fetch=async (input,opt={})=>{
    assert.ok(await checkbox.isVisible());
    const box=await checkbox.boundingBox();assert.ok(box.width>=24&&box.x>=0&&box.x+box.width<=width);
   }
-  // Two rounds, then a normal exercise. Through the actual UI handler.
-  for(let n=0;n<2;n++){
-   await page.evaluate(()=>toggleSubCheck(0,0,0));await page.evaluate(()=>toggleSubCheck(0,0,1));
+  // A single timer owns both manual and automatic rest; the same controls
+  // survive focus mode and a full card replacement.
+  assert.equal(await page.locator('#rest-timer').count(),1);
+  assert.equal(await page.locator('.npw-options,.npw-rest').count(),0);
+  await page.evaluate(()=>{
+   window.__restCard=document.querySelector('#rest-timer');
+   window.__announce=[];window.NPWorkout.announce=name=>{window.__announce.push(name);return true};
+   window.__realNow=Date.now;let now=Date.now();Date.now=()=>now;window.__advance=ms=>{now+=ms;NPPersonal.tick()};
+   document.querySelector('#rest-minutes').value='0';document.querySelector('#rest-seconds').value='10';
+   document.querySelector('#rest-start').click();
+  });
+  assert.equal(await page.locator('#rest-countdown').innerText(),'00:10');
+  // Manual start and automatic marking use exactly the same ten seconds.
+  await page.evaluate(()=>toggleSubCheck(0,0,0));
+  assert.equal(await page.locator('#rest-countdown').innerText(),'00:10');
+  await page.evaluate(()=>{window.__advance(3000);document.querySelector('#rest-pause').click();window.__advance(20000)});
+  assert.equal(await page.locator('#rest-countdown').innerText(),'00:07');
+  await page.evaluate(()=>{document.querySelector('#rest-start').click();window.__advance(7000);NPPersonal.tick()});
+  assert.equal(await page.locator('#rest-countdown').innerText(),'Отдых закончен');
+  assert.deepEqual(await page.evaluate(()=>window.__announce),['Зал']);
+  await page.locator('#checks-list .npw-mode').click();
+  assert.ok(await page.evaluate(()=>document.querySelector('.npw-rest-slot #rest-timer')===window.__restCard));
+  await page.addStyleTag({content:'html#npcore-miniapp, html#npcore-miniapp body {text-size-adjust:150%!important;-webkit-text-size-adjust:150%!important;font-family:Georgia,serif!important}'});
+  for(const width of [320,360,400]){
+   await page.setViewportSize({width,height:800});
+   const geometry=await page.locator('#rest-timer').evaluate(el=>({width:el.clientWidth,scrollWidth:el.scrollWidth,buttons:[...el.querySelectorAll('button')].map(b=>{const r=b.getBoundingClientRect();return [r.left,r.right,r.height]})}));
+   assert.ok(geometry.scrollWidth<=geometry.width+2,JSON.stringify(geometry));
+   assert.ok(geometry.buttons.every(([l,r,h])=>l>=0&&r<=width+1&&h>=44),JSON.stringify(geometry));
   }
+  await page.evaluate(()=>{document.querySelector('#check-card-0').dataset.checksStructure='stale';return loadChecks('sport','checks-list')});
+  assert.ok(await page.evaluate(()=>document.querySelector('.npw-rest-slot #rest-timer')===window.__restCard));
+  assert.equal(await page.locator('#rest-timer').count(),1);
+  await page.locator('#checks-list .npw-mode').click();
+  // Finish first round; second round starts without duplicate rest controls.
+  await page.evaluate(()=>toggleSubCheck(0,0,1));
+  await page.evaluate(()=>{document.querySelector('#rest-auto').checked=false;document.querySelector('#rest-auto').dispatchEvent(new Event('change'));});
+  await page.evaluate(()=>toggleSubCheck(0,0,0));
+  assert.equal(await page.locator('#rest-countdown').innerText(),'Готов к отдыху');
+  await page.evaluate(()=>{document.querySelector('#rest-auto').checked=true;document.querySelector('#rest-auto').dispatchEvent(new Event('change'));Date.now=window.__realNow});
+  await page.locator('#checks-list .npw-supers summary').click();
+  await page.locator('#checks-list .npw-supers input').first().check();
+  await page.evaluate(()=>toggleSubCheck(0,0,1));
+  assert.equal(await page.locator('#rest-countdown').innerText(),'Готов к отдыху');
+  await page.locator('#checks-list .npw-supers input').first().uncheck();
+  // Late automatic response cannot replace a manually started countdown.
+  await page.evaluate(()=>{
+   const rev=NPPersonal.restRevision();document.querySelector('#rest-start').click();
+   NPPersonal.autoRest('Зал',Date.now()+1000,rev);
+  });
+  assert.match(await page.locator('#rest-countdown').innerText(),/00:10|00:09/);
+  await page.evaluate(()=>NPPersonal.reset());
   assert.match(await page.locator('#itm-0-0 .npw-week-label').innerText(),/Выполнено/);
   await page.evaluate(()=>toggleCheck(0,1));
   assert.match(await page.locator('#checks-list .npw-line strong').innerText(),/5\/5/);
