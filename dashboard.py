@@ -7497,6 +7497,9 @@ def _checks_week(uid):
 
 def _chk_set_done(it, done):
     it["d"] = done
+    group = it.get("superset")
+    if isinstance(group, dict):
+        group["done"] = group["rounds"] if done else 0
     for sub in it.get("s", []) if isinstance(it.get("s"), list) else []:
         if isinstance(sub, dict):
             sub["d"] = done
@@ -7537,6 +7540,16 @@ def _read_checks(uid=None):
         week = _checks_week(_key)
         for it in weekly:
             _chk_week_normalize(it, week)
+    for items in u.values():
+        for it in items if isinstance(items, list) else []:
+            group = it.get("superset") if isinstance(it, dict) else None
+            if isinstance(group, dict):
+                # Older bot clients can still change the parent checkbox.
+                # A group is complete only after the actual common rounds.
+                if group["done"] == group["rounds"]:
+                    _chk_set_done(it, True)
+                else:
+                    it["d"] = False
     return d, u
 
 
@@ -7554,6 +7567,11 @@ def _chk_counts(items):
         if not isinstance(it, dict):
             continue
         subs = it.get("s")
+        group = it.get("superset")
+        if isinstance(group, dict) and isinstance(subs, list) and subs:
+            total += len(subs) * group["rounds"]
+            done += len(subs) * group["done"] + (0 if it.get("d") else sum(bool(sb.get("d")) for sb in subs))
+            continue
         if isinstance(subs, list) and subs:
             for sb in subs:
                 if isinstance(sb, dict):
@@ -7710,6 +7728,8 @@ async def api_checks_copy(body: dict, request: Request = None):
                        for sb in subs if isinstance(sb, dict)]
         if it.get("weekly") is True:
             ni.update(weekly=True, weekly_period=it["weekly_period"])
+        if isinstance(it.get("superset"), dict):
+            ni["superset"] = {"rounds": it["superset"]["rounds"], "done": 0}
         new_items.append(ni)
     u[dst] = new_items
     _write_checks(d, u, _uid)
@@ -7830,6 +7850,8 @@ async def api_checks_sub_add(body: dict, request: Request = None):
     items = u.get(name)
     if isinstance(items, list) and isinstance(idx, int) and 0 <= idx < len(items):
         it = items[idx]
+        if it.get("superset"):
+            return {"ok": False, "error": "edit superset"}
         subs = it.get("s")
         if not isinstance(subs, list):
             subs = []
@@ -7853,6 +7875,8 @@ async def api_checks_sub_toggle(body: dict, request: Request = None):
     items = u.get(name)
     if isinstance(items, list) and isinstance(idx, int) and 0 <= idx < len(items):
         it = items[idx]
+        if it.get("superset"):
+            return {"ok": False, "error": "use superset mark"}
         subs = it.get("s")
         if isinstance(subs, list) and isinstance(sidx, int) and 0 <= sidx < len(subs):
             if it.get("weekly") and body.get("week") is not None and body["week"] != it["weekly_period"]:
@@ -7882,6 +7906,8 @@ async def api_checks_sub_edit(body: dict, request: Request = None):
     items = u.get(name)
     if isinstance(items, list) and isinstance(idx, int) and 0 <= idx < len(items):
         it = items[idx]
+        if it.get("superset"):
+            return {"ok": False, "error": "edit superset"}
         subs = it.get("s")
         if isinstance(subs, list) and isinstance(sidx, int) and 0 <= sidx < len(subs):
             subs[sidx]["t"] = text
@@ -7901,6 +7927,8 @@ async def api_checks_sub_delete(body: dict, request: Request = None):
     items = u.get(name)
     if isinstance(items, list) and isinstance(idx, int) and 0 <= idx < len(items):
         it = items[idx]
+        if it.get("superset"):
+            return {"ok": False, "error": "edit superset"}
         subs = it.get("s")
         if isinstance(subs, list) and isinstance(sidx, int) and 0 <= sidx < len(subs):
             subs.pop(sidx)
@@ -8008,6 +8036,8 @@ async def api_checks_set_kind(body: dict, request: Request = None):
         return {"ok": False, "error": "not found"}
     d = _read_checks_kind(uid)
     if kind == "general" and isinstance(lists[name], list):
+        if any(isinstance(it, dict) and it.get("superset") for it in lists[name]):
+            return {"ok": False, "error": "remove supersets before changing kind"}
         weekly = [it for it in lists[name] if isinstance(it, dict) and it.get("weekly") is True]
         if weekly:
             for it in weekly:
@@ -8042,6 +8072,133 @@ async def api_checks_set_weekly(body: dict, request: Request = None):
     return {"ok": True}
 
 
+@app.post("/api/checks/superset_save")
+async def api_checks_superset_save(body: dict, request: Request = None):
+    uid = _req_uid(request)
+    name, title, rounds, exercises = (body.get(k) for k in ("name", "title", "rounds", "exercises"))
+    if (not isinstance(name, str) or not isinstance(title, str) or not 1 <= len(title.strip()) <= 120
+            or type(rounds) is not int or not 1 <= rounds <= 30
+            or not isinstance(exercises, list) or not 2 <= len(exercises) <= 12
+            or any(not isinstance(x, str) or not 1 <= len(x.strip()) <= 250 for x in exercises)):
+        return {"ok": False, "error": "invalid superset"}
+    d, u = _read_checks(uid)
+    items = u.get(name)
+    if _read_checks_kind(uid).get(name, "sport") != "sport" or not isinstance(items, list):
+        return {"ok": False, "error": "not found"}
+    idx = body.get("idx")
+    item = {"t": title.strip(), "d": False, "s": [{"t": x.strip(), "d": False} for x in exercises],
+            "superset": {"rounds": rounds, "done": 0}}
+    if idx is None:
+        token = body.get("request_id")
+        if token is not None:
+            if not isinstance(token, str) or not _re_daypin.fullmatch(r"[a-zA-Z0-9_-]{16,80}", token):
+                return {"ok": False, "error": "invalid request id"}
+            prior = next((x for x in items if isinstance(x, dict) and isinstance(x.get("superset"), dict)
+                          and x["superset"].get("request_id") == token), None)
+            if prior is not None:
+                same = prior.get("t") == item["t"] and prior["superset"]["rounds"] == rounds and [
+                    sb.get("t") for sb in prior["s"]] == [sb["t"] for sb in item["s"]]
+                return {"ok": same, **({} if same else {"error": "changed"})}
+            item["superset"]["request_id"] = token
+        sources = body.get("sources")
+        if sources is not None:
+            if not isinstance(sources, list) or not 2 <= len(sources) == len(exercises) <= 12:
+                return {"ok": False, "error": "invalid sources"}
+            indices = []
+            labels = []
+            for source in sources:
+                if not isinstance(source, dict) or type(source.get("idx")) is not int:
+                    return {"ok": False, "error": "invalid source"}
+                i = source["idx"]
+                if not 0 <= i < len(items) or i in indices or items[i] != source.get("expected"):
+                    return {"ok": False, "error": "changed"}
+                old = items[i]
+                subs = old.get("s") or []
+                if old.get("d") or old.get("weekly") or old.get("superset") or any(sb.get("d") for sb in subs):
+                    return {"ok": False, "error": "source already used"}
+                reps = {str(sb.get("t", "")).strip() for sb in subs}
+                if len(reps) > 1:
+                    return {"ok": False, "error": "different reps"}
+                label = _re_daypin.sub(r"\s*[xх×]\s*\d+\s*$", "", str(old.get("t", "")), flags=_re_daypin.I).strip()
+                if reps:
+                    label += " — " + next(iter(reps))
+                labels.append(label)
+                indices.append(i)
+            if indices != sorted(indices) or labels != [x["t"] for x in item["s"]]:
+                return {"ok": False, "error": "source labels changed"}
+            at = min(indices)
+            for i in reversed(indices):
+                items.pop(i)
+            items.insert(at, item)
+        else:
+            items.append(item)
+    else:
+        if type(idx) is not int or not 0 <= idx < len(items):
+            return {"ok": False, "error": "not found"}
+        old = items[idx]
+        if not isinstance(old.get("superset"), dict) or old != body.get("expected"):
+            return {"ok": False, "error": "changed"}
+        if old.get("d") or old["superset"]["done"] or any(x.get("d") for x in old["s"]):
+            return {"ok": False, "error": "finish or reset first"}
+        if old.get("weekly") is True:
+            item.update(weekly=True, weekly_period=old["weekly_period"])
+        if old["superset"].get("request_id"):
+            item["superset"]["request_id"] = old["superset"]["request_id"]
+        items[idx] = item
+    _write_checks(d, u, uid)
+    return {"ok": True}
+
+
+@app.post("/api/checks/superset_reset")
+async def api_checks_superset_reset(body: dict, request: Request = None):
+    uid = _req_uid(request)
+    name, idx = body.get("name"), body.get("idx")
+    if not isinstance(name, str) or type(idx) is not int:
+        return {"ok": False, "error": "invalid"}
+    d, u = _read_checks(uid)
+    items = u.get(name)
+    if not isinstance(items, list) or not 0 <= idx < len(items):
+        return {"ok": False, "error": "not found"}
+    it = items[idx]
+    if not isinstance(it.get("superset"), dict) or it != body.get("expected"):
+        return {"ok": False, "error": "changed"}
+    _chk_set_done(it, False)
+    _chk_week_sync(it)
+    _write_checks(d, u, uid)
+    return {"ok": True}
+
+
+@app.post("/api/checks/superset_mark")
+async def api_checks_superset_mark(body: dict, request: Request = None):
+    uid = _req_uid(request)
+    name, idx, sidx, expected, value = (body.get(k) for k in ("name", "idx", "sidx", "expected", "done"))
+    if not isinstance(name, str) or type(idx) is not int or type(sidx) is not int or type(value) is not bool:
+        return {"ok": False, "error": "invalid"}
+    d, u = _read_checks(uid)
+    items = u.get(name)
+    if not isinstance(items, list) or not 0 <= idx < len(items):
+        return {"ok": False, "error": "not found"}
+    it = items[idx]
+    group, subs = it.get("superset"), it.get("s")
+    if not isinstance(group, dict) or not isinstance(subs, list) or not 0 <= sidx < len(subs) or it != expected:
+        return {"ok": False, "error": "changed"}
+    if bool(subs[sidx].get("d")) == value:
+        return {"ok": True, "item": it, "round_finished": False}
+    if not value and group["done"] == group["rounds"]:
+        group["done"] -= 1
+    subs[sidx]["d"] = value
+    finished = value and all(bool(sb.get("d")) for sb in subs)
+    if finished:
+        completed = group["done"] + 1
+        _chk_set_done(it, completed == group["rounds"])
+        group["done"] = completed
+    else:
+        it["d"] = False
+    _chk_week_sync(it)
+    _write_checks(d, u, uid)
+    return {"ok": True, "item": it, "round_finished": finished}
+
+
 @app.post("/api/checks/sub_reset_item")
 async def api_checks_sub_reset_item(body: dict, request: Request = None):
     _uid = getattr(request.state, "uid", _CHECKS_UID) if request is not None else _CHECKS_UID
@@ -8052,6 +8209,8 @@ async def api_checks_sub_reset_item(body: dict, request: Request = None):
     items = u.get(name)
     if isinstance(items, list) and isinstance(idx, int) and 0 <= idx < len(items):
         it = items[idx]
+        if it.get("superset"):
+            return {"ok": False, "error": "use superset reset"}
         subs = it.get("s")
         if isinstance(subs, list):
             for sb in subs:
@@ -8093,7 +8252,7 @@ async def api_checks_reset(body: dict, request: Request = None):
             _chk_week_sync(it)
             it["weekly_reported"] = it["weekly_period"]
             continue
-        if not done and it.get("weekly") is not True and _CHECK_DAY_RE.search(str(it.get("t") or "")):
+        if not done and not it.get("superset") and it.get("weekly") is not True and _CHECK_DAY_RE.search(str(it.get("t") or "")):
             continue  # DAY-PIN v1: день недели в названии — очистка не трогает
         _chk_set_done(it, done)
         _chk_week_sync(it)
@@ -8110,6 +8269,8 @@ async def api_checks_toggle(body: dict, request: Request = None):
     items = u.get(name)
     if isinstance(items, list) and isinstance(idx, int) and 0 <= idx < len(items):
         _it = items[idx]
+        if _it.get("superset"):
+            return {"ok": False, "error": "use superset mark"}
         if _it.get("weekly") and body.get("week") is not None and body["week"] != _it["weekly_period"]:
             return {"ok": False, "error": "week changed"}
         _new = not _it.get("d", False)

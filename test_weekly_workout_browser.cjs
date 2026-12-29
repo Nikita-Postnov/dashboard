@@ -26,8 +26,19 @@ window.fetch=async (input,opt={})=>{
    it.s[b.sidx].d=!it.s[b.sidx].d;it.d=it.s.every(s=>s.d);
    if(it.weekly&&b.more&&it.d){it.d=false;it.s.forEach(s=>s.d=false)}
   }else if(p.endsWith('/toggle')){it.d=!it.d;if(it.s)it.s.forEach(s=>s.d=it.d);}
+  else if(p.endsWith('/superset_save')){
+   const group={t:b.title,d:false,s:b.exercises.map(t=>({t,d:false})),superset:{rounds:b.rounds,done:0}};
+   if(b.sources){const at=b.sources[0].idx;for(const x of [...b.sources].reverse())workout.items.splice(x.idx,1);workout.items.splice(at,0,group)}
+   else if(b.idx!=null)workout.items[b.idx]=group;
+   else workout.items.push(group);
+  }else if(p.endsWith('/superset_mark')){
+   if(JSON.stringify(it)!==JSON.stringify(b.expected))return json({ok:false,error:'changed'});
+   it.s[b.sidx].d=b.done;let round_finished=false;
+   if(it.s.every(s=>s.d)){round_finished=true;it.superset.done++;it.d=it.superset.done===it.superset.rounds;if(!it.d)it.s.forEach(s=>s.d=false);}
+   return json({ok:true,item:it,round_finished});
+  }else if(p.endsWith('/superset_reset')){it.d=false;it.s.forEach(s=>s.d=false);it.superset.done=0;}
   else if(p.endsWith('/reset')){
-   for(const i of workout.items){if(i.weekly&&i.d){i.weekly_reported=i.weekly_period;continue;}i.d=false;i.s?.forEach(s=>s.d=false);}
+   for(const i of workout.items){if(i.weekly&&i.d){i.weekly_reported=i.weekly_period;continue;}i.d=false;i.s?.forEach(s=>s.d=false);if(i.superset)i.superset.done=0;}
   }else return json({ok:false,error:'unexpected route '+p});
   return json({ok:true});
  }
@@ -149,7 +160,50 @@ window.fetch=async (input,opt={})=>{
   assert.match(await page.locator('#itm-0-0 .npw-week-label').innerText(),/Раз в неделю/);
   const next=await page.evaluate(()=>window._repsKey('Зал','Приседания x2',window._checksCache[0].items[0]));
   assert.notEqual(next,weeklyKey);
+  // A real group is an exercise container with its own server-confirmed
+  // rounds. Never start the rest timer between exercises within one round.
+  await page.setViewportSize({width:320,height:800});
+  await page.locator('#checks-list .npw-groups summary').click();
+  await page.getByRole('button',{name:'Новый суперсет',exact:true}).click();
+  assert.ok(await page.locator('.npw-group-dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+2));
+  await page.locator('.npwg-title').fill('Суперсет A');
+  await page.locator('.npwg-rounds').fill('2');
+  await page.locator('.npw-group-dialog textarea').fill('Отжимания — 15\nПодтягивания — 8');
+  await page.getByRole('button',{name:'Сохранить',exact:true}).click();
+  await page.waitForFunction(()=>window._checksCache[0].items[2]?.superset?.rounds===2);
+  assert.match(await page.locator('#itm-0-2 .npw-group-badge').innerText(),/круг 1\/2/);
+  await page.evaluate(()=>NPPersonal.reset());
+  await page.evaluate(()=>toggleSubCheck(0,2,0));
+  assert.equal(await page.locator('#rest-countdown').innerText(),'Готов к отдыху');
+  await page.evaluate(()=>toggleSubCheck(0,2,1));
+  assert.match(await page.locator('#itm-0-2 .npw-group-badge').innerText(),/круг 2\/2/);
+  assert.match(await page.locator('#rest-countdown').innerText(),/00:10|00:09/);
+  await page.evaluate(()=>toggleSubCheck(0,2,0));
+  assert.equal(await page.locator('#rest-countdown').innerText(),'Готов к отдыху');
+  await page.evaluate(()=>toggleSubCheck(0,2,1));
+  assert.match(await page.locator('#itm-0-2 .npw-group-badge').innerText(),/2\/2 кругов/);
+  assert.match(await page.locator('#checks-list .npw-line strong').innerText(),/4\/9/);
+  await page.locator('#checks-list .npw-end').click();
+  await page.getByRole('button',{name:'Завершить',exact:true}).click();
+  await page.getByText('🏆 Тренировка завершена · Зал').waitFor();
+  const groupReport=await page.evaluate(()=>JSON.parse(Object.entries(localStorage).find(([k])=>k.includes(':history:Зал'))[1])[0]);
+  assert.equal(groupReport.done,4);
+  assert.deepEqual(groupReport.groups,[['Суперсет A',2,2]]);
+  assert.deepEqual(groupReport.records,[['Отжимания — 15',30],['Подтягивания — 8',16]]);
+  await page.getByRole('button',{name:'Закрыть',exact:true}).click();
+  await page.waitForFunction(()=>window._checksCache[0].items[2]?.superset?.done===0);
+  // Combine two existing unstarted exercises deliberately, without copying duplicates.
+  await page.evaluate(async()=>{window.__workout.items.push({t:'Пресс',d:false});await loadChecks('sport','checks-list')});
+  if(!(await page.locator('#checks-list .npw-groups').evaluate(e=>e.open)))await page.locator('#checks-list .npw-groups summary').click();
+  await page.getByRole('button',{name:'Объединить упражнения',exact:true}).click();
+  await page.locator('.npwg-choice input').first().check();
+  await page.locator('.npwg-choice input').last().check();
+  await page.locator('.npwg-rounds').fill('3');
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Сохранить',exact:true}).click();
+  await page.waitForFunction(()=>window._checksCache[0].items.length===3&&window._checksCache[0].items[1].superset?.rounds===3);
+  assert.deepEqual(await page.evaluate(()=>window._checksCache[0].items[1].s.map(x=>x.t)),['Планка','Пресс']);
   assert.deepEqual(errors,[]);
-  console.log('WEEKLY_WORKOUT_BROWSER_OK');
+  console.log('WEEKLY_WORKOUT_SUPERSET_BROWSER_OK');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

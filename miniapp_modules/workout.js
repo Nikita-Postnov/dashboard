@@ -1,6 +1,7 @@
-document.head.insertAdjacentHTML('beforeend',"<style>\n/* Workout rows keep controls alongside the label. */\n@media(max-width:600px){\n #npcore-miniapp body #checks-list .todo-item:is([id^=\"itm-\"],[id^=\"sub-\"]){display:flex!important;flex-wrap:nowrap!important;align-items:center;gap:4px!important}\n #npcore-miniapp body #checks-list .todo-item[id^=\"sub-\"]{padding-left:clamp(0px,calc(20vw - 64px),16px)!important}\n #npcore-miniapp body #checks-list .todo-item:is([id^=\"itm-\"],[id^=\"sub-\"])>.text{flex:1 1 0%!important;min-width:0;white-space:normal;overflow-wrap:anywhere}\n #npcore-miniapp body #checks-list .todo-item:is([id^=\"itm-\"],[id^=\"sub-\"])>button.icon-btn{flex:0 0 clamp(34px,10vw,44px)!important;min-width:0!important;min-height:40px!important;padding:0!important;margin:0!important}\n}\n</style>\n<style id=\"np-workout-v1\">\n/* npw-superset-v1 */\n#checks-list .npw-supers summary{cursor:pointer;padding:12px 0;color:var(--link,#68adff)}\n#checks-list .npw-supers label{display:flex;align-items:center;gap:12px;min-height:48px;cursor:pointer;overflow-wrap:anywhere}\n#npcore-miniapp body #checks-list .npw-supers input[type=checkbox]{width:24px!important;height:24px!important;flex:0 0 24px;min-height:0;accent-color:#36b88b}\n#checks-list .npw-no-rest>.text:after{content:\"Суперсет\";display:inline-block;font-size:12px;line-height:1.6;padding:0 6px;margin-left:4px;background:rgba(60,193,138,.18);color:var(--text);border-radius:8px}\n\n#checks-list .npw{background:var(--bg,#18202a);padding:8px;border-radius:12px;margin:6px 0;display:grid;gap:6px}\n#checks-list .npw progress{width:100%;height:9px;accent-color:#54c597}\n#checks-list .npw-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:space-between}\n#npcore-miniapp body #checks-list .npw :is(button,select){min-height:44px;width:auto;min-width:0;padding:6px 10px!important;border-radius:10px;font-size:14px;color:var(--text);background:var(--secondary-bg,#394960);border:1px solid var(--border,#788899)}\n#npcore-miniapp body #checks-list .npw .npw-mode{background:#2768ad;color:white}\n.npw #rest-timer{margin:0;padding:6px}.npw #rest-countdown{font-size:20px;margin:4px 0}.npw-rest-slot:empty{display:none}#rest-settings>label{display:flex;gap:8px;align-items:center;min-height:44px}#rest-auto{width:24px!important;height:24px;flex:0 0 24px}#rest-settings summary{cursor:pointer;padding:8px 0}\n#checks-list .npw [hidden]{display:none!important}\n#checks-list .npw-live .npw{position:sticky;top:var(--npw-top,0px);z-index:5}\n#checks-list .npw-live{overflow:visible!important}\n#npcore-miniapp body #checks-list.npw-focus>.rem-toolbar,\n#npcore-miniapp body #checks-list.npw-focus>[id^=\"check-card-\"]:not(.npw-live),\n#npcore-miniapp body #checks-list .npw-live>.actions,\n#npcore-miniapp body #checks-list .npw-live>.todo-item~div:last-child,\n#npcore-miniapp body #checks-list .npw-live>.npw+div:last-child:not(.todo-item),\n#npcore-miniapp body #checks-list .npw-live>[id^=\"subs-\"]+div:not(.todo-item),\n#npcore-miniapp body #checks-list .npw-live .todo-item>button.icon-btn{display:none!important}\n#npcore-miniapp body #checks-list .npw-live .todo-item{min-height:56px!important;margin:6px 0;border-radius:12px;font-size:18px}\n#npcore-miniapp body #checks-list .npw-live .todo-item>.text{font-size:18px!important;line-height:1.3}\n#npcore-miniapp body #checks-list .npw-live .todo-item[role=button]{cursor:pointer;background:rgba(95,165,240,.12);padding:8px 12px!important;box-sizing:border-box;touch-action:manipulation}\n#checks-list .npw-live .todo-item[role=button].done{background:rgba(60,193,138,.18)!important}\n#npcore-miniapp body #checks-list .npw-live .todo-item>.check{width:30px!important;height:30px!important;flex:0 0 30px}\n#checks-list .npw-live .todo-item:not([role])>.check{display:none!important}\ndialog.npw-dialog{box-sizing:border-box;width:min(92vw,420px);max-height:80vh;border:none;border-radius:20px;padding:20px;background:var(--bg,#18202a);color:var(--text,#eee);overflow:auto;overflow-wrap:anywhere}\ndialog.npw-dialog::backdrop{background:#0009}\ndialog.npw-dialog div{white-space:pre-line;line-height:1.55}\ndialog.npw-dialog footer{position:sticky;bottom:0;background:inherit;display:flex;gap:8px;padding-top:12px}\n#npcore-miniapp body dialog.npw-dialog button{flex:1;min-width:0;min-height:48px;color:white;background:#2465aa;border-radius:12px;border:0}\n#checks-list .npw-controls{display:flex;gap:6px;flex-wrap:wrap}\n#npcore-miniapp body #checks-list .npw .npw-end{background:#176d52;color:white;flex:1 0 100%}\n</style>\n");
+document.head.insertAdjacentHTML('beforeend',"<style>\n/* Workout rows keep controls alongside the label. */\n@media(max-width:600px){\n #npcore-miniapp body #checks-list .todo-item:is([id^=\"itm-\"],[id^=\"sub-\"]){display:flex!important;flex-wrap:nowrap!important;align-items:center;gap:4px!important}\n #npcore-miniapp body #checks-list .todo-item[id^=\"sub-\"]{padding-left:clamp(0px,calc(20vw - 64px),16px)!important}\n #npcore-miniapp body #checks-list .todo-item:is([id^=\"itm-\"],[id^=\"sub-\"])>.text{flex:1 1 0%!important;min-width:0;white-space:normal;overflow-wrap:anywhere}\n #npcore-miniapp body #checks-list .todo-item:is([id^=\"itm-\"],[id^=\"sub-\"])>button.icon-btn{flex:0 0 clamp(34px,10vw,44px)!important;min-width:0!important;min-height:40px!important;padding:0!important;margin:0!important}\n}\n</style>\n<style id=\"np-workout-v1\">\n/* npw-superset-v1 */\n#checks-list .npw-supers summary{cursor:pointer;padding:12px 0;color:var(--link,#68adff)}\n#checks-list .npw-supers label{display:flex;align-items:center;gap:12px;min-height:48px;cursor:pointer;overflow-wrap:anywhere}\n#npcore-miniapp body #checks-list .npw-supers input[type=checkbox]{width:24px!important;height:24px!important;flex:0 0 24px;min-height:0;accent-color:#36b88b}\n#checks-list .npw-no-rest>.text:after{content:\"Без отдыха\";display:inline-block;font-size:12px;line-height:1.6;padding:0 6px;margin-left:4px;background:rgba(60,193,138,.18);color:var(--text);border-radius:8px}\n\n#checks-list .npw{background:var(--bg,#18202a);padding:8px;border-radius:12px;margin:6px 0;display:grid;gap:6px}\n#checks-list .npw progress{width:100%;height:9px;accent-color:#54c597}\n#checks-list .npw-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:space-between}\n#npcore-miniapp body #checks-list .npw :is(button,select){min-height:44px;width:auto;min-width:0;padding:6px 10px!important;border-radius:10px;font-size:14px;color:var(--text);background:var(--secondary-bg,#394960);border:1px solid var(--border,#788899)}\n#npcore-miniapp body #checks-list .npw .npw-mode{background:#2768ad;color:white}\n.npw #rest-timer{margin:0;padding:6px}.npw #rest-countdown{font-size:20px;margin:4px 0}.npw-rest-slot:empty{display:none}#rest-settings>label{display:flex;gap:8px;align-items:center;min-height:44px}#rest-auto{width:24px!important;height:24px;flex:0 0 24px}#rest-settings summary{cursor:pointer;padding:8px 0}\n#checks-list .npw [hidden]{display:none!important}\n#checks-list .npw-live .npw{position:sticky;top:var(--npw-top,0px);z-index:5}\n#checks-list .npw-live{overflow:visible!important}\n#npcore-miniapp body #checks-list.npw-focus>.rem-toolbar,\n#npcore-miniapp body #checks-list.npw-focus>[id^=\"check-card-\"]:not(.npw-live),\n#npcore-miniapp body #checks-list .npw-live>.actions,\n#npcore-miniapp body #checks-list .npw-live>.todo-item~div:last-child,\n#npcore-miniapp body #checks-list .npw-live>.npw+div:last-child:not(.todo-item),\n#npcore-miniapp body #checks-list .npw-live>[id^=\"subs-\"]+div:not(.todo-item),\n#npcore-miniapp body #checks-list .npw-live .todo-item>button.icon-btn{display:none!important}\n#npcore-miniapp body #checks-list .npw-live .todo-item{min-height:56px!important;margin:6px 0;border-radius:12px;font-size:18px}\n#npcore-miniapp body #checks-list .npw-live .todo-item>.text{font-size:18px!important;line-height:1.3}\n#npcore-miniapp body #checks-list .npw-live .todo-item[role=button]{cursor:pointer;background:rgba(95,165,240,.12);padding:8px 12px!important;box-sizing:border-box;touch-action:manipulation}\n#checks-list .npw-live .todo-item[role=button].done{background:rgba(60,193,138,.18)!important}\n#npcore-miniapp body #checks-list .npw-live .todo-item>.check{width:30px!important;height:30px!important;flex:0 0 30px}\n#checks-list .npw-live .todo-item:not([role])>.check{display:none!important}\ndialog.npw-dialog{box-sizing:border-box;width:min(92vw,420px);max-height:80vh;border:none;border-radius:20px;padding:20px;background:var(--bg,#18202a);color:var(--text,#eee);overflow:auto;overflow-wrap:anywhere}\ndialog.npw-dialog::backdrop{background:#0009}\ndialog.npw-dialog div{white-space:pre-line;line-height:1.55}\ndialog.npw-dialog footer{position:sticky;bottom:0;background:inherit;display:flex;gap:8px;padding-top:12px}\n#npcore-miniapp body dialog.npw-dialog button{flex:1;min-width:0;min-height:48px;color:white;background:#2465aa;border-radius:12px;border:0}\n#checks-list .npw-controls{display:flex;gap:6px;flex-wrap:wrap}\n#npcore-miniapp body #checks-list .npw .npw-end{background:#176d52;color:white;flex:1 0 100%}\n</style>\n");
 
 document.head.insertAdjacentHTML('beforeend', '<style>#checks-list .npw-weekly summary{cursor:pointer;padding:12px 0;color:var(--link)}#checks-list .npw-weekly label{display:flex;align-items:center;gap:12px;min-height:48px;overflow-wrap:anywhere}#checks-list .npw-weekly input{width:24px!important;height:24px!important;flex:0 0 24px;min-height:0}#checks-list .npw-week-label{display:block;color:var(--link);font-size:12px;line-height:1.4;margin-top:3px}</style>');
+document.head.insertAdjacentHTML('beforeend','<style>#checks-list .npw-groups summary{padding:12px 0;color:var(--link);cursor:pointer}#checks-list .npw-group-actions,#checks-list .npw-group-entry{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}#checks-list .npw-group-entry>div{flex:1 0 100%;overflow-wrap:anywhere}#checks-list .npw-group-badge{display:block;color:var(--link);font-size:12px}#checks-list .npw-group-parent>.check,#checks-list .npw-group-members .icon-btn,#checks-list .npw-group-add{display:none!important}.npw-group-dialog label{display:block;margin:10px 0}.npw-group-dialog input:not([type=checkbox]),.npw-group-dialog textarea{display:block;width:100%;box-sizing:border-box;font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:8px}.npw-group-dialog .npwg-choice{display:flex;align-items:center;gap:8px;min-height:44px}.npw-group-dialog .npwg-choice input{width:24px;height:24px;flex-shrink:0}.npw-group-dialog [hidden]{display:none!important}</style>');
 window.NPWorkout=(()=>{
  let saving=0,finishing=false;
  const uid=()=>JSON.stringify([window.Telegram?.WebApp?.initDataUnsafe?.user?.id||0,window.NPCoreAndroidUid||0]);
@@ -74,34 +75,43 @@ window.NPWorkout=(()=>{
    speech.speak(u);return true;
   }catch{return localVoice(t)}
  }
- function announce(name){
+ function announce(name,group){
   const c=window._checksCache?.find(x=>x.name===name&&(x.kind||'sport')==='sport');
-  const i=c?.items?.find(i=>!i.d);
+  const preferred=c?.items?.[group];
+  const i=preferred?.superset&&!preferred.d?preferred:c?.items?.find(i=>!i.d);
   const a=i?.s?.find(s=>!s.d);
+  if(i?.superset&&a){
+   const parts=a.t.match(/^(.*?)\s+—\s+(\d+)$/);
+   return say('Отдых завершён. Далее. '+(parts?parts[1]+'. Следующий подход. '+parts[2]:a.t));
+  }
   return say('Отдых завершён.'+(i?' Далее. '+i.t+(a?'. Следующий подход. '+a.t:''):''));
  }
  function report(c){
-  let [done,total,percent]=stats(c),reps=0,known=0,ex=0;
+  let [done,total,percent]=stats(c),reps=0,known=0,ex=0,n=0;
   const items=(c.items||[]).filter(i=>!carried(i)),records=[];
   for(const i of items){
-   const subs=i.s||[],m=subs.length?Math.max(1,window._repsParse(i.t)):1;
-   let cycles=i.d?m:Math.min(m-1,m>1?window._repsGet(c.name,i.t,i):0);
-   if(i.d)ex++;
+   const subs=i.s||[],m=i.superset?.rounds||(subs.length?Math.max(1,window._repsParse(i.t)):1);
+   let cycles=i.superset?.done??(i.d?m:Math.min(m-1,m>1?window._repsGet(c.name,i.t,i):0));
+   n+=i.superset?subs.length:1;
+   if(i.d)ex+=i.superset?subs.length:1;
    let sum=0;
    for(const a of subs.length?subs:[i]){
     let match=String(a.t).trim().match(/^(?:.*?\s)?(\d+)\s*(?:раз(?:а)?|повтор(?:ений|а|ов)?)$/i)||String(a.t).trim().match(/^(\d+)$/);
+    if(!match&&i.superset)match=String(a.t).trim().match(/[—–:]\s*(\d+)\s*$/);
     if(!match)continue;
     const count=i.d?m:cycles+Number(!!a.d);
-    sum+=count*Number(match[1]);known+=count;
+    const amount=count*Number(match[1]);sum+=amount;known+=count;
+    if(i.superset&&amount)records.push([a.t,amount]);
    }
-   reps+=sum;if(sum)records.push([i.t,sum]);
+   reps+=sum;if(sum&&!i.superset)records.push([i.t,sum]);
   }
   const time=Date.now(),start=read(c.name,'start',0);
-  return {time,seconds:start&&start<=time?Math.floor((time-start)/1000):null,done,total,percent,reps,known,ex,n:items.length,records};
+  return {time,seconds:start&&start<=time?Math.floor((time-start)/1000):null,done,total,percent,reps,known,ex,n,records,groups:items.filter(i=>i.superset).map(i=>[i.t,i.superset.done,i.superset.rounds])};
  }
  function describe(r,past){
   const sec=r.seconds;
-  const lines=[new Date(r.time).toLocaleString('ru-RU'),sec===null?'Время не измерялось':'Время · '+Math.floor(sec/60)+' мин '+sec%60+' сек','Упражнения · '+r.ex+'/'+r.n,'Подходы · '+r.done+'/'+r.total+'  ('+r.percent+'%)','Повторения · '+(r.known?r.reps:'нет данных')];
+  const lines=[new Date(r.time).toLocaleString('ru-RU'),sec===null?'Время не измерялось':'Время · '+Math.floor(sec/60)+' мин '+sec%60+' сек','Упражнения · '+r.ex+'/'+r.n,(r.groups?.length?'Подходы упражнений · ':'Подходы · ')+r.done+'/'+r.total+'  ('+r.percent+'%)','Повторения · '+(r.known?r.reps:'нет данных')];
+  for(const [title,done,rounds] of r.groups||[])lines.push(title+' · '+done+'/'+rounds+' кругов');
   if(r.known<r.done)lines.push('Учтены только явно указанные повторения.');
   if(past.length){
    const last=past[0];
@@ -130,7 +140,7 @@ window.NPWorkout=(()=>{
   const draft=read(name,'draft',[])[0];
   dialog('История · '+name,(draft?'Сброс не подтверждён\n'+describe(draft,past)+'\n\n':'')+(past.map((x,j)=>describe(x,past.slice(j+1))).join('\n\n')||'Завершённых тренировок пока нет.'));
  }
- const signature=c=>JSON.stringify(c.items.map(i=>[i.t,!!i.d,i.weekly===true,i.weekly_period||null,i.weekly_reported||null,(i.s||[]).map(s=>[s.t,!!s.d])]));
+ const signature=c=>JSON.stringify(c.items.map(i=>[i.t,!!i.d,i.weekly===true,i.weekly_period||null,i.weekly_reported||null,i.superset||null,(i.s||[]).map(s=>[s.t,!!s.d])]));
  async function server(name){
   const resp=await fetch('/api/checks',{cache:'no-store',signal:AbortSignal.timeout(12000)});
   if(!resp.ok)throw Error('Не удалось проверить отметки');
@@ -160,7 +170,7 @@ window.NPWorkout=(()=>{
     const fresh=await server(name);
     if(owner!==uid()||fresh.items.length!==c.items.length||fresh.items.some((i,j)=>{
      const prior=c.items[j];return i.t!==prior.t||i.weekly!==prior.weekly||
-       (prior.weekly&&prior.d ? !carried(i) : i.d||i.s?.some(a=>a.d));
+       (prior.weekly&&prior.d ? !carried(i) : i.d||i.s?.some(a=>a.d)||i.superset?.done);
     }))throw Error('Отметки после завершения изменились. Проверь список.');
     localStorage.setItem(hist,saved);localStorage.removeItem(pending);
     localStorage.removeItem(key(name,'start'));
@@ -190,9 +200,9 @@ window.NPWorkout=(()=>{
  if(carried(i))continue;
  const a=Array.isArray(i.s)?i.s:[];
  if(!a.length){n++;d+=i.d?1:0;continue}
- const m=Math.max(1,window._repsParse(i.t)||1);
+ const m=i.superset?.rounds||Math.max(1,window._repsParse(i.t)||1);
  n+=a.length*m;
- d+=i.d?a.length*m:Math.min(m-1,m>1?window._repsGet(c.name,i.t,i):0)*a.length+a.filter(s=>s.d).length;
+ d+=i.d?a.length*m:(i.superset?.done??Math.min(m-1,m>1?window._repsGet(c.name,i.t,i):0))*a.length+a.filter(s=>s.d).length;
  }
  return [d,n,n===0?0:d===n?100:Math.min(99,Math.round(100*d/n))];
  }
@@ -229,10 +239,10 @@ window.NPWorkout=(()=>{
  const voice=panel.querySelector('.npw-voice');
  voice.textContent=read('','voice',false)?'Голос · вкл':'Голос · выкл';
  panel.querySelector('.npw-end').hidden=!live&&!d;
- superMenu(card,panel,c,live);weeklyMenu(card,panel,c,live);
+ superMenu(card,panel,c,live);groupMenu(card,panel,c,live);weeklyMenu(card,panel,c,live);
  active=active||live;card.classList.toggle('npw-live',live);
  panel.querySelector('strong').textContent=p+'% · '+d+'/'+n;
- panel.querySelector('progress').value=p;
+ panel.querySelector('progress').value=p;const cnt=card.querySelector('[id^="cl-cnt-"]');if(cnt)cnt.textContent=d+'/'+n;
  if(live)restSlot=panel.querySelector('.npw-rest-slot');
  const button=panel.querySelector('.npw-mode');button.textContent=live?'Выйти':'Тренироваться';button.setAttribute('aria-pressed',String(live));
  card.querySelectorAll('.todo-item').forEach(row=>{
@@ -247,7 +257,7 @@ window.NPWorkout=(()=>{
  const title=c.items[ii].t;
  return JSON.stringify([c.name,title,c.items.slice(0,ii).filter(x=>x.t===title).length]);
  }
- function isSuper(c,ii){return read(superKey(c,ii),'superset',false)===true}
+ function isSuper(c,ii){return !c.items[ii]?.superset&&read(superKey(c,ii),'superset',false)===true}
  function superMenu(card,panel,c,live){
  let menu=panel.querySelector('.npw-supers');
  if(!menu){
@@ -267,11 +277,121 @@ window.NPWorkout=(()=>{
  menu.hidden=live||!c.items?.length;
  let count=0;
  menu.querySelectorAll('input').forEach((box,ii)=>{
-  const enabled=isSuper(c,ii);box.checked=enabled;
+  const enabled=isSuper(c,ii);box.checked=enabled;box.closest('label').hidden=!!c.items[ii]?.superset;
   if(enabled)count++;
   card.querySelector('#itm-'+card.id.slice(11)+'-'+ii)?.classList.toggle('npw-no-rest',enabled);
  });
- menu.querySelector('summary').textContent=count?'Суперсеты · '+count:'Суперсеты';
+ menu.querySelector('summary').textContent=count?'Без отдыха · '+count:'Без отдыха';
+ }
+ async function groupRequest(route,body){
+  const res=await fetch('/api/checks/'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(12000)});
+  const data=await res.json();if(!res.ok||!data.ok)throw Error(({changed:'Тренировка изменилась. Обнови список.', 'source already used':'Упражнение уже начато.', 'different reps':'В упражнении разные повторы.', 'finish or reset first':'Сначала заверши или сбрось суперсет.'})[data.error]||'Не удалось сохранить суперсет');return data;
+ }
+ function sourceLabel(it){
+  if(it.superset||it.weekly||it.d||it.s?.some(x=>x.d))return null;
+  const reps=new Set((it.s||[]).map(x=>String(x.t).trim()));
+  if(reps.size>1)return null;
+  const title=String(it.t||'').replace(/\s*[xх×]\s*\d+\s*$/i,'').trim();
+  return title+(reps.size?' — '+[...reps][0]:'');
+ }
+ function groupEditor(name,index=null,combine=false){
+  if(saving||finishing)return;
+  const c=window._checksCache.find(x=>x.name===name),item=index===null?null:c?.items[index];if(!c)return;
+  const expected=item?JSON.parse(JSON.stringify(item)):null,owner=uid(),request_id=window.crypto.randomUUID?.()||Array.from(window.crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
+  if(item&&(item.d||item.superset.done||item.s.some(x=>x.d)))return notify('Сначала завершите или сбросьте суперсет');
+  const d=document.createElement('dialog');d.className='npw-dialog npw-group-dialog';
+  d.innerHTML='<h3></h3><label>Название<input class="npwg-title" maxlength="120"></label><label>Кругов<input class="npwg-rounds" type="number" min="1" max="30" inputmode="numeric"></label><div class="npwg-source"></div><label class="npwg-lines">Упражнения (каждое с новой строки, укажи повторы)<textarea rows="5" placeholder="Отжимания — 15&#10;Подтягивания — 8"></textarea></label><p class="npwg-info"></p><footer><button type="button">Отмена</button><button type="button">Сохранить</button></footer>';
+  d.querySelector('h3').textContent=combine?'Объединить упражнения':item?'Изменить суперсет':'Новый суперсет';
+  const title=d.querySelector('.npwg-title'),rounds=d.querySelector('.npwg-rounds'),lines=d.querySelector('textarea'),src=d.querySelector('.npwg-source'),info=d.querySelector('.npwg-info');
+  title.value=item?.t||'Суперсет '+(c.items.filter(x=>x.superset).length+1);rounds.value=item?.superset.rounds||3;lines.value=item?.s.map(x=>x.t).join('\n')||'';
+  const sources=[];
+  if(combine){
+   d.querySelector('.npwg-lines').hidden=true;
+   info.textContent='Выбранные упражнения заменятся одним суперсетом. Доступны ещё не начатые упражнения с одинаковыми повторами в подходах. Если повторы меняются от подхода к подходу, исходные упражнения не объединяются автоматически.';
+   c.items.forEach((it,i)=>{
+    const label=sourceLabel(it);
+    if(!label||(window._repsParse(it.t)&&window._repsGet(c.name,it.t,it)>0))return;
+    const row=document.createElement('label'),box=document.createElement('input');box.type='checkbox';
+    const planned=Math.max(1,it.s?.length||1)*Math.max(1,window._repsParse(it.t)||1);
+    row.className='npwg-choice';row.append(box,document.createTextNode(label+' · '+planned+' подходов'));src.append(row);
+    sources.push({box,idx:i,label,planned,expected:JSON.parse(JSON.stringify(it))});
+    box.onchange=()=>{const chosen=sources.filter(x=>x.box.checked);if(chosen.length&&chosen.every(x=>x.planned===chosen[0].planned)&&chosen[0].planned<=30)rounds.value=chosen[0].planned};
+   });
+   if(sources.length<2)info.textContent='Нет двух подходящих упражнений. Создай новый суперсет вручную.';
+  }
+  const [cancel,save]=d.querySelectorAll('footer button');cancel.onclick=()=>d.close();
+  save.onclick=async()=>{
+   if(saving||finishing||owner!==uid())return;
+   const selected=sources.filter(x=>x.box.checked),exercises=combine?selected.map(x=>x.label):lines.value.split(/\n/).map(x=>x.trim()).filter(Boolean);
+   const count=Number(rounds.value);
+   if(!title.value.trim()||!Number.isInteger(count)||count<1||count>30||exercises.length<2||exercises.length>12||exercises.some(x=>x.length>250))return notify('Укажи название, 1–30 кругов и 2–12 упражнений');
+   const body={name,title:title.value.trim(),rounds:count,exercises,idx:index,expected,request_id};
+   if(combine){body.sources=selected.map(({idx,expected})=>({idx,expected}));if(!window.confirm('Заменить '+selected.length+' отдельных упражнения одним суперсетом на '+count+' кругов?'))return}
+   saving++;save.disabled=true;
+   try{await groupRequest('superset_save',body);d.close();await loadChecks('sport','checks-list')}
+   catch(e){info.textContent=e.message;notify(e.message)}finally{saving--;save.disabled=false}
+  };
+  d.onclose=()=>d.remove();document.body.append(d);d.showModal();
+ }
+ function groupMenu(card,panel,c,live){
+  let menu=panel.querySelector('.npw-groups');
+  if(!menu){
+   menu=document.createElement('details');menu.className='npw-groups';menu.innerHTML='<summary>Суперсеты</summary><small>Упражнения выполняются подряд. Отдых — после полного круга.</small><div class="npw-group-actions"><button type="button">Новый суперсет</button><button type="button">Объединить упражнения</button></div><div class="npw-group-list"></div>';
+   panel.querySelector('.npw-supers').before(menu);
+   const [create,combine]=menu.querySelectorAll('button');create.onclick=()=>groupEditor(c.name);combine.onclick=()=>groupEditor(c.name,null,true);
+  }
+  menu.hidden=live;
+  const groups=c.items.map((it,idx)=>({it,idx})).filter(x=>x.it.superset);
+  menu.querySelector('summary').textContent=groups.length?'Суперсеты · '+groups.length:'Суперсеты';
+  const list=menu.querySelector('.npw-group-list'),sig=JSON.stringify(groups);
+  if(list.dataset.signature!==sig){
+   list.dataset.signature=sig;list.replaceChildren();
+   groups.forEach(({it,idx})=>{
+    const row=document.createElement('div');row.className='npw-group-entry';
+    const label=document.createElement('div');label.textContent=it.t+' · '+it.superset.done+'/'+it.superset.rounds+' кругов';row.append(label);
+    for(const [text,handler] of [
+     ['Изменить',()=>groupEditor(c.name,idx)],
+     ['Сбросить круги',async()=>{
+      if(saving||finishing||!window.confirm('Сбросить круги только этого суперсета?'))return;
+      saving++;try{await groupRequest('superset_reset',{name:c.name,idx,expected:it});window.NPPersonal?.stopAuto?.(c.name);await loadChecks('sport','checks-list')}catch(e){notify(e.message)}finally{saving--}
+     }]
+    ]){const b=document.createElement('button');b.type='button';b.textContent=text;b.onclick=handler;row.append(b)}
+    list.append(row);
+   });
+  }
+  c.items.forEach((it,idx)=>{
+   const key=card.id.slice(11)+'-'+idx,row=card.querySelector('#itm-'+key),text=row?.querySelector('.text');
+   if(!text)return;
+   let badge=text.querySelector('.npw-group-badge');
+   if(!it.superset){badge?.remove();return}
+   row.classList.add('npw-group-parent');const reps=row.querySelector('[id^="reps-"]');if(reps)reps.hidden=true;
+   if(!badge){badge=document.createElement('span');badge.className='npw-group-badge';text.append(badge)}
+   badge.textContent=it.d?'Суперсет · '+it.superset.rounds+'/'+it.superset.rounds+' кругов':'Суперсет · круг '+(it.superset.done+1)+'/'+it.superset.rounds;
+   card.querySelector('#subs-'+key)?.classList.add('npw-group-members');
+   card.querySelector('#add-sub-'+key)?.parentElement.classList.add('npw-group-add');
+  });
+ }
+ async function groupMark(li,ii,si){
+  const c=window._checksCache?.[li],it=c?.items[ii];if(!it?.superset)return;
+  if(!Number.isInteger(si))return notify('Отмечай упражнения внутри суперсета');
+  if(saving||finishing||!it.s[si])return;
+  const owner=uid(),P=window.NPPersonal,rev=P?.restRevision?.(),expected=JSON.parse(JSON.stringify(it)),val=!it.s[si].d;
+  const id=++serial,until=Date.now()+(P?.restDuration?.()||0)*1000;saving++;
+  try{
+   const data=await groupRequest('superset_mark',{name:c.name,idx:ii,sidx:si,expected,done:val});
+   if(owner!==uid())return;
+   const current=window._checksCache?.find(x=>x.name===c.name);
+   if(!current||![JSON.stringify(expected),JSON.stringify(data.item)].includes(JSON.stringify(current.items[ii]))){await loadChecks('sport','checks-list');return}
+   current.items[ii]=data.item;if(val)begin(current);
+   const l=window._checksCache.indexOf(current);_chkMark('itm-'+l+'-'+ii,data.item.d);
+   data.item.s.forEach((sub,j)=>_chkMark('sub-'+l+'-'+ii+'-'+j,sub.d));_chkRefreshCounts(l,ii);sync();
+   const [done,total]=stats(current);
+   if(P?.restRevision?.()===rev&&serial===id){
+    P.stopAuto(c.name);
+    if(data.round_finished&&done<total)P.autoRest(c.name,until,P.restRevision(),ii);
+   }
+  }catch(e){notify(e.message);await loadChecks('sport','checks-list')}
+  finally{saving--}
  }
  function weeklyMenu(card,panel,c,live){
   const owner=uid();
@@ -336,5 +456,5 @@ window.NPWorkout=(()=>{
  if(kind==='sub')toggleSubCheck(+l,+i,+s);else toggleCheck(+l,+i);
  }
  document.addEventListener('click',tap,true);document.addEventListener('keydown',tap,true);
- return {sync,mark,repKey,announce,clearStart:name=>{try{localStorage.removeItem(key(name,'start'))}catch{}window.NPPersonal?.stopAuto?.(name);serial++},pending:v=>saving+=v};
+ return {sync,mark,repKey,announce,groupMark,clearStart:name=>{try{localStorage.removeItem(key(name,'start'))}catch{}window.NPPersonal?.stopAuto?.(name);serial++},pending:v=>saving+=v};
 })();

@@ -257,3 +257,98 @@ def test_weekly_stale_reset_has_no_effect_and_kind_conversion_clears_flag(checks
     assert not item(checks,X)['items'][0]['d']
     assert call('set_kind',kind='general')['ok']
     assert 'weekly' not in item(checks,X)['items'][0]
+
+
+def test_superset_common_rounds_and_correction(checks, monkeypatch):
+    week = ['2026-12-28']
+    monkeypatch.setattr(D, '_checks_week', lambda uid: week[0])
+    def call(route, **body):
+        return checks(X,'POST','/api/checks/'+route,{'name':'Same',**body})[1]
+    assert call('superset_save',title='Суперсет',rounds=3,exercises=['Отжимания — 15','Подтягивания — 8'])['ok']
+    def group():
+        return item(checks,X)['items'][1]
+    def mark(idx,done=True,expected=None):
+        return call('superset_mark',idx=1,sidx=idx,done=done,expected=group() if expected is None else expected)
+    old=group()
+    assert not old['d'] and old['superset']['done']==0
+    assert mark(0)['round_finished'] is False
+    assert not mark(0,expected=old)['ok']  # dropped/retried stale requests cannot count twice
+    assert group()['superset']['done']==0 and group()['s'][0]['d']
+    assert item(checks,X)['done']==1
+    assert mark(1)['round_finished']
+    assert group()['superset']['done']==1 and not any(s['d'] for s in group()['s'])
+    assert item(checks,X)['done']==2 and item(checks,X)['total']==7
+    for _ in range(2):
+        assert not mark(0)['round_finished']
+        assert mark(1)['round_finished']
+    assert group()['d'] and group()['superset']['done']==3
+    assert item(checks,X)['done']==6
+    assert mark(1,False)['ok'] and group()['superset']['done']==2
+    assert not group()['d'] and group()['s'][0]['d']
+    assert mark(1)['round_finished']
+    assert not call('sub_toggle',idx=1,sidx=0)['ok']
+    assert not call('toggle',idx=1)['ok']
+    assert not call('sub_add',idx=1,text='bad')['ok']
+    assert call('reset',done=False)['ok']
+    assert group()['superset']['done']==0 and not group()['d']
+    assert call('set_weekly',idx=1,text='Суперсет',weekly=True)['ok']
+    for _ in range(3):
+        mark(0);mark(1)
+    assert group()['weekly_done']==week[0]
+    assert call('reset',done=False)['ok']
+    assert group()['superset']['done']==3 and group()['weekly_reported']==week[0]
+    assert call('copy',**{'from':'Same','to':'Copy'})['ok']
+    copy=next(c for c in checks(X,'GET','/api/checks')[1] if c['name']=='Copy')
+    assert copy['items'][1]['superset']['done']==0 and not copy['items'][1]['d']
+    week[0]='2027-01-04'
+    assert group()['superset']['done']==0 and not group()['d'] and not any(s['d'] for s in group()['s'])
+    assert 'weekly_done' not in group()
+    assert 'superset' not in item(checks,O)['items'][0]
+
+
+def test_superset_combine_validates_exact_unused_exercises(checks):
+    def call(route,**body):
+        return checks(X,'POST','/api/checks/'+route,{'name':'Same',**body})[1]
+    assert call('add',text='Отжимания: 15, 15, 15')['ok']
+    assert call('add',text='Подтягивания x3: 8, 8')['ok']
+    assert call('add',text='Разные: 10, 12')['ok']
+    rows=item(checks,X)['items']
+    sources=[{'idx':i,'expected':rows[i]} for i in [1,2]]
+    body={'title':'Суперсет A','rounds':3,'exercises':['Отжимания — 15','Подтягивания — 8'],'sources':sources}
+    assert not call('superset_save',**{**body,'exercises':['wrong','Подтягивания — 8']})['ok']
+    assert len(item(checks,X)['items'])==4
+    assert not call('superset_save',**{**body,'sources':[sources[0],{'idx':3,'expected':rows[3]}]})['ok']
+    assert call('superset_save',**body)['ok']
+    rows=item(checks,X)['items']
+    assert len(rows)==3 and rows[1]['superset']=={'rounds':3,'done':0}
+    assert [sub['t'] for sub in rows[1]['s']]==body['exercises']
+    assert rows[2]['t']=='Разные' and rows[0]['t']=='mine'
+    assert call('superset_save',idx=1,expected=rows[1],title='Новый',rounds=2,exercises=body['exercises'])['ok']
+    group=item(checks,X)['items'][1]
+    assert group['superset']['rounds']==2
+    assert call('superset_mark',idx=1,sidx=0,expected=group,done=True)['ok']
+    assert not call('superset_save',idx=1,expected=item(checks,X)['items'][1],title='Изменить',rounds=3,exercises=body['exercises'])['ok']
+    assert call('superset_reset',idx=1,expected=item(checks,X)['items'][1])['ok']
+    assert not call('set_kind',kind='general')['ok']
+    assert checks(O,'POST','/api/checks/superset_save',{'name':'Same','title':'x','rounds':3,'exercises':['a','b']})[1]['ok'] is False
+
+
+def test_superset_creation_retries_do_not_duplicate(checks):
+    body={'name':'Same','title':'Суперсет','rounds':3,'exercises':['a','b'],'request_id':'abcdef1234567890'}
+    route='/api/checks/superset_save'
+    assert checks(X,'POST',route,body)[1]['ok']
+    assert checks(X,'POST',route,body)[1]['ok']
+    assert len(item(checks,X)['items'])==2
+    assert checks(X,'POST',route,{**body,'rounds':4})[1]['ok'] is False
+    assert len(item(checks,X)['items'])==2
+
+
+def test_superset_title_with_weekday_still_resets_rounds(checks):
+    body={'name':'Same','title':'Суперсет ПН','rounds':1,'exercises':['a','b']}
+    assert checks(X,'POST','/api/checks/superset_save',body)[1]['ok']
+    for sidx in [0,1]:
+        expect=item(checks,X)['items'][1]
+        assert checks(X,'POST','/api/checks/superset_mark',{'name':'Same','idx':1,'sidx':sidx,'expected':expect,'done':True})[1]['ok']
+    assert item(checks,X)['items'][1]['d']
+    assert checks(X,'POST','/api/checks/reset',{'name':'Same','done':False})[1]['ok']
+    assert item(checks,X)['items'][1]['superset']['done']==0
