@@ -4104,6 +4104,62 @@ async def api_shared_detail(list_id: int, rev: int = -1, request: Request = None
     return {"ok": True, **r} if ok else r
 
 
+# The bot and dashboard write the same SQLite database. Watch committed
+# revisions, not process-local events, so bot/Android changes arrive too.
+_SHARED_WAIT_SECONDS = 20
+_SHARED_WAIT_TICK = .75
+_shared_waiters = {}
+_shared_wait_lock = threading.Lock()
+
+
+def _shared_live_revision(list_id, uid):
+    from contextlib import closing
+    # Use the same membership predicate as shared_core._require. Read-only,
+    # indexed lookup; never run cleanup or hold a write lock in the wait loop.
+    with closing(sqlite3.connect(Path(DB_PATH).resolve().as_uri() + '?mode=ro',
+                                 uri=True, timeout=.5)) as conn:
+        row = conn.execute(
+            "SELECT l.rev FROM shared_lists l JOIN shared_members m ON m.list_id=l.id "
+            "WHERE l.id=? AND m.uid=? AND l.archived=0 AND m.status='active'",
+            (list_id, uid)).fetchone()
+        return row[0] if row is not None else None
+
+
+@app.get("/api/shared/{list_id}/changes")
+async def api_shared_changes(list_id: int, rev: int, request: Request):
+    """Wait for a committed revision or a heartbeat; never return record data."""
+    uid = _shared_uid(request)
+    headers = {"Cache-Control": "no-store"}
+    if rev < 0:
+        return JSONResponse({"ok": False}, status_code=422, headers=headers)
+    # Bound waiting connections on the small VPS. The normal 15s poll is the
+    # fallback for a full server, older clients and unavailable connections.
+    with _shared_wait_lock:
+        if sum(_shared_waiters.values()) >= 24 or _shared_waiters.get(uid, 0) >= 3:
+            return JSONResponse({"ok": False}, status_code=429, headers=headers)
+        _shared_waiters[uid] = _shared_waiters.get(uid, 0) + 1
+    try:
+        # Initialize via the standard shared API only if not already loaded.
+        _shared()
+        deadline = time.monotonic() + _SHARED_WAIT_SECONDS
+        while not await request.is_disconnected():
+            current = await asyncio.to_thread(_shared_live_revision, list_id, uid)
+            if current is None:
+                return JSONResponse({"ok": False}, status_code=403, headers=headers)
+            remaining = deadline - time.monotonic()
+            if current != rev or remaining <= 0:
+                return JSONResponse({"ok": True, "rev": current}, headers=headers)
+            await asyncio.sleep(min(_SHARED_WAIT_TICK, remaining))
+        return JSONResponse({"ok": False}, status_code=503, headers=headers)
+    except sqlite3.Error:
+        return JSONResponse({"ok": False}, status_code=503, headers=headers)
+    finally:
+        with _shared_wait_lock:
+            _shared_waiters[uid] -= 1
+            if not _shared_waiters[uid]:
+                del _shared_waiters[uid]
+
+
 @app.patch("/api/shared/{list_id}")
 async def api_shared_update(list_id: int, body: dict, request: Request = None):
     """title (владелец) и/или muted (свои уведомления)."""

@@ -1062,6 +1062,71 @@
     } finally { if(timeout!==null)clearTimeout(timeout); }
   }
 
+  // One bounded long-poll per visible open shared list. Only revisions
+  // travel over this channel; existing rendering, access and offline rules
+  // remain the source of truth. The legacy 15s refresh is the fallback.
+  let sharedLiveJob = null, sharedLiveTimer = null, sharedLiveRetryAt = 0;
+  function sharedLiveId() {
+    return owned() && !readAuthBlocked && !document.hidden &&
+      navigator.onLine !== false && document.body.dataset.npView === 'shared' &&
+      Number.isSafeInteger(window._shOpen) && window._shOpen > 0 &&
+      Number.isSafeInteger(window._shRev) && window._shRev >= 0 ? window._shOpen : null;
+  }
+  function stopSharedLive() {
+    clearTimeout(sharedLiveTimer); sharedLiveTimer = null;
+    const job=sharedLiveJob; sharedLiveJob=null;
+    job?.controller.abort();
+  }
+  W.sharedLive = function () {
+    const id=sharedLiveId();
+    if (sharedLiveJob && sharedLiveJob.id !== id || !id) stopSharedLive();
+    if (!id || sharedLiveJob || sharedLiveTimer) return;
+    const delay=Math.max(0,sharedLiveRetryAt-Date.now());
+    if (delay) {
+      sharedLiveTimer=setTimeout(()=>{sharedLiveTimer=null;W.sharedLive();},delay);
+      return;
+    }
+    const job={id,controller:new AbortController()};
+    sharedLiveJob=job;
+    const requested=window._shRev;
+    const valid=()=>sharedLiveJob===job && sharedLiveId()===id;
+    const timeout=setTimeout(()=>job.controller.abort(),25000);
+    (async()=>{
+      try {
+        const response=await window.fetch('/api/shared/'+id+'/changes?rev='+requested,
+          {cache:'no-store',signal:job.controller.signal});
+        if (!valid()) return;
+        if (response.status===403 || response.status===401) {
+          await window._shLoadList(true);
+          if (valid()) sharedLiveRetryAt=Date.now()+15000;
+          return;
+        }
+        if (!response.ok) throw Error('Live refresh unavailable');
+        const result=await response.json();
+        if (!valid()) return;
+        if (!result.ok || !Number.isSafeInteger(result.rev) || result.rev<0)
+          throw Error('Invalid shared revision');
+        if (result.rev>window._shRev) {
+          await window._shLoadList(false);
+          if (!valid()) return;
+          // Offline cached results and deferred rendering must not cause
+          // an immediate retry loop against an already newer revision.
+          sharedLiveRetryAt=Date.now()+(window._shRev<result.rev?5000:250);
+        } else {
+          sharedLiveRetryAt=Date.now()+250;
+        }
+      } catch (_) {
+        if (valid()) sharedLiveRetryAt=Date.now()+15000;
+      } finally {
+        clearTimeout(timeout);
+        if (sharedLiveJob===job) {
+          sharedLiveJob=null;
+          W.sharedLive();
+        }
+      }
+    })();
+  };
+
   // Объединяем параллельные запросы только безопасного чтения.
   // Каждый вызов получает собственную копию, а после ответа снова доступна свежая загрузка.
   const COALESCED_READS = new Set([
@@ -1516,8 +1581,8 @@
         if (updateToday) applyToday();
       }, 0);
     }).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style']});
-    window.addEventListener('pagehide',() => { W.captureAll(); stopped = true; }); window.addEventListener('pageshow',() => { stopped = false; W.sync(); }); document.addEventListener('visibilitychange',() => { W.captureAll(); W.scheduleFiles(); if (!document.hidden) { sendPreferences(); W.sync(); } });
-    const resume = () => { sendPreferences(); W.sync(); }; window.addEventListener('online',resume); window.addEventListener('focus',resume);
+    window.addEventListener('pagehide',() => { W.captureAll(); stopped = true; stopSharedLive(); }); window.addEventListener('pageshow',() => { stopped = false; W.sync(); W.sharedLive(); }); document.addEventListener('visibilitychange',() => { W.captureAll(); W.scheduleFiles(); if (!document.hidden) { sendPreferences(); W.sync(); sharedLiveRetryAt=0; } W.sharedLive(); });
+    const resume = () => { sendPreferences(); W.sync(); }; window.addEventListener('online',()=>{resume();sharedLiveRetryAt=0;W.sharedLive();}); window.addEventListener('offline',stopSharedLive); window.addEventListener('focus',resume);
     document.addEventListener('focusout',() => { if (deferred) setTimeout(W.sync,150); }); document.addEventListener('keydown',e => { const modal = $('workspace-sheet'); if (!modal || !modal.contains(e.target)) return; if (e.key === 'Escape') { modal.remove(); $('workspace-drafts')?.focus(); if (deferred) W.sync(); } if (e.key === 'Tab') { const nodes = Array.from(modal.querySelectorAll('button,input,textarea,select')).filter(node => !node.disabled && !node.hidden); const index = nodes.indexOf(document.activeElement); if (nodes.length && (e.shiftKey && index <= 0 || !e.shiftKey && index === nodes.length-1)) { e.preventDefault(); nodes[e.shiftKey ? nodes.length-1 : 0].focus(); } } });
     try { Telegram.WebApp.onEvent('activated',resume); } catch (_) {}
     W.refreshReadCache = function (path,type) {

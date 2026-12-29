@@ -55,6 +55,8 @@
     if(target.origin!==location.origin)return;
     if(entry.initiatorType==='script') {addTransfer(script,entry);return;}
     if(!['fetch','xmlhttprequest'].includes(entry.initiatorType)||!target.pathname.startsWith('/api/'))return;
+    // Intentional server wait is not API latency.
+    if(/^\/api\/shared\/\d+\/changes$/.test(target.pathname))return;
     if(!Number.isFinite(entry.duration)||entry.duration<0)return;
     add(api,entry.duration);addTransfer(traffic,entry);
     var label=category(target.pathname);

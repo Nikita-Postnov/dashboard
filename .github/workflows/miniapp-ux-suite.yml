@@ -3,7 +3,7 @@ on:
   push:
     branches: ['feature/miniapp-ux-suite-20261211', 'feature/personal-trash-20261211', master]
   pull_request:
-    paths: ['miniapp_next.js', 'miniapp_next.py', 'miniapp_workspace.js', 'workspace_api.py', 'miniapp.html', 'dashboard.py', 'test_miniapp_ux_suite.py', 'quick_recurring_creation.py', 'test_quick_recurring_creation.py', 'test_quick_recurring_ui.cjs', 'test_workspace.cjs', 'test_workspace_api.py', 'test_finance_mobile_browser.cjs', 'miniapp_reference.js', 'miniapp_watch.js', 'miniapp_words.js', 'miniapp_storage_tools.js', 'miniapp_asset_manifest.py', 'test_miniapp_lazy_performance.cjs', 'test_miniapp_first_frame.cjs', 'test_miniapp_cold_browser.cjs', 'test_all_mobile_browser.cjs', 'test_shared_polish_browser.cjs', 'system_resources.py', 'test_system_resources_cpu.py', 'test_system_resources_refresh.py', 'test_system_resources_refresh.cjs', 'miniapp_performance.js', 'test_miniapp_local_diagnostics.cjs', 'test_miniapp_performance_browser.cjs', 'test_miniapp_serve.py', 'test_currency_map.cjs', 'test_desktop_clipboard.cjs', 'test_reminder_geo_route.cjs', 'test_watch_short_link.cjs', 'test_devtab.py', 'test_yandex_2gb.py', 'miniapp_modules/workout.js', 'test_weekly_workout_browser.cjs', 'test_week_overview_browser.cjs', 'test_checklist_isolation.py', '.github/workflows/miniapp-ux-suite.yml']
+    paths: ['miniapp_next.js', 'miniapp_next.py', 'miniapp_workspace.js', 'workspace_api.py', 'miniapp.html', 'dashboard.py', 'test_miniapp_ux_suite.py', 'quick_recurring_creation.py', 'test_quick_recurring_creation.py', 'test_quick_recurring_ui.cjs', 'test_workspace.cjs', 'test_workspace_api.py', 'test_finance_mobile_browser.cjs', 'miniapp_reference.js', 'miniapp_watch.js', 'miniapp_words.js', 'miniapp_storage_tools.js', 'miniapp_asset_manifest.py', 'test_miniapp_lazy_performance.cjs', 'test_miniapp_first_frame.cjs', 'test_miniapp_cold_browser.cjs', 'test_all_mobile_browser.cjs', 'test_shared_polish_browser.cjs', 'test_shared_live_browser.cjs', 'test_shared_live_api.py', 'system_resources.py', 'test_system_resources_cpu.py', 'test_system_resources_refresh.py', 'test_system_resources_refresh.cjs', 'miniapp_performance.js', 'test_miniapp_local_diagnostics.cjs', 'test_miniapp_performance_browser.cjs', 'test_miniapp_serve.py', 'test_currency_map.cjs', 'test_desktop_clipboard.cjs', 'test_reminder_geo_route.cjs', 'test_watch_short_link.cjs', 'test_devtab.py', 'test_yandex_2gb.py', 'miniapp_modules/workout.js', 'test_weekly_workout_browser.cjs', 'test_week_overview_browser.cjs', 'test_checklist_isolation.py', '.github/workflows/miniapp-ux-suite.yml']
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -44,6 +44,7 @@ jobs:
       - run: node test_miniapp_performance_browser.cjs
       - run: node test_shared_repeat_purchases_browser.cjs
       - run: node test_shared_polish_browser.cjs
+      - run: node test_shared_live_browser.cjs
       - run: node test_weekly_workout_browser.cjs
       - run: node test_week_overview_browser.cjs
   authenticated-trash:
@@ -56,4 +57,4 @@ jobs:
       - run: pip install -r requirements.txt pytest
       - run: python -m pytest -q test_record_trash_api.py test_record_management.py test_attachment_cleanup.py test_quick_recurring_creation.py test_workspace_api.py test_system_resources_cpu.py test_system_resources_refresh.py test_miniapp_serve.py
       - run: python -m pytest -q test_devtab.py::test_devpolish_tools_explained_and_refresh_always test_yandex_2gb.py test_checklist_isolation.py
-      - run: NPCORE_BOT_DIR=qa_bot_snapshot python -m pytest -q test_shared_repeat_purchases_api.py test_shared_history_offline.py test_shared_quantity.py
+      - run: NPCORE_BOT_DIR=qa_bot_snapshot python -m pytest -q test_shared_repeat_purchases_api.py test_shared_history_offline.py test_shared_quantity.py test_shared_live_api.py
