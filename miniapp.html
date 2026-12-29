@@ -5229,7 +5229,7 @@ async function loadChecks(kindFilter, elId) {
     }
     if (!unchanged) el.dataset.checksSignature = _signature;
     if(elId==='checks-list'){
-      if(!window.NPWorkout)try{await import('/miniapp/workout.js?v=1.0.13')}catch{window.toast?.('Тренировка доступна без подсказок')}
+      if(!window.NPWorkout)try{await import('/miniapp/workout.js?v=1.0.14')}catch{window.toast?.('Тренировка доступна без подсказок')}
       window.NPWorkout?.sync();
     }
     } catch (e) {
@@ -5252,8 +5252,8 @@ async function toggleSubCheck(li, ii, si){
   const it = (cl.items || [])[ii];
   const sb = it && Array.isArray(it.s) ? it.s[si] : null;
   if (!sb) { loadChecks(); return; }
+  if(it.superset)return window.NPWorkout?.groupMark(li,ii,si);
   const val = !sb.d;
-  // Рисуем сразу, не дожидаясь ответа — иначе экран «моргает».
   sb.d = val;
   _chkMark('sub-' + li + '-' + ii + '-' + si, val);
   const allDone = it.s.every(x => x.d);
@@ -5269,8 +5269,6 @@ async function toggleSubCheck(li, ii, si){
     var _rspan = document.getElementById('reps-' + li + '-' + ii);
     if (_rspan) _rspan.textContent = '[' + Math.min(_cur, _reps) + '/' + _reps + ']';
     if (_cur < _reps) {
-      // НП: Следующий подход начинаем локально без перестроения карточки.
-      // НП: Серверный сброс выполняется после сохранения последней отметки.
       it.s.forEach(function (x, _si) {
         x.d = false;
         _chkMark('sub-' + li + '-' + ii + '-' + _si, false);
@@ -5441,7 +5439,7 @@ async function resetCheck(li) {
   };
   const _hasD = Array.isArray(cl.items) && cl.items.some(function (it) { return it && typeof it.d === 'boolean'; });
   const done = _hasD
-    ? !cl.items.some(function (it) { return it && it.d && !it.weekly && !_dayPin(it.t); })
+    ? !cl.items.some(function (it) { return it && (it.d||it.superset?.done||it.s?.some(x=>x.d)) && !it.weekly && (it.superset||!_dayPin(it.t)); })
     : (cl.done || 0) === 0;
   if (done && !confirm('Отметить все пункты списка «' + cl.name + '»?')) return;
   try {
@@ -5505,6 +5503,7 @@ async function toggleCheck(li, ii) {
   const cl = window._checksCache[li]; if (!cl) return;
   const it = (cl.items || [])[ii];
   if (!it) { loadChecks(); return; }
+  if(it.superset)return window.NPWorkout?.groupMark(li,ii);
   const val = !it.d;
   it.d = val;
   _chkMark('itm-' + li + '-' + ii, val);
@@ -21797,7 +21796,7 @@ toast('Отдых закончен — следующий подход');
 }
 function left() { return run?.status === 'running' ? Math.max(0,run.end - Date.now()) : run?.remaining || 0; }
 P.tick = function () {
-if (run?.status === 'running' && left() === 0) { run = {...run,status:'done',remaining:0}; rememberRun(); signal(run.workout&&window.NPWorkout?.announce?.(run.workout)); }
+if (run?.status === 'running' && left() === 0) { run = {...run,status:'done',remaining:0}; rememberRun(); signal(run.workout&&window.NPWorkout?.announce?.(run.workout,run.group)); }
 const display = $('rest-countdown'); if (!display) return;
 const seconds = Math.ceil(left()/1000);
 const text = run?.status === 'done' ? 'Отдых закончен' : run ? String(Math.floor(seconds/60)).padStart(2,'0') + ':' + String(seconds%60).padStart(2,'0') : 'Готов к отдыху';
@@ -21808,9 +21807,9 @@ $('rest-pause').disabled = run?.status !== 'running'; $('rest-reset').disabled =
 P.restDuration=()=>prefs.rest_seconds;
 P.restRevision=()=>restRev;
 P.unlockRest=unlockAudio;
-P.autoRest=(workout,end,expected)=>{
+P.autoRest=(workout,end,expected,group)=>{
 if(!restCard||restRev!==expected||!$('rest-auto')?.checked||end<=Date.now())return;
-restRev++;run={workout,status:'running',end,remaining:end-Date.now()};rememberRun();P.tick();
+restRev++;run={workout,group,status:'running',end,remaining:end-Date.now()};rememberRun();P.tick();
 };
 P.stopAuto=name=>{if(run?.workout===name)P.reset()};
 P.start = function () {
