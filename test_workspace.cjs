@@ -596,17 +596,18 @@ test('My Today screen saves from a separate full-width final button below the co
   f.W.showToday();const box=f.$('workspace-sheet').querySelector('.workspace-sheet-box');
   const compact=box.querySelector('.workspace-compact-toggle'),save=box.querySelector('.workspace-today-save');
   assert.equal(save.previousElementSibling,compact);assert.equal(box.lastElementChild,save);
+  const expense=box.querySelector('.workspace-week-expenses-toggle');assert.equal(compact.previousElementSibling,expense);expense.querySelector('input').click();
   assert.equal(f.w.getComputedStyle(save).display,'block');assert.equal(f.w.getComputedStyle(save).width,'100%');
   assert.equal(f.w.getComputedStyle(compact).display,'flex');
   const rows=box.querySelectorAll('.workspace-row');const first=rows[0].textContent;
   rows[0].querySelector('input').click();rows[0].querySelectorAll('button')[1].click();
   compact.querySelector('input').click();await save.onclick();
-  assert.equal(f.$('workspace-sheet'),null);assert.equal(f.W.preferences().today.compact,true);
+  assert.equal(f.$('workspace-sheet'),null);assert.equal(f.W.preferences().today.compact,true);assert.equal(f.W.preferences().today.hide_week_expenses,true);
   assert.equal(f.W.preferences().today.hidden.filter(id=>!id.startsWith('separator')).length,1);
   f.W.showToday();const updated=f.$('workspace-sheet');
   assert.equal(updated.querySelectorAll('.workspace-row')[1].textContent,first);
   assert.equal(updated.querySelectorAll('.workspace-row')[1].querySelector('input').checked,false);
-  assert.equal(updated.querySelector('.workspace-compact-toggle input').checked,true);
+  assert.equal(updated.querySelector('.workspace-compact-toggle input').checked,true);assert.equal(updated.querySelector('.workspace-week-expenses-toggle input').checked,true);
   assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
