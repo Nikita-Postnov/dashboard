@@ -5506,7 +5506,7 @@ def _ui_prefs_update(uid, key, value):
 
 _HIDEABLE_TABS = frozenset(("dayplans", "reminders", "notes", "inbox", "memes", "todos", "map", "shop", "subs",
                           "expenses", "meters", "calculator", "shared", "colleagues", "watch", "words", "spell", "translator", "checks",
-                          "checks2", "calendar", "birthdays", "gifts", "search", "help", "qa", "dev", "vault", "gpt",
+                          "checks2", "calendar", "birthdays", "gifts", "search", "qa", "dev", "vault", "gpt",
                           "storage", "game"))
 
 
@@ -5540,7 +5540,7 @@ async def api_ui_personal(body: dict, request: Request):
         tabs = body["hidden_tabs"]
         if (not isinstance(tabs, list) or len(tabs) > len(_HIDEABLE_TABS)
                 or any(not isinstance(t, str) or t not in _HIDEABLE_TABS for t in tabs)):
-            raise HTTPException(422, "Сегодня и Систему скрыть нельзя")
+            raise HTTPException(422, "Сегодня, Помощь и Систему скрыть нельзя")
         body["hidden_tabs"] = list(dict.fromkeys(tabs))
     if "rest_seconds" in body:
         seconds = body["rest_seconds"]
@@ -9225,6 +9225,19 @@ async def miniapp_reference_script(request: Request):
         media_type="application/javascript; charset=utf-8",
         cache="no-cache",
     )
+
+
+@app.get("/miniapp/help-shot/{name}.jpg")
+async def miniapp_help_shot(name: str):
+    """Public synthetic documentation images. Never read arbitrary paths."""
+    import re
+    if not re.fullmatch(r"[a-z][a-z0-9-]{0,40}", name):
+        raise HTTPException(404, "Скриншот не найден")
+    path = Path(__file__).resolve().parent / "miniapp_help_screens" / (name + ".jpg")
+    if not path.is_file() or path.is_symlink():
+        raise HTTPException(404, "Скриншот не найден")
+    return FileResponse(path, media_type="image/jpeg",
+                        headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
 
 
 @app.get("/miniapp/watch.js")

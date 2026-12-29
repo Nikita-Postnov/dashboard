@@ -612,21 +612,17 @@ test('My Today screen saves from a separate full-width final button below the co
  }finally{await f.close();}
 });
 
-test('shared help is available to owners and guests only on Shared, with its reading position preserved',async()=>{
+test('contextual Shared help opens the central guide for owners and guests',async()=>{
  for(const uid of [507121583,333]) {
   const f=await fixture({uid});
   try {
    const help=f.$('shared-help');assert.equal(help.style.display,'none');
-   f.w.showTab('shared');await delay(20);
-   assert.equal(help.style.display,'');assert.equal(help.open,false);
-   help.open=true;const topic=help.querySelectorAll('.sh-help-topic')[5];topic.open=true;
-   await f.w.loadShared();await f.w.loadShared();
-   assert.equal(f.$('shared-help'),help);assert.equal(help.open,true);assert.equal(topic.open,true);
-   assert.equal(help.querySelectorAll('input,select,textarea').length,0);
-   f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);
-   f.w.showTab('notes');assert.equal(help.style.display,'none');
-   f.w.showTab('shared');await delay(20);
-   assert.equal(help.style.display,'');assert.equal(help.open,true);assert.equal(topic.open,true);
+   f.w.showTab('shared');await delay(20);assert.equal(help.style.display,'');
+   await f.w.loadShared();await f.w.loadShared();assert.equal(f.$('shared-help'),help);
+   help.click();await waitFor(()=>f.w.document.querySelector('[data-help-article="shared"]'),'Shared guide did not open');
+   assert.equal(f.w.document.body.dataset.npView,'help');assert.match(f.$('np-help-results').textContent,/Я в магазине/);
+   assert.equal(help.style.display,'none');f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);
+   f.w.showTab('shared');await delay(20);assert.equal(help.style.display,'');
   } finally {await f.close();}
  }
 });
@@ -634,17 +630,17 @@ test('shared help is available to owners and guests only on Shared, with its rea
 test('shared help survives list navigation, input refresh and a failed request without taking input focus',async()=>{
  const f=await fixture();
  try {
-  f.w.showTab('shared');await delay(20);const help=f.$('shared-help');help.open=true;
+  f.w.showTab('shared');await delay(20);const help=f.$('shared-help');
   await f.w.shOpen(42);
   await waitFor(()=>f.$('sh-add-in'),'Shared list input was not rendered');
   f.$('sh-add-in').focus();f.type('sh-add-in','Мой незаконченный пункт');
   await f.w._shLoadList(true);await delay(10);
-  assert.equal(f.$('shared-help'),help);assert.equal(help.open,true);
+  assert.equal(f.$('shared-help'),help);
   assert.equal(f.$('sh-add-in').value,'Мой незаконченный пункт');
   assert.equal(f.w.document.activeElement,f.$('sh-add-in'));
   f.$('sh-add-in').blur();f.w.shBack();await delay(20);
   f.w.fetch=async()=>{throw Error('offline');};await f.w.loadShared();
-  assert.equal(f.$('shared-help'),help);assert.equal(help.style.display,'');assert.equal(help.open,true);
+  assert.equal(f.$('shared-help'),help);assert.equal(help.style.display,'');
  } finally {await f.close();}
 });
 
@@ -659,8 +655,9 @@ test('unified search has one query, legacy navigation and one entry in saved tab
   assert.equal(f.$('search-btn').textContent,'Найти записи');assert.equal(f.$('rc-btn').textContent,'Спросить ИИ');
   const tabs=Array.from(f.w.document.querySelectorAll('.tabs .tab'),el=>el.dataset.tab);
   assert.ok(tabs.indexOf('search')<tabs.indexOf('shop'));
-  assert.equal(f.w._TAB_HELP.some(row=>row[0]==='recall'),false);
-  assert.match(f.w._tabHelpHtml(),/Спросить ИИ/);assert.deepEqual(f.errors,[]);
+  f.w.showTab('help');await waitFor(()=>f.w.document.querySelector('[data-help-id="search"]'),'Search guide not shown');
+  assert.equal(f.w.document.querySelector('[data-help-id="recall"]'),null);
+  f.w.document.querySelector('[data-help-id="search"]').click();assert.match(f.$('np-help-results').textContent,/Спросить ИИ/);assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
 test('one query runs text search and AI answer with safe highlights and clickable sources',async()=>{
@@ -1658,9 +1655,9 @@ test('online Memes has internet search, safe thumbnails and no upload or editing
  const server=state();server.internetMemes=[{...onlineMeme(),title:'<img src=x onerror=alert(1)>'}];const f=await fixture({server});try{
   await f.w.showTab('memes');const card=f.$('meme-1');assert.ok(card);assert.equal(card.querySelector('.meme-caption').textContent,'<img src=x onerror=alert(1)>');
   assert.equal(card.querySelectorAll('img').length,1);assert.equal(card.querySelector('img').loading,'lazy');assert.equal(new URL(card.querySelector('img').src).searchParams.get('tgauth'),'signed');
-  assert.equal(f.$('memes-list').querySelector('[onclick="NPMemes.open()"]'),null);assert.ok(f.$('memes-kind'));assert.match(f.w._tabHelpHtml(),/Ищу мемы в интернете/);
+  assert.equal(f.$('memes-list').querySelector('[onclick="NPMemes.open()"]'),null);assert.ok(f.$('memes-kind'));
   card.querySelector('img').click();assert.ok(f.$('online-meme-view'));assert.equal(f.w.document.activeElement.textContent,'Закрыть');await delay(10);
-  f.w.document.dispatchEvent(new f.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal(f.$('online-meme-view'),null);assert.deepEqual(f.errors,[]);
+  f.w.document.dispatchEvent(new f.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal(f.$('online-meme-view'),null);f.w.showTab('help');await waitFor(()=>f.w.document.querySelector('[data-help-id="memes"]'),'Memes guide not shown');f.w.document.querySelector('[data-help-id="memes"]').click();assert.match(f.$('np-help-results').textContent,/Ищу мемы в интернете/);assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
 test('internet queries and media types use server search without saving drafts, results or operations',async()=>{
@@ -2060,7 +2057,7 @@ test('System tab settings collapse, remember state through refresh and restore o
  const server=state(),f=await fixture({server});let second;try {
   f.w.showTab('system');await delay(30);
   let section=f.$('personal-tabs-section');assert.equal(section.tagName,'DETAILS');assert.equal(section.open,false);
-  assert.equal(f.$('personal-tabs').querySelector('p').textContent,'Система и Сегодня всегда доступны');
+  assert.equal(f.$('personal-tabs').querySelector('p').textContent,'Система, Сегодня и Помощь всегда доступны');
   section.querySelector('summary').click();await delay(20);assert.equal(section.open,true);assert.equal(server.uiPrefs.details['personal-tabs-section'],true);
   const checkbox=section.querySelector('[data-tab-setting="memes"]');checkbox.checked=false;checkbox.dispatchEvent(new f.w.Event('change'));await delay(20);assert.equal(section.open,true);
   await f.w.loadSystem();section=f.$('personal-tabs-section');assert.equal(section.open,true);
@@ -2082,18 +2079,18 @@ test('System owner badge uses the IT emoji and displays the admin role as Пол
  }finally{await delay(50);await f.close();}
 });
 
-test('System help folds independently from tab settings and restores after refresh and on another device',async()=>{
- const server=state(),f=await fixture({server});let second;try {
+test('central Help replaces System accordion and restores the formerly hidden Help tab',async()=>{
+ const server=state();server.uiPrefs.personal.hidden_tabs=['help','map'];const f=await fixture({server});try {
   f.w.showTab('system');await delay(30);
-  let help=f.$('system-tab-help');assert.equal(help.tagName,'DETAILS');assert.equal(help.open,false);assert.ok(help.querySelectorAll('.tab-help').length>20);
-  help.querySelector('summary').click();await delay(20);assert.equal(help.open,true);assert.equal(server.uiPrefs.details['system-tab-help'],true);assert.equal(f.$('personal-tabs-section').open,false);
-  await f.w.loadSystem();assert.equal(f.$('system-tab-help').open,true);assert.equal(f.$('personal-tabs-section').open,false);
-  second=await fixture({server});second.w.showTab('system');await delay(30);assert.equal(second.$('system-tab-help').open,true);assert.equal(second.$('personal-tabs-section').open,false);
-  help=f.$('system-tab-help');help.querySelector('summary').click();await delay(20);await f.w.loadSystem();assert.equal(f.$('system-tab-help').open,false);
-  assert.equal(server.uiPrefs.details['system-tab-help'],false);f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);
- }finally{await delay(50);await f.close();second?.close();}
+  assert.equal(f.$('system-tab-help'),null);
+  const helpTab=f.w.document.querySelector('.tab[data-tab="help"]');assert.equal(helpTab.classList.contains('np-tab-hidden'),false);
+  assert.equal(f.$('personal-tabs').querySelector('[data-tab-setting="help"]').disabled,true);
+  f.w.showTab('help');await waitFor(()=>f.$('np-help-guide'),'Central guide not shown');
+  assert.equal(f.w.document.querySelectorAll('[data-help-id]').length,43);
+  assert.equal(f.w.document.querySelectorAll('#np-help-guide img').length,0);
+  f.W.captureAll();assert.equal(Object.keys(f.W.drafts()).length,0);
+ }finally{await delay(50);await f.close();}
 });
-
 
 test('incoming private message monitoring is rendered and requested only for the creator',async()=>{
  for(const uid of [333,0,null,507121583]) {
