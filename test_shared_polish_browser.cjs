@@ -36,7 +36,7 @@ const extract=(a,b)=>{const start=source.indexOf(a),end=source.indexOf(b,start);
      range.selectNodeContents(name);
      const rect=el=>el.getBoundingClientRect().toJSON();
      return {row:rect(row),title:rect(title),lines:range.getClientRects().length,
-      buttons:[...row.querySelectorAll('button')].map(rect),overflow:document.documentElement.scrollWidth>innerWidth+1};
+      menu:rect(row.querySelector('summary')),buttons:[...row.querySelectorAll('button')].map(rect),overflow:document.documentElement.scrollWidth>innerWidth+1};
     });
     const entry=await page.locator('#sh-add-in').evaluate(input=>{
      const label=input.labels[0],root=input.closest('#shared-list').getBoundingClientRect(),r=input.getBoundingClientRect(),style=getComputedStyle(input);
@@ -52,19 +52,37 @@ const extract=(a,b)=>{const start=source.indexOf(a),end=source.indexOf(b,start);
     assert.ok(!geometry.overflow,label);
     assert.ok(geometry.lines===1,label);
     if(width<=520){
-     assert.ok(geometry.title.width>geometry.row.width*.65,label);
-     for(const b of geometry.buttons){
-      assert.ok(b.top>=geometry.title.bottom-.5&&b.left>=geometry.row.left&&b.right<=geometry.row.right+.5,label);
-      assert.ok(b.width>=(compact?35:43)&&b.height>=(compact?35:43),label);
-     }
-     for(const [i,b] of geometry.buttons.entries())for(const other of geometry.buttons.slice(i+1)){
-      assert.ok(b.right<=other.left+.5||other.right<=b.left+.5||b.bottom<=other.top+.5||other.bottom<=b.top+.5,label);
-     }
+     assert.ok(geometry.title.width>geometry.row.width*.55,label);
+     assert.ok(geometry.menu.left>=geometry.title.right-.5&&geometry.menu.right<=geometry.row.right+.5,label);
+     assert.ok(geometry.menu.width>=43&&geometry.menu.height>=43,label);
+     assert.ok(geometry.buttons.every(b=>b.width===0&&b.height===0),label);
     }
    }
   }
   await page.evaluate(()=>{document.documentElement.classList.remove('npcore-android-compact');detail.kind='shop';detail.groups=[];detail.items.forEach(item=>item.group_id=null);_shRenderList(document.getElementById('shared-list'),detail,null);});
   await page.setViewportSize({width:360,height:800});
+  const search=page.getByRole('searchbox',{name:'Поиск по списку'}),filter=page.getByLabel('Фильтр пунктов');
+  await search.fill('огнеТУШИТЕЛЬ');
+  assert.equal(await page.locator('#sh-item-7').isVisible(),true);
+  assert.equal(await page.locator('#sh-item-8').isVisible(),false);
+  assert.match(await page.locator('.sh-filter-result').textContent(),/Найдено: 1/);
+  await page.evaluate(()=>{detail.rev++;detail.items.push({id:9,text:'Огнетушитель второй',done:false,quantity:'1',unit:'шт',version:1});_shRenderList(document.getElementById('shared-list'),detail,null);});
+  assert.equal(await search.inputValue(),'огнеТУШИТЕЛЬ');assert.equal(await page.locator('#sh-item-9').isVisible(),true);
+  assert.equal(await search.evaluate(el=>document.activeElement===el),true);
+  await search.fill('нет совпадения');assert.match(await page.locator('.sh-filter-result').textContent(),/Ничего не найдено/);
+  await search.fill('');await filter.selectOption('mine');
+  assert.match(await page.locator('.sh-filter-result').textContent(),/ответственные ещё не загружены/);
+  await page.evaluate(()=>{for(const item of detail.items){const entry=document.querySelector('#sh-item-'+item.id).parentElement,bar=document.createElement('div');bar.className='np-sh-assignment';bar._npAssignmentContext={id:detail.id,detail};bar._npAssignmentItem={assigned_uid:item.id===7?1:null};entry.append(bar);}shApplyFilters();});
+  assert.equal(await page.locator('#sh-item-7').isVisible(),true);assert.equal(await page.locator('#sh-item-9').isVisible(),false);
+  await filter.selectOption('unassigned');assert.equal(await page.locator('#sh-item-7').isVisible(),false);assert.equal(await page.locator('#sh-item-9').isVisible(),true);
+  await filter.selectOption('open');assert.equal(await page.locator('#sh-item-7').isVisible(),true);assert.equal(await page.locator('#sh-item-8').isVisible(),false);
+  await filter.selectOption('all');
+  const menu=page.locator('#sh-item-7 .sh-row-menu');
+  await menu.locator('summary').click();
+  assert.equal(await menu.getByRole('button',{name:'Изменить пункт'}).isVisible(),true);
+  assert.equal(await menu.getByRole('button',{name:'Удалить пункт'}).isVisible(),true);
+  await menu.locator('summary').click();
+  await page.evaluate(()=>{detail.items=detail.items.filter(i=>i.id!==9);_shRenderList(document.getElementById('shared-list'),detail,null);});
   await page.locator('#sh-item-7 [role=checkbox]').focus();await page.keyboard.press('Space');
   await page.waitForFunction(()=>document.querySelector('.sh-progress').textContent.includes('Выполнено 2 из 2'));
   assert.deepEqual(await page.evaluate(()=>sent.body),{done:true,version:3});
@@ -104,6 +122,10 @@ const extract=(a,b)=>{const start=source.indexOf(a),end=source.indexOf(b,start);
     assert.equal(await page.locator('#sh-item-7 .sh-item-order').isVisible(),false);
   }
   await page.evaluate(()=>{detail.store_visits=[];_shRenderList(document.getElementById('shared-list'),detail,null);});
+  await search.fill('огнетушитель');await filter.selectOption('open');
+  await page.evaluate(()=>{detail.id=10;_shRenderList(document.getElementById('shared-list'),detail,null);});
+  assert.equal(await search.inputValue(),'');assert.equal(await filter.inputValue(),'all');
+
   assert.equal(await page.locator('#sh-item-8').count(),1);
   assert.equal(await page.getByRole('button',{name:'🛒 Я в магазине'}).count(),1);
   assert.equal(errors.length,0,errors.join('\n'));

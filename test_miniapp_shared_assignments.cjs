@@ -136,7 +136,9 @@ function setup(options={}) {
     }
     throw Error('unexpected fetch: '+method+' '+url);
   };
+  let filterUpdates=0;
   const window={
+    shApplyFilters:()=>{filterUpdates++;},
     Telegram:{WebApp:{initDataUnsafe:{user:{id:200}}}},
     _shCurrentDetail:{id:81,rev:7},
     setInterval:()=>0,
@@ -149,7 +151,7 @@ function setup(options={}) {
   async function flush() {
     for (let i=0;i<12;i++) await Promise.resolve();
   }
-  return {box,document,window,requests,assigned,flush,legacyRemoved:()=>removedLegacy,
+  return {box,document,window,requests,assigned,flush,filterUpdates:()=>filterUpdates,legacyRemoved:()=>removedLegacy,
     getBar:()=>entry.querySelector('.np-sh-assignment'),
     setOnline:value=>{allowRequests=value;},
     mutate:()=>callbacks.forEach(cb=>cb()),
@@ -166,13 +168,18 @@ test('Today planning accordion is absent, assignments appear only in selected sh
   assert.ok(bar,'assignment control should be on the shared list item');
   assert.match(bar.querySelector('.np-sh-assignment-summary').textContent,/не назначен/);
   assert.equal(ui.requests.length,1,'single shared list GET');
+  assert.ok(ui.filterUpdates()>0,'assignment hydration refreshes current filters');
 
   ui.mutate();
   await ui.flush();
   assert.equal(ui.requests.length,1,'mutation from our own controls must not refetch');
+  ui.window._shCurrentDetail={id:81,rev:8};
+  ui.window.NPProductivity.onSharedRendered();
+  await ui.flush();
+  assert.equal(ui.requests.length,2,'revision must refresh even if mounted DOM did not change');
   ui.setTab('today');
   await ui.flush();
-  assert.equal(ui.requests.length,1,'Today does not load assignments');
+  assert.equal(ui.requests.length,2,'Today does not load assignments');
 });
 
 test('select responsible and optional deadline for exactly the selected list item',async()=>{
