@@ -67,3 +67,22 @@ def test_gifts_use_same_next_age(monkeypatch):
 def test_correct_only_explicit_age_not_year():
     assert D._bday_fix_greeting_age("С 5-летием! Исполнится 5 лет. 2027 год.",21)=="С 21-летием! Исполнится 21 год. 2027 год."
     assert D._bday_fix_greeting_age("Пусть будет 2027 замечательных мгновений.",None)=="Пусть будет 2027 замечательных мгновений."
+
+@pytest.mark.parametrize("label,recipient",[
+    ("ДР мамы","Мама"),("день рождения папы","Папа"),("ДР: бабушки","Бабушка"),
+    ("ДР Алёны Свинарёвой","Алёны Свинарёвой"),("Мама","Мама"),("Александр","Александр"),
+])
+def test_birthday_title_is_not_recipient(label,recipient):
+    assert D._bday_recipient(label)==recipient
+
+def test_greeting_event_label_cannot_become_address(monkeypatch):
+    known='a'*32
+    monkeypatch.setattr(D,"_read_birthdays",lambda:[{"user_id":111,"birthday_id":known,"name":"ДР мамы","day":13,"month":1,"birth_year":1978}])
+    monkeypatch.setattr(D,"_bday_upcoming_age",lambda *a:49)
+    def greet(name,age,style):
+        assert name=="Мама" and age==49
+        return "Дорогая ДР мамы! С 48-м годом!"
+    monkeypatch.setattr(D,"_bday_greeting_groq",greet)
+    result=asyncio.run(D.api_bday_greeting({"birthday_id":known},SimpleNamespace(state=SimpleNamespace(uid=111))))
+    assert result=={"ok":True,"text":"Мама! С 49-летием!"}
+    assert D._bday_fix_greeting_address("Дорогая ДР Алёны Свинарёвой! Желаю радости!","ДР Алёны Свинарёвой","Алёны Свинарёвой")=="С днём рождения! Желаю радости!"

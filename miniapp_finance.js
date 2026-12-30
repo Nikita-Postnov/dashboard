@@ -142,11 +142,13 @@ window.expClose = function () { document.getElementById('exp-overlay').classList
 window.expSave = async function () {
   var body = { amount: document.getElementById('exp-f-amount').value, category: document.getElementById('exp-f-cat').value,
                note: document.getElementById('exp-f-note').value, day: document.getElementById('exp-f-day').value };
+  const savedForm = window.NPWorkspace?.saveCheckpoint?.('exp-overlay');
   try {
     var r = await fetch(_expEditId ? '/api/expenses/' + _expEditId : '/api/expenses', {
       method: _expEditId ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     var d = await r.json();
     if (!d.ok) { toast(d.error || 'Ошибка'); return; }
+    await window.NPWorkspace?.acknowledgeSaved?.(savedForm);
     expClose();
     toast(_expEditId ? '✅ Изменено' : '✅ Записано');
     loadExpenses();
@@ -283,9 +285,11 @@ window.mtrAddSave = async function () {
   var body = { kind: document.getElementById('mtr-a-kind').value, name: document.getElementById('mtr-a-name').value.trim(),
                unit: document.getElementById('mtr-a-unit').value.trim(), tariff: document.getElementById('mtr-a-tariff').value.trim() };
   if (!_mtrEditId) body.initial = document.getElementById('mtr-a-init').value.trim();
+  const savedForm = window.NPWorkspace?.saveCheckpoint?.('mtr-add-overlay');
   try {
     var d = await _mtrPost(_mtrEditId ? '/api/meters/' + _mtrEditId : '/api/meters', body, _mtrEditId ? 'PATCH' : 'POST');
     if (!d.ok) { toast(d.error || 'Ошибка'); return; }
+    await window.NPWorkspace?.acknowledgeSaved?.(savedForm);
     mtrAddClose(); toast(_mtrEditId ? '✅ Сохранено' : '✅ Счётчик добавлен'); loadMeters();
   } catch (e) { toast('Нет связи'); }
 };
@@ -328,6 +332,7 @@ window.mtrEnterSave = async function (force) {
     if (i.value.trim()) items.push({ meter_id: Number(i.dataset.mid), value: i.value.trim() });
   });
   if (!items.length) { toast('Впиши хотя бы одно показание'); return; }
+  const savedForm = window.NPWorkspace?.saveCheckpoint?.('mtr-overlay');
   try {
     var d = await _mtrPost('/api/meters/readings', { day: document.getElementById('mtr-r-day').value, items: items, force: !!force });
     if (!d.ok && d.need_force) {
@@ -335,6 +340,7 @@ window.mtrEnterSave = async function (force) {
       return;
     }
     if (!d.ok) { toast(d.error || 'Ошибка'); return; }
+    await window.NPWorkspace?.acknowledgeSaved?.(savedForm);
     mtrEnterClose(); toast('✅ Сохранено показаний: ' + d.saved); loadMeters();
   } catch (e) { toast('Нет связи'); }
 };

@@ -105,6 +105,7 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
         return json({ok:true});
       }
       if (!w.navigator.onLine && !server.reachable) throw Error('offline');
+      if(server.formTransport && opt.method && opt.method!=='GET' && /\/api\/(birthdays|subs|expenses|meters|words|countdowns)(?:\/|$)/.test(path))return server.formTransport(path,opt,json);
       if (path==='/api/workspace/update') {
         const envelope=JSON.parse(opt.body), item=server.notes.find(n=>envelope.path==='/api/notes/'+n.id);
         if(!item)return json({ok:false,error:'Record missing'},404);
@@ -190,7 +191,7 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
       if(path==='/api/todos/lists')return json(server.todoLists ? await server.todoLists() : ['default']);
       if(path==='/api/shop') { if(server.waitShop) await server.waitShop; return json({ok:true,items:server.shop}); }
       if(path==='/api/reminders')return json({ok:true,items:server.reminders||[]});
-      if(path==='/api/birthdays')return json([{idx:0,name:'Человек',day:10,month:10}]);
+      if(path==='/api/birthdays')return json(server.birthdays || [{idx:0,name:'Человек',day:10,month:10}]);
       if(path==='/api/shared')return json({ok:true,lists:[],invites:[]});
       if(/^\/api\/shared\/\d+\/remind-all$/.test(path) && server.sharedBroadcastTransport)return server.sharedBroadcastTransport(path,opt,json);
       if(/^\/api\/shared\/\d+\/reminders(?:\/\d+)?$/.test(path) && server.personalReminderTransport)return server.personalReminderTransport(path,opt,json);
@@ -3378,5 +3379,92 @@ test('old search and rest snapshots are cleaned without discarding real typed ex
   assert.deepEqual(JSON.parse(JSON.stringify(all['checks-list'].fields)),{'add-check-0':'Моё новое упражнение'});
   assert.deepEqual(JSON.parse(JSON.stringify(all['checks-list'].baseline)),{'add-check-0':''});
   assert.equal(all['qc-overlay:note:new'].fields['qc-text'],'Настоящий черновик');
+ }finally{await f.close();}
+});
+
+test('successful direct birthday edit removes exact draft, rejected edit remains, other drafts survive',async()=>{
+ const server=state(),f=await fixture({server});
+ try{
+  f.w.showTab('birthdays');await f.w.loadBirthdays();f.w.editBirthday(0);
+  f.type('bday-name','Моя сохранённая правка');
+  assert.ok(f.W.drafts()['bday-overlay:0']);
+  server.formTransport=(path,opt,json)=>json({ok:false,error:'Отказ'},422);
+  await f.w.saveBirthday();assert.ok(f.W.drafts()['bday-overlay:0']);assert.ok(f.$('bday-overlay').classList.contains('show'));
+  server.formTransport=(path,opt,json)=>{server.birthdays=[{idx:0,...JSON.parse(opt.body)}];return json({ok:true});};
+  await f.w.saveBirthday();f.W.captureAll();
+  assert.equal(f.W.drafts()['bday-overlay:0'],undefined);
+  await f.W.showDrafts();assert.match(f.$('workspace-sheet').textContent,/Черновики · 0/);
+ }finally{await f.close();}
+});
+test('successful direct subscription, expense, meter edit and meter readings clear their own drafts',async()=>{
+ const server=state(), f=await fixture({server});
+ server.formTransport=(path,opt,json)=>json({ok:true,saved:1});
+ try{
+  f.w.subsOpenForm({id:9,name:'Подписка',amount:12,currency:'RUB',period:'month'});f.type('subs-f-name','Новое имя');
+  assert.ok(f.W.drafts()['subs-overlay:9']);await f.w.subsSave();assert.equal(f.W.drafts()['subs-overlay:9'],undefined);
+  f.w.eval(financeSource);f.w._expData={today:'2026-10-10',days:[{items:[{id:7,amount:20,note:'Расход',day:'2026-10-10',category:'other'}]}]};
+  f.w.expEdit(7);f.type('exp-f-note','Новый расход');assert.ok(f.W.drafts()['exp-overlay:7']);await f.w.expSave();assert.equal(f.W.drafts()['exp-overlay:7'],undefined);
+  f.w._mtrData={today:'2026-10-10',kinds:[{id:'cold',title:'Вода',emoji:'💧',unit:'м³'}],meters:[{id:1,name:'Вода',kind:'cold',unit:'м³',emoji:'💧'}]};
+  f.w.mtrAddOpen(1);f.type('mtr-a-name','Новый счётчик');assert.ok(f.W.drafts()['mtr-add-overlay:1']);await f.w.mtrAddSave();assert.equal(f.W.drafts()['mtr-add-overlay:1'],undefined);
+  f.w._mtrData={today:'2026-10-10',meters:[{id:1,name:'Вода',emoji:'💧'}]};f.w.mtrEnter();f.type('mtr-r-1','17');assert.ok(f.W.drafts()['mtr-overlay']);await f.w.mtrEnterSave();assert.equal(f.W.drafts()['mtr-overlay'],undefined);
+ }finally{await f.close();}
+});
+test('late save response preserves a newer unsaved edit and reopening the same form',async()=>{
+ const f=await fixture();try{
+  f.w.showTab('birthdays');await f.w.loadBirthdays();f.w.editBirthday(0);f.type('bday-name','Первый вариант');
+  const checkpoint=f.W.saveCheckpoint('bday-overlay');f.type('bday-name','Новый вариант');
+  await f.W.acknowledgeSaved(checkpoint);assert.equal(f.W.drafts()['bday-overlay:0'].fields['bday-name'],'Новый вариант');
+  f.w.closeBdayModal();f.w.editBirthday(0);f.type('bday-name','Третья правка');
+  await f.W.acknowledgeSaved(checkpoint);assert.equal(f.W.drafts()['bday-overlay:0'].fields['bday-name'],'Третья правка');
+ }finally{await f.close();}
+});
+test('fresh birthday list reconciles only completely identical saved edits, not new or different drafts',async()=>{
+ const fields={'bday-name':'ДР человека','bday-day':'7','bday-month':'1','bday-year':'','bday-gifts':''};
+ const keys=Object.assign({},fields,{'bday-name':'Настоящий черновик'});
+ const storage={'npcore_workspace_v1:507121583:drafts':JSON.stringify({
+  'bday-overlay:0':{root:'bday-overlay',fields,baseline:keys,updated:1},
+  'bday-overlay:1':{root:'bday-overlay',fields:keys,baseline:fields,updated:2},
+  'bday-overlay:new':{root:'bday-overlay',fields,updated:3}
+ })};
+ const server=state();server.birthdays=[{idx:0,name:fields['bday-name'],day:7,month:1},{idx:1,name:'Иное',day:7,month:1}];
+ const f=await fixture({server,storage});try{
+  await f.w.loadBirthdays();
+  assert.equal(f.W.drafts()['bday-overlay:0'],undefined);
+  assert.ok(f.W.drafts()['bday-overlay:1']);assert.ok(f.W.drafts()['bday-overlay:new']);
+ }finally{await f.close();}
+});
+
+test('saving one checklist field cannot erase another unfinished exercise',async()=>{
+ const server=state(),f=await fixture({server});try{
+   f.w.showTab('checks');await waitFor(()=>f.w.eval('currentTab')==='checks','Checklists tab');
+   const root=f.$('checks-list');
+   root.innerHTML='<input id="add-check-0"><input id="add-check-1">';
+   f.w._checksCache=[{name:'Первая',items:[]},{name:'Вторая',items:[]}];
+   f.W.formOpened('checks-list');
+   f.type('add-check-0','Сохранить');f.type('add-check-1','Оставить черновик');
+   const savedField=f.W.fieldCheckpoint(f.$('add-check-0'));
+   const r=await post(f,'/api/checks/add',{name:'Первая',text:'Сохранить'});
+   assert.equal((await r.json()).ok,true);
+   f.W.acknowledgeField(savedField);
+   assert.equal(f.W.drafts()['checks-list'].fields['add-check-0'],'');
+   assert.equal(f.W.drafts()['checks-list'].fields['add-check-1'],'Оставить черновик');
+ }finally{await f.close();}
+});
+test('new birthday online and durable offline save have no duplicate draft',async()=>{
+ const f=await fixture();try{
+   f.w.showTab('birthdays');await f.w.loadBirthdays();
+   f.w.openBdayModal();f.type('bday-name','ДР нового человека');
+   assert.ok(f.W.drafts()['bday-overlay:new']);await f.w.saveBirthday();f.W.captureAll();
+   assert.equal(f.W.drafts()['bday-overlay:new'],undefined);
+   f.w.openBdayModal();f.type('bday-name','ДР офлайн');f.w.navigator.onLine=false;
+   await f.w.saveBirthday();f.W.captureAll();assert.equal(f.W.drafts()['bday-overlay:new'],undefined);
+   assert.ok((await f.W.operations()).some(x=>x.body.name==='ДР офлайн'));
+ }finally{await f.close();}
+});
+test('birthday default title and date alone are not a record draft',async()=>{
+ const f=await fixture();try{
+   f.w.openBdayModal();f.type('bday-day','7');f.W.captureAll();
+   assert.equal(f.W.drafts()['bday-overlay:new'],undefined);
+   f.type('bday-name','ДР человека');assert.ok(f.W.drafts()['bday-overlay:new']);
  }finally{await f.close();}
 });

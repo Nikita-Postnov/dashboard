@@ -1288,6 +1288,35 @@ def _bday_upcoming_age(day, month, birth_year, today=None):
         return None
 
 
+def _bday_recipient(label):
+    """Separate an event title from a person's name; do not guess inflections."""
+    import re
+    recipient = re.sub(r"^\s*(?:др\.?|день\s+рождения)(?:\s*[:–—-]\s*|\s+)", "", label, flags=re.IGNORECASE).strip()
+    relations = {
+        "мамы": "Мама", "мамочка": "Мамочка", "мама": "Мама",
+        "папы": "Папа", "папа": "Папа", "бабушки": "Бабушка", "дедушки": "Дедушка",
+        "сестры": "Сестра", "брата": "Брат", "жены": "Жена", "мужа": "Муж",
+        "бабуля": "Бабуля", "дедуля": "Дедуля", "дочки": "Дочка", "сына": "Сын",
+    }
+    return relations.get(recipient.casefold(), recipient)
+
+
+def _bday_fix_greeting_address(text, label, name):
+    """Never use a literal calendar title as the salutation."""
+    import re
+    if label.casefold() == name.casefold():
+        return text
+    # Match the literal event label at the start, including the model's optional
+    # adjective, but do not alter an unrelated mention elsewhere in the message.
+    single_name = bool(re.fullmatch(r"[А-ЯЁа-яё]+", name)) and not re.search(r"ы$|и$|[а-я]ой$", name, flags=re.IGNORECASE)
+    alternatives = [re.escape(label)]
+    if not single_name:
+        alternatives.append(re.escape(name))
+    pattern = (r"^\s*(?:(?:дорог(?:ой|ая)|уважаем(?:ый|ая)|любим(?:ый|ая)|мил(?:ый|ая))\s+)?"
+               r"(?:" + "|".join(alternatives) + r")\s*[!,.:]")
+    return re.sub(pattern, lambda _: name + "!" if single_name else "С днём рождения!", text, count=1, flags=re.IGNORECASE)
+
+
 def _bday_greeting_groq(name: str, age=None, style: str = "warm") -> str:
     """Поздравление с ДР через Groq. Маркер ошибки \x00ERR: (как _qa_groq)."""
     import httpx
@@ -1316,7 +1345,7 @@ def _bday_greeting_groq(name: str, age=None, style: str = "warm") -> str:
     sys_p = (
         "\u0422\u044b \u043f\u0438\u0448\u0435\u0448\u044c \u043f\u043e\u0437\u0434\u0440\u0430\u0432\u043b\u0435\u043d\u0438\u0435 \u0441 \u0434\u043d\u0451\u043c \u0440\u043e\u0436\u0434\u0435\u043d\u0438\u044f \u043d\u0430 \u0440\u0443\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435. "
         f"\u0421\u0442\u0438\u043b\u044c: {_st}.{_age_part} "
-        "\u041e\u0431\u0440\u0430\u0449\u0430\u0439\u0441\u044f \u043f\u043e \u0438\u043c\u0435\u043d\u0438. \u0411\u0435\u0437 \u043f\u043e\u044f\u0441\u043d\u0435\u043d\u0438\u0439, \u0431\u0435\u0437 \u043a\u0430\u0432\u044b\u0447\u0435\u043a, \u0442\u043e\u043b\u044c\u043a\u043e \u0442\u0435\u043a\u0441\u0442 \u043f\u043e\u0437\u0434\u0440\u0430\u0432\u043b\u0435\u043d\u0438\u044f."
+        "Обращайся естественно по имени или родству (например «Мама!»). Если имя в косвенном падеже, используй правильное обращение либо начни без имени. Не используй «ДР» как часть имени, не выдумывай имена. \u0411\u0435\u0437 \u043f\u043e\u044f\u0441\u043d\u0435\u043d\u0438\u0439, \u0431\u0435\u0437 \u043a\u0430\u0432\u044b\u0447\u0435\u043a, \u0442\u043e\u043b\u044c\u043a\u043e \u0442\u0435\u043a\u0441\u0442 \u043f\u043e\u0437\u0434\u0440\u0430\u0432\u043b\u0435\u043d\u0438\u044f."
     )
     user_msg = "\u0418\u043c\u044f: " + (name or "\u0438\u043c\u0435\u043d\u0438\u043d\u043d\u0438\u043a")
     try:
@@ -1371,10 +1400,12 @@ async def api_bday_greeting(body: dict, request: Request = None):
         age = _bday_upcoming_age(entry.get("day"), entry.get("month"), entry.get("birth_year"))
     if not name:
         return {"ok": False, "error": "пустое имя"}
+    label = name
+    name = _bday_recipient(label)
     text = await asyncio.to_thread(_bday_greeting_groq, name, age, style)
     if text.startswith("\x00ERR:"):
         return {"ok": False, "error": text[len("\x00ERR:"):]}
-    return {"ok": True, "text": _bday_fix_greeting_age(text, age)}
+    return {"ok": True, "text": _bday_fix_greeting_age(_bday_fix_greeting_address(text, label, name), age)}
 
 
 @app.post("/api/gpt")

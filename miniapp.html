@@ -5242,12 +5242,22 @@ async function addSubCheck(li, ii){
   const v = (inp && inp.value || '').trim(); if (!v) return;
   // Поддержка «15, 15, 15» — несколько подпунктов за раз.
   const parts = v.split(',').map(x => x.trim()).filter(Boolean);
+  const savedField = window.NPWorkspace?.fieldCheckpoint?.(inp);
+  let accepted = 0;
   try {
     for (const p of parts) {
-      await fetch('/api/checks/sub_add', {method:'POST', headers:{'Content-Type':'application/json'},
+      const response = await fetch('/api/checks/sub_add', {method:'POST', headers:{'Content-Type':'application/json'},
         body: JSON.stringify({name: cl.name, idx: ii, text: p})});
+      if(!response.ok || !(await response.json()).ok) throw Error('Не удалось добавить подпункт');
+      accepted++;
     }
-  } catch (e) { loadChecks(); return; }
+  } catch (e) {
+    if (accepted && window.NPWorkspace?.acknowledgeField) window.NPWorkspace.acknowledgeField(savedField,parts.slice(accepted).join(', '));
+    else if(accepted && inp?.value.trim()===v) inp.value=parts.slice(accepted).join(', ');
+    toast('Не все подпункты сохранены'); loadChecks(); return;
+  }
+  if (window.NPWorkspace?.acknowledgeField) window.NPWorkspace.acknowledgeField(savedField);
+  else if(inp?.value.trim()===v)inp.value='';
   // Точечно дорисовываем строки — без полной перерисовки,
   // иначе поле пересоздаётся и теряет фокус.
   const it = (cl.items || [])[ii];
@@ -5268,7 +5278,7 @@ async function addSubCheck(li, ii){
   }
   it.d = false;
   _chkRefreshCounts(li, ii);
-  if (inp) { inp.value = ''; inp.focus(); }
+  if (inp) inp.focus();
 }
 function _chkRefreshCounts(li, ii){
   try {
@@ -5423,15 +5433,21 @@ async function createCheck(kind, elId) {
     return;
   }
   inp.style.borderColor = '';
-  await fetch('/api/checks/create', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name})});
+  const savedField = window.NPWorkspace?.fieldCheckpoint?.(inp);
+  const response = await fetch('/api/checks/create', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name})});
+  if (!response.ok || !(await response.json()).ok) { toast('Не удалось создать чек-лист'); return; }
   if (kind && kind !== 'sport') { try { await fetch('/api/checks/set_kind', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name, kind})}); } catch (e) {} }
-  inp.value = ''; loadChecks(kind, elId);
+  if (window.NPWorkspace?.acknowledgeField) window.NPWorkspace.acknowledgeField(savedField); else if(inp.value.trim()===name) inp.value='';
+  loadChecks(kind, elId);
 }
 async function addCheckItem(li) {
   const cl = window._checksCache[li]; if (!cl) return;
   const inp = document.getElementById('add-check-' + li);
   const text = (inp.value || '').trim(); if (!text) return;
-  await fetch('/api/checks/add', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name: cl.name, text})});
+  const savedField = window.NPWorkspace?.fieldCheckpoint?.(inp);
+  const response = await fetch('/api/checks/add', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name: cl.name, text})});
+  if (!response.ok || !(await response.json()).ok) { toast('Не удалось добавить пункт'); return; }
+  if(window.NPWorkspace?.acknowledgeField) window.NPWorkspace.acknowledgeField(savedField); else if(inp.value.trim()===text)inp.value='';
   loadChecks();
 }
 async function toggleCheck(li, ii) {
@@ -6275,6 +6291,7 @@ window.shopEditSave = async function () {
   button.disabled = true;
   input.disabled = true;
   error.textContent = '';
+  const savedForm = window.NPWorkspace?.saveCheckpoint?.('shop-edit-overlay');
   try {
     var response = await fetch('/api/shop/' + _shopEditId, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
@@ -6282,6 +6299,7 @@ window.shopEditSave = async function () {
     });
     var result = await response.json();
     if (!response.ok || !result.ok) { error.textContent = result.error || 'Не удалось сохранить'; return; }
+    await window.NPWorkspace?.acknowledgeSaved?.(savedForm);
     button.disabled = false;
     shopEditClose();
     toast('Покупка изменена');
@@ -6559,6 +6577,7 @@ window.subsSave = async function () {
   }
   var btn = document.getElementById('subs-f-save');
   btn.disabled = true;
+  const savedForm = window.NPWorkspace?.saveCheckpoint?.('subs-overlay');
   try {
     var r = await fetch(id ? '/api/subs/' + id : '/api/subs', {
       method: id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' },
@@ -6566,6 +6585,7 @@ window.subsSave = async function () {
     });
     var d = await r.json();
     if (!d.ok) { toast(d.error || 'Ошибка'); return; }
+    await window.NPWorkspace?.acknowledgeSaved?.(savedForm);
     subsCloseForm();
     toast(id ? 'Сохранено' : 'Добавлено');
     if (!id) _subsDraftClear();
@@ -16802,6 +16822,7 @@ async function saveBirthday() {
   if (!day || day < 1 || day > 31) { toast('Неверный день'); return; }
   const gifts = document.getElementById('bday-gifts').value.split('\n').map(x => x.trim()).filter(Boolean);
   const payload = { name, day, month, birth_year, gifts };
+  const savedForm = window.NPWorkspace?.saveCheckpoint?.('bday-overlay');
   try {
     let res;
     if (_editingBdayIdx !== null) {
@@ -16817,6 +16838,7 @@ async function saveBirthday() {
     }
     const j = await res.json();
     if (j.ok) {
+      await window.NPWorkspace?.acknowledgeSaved?.(savedForm);
       toast(_editingBdayIdx !== null ? '✅ Изменено' : '✅ Добавлено');
       closeBdayModal();
       loadBirthdays();
@@ -19599,6 +19621,7 @@ async function saveRecurring() {
   const label=save.textContent;
   controls.forEach(([el])=>el.disabled=true);
   save.textContent='Создаю…';
+  const savedForm = window.NPWorkspace?.saveCheckpoint?.('rec-overlay');
   try {
     const res = await fetch('/api/reminders/recurring', {
       method:'POST', headers:{'Content-Type':'application/json'},
@@ -19606,6 +19629,7 @@ async function saveRecurring() {
     });
     const j = await res.json();
     if (res.ok && j.ok === true) {
+      await window.NPWorkspace?.acknowledgeSaved?.(savedForm);
       closeRecurringModal(true);
       if (typeof toast==='function') toast(j.queued ? 'Сохранено на устройстве · ждёт отправки' : '🔁 Создано');
       loadReminders();
@@ -21291,6 +21315,7 @@ window.wdOwnSave = async function () {
   if (!body.word) { err.textContent = 'Нужно слово'; return; }
   if (!body.definition) { err.textContent = 'Нужно определение'; return; }
   btn.disabled = true;
+  const savedForm = window.NPWorkspace?.saveCheckpoint?.('wd-ed-ov');
   try {
     var r = await fetch(_wdEdMode ? '/api/words/edit' : '/api/words', { method: 'POST',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -21304,9 +21329,9 @@ window.wdOwnSave = async function () {
       }
       return;
     }
+    await window.NPWorkspace?.acknowledgeSaved?.(savedForm);
     wdOwnClose();
     if (d.queued) { toast('Сохранено на устройстве · ждёт отправки'); return; }
-    window.NPWorkspace?.clearContext('wd-ed-ov');
     var inp = document.getElementById('wd-in'); if (inp && !_wdEdMode) inp.value = '';
     _wdOpen = d.item.word;
     toast(_wdEdMode ? 'Сохранено' : 'Добавлено');
@@ -21571,13 +21596,14 @@ window.wdOwnSave = async function () {
     var body = { title: $('cd-title').value, date: $('cd-date').value, time: $('cd-time').value,
       emoji: $('cd-emoji').value, yearly: $('cd-yearly').checked };
     if (id) body.id = id;
+    const savedForm = window.NPWorkspace?.saveCheckpoint?.('cd-box');
     try {
       var d = await (await fetch('/api/countdowns', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
       if (!d.ok) { toast(d.error || 'Не сохранилось'); return; }
+      await window.NPWorkspace?.acknowledgeSaved?.(savedForm);
       if (!d.queued) { items = d.items; loaded = Date.now(); }
       else toast('Сохранено на устройстве · ждёт отправки');
       var f = $('cd-form'); f.innerHTML = ''; f.dataset.open = ''; $('cd-add-btn').style.display = '';
-      window.NPWorkspace?.clearContext('cd-box');
       render();
       try { Telegram.WebApp.HapticFeedback.notificationOccurred('success'); } catch (e) {}
     } catch (e) { toast('Нет связи с сервером'); }
