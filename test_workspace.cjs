@@ -105,6 +105,7 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
         return json({ok:true});
       }
       if (!w.navigator.onLine && !server.reachable) throw Error('offline');
+      if(server.eventTransport && /^(?:\/api\/calendar\/events\/\d+\/preparation|\/api\/records\/calendar_event\/\d+\/(?:prepare-link|links)|\/api\/todo_done\/\d+)$/.test(path))return server.eventTransport(path,opt,json);
       if(server.formTransport && opt.method && opt.method!=='GET' && /\/api\/(birthdays|subs|expenses|meters|words|countdowns|reminders)(?:\/|$)/.test(path))return server.formTransport(path,opt,json);
       if (path==='/api/workspace/update') {
         const envelope=JSON.parse(opt.body), item=server.notes.find(n=>envelope.path==='/api/notes/'+n.id);
@@ -3487,6 +3488,57 @@ test('direct geo reminder creation and edit clear confirmed drafts only',async()
    f.type('rem-text','Новая встреча');assert.ok(f.W.drafts()['modal-overlay:31']);
    await f.w.saveReminder();assert.equal(f.W.drafts()['modal-overlay:31'],undefined);
    assert.equal(writes.at(-1)[0],'/api/reminders/31');assert.equal(writes.at(-1)[2].geo_lat,55.7);
+   assert.equal((await f.W.operations()).length,0);
+ }finally{await f.close();}
+});
+
+test('event preparation sheet uses linked records, keeps unrelated drafts, and confirms exact departure time',async()=>{
+ const server=state(),when='2030-01-13T19:00';
+ let event={id:25,text:'Концерт',datetime:when,location:'',route_url:'',version:'a'.repeat(64)},items=[],created=[];
+ server.eventTransport=(path,opt,json)=>{
+  if(path.endsWith('/preparation')){
+   if(opt.method==='PATCH'){
+    const body=JSON.parse(opt.body);assert.equal(body.expected,event.version);event={...event,location:body.location,route_url:body.route_url,version:'b'.repeat(64)};return json({ok:true,event});
+   }
+   return json({ok:true,event,items});
+  }
+  if(path.endsWith('/prepare-link'))return json({ok:true,key:'calendar_event:25:stable'});
+  if(path.includes('/todo_done/')){items.find(x=>x.type==='todo').done=JSON.parse(opt.body).done;return json({ok:true});}
+  if(path.endsWith('/links')&&opt.method==='DELETE'){const target=JSON.parse(opt.body);items=items.filter(x=>x.id!==target.id||x.type!==target.type);return json({ok:true});}
+  return json({ok:true,items});
+ };
+ server.workspaceTransport=async(opt,w)=>{
+  let record,path;
+  if(opt.body instanceof FormData){record=JSON.parse(opt.body.get('record'));path='/api/records/with-attachments';assert.equal(opt.body.getAll('files')[0].name,'ticket.pdf');}
+  else {const envelope=JSON.parse(opt.body);record=envelope.body;path=envelope.path;}
+  assert.deepEqual(record.link_to,{type:'calendar_event',id:25,key:'calendar_event:25:stable'});
+  created.push({record,path});
+  const kind=record.type||path.split('/').pop().replace(/s$/,''),id=100+created.length;
+  items.push({type:kind,id,text:record.text,done:false,status:'active',datetime_local:record.datetime||null,
+    attachments:path.includes('attachments')?[{id:'a1',name:'ticket.pdf',mime:'application/pdf'}]:[]});
+  return new Response(JSON.stringify({ok:true,id}),{status:200,headers:{'Content-Type':'application/json'}});
+ };
+ const f=await fixture({server});try{
+   await f.w.qcOpen('note');f.type('qc-text','Независимый черновик');
+   await f.w.NPRecords.open('calendar_event',25);
+   const box=f.$('records-sheet'),control=label=>[...box.querySelectorAll('button')].find(x=>x.textContent===label);
+   const change=(label,value)=>{const input=box.querySelector('[aria-label="'+label+'"]');input.value=value;input.dispatchEvent(new f.w.Event('input',{bubbles:true}));};
+   assert.match(box.textContent,/Подготовка к событию.*Концерт/s);
+   assert.equal(f.w.NPRecords.eventDepartureTime(when,60),'2030-01-13T18:00');
+   assert.equal(f.w.NPRecords.eventDepartureTime('2030-01-13T00:15',30),'2030-01-12T23:45');
+   change('Адрес события','Зал');change('Ссылка на маршрут','https://example.test/route');control('Сохранить маршрут').click();
+   await waitFor(()=>event.location==='Зал'&&!control('Сохранить маршрут').disabled,'Route did not save');
+   change('Новая задача к событию','Распечатать билеты');control('Добавить задачу').click();
+   await waitFor(()=>box.textContent.includes('Распечатать билеты')&&!control('Добавить задачу').disabled,'Task not linked');
+   control('✓ Выполнить').click();await waitFor(()=>box.textContent.includes('Готово: 1 из 1')&&!control('Прикрепить файлы').disabled,'Task completion not reflected');
+   const file=box.querySelector('input[type=file]');Object.defineProperty(file,'files',{value:[new File(['fixture'],'ticket.pdf',{type:'application/pdf'})],configurable:true});
+   control('Прикрепить файлы').click();await waitFor(()=>box.textContent.includes('ticket.pdf')&&!control('Прикрепить файлы').disabled,'Ticket not linked');
+   change('За сколько минут выйти','45');control('Создать напоминание о выходе').click();
+   await waitFor(()=>box.textContent.includes('Выходить: Концерт')&&!control('Создать напоминание о выходе').disabled,'Reminder not linked');
+   assert.equal(created.at(-1).record.datetime,'2030-01-13T18:15');
+   control('Создать напоминание о выходе').click();await waitFor(()=>box.textContent.includes('Такое напоминание уже связано'),'Duplicate departure not blocked');
+   assert.equal(created.length,3);
+   assert.equal(f.W.drafts()['qc-overlay:note:new'].fields['qc-text'],'Независимый черновик');
    assert.equal((await f.W.operations()).length,0);
  }finally{await f.close();}
 });

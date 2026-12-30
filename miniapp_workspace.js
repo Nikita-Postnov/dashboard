@@ -600,13 +600,13 @@
     if (root.id!=='qc-overlay') return false;
     return kind==='notes' ? String(window._qcEditNoteId)===id : String(window._qcEditTodoId)===id;
   }
-  async function enqueueOnce(path,body,files,method,base,explicitToken) {
+  async function enqueueOnce(path,body,files,method,base,explicitToken,skipSource=false) {
     if (!owned()) throw Error('Открыть Mini App заново');
     const saveStarted=performance.now();
     W.captureAll();
     const contexts = {'/api/notes':['qadd-ov','qc-overlay','inbox-list','notes-list','qa-list','dev-list'],'/api/todos':['qadd-ov','qc-overlay','todos-list'],'/api/reminders':['qadd-ov','modal-overlay'],'/api/shop':['qadd-ov','shop-list'],'/api/expenses':['qadd-ov','exp-overlay','expenses-list'],'/api/subs':['subs-overlay','subs-list'],'/api/birthdays':['bday-overlay'],'/api/countdowns':['cd-box'],'/api/meters':['mtr-add-overlay'],'/api/watch':['watch-list'],'/api/words':['wd-ed-ov','words-list'],'/api/shared':['shared-list'],'/api/reminders/recurring':['qadd-ov','rec-overlay']};
     const allowed = method && method!=='POST' ? (path.startsWith('/api/shared/') ? ['shared-list'] : path.startsWith('/api/reminders/') ? ['modal-overlay'] : path.startsWith('/api/shop/') ? ['shop-edit-overlay'] : ['qc-overlay']) : path === '/api/records/with-attachments' ? ['qadd-ov','qc-overlay','modal-overlay'] : contexts[path] || (/^\/api\/shared\/\d+\/items$/.test(path) ? ['qadd-ov','shared-list'] : ['checks-list','checks2-list']);
-    const source = allowed.map(id => $(id)).find(root => visible(root) && (!(method && method!=='POST' && /^\/api\/(notes|todos|reminders)\//.test(path)) || matchingEdit(root,path)));
+    const source = !skipSource && allowed.map(id => $(id)).find(root => visible(root) && (!(method && method!=='POST' && /^\/api\/(notes|todos|reminders)\//.test(path)) || matchingEdit(root,path)));
     const sourceContext = source?._workspaceContext, sourceFields = source ? JSON.stringify(fields(source)) : '';
     const checkpoint = source && W.saveCheckpoint(source.id);
     await W.persistFiles();
@@ -639,12 +639,29 @@
     if(owned())window.NPMiniappPerformance?.saved?.(value.ok===true&&response.ok?(value.queued?'queued':'confirmed'):'failed',performance.now()-saveStarted);
     return response;
   }
-  function enqueue(path,body,files,method,base,explicitToken) {
-    const signature = JSON.stringify([path,method,base,body,explicitToken,files?.map(f => [f.name,f.type,f.file.size])]);
+  function enqueue(path,body,files,method,base,explicitToken,skipSource=false) {
+    const signature = JSON.stringify([path,method,base,body,explicitToken,skipSource,files?.map(f => [f.name,f.type,f.file.size])]);
     const running = intents.get(signature); if (running) return running.then(r => r.clone());
-    const request = enqueueOnce(path,body,files,method,base,explicitToken); intents.set(signature,request);
+    const request = enqueueOnce(path,body,files,method,base,explicitToken,skipSource); intents.set(signature,request);
     return request.then(r => r.clone()).finally(() => { if (intents.get(signature) === request) intents.delete(signature); });
   }
+  // The event sheet owns its own inputs. Its outbox entries must not clear
+  // a note, task or reminder draft mounted behind the sheet.
+  W.createEventRecord = async function(kind, body, uploads=[]) {
+    if (!owned() || !['note','todo','reminder'].includes(kind) ||
+        body?.link_to?.type !== 'calendar_event' || !Number.isSafeInteger(body.link_to.id) ||
+        typeof body.link_to.key !== 'string') throw Error('Событие недоступно');
+    if (!Array.isArray(uploads) || uploads.length>10 ||
+        uploads.some(file=>!(file instanceof File)||!file.size||file.size>20*1024*1024) ||
+        uploads.reduce((sum,file)=>sum+file.size,0)>50*1024*1024) throw Error('До 10 файлов, до 20 МБ каждый и 50 МБ всего');
+    const token=key(),path={note:'/api/notes',todo:'/api/todos',reminder:'/api/reminders'}[kind];
+    const response=uploads.length
+      ? await enqueue('/api/records/with-attachments',{...body,type:kind,request_id:token},uploads.map(file=>({file:file.slice(0,file.size,file.type),name:file.name,type:file.type})),undefined,undefined,token,true)
+      : await enqueue(path,body,undefined,undefined,undefined,token,true);
+    const result=await response.json().catch(()=>({}));
+    if (!response.ok || result.ok!==true) throw Error(result.error||'Не удалось сохранить запись');
+    return result;
+  };
   W.flush = async function () {
     if (flushing || !owned() || document.hidden) return;
     flushing = true;

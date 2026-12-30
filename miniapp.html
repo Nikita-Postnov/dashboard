@@ -12868,7 +12868,8 @@ function _wxForecastHtml(w) {
     html += '<div class="today-sec" data-workspace-block="calendar_events"><div class="today-sec-hd">📅 События · 7 дней</div>';
     html += events.filter(e => Number.isSafeInteger(Number(e.id)) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(e.datetime)).map(e =>
       '<div class="today-card" role="button" tabindex="0" onkeydown="if(event.target===this&&(event.key===\'Enter\'||event.key===\' \')){event.preventDefault();this.click()}" style="width:100%;text-align:left;color:var(--text)" onclick="showTab(\'calendar\');revealLinkedCalendarEvent(' + Number(e.id) + ',\'' + e.datetime + '\')">' +
-      _todayCardBody(String(e.text || ''), '', '', '') + '<span class="today-time">' + escHtml(e.datetime.replace('T',' ')) + '</span></div>').join('');
+      _todayCardBody(String(e.text || ''), '', '', '') + '<span class="today-time">' + escHtml(e.datetime.replace('T',' ')) + '</span>'+
+      '<button type="button" class="today-act" title="Подготовка к событию" aria-label="Подготовка к событию" onclick="event.stopPropagation();NPRecords.open(\'calendar_event\','+Number(e.id)+')">🧳</button></div>').join('');
     html += '</div>';
   }
   if (payments.length) {
@@ -18479,7 +18480,7 @@ function showDayEvents(day, events) {
     if (e.type === 'todo' && id !== null) actions = '<button type="button" onclick="gotoSrCard(\'todos\',\'' + id + '\')">Открыть задачу</button>';
     if (e.type === 'plan') actions = '<button type="button" data-cal-plan-date="'+date+'" onclick="openTodayPlanDay(\''+date+'\')">Открыть планы дня</button>';
     if (e.type === 'event' && id !== null) {
-      actions = '<button type="button" class="icon-btn" title="Связанные записи" aria-label="Связанные записи" onclick="NPRecords.open(\'calendar_event\',' + id + ')">🔗</button>' +
+      actions = '<button type="button" class="icon-btn" title="Подготовка к событию" aria-label="Подготовка к событию" onclick="NPRecords.open(\'calendar_event\',' + id + ')">🧳</button>' +
         '<button type="button" class="icon-btn" title="Изменить событие" aria-label="Изменить событие" onclick="calOpenEventForm(' + day + ',' + id + ')">' + _icon('edit') + '</button>' +
         '<button type="button" class="icon-btn del" title="Удалить событие" aria-label="Удалить событие" onclick="calDeleteEvent(' + id + ',' + day + ')">' + _icon('trash') + '</button>';
     }

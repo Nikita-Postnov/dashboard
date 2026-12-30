@@ -2403,15 +2403,15 @@ async def api_record_with_attachments(request: Request):
                     raise ValueError("Общий размер файлов не должен превышать 50 МБ")
                 files.append({"name": _safe_filename(upload.filename), "mime": upload.content_type or "application/octet-stream", "raw": raw})
         created_at = datetime.now(MSK).strftime("%Y-%m-%d %H:%M")
+        # Check the owner-bound stable source before writing any file.
+        link_to = await asyncio.to_thread(_record_features.validate_source, uid, original_record.get("link_to"))
         if record["type"] == "reminder":
-            # Preserve record links when using the atomic multipart path.
-            link_to = _record_features.validate_source(uid, original_record.get("link_to"))
             next_ts = int(record["at_ts"]) if record["at_ts"] is not None else (int(datetime.strptime(record["datetime"], "%Y-%m-%dT%H:%M").replace(tzinfo=_quick_user_tz(uid)).timestamp()) if original_record.get("quick_time") is True else _rem_local_to_utc_ts(record["datetime"]))
             chat_id, thread_id = _user_chat_thread(uid)
             result = await asyncio.to_thread(record_attachments.create_reminder, DB_PATH, _ATTACH_DIR, uid,
                                              record, files, created_at, chat_id, thread_id, next_ts)
             if link_to:
-                _record_features.link(uid, link_to, {"type": "reminder", "id": result["id"]})
+                await asyncio.to_thread(_record_features.link, uid, link_to, {"type": "reminder", "id": result["id"]})
             if not result.get("duplicate"):
                 _wake_bot()
             return result
@@ -2420,9 +2420,12 @@ async def api_record_with_attachments(request: Request):
                 _todos_container(data, _ADMIN_USER_ID)
             return _todos_container(data, owner)
         path = _NOTES_PATH if record["type"] == "note" else _TODOS_PATH
-        return await asyncio.to_thread(record_attachments.create_json, path, _ATTACH_DIR, uid, record, files,
+        result = await asyncio.to_thread(record_attachments.create_json, path, _ATTACH_DIR, uid, record, files,
                                        created_at, _note_owned, _next_note_id, container,
                                        lambda ids: record_trash.next_todo_id(DB_PATH, uid, ids))
+        if link_to:
+            await asyncio.to_thread(_record_features.link, uid, link_to, {"type": record["type"], "id": result["id"]})
+        return result
     except quick_notes.NoteConflict as failure:
         return JSONResponse({"ok": False, "conflict": True, "error": str(failure)}, status_code=409)
     except (ValueError, TypeError) as failure:
@@ -11163,6 +11166,38 @@ async def api_calendar_event_delete(event_id: int, request: Request):
         return JSONResponse({"ok": False, "error": "Событие не найдено"},
                             status_code=404, headers={"Cache-Control": "no-store"})
     return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/calendar/events/{event_id}/preparation")
+async def api_calendar_event_preparation(event_id: int, request: Request):
+    import personal_calendar as _pc
+    uid = _shared_uid(request)
+    def read():
+        event = _pc.event_preparation(DB_PATH, uid, event_id)
+        if event is None:
+            raise HTTPException(404, "Событие не найдено")
+        return {"ok": True, "event": event, "items": _record_features.linked(uid, "calendar_event", event_id)}
+    return JSONResponse(await asyncio.to_thread(read), headers={"Cache-Control": "no-store"})
+
+
+@app.patch("/api/calendar/events/{event_id}/preparation")
+async def api_calendar_update_preparation(event_id: int, body: dict, request: Request):
+    import personal_calendar as _pc
+    uid = _shared_uid(request)
+    try:
+        if set(body) != {"location", "route_url", "expected"}:
+            raise ValueError("Неверные данные маршрута")
+        event, saved = await asyncio.to_thread(_pc.update_preparation, DB_PATH, uid, event_id,
+            body["location"], body["route_url"], body["expected"])
+    except ValueError as error:
+        return JSONResponse({"ok": False, "error": str(error)}, status_code=422,
+                            headers={"Cache-Control": "no-store"})
+    if event is None:
+        raise HTTPException(404, "Событие не найдено")
+    if not saved:
+        return JSONResponse({"ok": False, "error": "Событие изменилось. Обнови карточку перед сохранением",
+                             "event": event}, status_code=409, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"ok": True, "event": event}, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/calendar/{year}/{month}")
