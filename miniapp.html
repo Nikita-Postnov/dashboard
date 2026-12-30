@@ -5485,17 +5485,24 @@ async function dropCheck(li) {
   await fetch('/api/checks?name=' + encodeURIComponent(cl.name), {method:'DELETE'});
   loadChecks();
 }
-function openGame() {
-  // Игра NP Runner хостится на корне того же туннеля (nginx location /).
-  var url = window.location.origin + '/';
+let runnerLaunchInFlight = false;
+async function openGame() {
+  // Same-origin WebView navigation retains the narrowly scoped game cookie.
+  // Never send Telegram launch credentials in a URL or external browser.
+  if (runnerLaunchInFlight) return;
+  runnerLaunchInFlight = true;
   try {
-    if (window.Telegram && Telegram.WebApp && Telegram.WebApp.openLink) {
-      Telegram.WebApp.openLink(url);
-      window.NPMiniappNext?.recordTabVisit?.('game');
-      return;
-    }
-  } catch (e) {}
-  if (window.open(url, '_blank')) window.NPMiniappNext?.recordTabVisit?.('game');
+    const r = await fetch('/api/nprunner/v2/session', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      credentials:'same-origin', body:'{}'
+    });
+    if (!r.ok) throw new Error('Вход не подтверждён');
+    try { sessionStorage.setItem('nprunner_from_miniapp','1'); } catch (_) {}
+    window.NPMiniappNext?.recordTabVisit?.('game');
+    window.location.assign('/');
+  } catch (e) {
+    alert('Не удалось подтвердить вход в NP Runner. Закрой MiniApp и открой её снова из бота.');
+  } finally { runnerLaunchInFlight = false; }
 }
 
 // Common copy and note formatting helpers must remain eager.
