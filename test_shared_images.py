@@ -120,3 +120,73 @@ def test_replace_shared_image_checks_version_permissions_and_bad_file(widget):
     assert client.get(url,headers=tg()).content==raw
     assert client.get(f"/api/shared/{lid}/items/{iid}/images/"+'f'*32,
                       headers=tg()).status_code==404
+
+
+def file_upload(client,lid,iid,uid=111,token='1'*32,name='Билет.pdf',raw=b'%PDF-1.7\nSynthetic ticket'):
+    return client.post(f'/api/shared/{lid}/items/{iid}/files',headers={**tg(uid),'X-NPCore-File-Request':token},files={'file':(name,raw,'application/pdf')})
+
+
+def test_shared_document_and_photo_are_independent_downloads(widget):
+    client,core,lid,other=widget;iid=core.list_detail(lid,111)['items'][0]['id']; raw=b'%PDF-1.7\nSynthetic ticket'
+    assert upload(client,lid,iid).status_code==200
+    before=core.list_rev(lid,111);assert file_upload(client,lid,iid,raw=raw).status_code==200;assert core.list_rev(lid,111)>before
+    assert file_upload(client,lid,iid,raw=raw).status_code==200
+    assert file_upload(client,lid,iid,raw=b'changed').status_code==409
+    assert file_upload(client,lid,iid,name='other.pdf',raw=raw).status_code==409
+    listing=client.get(f'/api/shared/{lid}/images',headers=tg()).json()
+    assert len(listing['items'][str(iid)])==1 and len(listing['files'][str(iid)])==1
+    assert listing['files'][str(iid)][0]['name']=='Билет.pdf' and listing['files'][str(iid)][0]['size']==len(raw)
+    url=f'/api/shared/{lid}/items/{iid}/files/'+'1'*32
+    response=client.get(url,headers=tg());assert response.status_code==200 and response.content==raw
+    assert response.headers['content-type']=='application/octet-stream' and response.headers['content-disposition'].startswith('attachment;')
+    assert response.headers['x-content-type-options']=='nosniff' and 'no-store' in response.headers['cache-control']
+    assert client.get(url).status_code==403 and client.get(url,headers=tg(333)).status_code==403
+    assert client.get(f'/api/shared/{other}/items/{iid}/files/'+'1'*32,headers=tg()).status_code==404
+    assert client.get(f'/api/shared/{lid}/files',headers=tg(333)).status_code==403
+    core.invite(lid,111,222);core.respond_invite(lid,222,True)
+    assert client.get(url,headers=tg(222)).content==raw
+    assert client.delete(url,headers=tg(333)).status_code==403
+    assert client.delete(url,headers=tg(222)).status_code==200
+    assert client.get(url,headers=tg()).status_code==404
+    assert client.get(f'/api/shared/{lid}/items/{iid}/images/'+'a'*32,headers=tg()).status_code==200
+    # The old image-only widget still gets the original thumbnail, not the document.
+    auth,_,_=connect(client,lid);assert 'image_preview' in client.get('/api/widget/list',headers=auth).json()['items'][0]
+
+
+def test_native_document_ticket_is_private_file_scoped_expires_and_rechecks_membership(widget,monkeypatch):
+    import shared_images as S
+    client,core,lid,_=widget;iid=core.list_detail(lid,111)['items'][0]['id'];assert file_upload(client,lid,iid).status_code==200
+    url=f'/api/shared/{lid}/items/{iid}/files/'+'1'*32+'/download-ticket'
+    assert client.post(url).status_code==403 and client.post(url,headers=tg(333)).status_code==403
+    core.invite(lid,111,222);core.respond_invite(lid,222,True)
+    ticket=client.post(url,headers=tg(222)).json()['path'];assert len(ticket.rsplit('/',1)[1])==43
+    assert 'uid:' not in ticket and 'tgauth' not in ticket
+    assert client.get(ticket).status_code==200 and client.get(ticket).headers['content-disposition'].startswith('attachment;')
+    assert client.get('/miniapp/shared-file-download/'+'x'*43).status_code==404
+    core.remove_member(lid,111,222);assert client.get(ticket).status_code==403
+    monkeypatch.setattr(S,'DOWNLOAD_TTL',0);expired=client.post(url,headers=tg()).json()['path'];assert client.get(expired).status_code==404
+
+
+def test_document_type_size_limits_and_cleanup_on_item_and_list(widget,monkeypatch):
+    import shared_images as S
+    client,core,lid,other=widget;iid=core.list_detail(lid,111)['items'][0]['id']
+    for name in ['bad.exe','x.html','x.svg','noextension']:
+        assert file_upload(client,lid,iid,name=name).status_code==422
+    monkeypatch.setattr(S,'MAX_BYTES',100)
+    assert file_upload(client,lid,iid,raw=b'x'*101).status_code==413
+    assert file_upload(client,lid,iid,raw=b'').status_code==413
+    response=client.post(f'/api/shared/{lid}/items/{iid}/files',headers={**tg(),'X-NPCore-File-Request':'6'*32,'Content-Length':'10'},files={'file':('huge.pdf',b'x'*70000,'application/pdf')})
+    assert response.status_code==413
+    monkeypatch.setattr(S,'MAX_LIST_FILE_BYTES',30)
+    assert file_upload(client,lid,iid,raw=b'x'*20).status_code==200
+    assert file_upload(client,lid,iid,token='2'*32,raw=b'x'*20).status_code==413
+    monkeypatch.setattr(S,'MAX_LIST_FILE_BYTES',1000)
+    for n in range(2,5):assert file_upload(client,lid,iid,token=str(n)*32,raw=b'ticket').status_code==200
+    assert file_upload(client,lid,iid,token='5'*32).status_code==422
+    core.delete_item(iid,111)
+    with core._connect() as db:assert db.execute('SELECT COUNT(*) FROM shared_item_files').fetchone()[0]==0
+    iid2=core.list_detail(other,111)['items'][0]['id'];assert file_upload(client,other,iid2).status_code==200
+    core.archive_list(other,111)
+    assert client.get(f'/api/shared/{other}/files',headers=tg()).status_code==403
+    with core._connect() as db:db.execute('DELETE FROM shared_lists WHERE id=?',(other,))
+    with core._connect() as db:assert db.execute('SELECT COUNT(*) FROM shared_item_files').fetchone()[0]==0

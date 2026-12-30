@@ -1,7 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),{JSDOM}=require('jsdom');
 const source=fs.readFileSync(__dirname+'/miniapp_shared_images.js','utf8');
 const tick=async()=>{for(let n=0;n<30;n++)await new Promise(r=>setImmediate(r));};
-function fixture(images=[{id:'a'.repeat(32),name:'<img src=x onerror=evil()> фото.png'}],incremental=false){const dom=new JSDOM('<div id="shared-list"></div>',{url:'https://test.local',runScripts:'outside-only'}),w=dom.window,requests=[],viewers=[];let lost=false,refreshes=0;w.Response=Response;w.toast=()=>{};w.confirm=()=>true;w.URL.createObjectURL=()=> 'blob:test';w.URL.revokeObjectURL=()=>{};w._shOpen=1;w._shLoadList=async()=>{refreshes++;};w.openAttachLightbox=(...args)=>{viewers.push(args);const viewer=w.document.createElement('div');viewer.id='attach-lightbox';w.document.body.append(viewer);};if(incremental){const a=html.indexOf('function _shPatchList(box, html, sameList) {'),b=html.indexOf('\nfunction _shRenderList(',a);w.eval(html.slice(a,b));}w._shRenderList=(box,detail)=>{const markup=detail.kind==='shop'?'<div class="sh-shop-entry"><div class="shop-item" data-sh-image-item="7"></div><div class="sh-quantity-controls"></div></div>':'<div class="sh-task-entry"><div class="shop-item" data-sh-image-item="7"></div></div>';if(incremental)w._shPatchList(box,'<div class="sh-head">List</div>'+markup,!!box.querySelector('.sh-head'));else box.innerHTML=markup;};w.fetch=async(url,opt={})=>{requests.push({url,opt});if(opt.method==='POST'||opt.method==='PUT'){if(lost){lost=false;throw new w.TypeError('Reply lost');}return new Response('{"ok":true}');}if(url.endsWith('/images'))return new Response(JSON.stringify({ok:true,items:{7:images}}));return new Response('bytes',{headers:{'Content-Type':'image/png'}});};w.eval(source);return{w,requests,viewers,lose:()=>lost=true,refreshCount:()=>refreshes,box:w.document.getElementById('shared-list'),btn:t=>[...w.document.querySelectorAll('button')].find(b=>b.textContent===t),close:()=>w.close()};}
+function fixture(images=[{id:'a'.repeat(32),name:'<img src=x onerror=evil()> фото.png'}],incremental=false,documents=[]){const dom=new JSDOM('<div id="shared-list"></div>',{url:'https://test.local',runScripts:'outside-only'}),w=dom.window,requests=[],viewers=[];let lost=false,refreshes=0;w.Response=Response;w.toast=()=>{};w.confirm=()=>true;w.URL.createObjectURL=()=> 'blob:test';w.URL.revokeObjectURL=()=>{};w._shOpen=1;w._shLoadList=async()=>{refreshes++;};w.openAttachLightbox=(...args)=>{viewers.push(args);const viewer=w.document.createElement('div');viewer.id='attach-lightbox';w.document.body.append(viewer);};if(incremental){const a=html.indexOf('function _shPatchList(box, html, sameList) {'),b=html.indexOf('\nfunction _shRenderList(',a);w.eval(html.slice(a,b));}w._shRenderList=(box,detail)=>{const markup=detail.kind==='shop'?'<div class="sh-shop-entry"><div class="shop-item" data-sh-image-item="7"></div><div class="sh-quantity-controls"></div></div>':'<div class="sh-task-entry"><div class="shop-item" data-sh-image-item="7"></div></div>';if(incremental)w._shPatchList(box,'<div class="sh-head">List</div>'+markup,!!box.querySelector('.sh-head'));else box.innerHTML=markup;};w.fetch=async(url,opt={})=>{requests.push({url,opt});if(url.endsWith('/download-ticket'))return new Response(JSON.stringify({ok:true,path:'/miniapp/shared-file-download/'+'t'.repeat(43)}));if(opt.method==='POST'||opt.method==='PUT'){if(lost){lost=false;throw new w.TypeError('Reply lost');}return new Response('{"ok":true}');}if(url.endsWith('/images'))return new Response(JSON.stringify({ok:true,items:{7:images},files:{7:documents}}));return new Response('bytes',{headers:{'Content-Type':'image/png'}});};w.eval(source);return{w,requests,viewers,lose:()=>lost=true,refreshCount:()=>refreshes,box:w.document.getElementById('shared-list'),btn:t=>[...w.document.querySelectorAll('button')].find(b=>b.textContent===t),close:()=>w.close()};}
 test('shared previews use private fetch, escaped names and a separate full-image gallery',async()=>{const f=fixture();try{f.w._shRenderList(f.box,{id:1},null);await tick();assert.equal(f.box.querySelectorAll('img').length,1);assert.equal(f.box.querySelector('img').src,'blob:test');assert.equal(f.box.querySelectorAll('script').length,0);assert.ok(f.requests.some(r=>r.url.endsWith('?thumb=true')));f.box.querySelector('.sh-image-preview').click();await tick();assert.equal(f.viewers.length,1);assert.ok(f.requests.some(r=>r.url.endsWith('a'.repeat(32))));}finally{f.close();}});
 test('a lost upload response keeps the file and retries the same nonce; no mark or create request occurs',async()=>{const f=fixture();try{f.w._shRenderList(f.box,{id:1},null);await tick();f.box.querySelector('.sh-photo-add').click();const file=f.w.document.querySelector('#shared-image-sheet input');Object.defineProperty(file,'files',{value:[new f.w.File(['picture'],'photo.png',{type:'image/png'})]});f.lose();f.btn('Загрузить').click();await tick();assert.ok(f.w.document.getElementById('shared-image-sheet'));assert.equal(file.disabled,true);const first=f.requests.find(r=>r.opt.method==='POST');f.btn('Повторить загрузку').click();await tick();const posts=f.requests.filter(r=>r.opt.method==='POST');assert.equal(posts.length,2);assert.equal(posts[1].opt.headers['X-NPCore-Image-Request'],first.opt.headers['X-NPCore-Image-Request']);assert.equal(f.w.document.getElementById('shared-image-sheet'),null);assert.ok(posts.every(r=>r.url==='/api/shared/1/items/7/images'));}finally{f.close();}});
 
@@ -161,5 +161,64 @@ test('unchanged hydrated shared row, image preview and controls remain mounted a
   assert.equal(f.box.querySelector('.sh-shop-entry'),row);assert.equal(row.querySelector('.sh-images'),panel);
   assert.equal(panel.querySelector('.sh-photo-add'),add);assert.notEqual(panel.querySelector('img'),image);
   assert.equal(f.requests.filter(r=>r.url.endsWith('?thumb=true')).length,2);
+ }finally{f.close();}
+});
+
+
+test('files and photographs coexist inside an unchanged shared card; native download uses an expiring scoped path',async()=>{
+ const doc={id:'d'.repeat(32),name:'Билет <script>.pdf',size:1200,digest:'f'.repeat(64)};
+ const f=fixture([{id:'a'.repeat(32),name:'photo.png'}],true,[doc]);try{
+  const downloads=[];f.w.Telegram={WebApp:{platform:'android',initDataUnsafe:{user:{id:111}},downloadFile:opts=>downloads.push(opts)}};
+  f.w._shRenderList(f.box,{id:1,kind:'todo'},null);await tick();
+  const file=f.box.querySelector('.sh-file-download'),image=f.box.querySelector('.sh-image-preview');
+  assert.ok(file&&image);assert.equal(file.textContent,'⬇ '+doc.name);assert.equal(f.box.querySelector('script'),null);
+  assert.equal(f.box.querySelector('.sh-file-add').textContent,'📎 Файлы 1');
+  f.w._shRenderList(f.box,{id:1,kind:'todo'},null);await tick();assert.equal(f.box.querySelector('.sh-file-download'),file);
+  file.click();await tick();assert.equal(downloads.length,1);
+  assert.equal(downloads[0].url,'https://test.local/miniapp/shared-file-download/'+'t'.repeat(43));assert.equal(downloads[0].file_name,doc.name);
+  assert.ok(f.requests.some(r=>r.url==='/api/shared/1/items/7/files/'+doc.id+'/download-ticket'&&r.opt.method==='POST'));
+  assert.ok(!f.requests.some(r=>r.url.includes('tgauth')));assert.equal(f.requests.filter(r=>r.url.includes('/files/')&&r.url.includes('thumb')).length,0);
+ }finally{f.close();}
+});
+test('file upload after item creation and lost reply keep file identity; no photo route is used',async()=>{
+ const f=fixture([]);try{
+  f.w._shRenderList(f.box,{id:1,kind:'todo'},null);await tick();
+  f.box.querySelector('.sh-file-add').click();const input=f.w.document.querySelector('#shared-file-sheet input');
+  assert.match(input.accept,/\.pdf/);Object.defineProperty(input,'files',{value:[new f.w.File(['ticket'],'ticket.pdf',{type:'application/pdf'})]});
+  f.lose();f.btn('Загрузить').click();await tick();
+  assert.ok(f.w.document.getElementById('shared-file-sheet'));assert.equal(input.disabled,true);
+  f.btn('Повторить загрузку').click();await tick();const posts=f.requests.filter(r=>r.opt.method==='POST');
+  assert.equal(posts.length,2);assert.ok(posts.every(r=>r.url==='/api/shared/1/items/7/files'));
+  assert.equal(posts[0].opt.headers['X-NPCore-File-Request'],posts[1].opt.headers['X-NPCore-File-Request']);assert.equal(f.w.document.getElementById('shared-file-sheet'),null);
+ }finally{f.close();}
+});
+test('the existing new-item paperclip can attach a PDF to exactly the returned item',async()=>{
+ const f=fixture([]);try{
+  f.w._shRenderList(f.box,{id:1,kind:'shop'},null);await tick();f.w.NPSharedImages.chooseNewPhoto();
+  const input=f.w.document.querySelector('input[type=file]');assert.match(input.accept,/\.pdf/);assert.match(input.accept,/image\/jpeg/);
+  Object.defineProperty(input,'files',{value:[new f.w.File(['ticket'],'ticket.pdf',{type:'application/pdf'})]});input.dispatchEvent(new f.w.Event('change'));
+  assert.equal(f.w.NPSharedImages.hasPrepared(),true);assert.equal(f.w.NPSharedImages.beforeCreate(1,'one,two'),false);
+  f.lose();await f.w.NPSharedImages.afterCreate(1,{ids:[81]});f.w.NPSharedImages.chooseNewPhoto();await tick();
+  const posts=f.requests.filter(r=>r.opt.method==='POST');assert.equal(posts.length,2);assert.ok(posts.every(r=>r.url==='/api/shared/1/items/81/files'));
+  assert.equal(posts[0].opt.headers['X-NPCore-File-Request'],posts[1].opt.headers['X-NPCore-File-Request']);assert.equal(f.w.NPSharedImages.hasPrepared(),false);
+ }finally{f.close();}
+});
+test('file deletion is explicit and independent of existing photos',async()=>{
+ const doc={id:'d'.repeat(32),name:'notes.txt',size:10};const f=fixture([{id:'x',name:'photo.png'}],false,[doc]);try{
+  f.w._shRenderList(f.box,{id:1,kind:'todo'},null);await tick();const remove=f.box.querySelector('[aria-label="Удалить файл notes.txt"]');
+  f.w.confirm=()=>false;remove.click();await tick();assert.equal(f.requests.filter(r=>r.opt.method==='DELETE').length,0);
+  f.w.confirm=()=>true;remove.click();await tick();assert.equal(f.requests.filter(r=>r.opt.method==='DELETE')[0].url,'/api/shared/1/items/7/files/'+doc.id);
+  assert.equal(f.box.querySelectorAll('.sh-image-preview').length,1);
+ }finally{f.close();}
+});
+
+
+test('native NPCore APK downloads large documents via its authenticated HTTPS listener, not the 8 MiB blob bridge',async()=>{
+ const doc={id:'d'.repeat(32),name:'video.mp4',size:9*1024*1024};const f=fixture([],false,[doc]);try{
+  const downloads=[];Object.defineProperty(f.w.navigator,'userAgent',{value:'Android NPCoreAndroidFiles/1'});
+  f.w.Telegram={WebApp:{platform:'android',initDataUnsafe:{user:{id:111}},downloadFile:opts=>downloads.push(opts)}};
+  f.w._shRenderList(f.box,{id:1,kind:'todo'},null);await tick();f.box.querySelector('.sh-file-download').click();await tick();
+  assert.equal(downloads[0].url,'https://test.local/api/shared/1/items/7/files/'+doc.id);assert.equal(downloads[0].file_name,doc.name);
+  assert.equal(f.requests.filter(r=>r.url.endsWith('/download-ticket')).length,0);
  }finally{f.close();}
 });
