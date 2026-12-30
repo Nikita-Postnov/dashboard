@@ -103,6 +103,9 @@
     });
   }
   function hasContent(rootID, id, value) {
+    if (rootID === 'bday-overlay' && id.endsWith(':new')) return Boolean(
+      String(value['bday-name'] || '').replace(/^\s*др\.?\s*[:–—-]?\s*$/i,'').trim() ||
+      String(value['bday-year'] || '').trim() || String(value['bday-gifts'] || '').trim());
     if (rootID === 'shared-group-sheet' && Object.entries(value).some(([key,checked])=>key.startsWith('sh-group-item-') && checked===true)) return true;
     return contentEntries(rootID,value).length > 0 || rootID === 'qc-overlay' && id.startsWith('qc-overlay:todo:') &&
       (Boolean(value['qc-subtasks']?.trim()) || Boolean(value['qc-deadline']) || Boolean(value['qc-priority'] && value['qc-priority'] !== 'normal'));
@@ -264,6 +267,8 @@
     if (root.id === 'colleague-import-sheet') { root._captureImport?.(); return; }
     if (root.id === 'shared-template-sheet') { root._captureTemplate?.(); return; }
     activate(root);
+    if (typed) root._workspaceAcknowledged = false;
+    else if (root._workspaceAcknowledged) return;
     const id = root._workspaceContext, value = fields(root), all = W.drafts();
     if (!id || !Object.keys(value).length) return;
     const previous = all[id];
@@ -299,7 +304,7 @@
     write('drafts',all);
     await W.persistFiles();
   };
-  W.formOpened = function (id) { const root = $(id); if (root) { window.hideFabPopover?.(); root.querySelector('[data-restore-draft]')?.remove(); root._workspaceContext = null; root._workspaceField = null; root._workspaceTextEdited = false; activate(root); } };
+  W.formOpened = function (id) { const root = $(id); if (root) { window.hideFabPopover?.(); root.querySelector('[data-restore-draft]')?.remove(); root._workspaceAcknowledged = false; root._workspaceGeneration = (root._workspaceGeneration || 0) + 1; root._workspaceContext = null; root._workspaceField = null; root._workspaceTextEdited = false; activate(root); } };
   W.saveColleagueImport = function (data) {
     const all = W.drafts();
     if (!data.items.length && !data.recognitionJob) {if(all['colleague-import-sheet']?.importData?.recognitionJob){delete all['colleague-import-sheet'];write('drafts',all);badge();}return;}
@@ -316,10 +321,16 @@
     // Постнов Никита
     // Сохраняем текущий ввод Android при повторной активации формы черновиков.
     const activeReminder = root.id === 'modal-overlay' && document.activeElement?.id === 'rem-text' && root._workspaceTextEdited;
-    root._workspaceContext = id; root._workspaceField = node; root._workspaceBaseline = fields(root);
+    root._workspaceAcknowledged = false; root._workspaceContext = id; root._workspaceField = node; root._workspaceBaseline = fields(root);
     if (activeReminder) return;
     const draft = W.drafts()[id]; if (!draft) return;
-    const isEdit = /:(?!new$)[0-9]+$/.test(id) && root.id !== 'shared-list';
+    const isEdit = editContext(id);
+    if (isEdit && !draft.items?.length && !draft.subtasks && !draft.groupIntent && !draft.quantityIntent && !draft.manualCreateIntent && !hasDraftFiles(id) && Object.keys(draft.fields || {}).length &&
+        Object.entries(draft.fields).every(([field,value]) => root._workspaceBaseline[field] === value)) {
+      // A saved edit left by an older client is identical to the record just opened.
+      // Never match a new draft by text: duplicate records can be intentional.
+      clearDraft(id).catch(() => {}); return;
+    }
     if (isEdit && JSON.stringify(draft.baseline) !== JSON.stringify(root._workspaceBaseline)) {
       if (!root.querySelector('[data-restore-draft]')) {
         const button = document.createElement('button'); button.type = 'button'; button.dataset.restoreDraft = '1'; button.textContent = 'Вернуть мой черновик';
@@ -331,6 +342,68 @@
     apply(root,draft);
   }
   async function clearDraft(id) { ROOTS.forEach(rootID => { const root = $(rootID); if (root?._workspaceContext === id) root._workspaceBaseline = fields(root); }); const all = W.drafts(); if (all[id]) { delete all[id]; write('drafts',all); } await badge(); }
+  W.saveCheckpoint = rootID => {
+    const root = $(rootID);
+    if (!owned() || !visible(root)) return null;
+    W.snapshot(root);
+    const id = root._workspaceContext;
+    return {root, id, fields:JSON.stringify(fields(root)), generation:root._workspaceGeneration,
+      draft:JSON.stringify(W.drafts()[id])};
+  };
+  W.acknowledgeSaved = checkpoint => {
+    if (!checkpoint || !owned()) return;
+    const {root,id,generation} = checkpoint;
+    if (root._workspaceContext === id && root._workspaceGeneration === generation &&
+        JSON.stringify(fields(root)) === checkpoint.fields) {
+      root.querySelector('[data-restore-draft]')?.remove();
+      root._workspaceAcknowledged = true;
+      return clearDraft(id).catch(() => {});
+    }
+    // The form may have been closed while the server was saving. Clear only
+    // the exact stored draft submitted, not a newer edit or a reopened form.
+    if (!visible(root) && checkpoint.draft && JSON.stringify(W.drafts()[id]) === checkpoint.draft)
+      return clearDraft(id).catch(() => {});
+  };
+  W.fieldCheckpoint = input => {
+    const root = input?.closest(ROOT_SELECTOR);
+    if (!owned() || !root || !visible(root)) return null;
+    W.snapshot(root);
+    return {root, id:root._workspaceContext, field:input.id, value:input.value};
+  };
+  W.acknowledgeField = (checkpoint, remaining = '') => {
+    if (!owned() || !checkpoint) return;
+    const {root,id,field,value} = checkpoint;
+    const all = W.drafts(), draft = all[id];
+    // A render can replace the input during the network request. Compare the
+    // stored field, rather than clearing the entire form or the new input.
+    if (!draft || draft.fields?.[field] !== value) return;
+    const input = $(field);
+    if (root._workspaceContext === id && root.contains(input) &&
+        (input.value === value || input.value === '')) input.value = remaining;
+    draft.fields[field] = remaining;
+    if (draft.baseline) draft.baseline[field] = '';
+    if (!hasContent(root.id,id,draft.fields) && !draft.items?.length && !hasDraftFiles(id)) delete all[id];
+    try { write('drafts',all); badge(); } catch (_) {}
+  };
+  function reconcileBirthdayEdits(rows) {
+    if (!owned() || !Array.isArray(rows) || visible($('bday-overlay'))) return;
+    const all = W.drafts();
+    let changed = false;
+    for (const [id,draft] of Object.entries(all)) {
+      const match = /^bday-overlay:(\d+)$/.exec(id);
+      if (!match || draft.root !== 'bday-overlay' || draft.items?.length) continue;
+      const row = rows.find(item => item?.idx === Number(match[1]));
+      if (!row) continue;
+      const saved = {'bday-name':String(row.name || ''),'bday-day':String(row.day || ''),
+        'bday-month':String(row.month || 1),'bday-year':String(row.birth_year || ''),
+        'bday-gifts':(Array.isArray(row.gifts) ? row.gifts : []).join('\n')};
+      if (Object.keys(draft.fields || {}).length === Object.keys(saved).length &&
+          Object.entries(saved).every(([field,value]) => draft.fields[field] === value)) {
+        delete all[id]; changed = true;
+      }
+    }
+    if (changed) { try { write('drafts',all); badge(); } catch (_) {} }
+  }
   W.clearContext = rootID => { const root = $(rootID); if (rootID === 'colleague-import-sheet' || rootID === 'shared-template-sheet') return clearDraft(rootID); if (root?._workspaceContext) clearDraft(root._workspaceContext).catch(() => {}); };
   function bundleFile(entry) { return {file:entry.file.slice(0,entry.file.size,entry.file.type),name:entry.file.name,type:entry.file.type,modified:entry.file.lastModified}; }
   function unpack(entry) { const file = new File([entry.file],entry.name,{type:entry.type,lastModified:entry.modified}); return {key:typeof _draftFileSequence !== 'undefined' ? ++_draftFileSequence : Date.now(),file,url:entry.type.startsWith('image/') ? URL.createObjectURL(file) : ''}; }
@@ -530,11 +603,13 @@
   async function enqueueOnce(path,body,files,method,base,explicitToken) {
     if (!owned()) throw Error('Открыть Mini App заново');
     const saveStarted=performance.now();
-    W.captureAll(); await W.persistFiles();
+    W.captureAll();
     const contexts = {'/api/notes':['qadd-ov','qc-overlay','inbox-list','notes-list','qa-list','dev-list'],'/api/todos':['qadd-ov','qc-overlay','todos-list'],'/api/reminders':['qadd-ov','modal-overlay'],'/api/shop':['qadd-ov','shop-list'],'/api/expenses':['qadd-ov','exp-overlay','expenses-list'],'/api/subs':['subs-overlay','subs-list'],'/api/birthdays':['bday-overlay'],'/api/countdowns':['cd-box'],'/api/meters':['mtr-add-overlay'],'/api/watch':['watch-list'],'/api/words':['wd-ed-ov','words-list'],'/api/shared':['shared-list'],'/api/reminders/recurring':['qadd-ov','rec-overlay']};
     const allowed = method && method!=='POST' ? (path.startsWith('/api/shared/') ? ['shared-list'] : path.startsWith('/api/reminders/') ? ['modal-overlay'] : path.startsWith('/api/shop/') ? ['shop-edit-overlay'] : ['qc-overlay']) : path === '/api/records/with-attachments' ? ['qadd-ov','qc-overlay','modal-overlay'] : contexts[path] || (/^\/api\/shared\/\d+\/items$/.test(path) ? ['qadd-ov','shared-list'] : ['checks-list','checks2-list']);
     const source = allowed.map(id => $(id)).find(root => visible(root) && (!(method && method!=='POST' && /^\/api\/(notes|todos|reminders)\//.test(path)) || matchingEdit(root,path)));
     const sourceContext = source?._workspaceContext, sourceFields = source ? JSON.stringify(fields(source)) : '';
+    const checkpoint = source && W.saveCheckpoint(source.id);
+    await W.persistFiles();
     const token = files ? body.request_id : explicitToken || key();
     if (typeof token !== 'string' || !/^[a-zA-Z0-9-]{16,64}$/.test(token)) throw Error('Неверный идентификатор сохранения');
     const op = {id:prefix+'op:'+token,uid:bootUID,kind:'operation',token,path,body,files,method,base,state:'waiting',created:Date.now()};
@@ -558,7 +633,7 @@
     if (uncertain) response = queued(op,current?.state || 'waiting');
     const value = await response.clone().json().catch(() => ({}));
     if (value.ok === true) {
-      if (sourceContext && source && source.id!=='qadd-ov' && source._workspaceContext===sourceContext && JSON.stringify(fields(source)) === sourceFields) await clearDraft(sourceContext);
+      if (sourceContext && source && source.id!=='qadd-ov' && !/^checks2?-list$/.test(source.id)) await W.acknowledgeSaved(checkpoint);
     }
     await badge();
     if(owned())window.NPMiniappPerformance?.saved?.(value.ok===true&&response.ok?(value.queued?'queued':'confirmed'):'failed',performance.now()-saveStarted);
@@ -1471,13 +1546,13 @@
       if (method === 'POST' && url.pathname === '/api/records/with-attachments' && options?.body instanceof FormData) {
         const body = JSON.parse(options.body.get('record')); const files = options.body.getAll('files').map(file => ({file:file.slice(0,file.size,file.type),name:file.name,type:file.type})); return enqueue(url.pathname,body,files);
       }
-      let body, root, sourceContext, sourceFields;
+      let body, root, editCheckpoint;
       if (['PUT','PATCH'].includes(method) && typeof options?.body === 'string') {
         try { body = JSON.parse(options.body); } catch (_) {}
         if (/^\/api\/(notes|todos)\/\d+$/.test(url.pathname)) root = $('qc-overlay'); else if (/^\/api\/reminders\/\d+$/.test(url.pathname)) root = $('modal-overlay');
         if (!matchingEdit(root,url.pathname)) root=null;
         if (body && root) {
-          sourceContext=root._workspaceContext;sourceFields=JSON.stringify(fields(root));
+          editCheckpoint=W.saveCheckpoint(root.id);
           const baseline = root._workspaceBaseline || {}, field = root.id === 'qc-overlay' ? 'qc-text' : 'rem-text';
           if (typeof baseline[field] === 'string') body.expected_text = baseline[field];
           if (url.pathname.startsWith('/api/notes/') && typeof baseline['qc-tags'] === 'string') body.expected_tags = baseline['qc-tags'].split(',').map(x => x.trim()).filter(Boolean);
@@ -1503,7 +1578,7 @@
            (await response.clone().json().catch(()=>({}))).ok===true) {
           window.NPRecords?.summaryDrop();
           W.refreshReadCache(url.pathname);
-          if(root && sourceContext && root._workspaceContext===sourceContext && JSON.stringify(fields(root))===sourceFields) await clearDraft(sourceContext).catch(()=>{});
+          if(editCheckpoint) await W.acknowledgeSaved(editCheckpoint);
         }
         return response;
       }
@@ -1534,7 +1609,9 @@
       }
       const request=nativeFetch(input,options);
       const response=await (method==='GET'||method==='HEAD'?request:request.finally(invalidateCoalescedReads));
-      if (root && sourceContext && root._workspaceContext===sourceContext && JSON.stringify(fields(root))===sourceFields && response.ok && (await response.clone().json().catch(() => ({}))).ok === true) await clearDraft(sourceContext).catch(()=>{});
+      if (editCheckpoint && response.ok && (await response.clone().json().catch(() => ({}))).ok === true) await W.acknowledgeSaved(editCheckpoint);
+      if (method === 'GET' && url.pathname === '/api/birthdays' && response.ok && owned())
+        reconcileBirthdayEdits(await response.clone().json().catch(() => null));
       if (method !== 'GET') window.NPRecords?.summaryDrop();
       if (method !== 'GET' && response.ok && (await response.clone().json().catch(() => ({}))).ok === true) W.refreshReadCache(url.pathname);
       return response;
