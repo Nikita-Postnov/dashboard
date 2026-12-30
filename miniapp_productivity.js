@@ -1323,7 +1323,9 @@
       del.dataset.recordAction='🗑 Удалить план';del.dataset.recordDanger='true';
       const more=button('⋯ Ещё',()=>{});more.classList.add('record-more-button');more.dataset.recordMore='plan';more.setAttribute('aria-label','Другие действия плана');more.setAttribute('aria-haspopup','dialog');
       // Keep direct delete if the shared menu script has not loaded.
-      actions.append(done,edit,del,more);
+      const prep=button('🧳 Подготовка',()=>window.NPRecords?.eventPreparation(Number(item.id),'todo'));
+      prep.setAttribute('aria-label','Подготовка к плану');
+      actions.append(done,edit,prep,del,more);
       for(const action of actions.children){
         action.dataset.pending=String(!!item.pending_sync);
         action.disabled=busy||!!item.pending_sync;

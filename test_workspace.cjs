@@ -105,7 +105,7 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
         return json({ok:true});
       }
       if (!w.navigator.onLine && !server.reachable) throw Error('offline');
-      if(server.eventTransport && /^(?:\/api\/calendar\/events\/\d+\/preparation|\/api\/records\/calendar_event\/\d+\/(?:prepare-link|links)|\/api\/todo_done\/\d+)$/.test(path))return server.eventTransport(path,opt,json);
+      if(server.eventTransport && /^(?:\/api\/calendar\/(?:events|plans)\/\d+\/preparation|\/api\/records\/(?:calendar_event|todo)\/\d+\/(?:prepare-link|links)|\/api\/todo_done\/\d+)$/.test(path))return server.eventTransport(path,opt,json);
       if(server.formTransport && opt.method && opt.method!=='GET' && /\/api\/(birthdays|subs|expenses|meters|words|countdowns|reminders)(?:\/|$)/.test(path))return server.formTransport(path,opt,json);
       if (path==='/api/workspace/update') {
         const envelope=JSON.parse(opt.body), item=server.notes.find(n=>envelope.path==='/api/notes/'+n.id);

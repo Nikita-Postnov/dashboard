@@ -514,16 +514,17 @@
     const start=Date.parse(when+'+03:00');
     return Number.isFinite(start)?local((start-minutes*60000)/1000):'';
   };
-  R.eventPreparation = async function(id) {
+  R.eventPreparation = async function(id,kind='calendar_event') {
+    const isPlan=kind==='todo';if(!isPlan&&kind!=='calendar_event')return;
     if(!Number.isSafeInteger(id)||id<1)return;
     const owner=()=>String(window.Telegram?.WebApp?.initDataUnsafe?.user?.id||'')+':'+String(window.NPCoreAndroidUid||'');
-    const who=owner(),box=sheet('🧳 Подготовка к событию');box.classList.add('event-preparation-sheet');
-    const endpoint='/api/calendar/events/'+id+'/preparation',status=document.createElement('p');
+    const who=owner(),box=sheet(isPlan?'🧳 Подготовка к плану':'🧳 Подготовка к событию');box.classList.add('event-preparation-sheet');
+    const endpoint='/api/calendar/'+(isPlan?'plans':'events')+'/'+id+'/preparation',status=document.createElement('p');
     status.setAttribute('role','status');status.textContent='Загрузка…';box.append(status);
     const live=()=>box.isConnected&&owner()===who;
     let data,busy=false,routeVersion='',routeDirty=false;
     const head=document.createElement('div'),location=document.createElement('input'),route=document.createElement('input');
-    location.placeholder='Адрес или название места';location.maxLength=500;location.setAttribute('aria-label','Адрес события');
+    location.placeholder='Адрес или название места';location.maxLength=500;location.setAttribute('aria-label',isPlan?'Адрес плана':'Адрес события');
     route.placeholder='HTTPS-ссылка на маршрут (необязательно)';route.type='url';route.maxLength=2000;route.setAttribute('aria-label','Ссылка на маршрут');
     const title=document.createElement('h3'),date=document.createElement('p');head.append(title,date);
     const section=(name)=>{
@@ -567,19 +568,25 @@
     const reminders=section('🔔 Когда выходить'),minutes=document.createElement('input');minutes.type='number';minutes.min='1';minutes.max='1440';minutes.step='1';minutes.value='60';
     minutes.setAttribute('aria-label','За сколько минут выйти');
     const preview=document.createElement('p'),reminderRows=document.createElement('div');preview.setAttribute('aria-live','polite');
-    const lead=document.createElement('label');lead.textContent='За сколько минут до события';lead.append(minutes);
-    const refreshDeparture=()=>{const when=R.eventDepartureTime(data?.event.datetime,Number(minutes.value));preview.textContent=when?'Напомнить: '+when.replace('T',' ')+' МСК':'Укажи от 1 до 1440 минут';return when;};
-    minutes.oninput=refreshDeparture;
+    const lead=document.createElement('label');lead.textContent=isPlan?'За сколько минут до плана':'За сколько минут до события';lead.append(minutes);
+    const explicit=document.createElement('input');explicit.type='datetime-local';explicit.setAttribute('aria-label','Точное время выхода (МСК)');
+    const manual=document.createElement('label');manual.textContent='Точное время выхода (МСК)';manual.append(explicit);manual.hidden=true;
+    const refreshDeparture=()=>{
+      const untimed=isPlan&&data?.event&&!data.event.datetime;lead.hidden=!!untimed;manual.hidden=!untimed;
+      const when=untimed?(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(explicit.value)?explicit.value:''):R.eventDepartureTime(data?.event.datetime,Number(minutes.value));
+      preview.textContent=when?'Напомнить: '+when.replace('T',' ')+' МСК':untimed?'План без времени. Укажи точное время выхода.':'Укажи от 1 до 1440 минут';return when;
+    };
+    minutes.oninput=explicit.oninput=refreshDeparture;
     const reminderHint=document.createElement('p');reminderHint.textContent='Уведомление придёт как обычное напоминание. При переносе события проверь его время отдельно.';
-    reminders.append(lead,preview,reminderHint,reminderRows);
+    reminders.append(lead,manual,preview,reminderHint,reminderRows);
     const others=section('🔗 Другие связанные записи'),otherRows=document.createElement('div');others.append(otherRows);
     const pending=document.createElement('p');pending.setAttribute('role','status');box.append(pending);
-    const linkExisting=button('Связать существующую запись',()=>{if(!busy&&live()&&(!routeDirty||confirm('Перейти к связям без сохранения изменений маршрута?')))pick('calendar_event',id);});
+    const linkExisting=button('Связать существующую запись',()=>{if(!busy&&live()&&(!routeDirty||confirm('Перейти к связям без сохранения изменений маршрута?')))pick(kind,id,()=>R.eventPreparation(id,kind));});
     const reload=button('Обновить карточку',()=>{if(routeDirty&&!confirm('Обновить событие и сбросить несохранённые изменения маршрута?'))return;return guarded(async()=>{routeDirty=false;await load();if(live())status.textContent='';});});
-    const editEvent=button('Перейти к событию в календаре',()=>R.goto('calendar_event',id).catch(e=>notify(e.message)));
+    const editEvent=button(isPlan?'Открыть планы дня':'Перейти к событию в календаре',()=>{if(isPlan&&data?.event.day){box.remove();window.openTodayPlanDay(data.event.day);}else R.goto(kind,id).catch(e=>notify(e.message));});
     box.append(linkExisting,reload,editEvent);
     function paintEvent(){
-      title.textContent=data.event.text;date.textContent=String(data.event.datetime).replace('T',' ')+' МСК';
+      title.textContent=data.event.text;date.textContent=data.event.datetime?String(data.event.datetime).replace('T',' ')+' МСК':String(data.event.day||'')+' · без времени';
       if(!routeDirty){location.value=data.event.location||'';route.value=data.event.route_url||'';routeVersion=data.event.version;}
       refreshDeparture();
     }
@@ -601,7 +608,7 @@
       })));
       row.append(button('Открыть',()=>R.goto(item.type,item.id).catch(e=>notify(e.message))),
         button('Убрать связь',()=>guarded(async()=>{
-          await request('/api/records/calendar_event/'+id+'/links',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:item.type,id:item.id})});
+          await request('/api/records/'+kind+'/'+id+'/links',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:item.type,id:item.id})});
           R.summaryDrop();await load();if(live())status.textContent='Связь убрана. Сама запись сохранена.';
         })));
       parent.append(row);
@@ -615,12 +622,14 @@
       const docs=items.filter(x=>['note','todo','reminder'].includes(x.type)&&Array.isArray(x.attachments)&&x.attachments.length);
       docs.forEach(item=>rowFor(item,ticketRows,true));
       items.filter(x=>!tasksList.includes(x)&&x.type!=='reminder'&&!docs.includes(x)).forEach(item=>rowFor(item,otherRows));
-      if(!docs.length)ticketRows.textContent='Билетов и документов пока нет';
+      const own=isPlan&&Array.isArray(data.event.attachments)&&data.event.attachments.length;
+      if(own&&typeof window._noteAttachPreview==='function'){const holder=document.createElement('div');holder.innerHTML=window._noteAttachPreview({id,attachments:data.event.attachments},'/api/todos',true);ticketRows.prepend(holder);}
+      if(!docs.length&&!own)ticketRows.textContent='Билетов и документов пока нет';
       if(!items.some(x=>x.type==='reminder'))reminderRows.textContent='Напоминаний пока нет';
       if(!otherRows.childElementCount)otherRows.textContent='Других связанных записей пока нет';
       const queue=await window.NPWorkspace?.operations?.().catch(()=>[])||[];
       if(live()){
-        const n=queue.filter(x=>x.body?.link_to?.type==='calendar_event'&&x.body.link_to.id===id).length;
+        const n=queue.filter(x=>x.body?.link_to?.type===kind&&x.body.link_to.id===id).length;
         pending.textContent=n?'Связанные записи в очереди: '+n+'. Проверь «Мои черновики и очередь», если связь прервалась.':'';
       }
     }
@@ -630,10 +639,10 @@
       data=fresh;paintEvent();await renderItems();
     }
     async function sourceKey(){
-      const result=await request('/api/records/calendar_event/'+id+'/prepare-link',{method:'POST'});
+      const result=await request('/api/records/'+kind+'/'+id+'/prepare-link',{method:'POST'});
       if(!live())throw Error('Карточка закрыта');
       if(typeof result.key!=='string')throw Error('Связь не подтверждена');
-      return {type:'calendar_event',id,key:result.key};
+      return {type:kind,id,key:result.key};
     }
     async function create(kind,body,uploads=[]){
       if(!live()||!window.NPWorkspace?.createEventRecord)throw Error('Открой MiniApp заново');
@@ -661,16 +670,17 @@
     })),taskRows);
     reminders.insertBefore(button('Создать напоминание о выходе',()=>guarded(async()=>{
       if(!data)throw Error('Сначала загрузи событие');
-      const when=refreshDeparture();if(!when||Date.parse(when+'+03:00')<=Date.now())throw Error('Время выхода должно быть в будущем');
+      const when=refreshDeparture();if(!when||!Number.isFinite(Date.parse(when+'+03:00'))||Date.parse(when+'+03:00')<=Date.now())throw Error('Время выхода должно быть в будущем');
+      if(isPlan&&data.event.day&&when.slice(0,10)>data.event.day)throw Error('Выход не может быть позже даты плана');
       const fresh=await request(endpoint,{cache:'no-store'});
       if(!live())return;
-      if(fresh.event.datetime!==data.event.datetime||fresh.event.text!==data.event.text){
-        data=fresh;paintEvent();await renderItems();throw Error('Событие изменилось. Проверь новое время выхода.');
+      if(fresh.event.datetime!==data.event.datetime||fresh.event.day!==data.event.day||fresh.event.text!==data.event.text){
+        data=fresh;explicit.value='';paintEvent();await renderItems();throw Error('Событие или план изменились. Проверь время выхода.');
       }
       const text='Выходить: '+data.event.text;
       if(fresh.items.some(x=>x.type==='reminder'&&x.text===text&&x.datetime_local===when))throw Error('Такое напоминание уже связано с событием');
       const queue=await window.NPWorkspace?.operations?.().catch(()=>[])||[];
-      if(queue.some(x=>x.body?.link_to?.type==='calendar_event'&&x.body.link_to.id===id&&x.body?.text===text&&x.body?.datetime===when))throw Error('Такое напоминание уже есть в очереди');
+      if(queue.some(x=>x.body?.link_to?.type===kind&&x.body.link_to.id===id&&x.body?.text===text&&x.body?.datetime===when))throw Error('Такое напоминание уже есть в очереди');
       await create('reminder',{text,datetime:when});
     })),reminderRows);
     try{await load();if(live())status.textContent='';}catch(error){if(live())status.textContent=error.message;}
@@ -693,14 +703,14 @@
       }));
     }catch(e){message.textContent=e.message;}
   };
-  async function pick(type,id) {
+  async function pick(type,id,afterLink=()=>R.open(type,id)) {
     const box=sheet('Выбрать связанную запись'),input=document.createElement('input');input.type='search';input.placeholder='Найти по тексту';input.setAttribute('aria-label','Найти связанную запись');box.append(input);
     const rows=document.createElement('div');box.append(rows);window._focusField(input);
     try{
       const data=await request('/api/records/candidates');if(!box.isConnected)return;
       function draw(){rows.replaceChildren();const query=input.value.trim().toLocaleLowerCase();const matches=data.items.filter(x=>!(x.type===type&&x.id===id)&&(x.text || '').toLocaleLowerCase().includes(query));
         matches.slice(0,100).forEach(item=>rows.append(button((item.type==='shared_item' ? (item.list_title || 'Общий список')+' → ' : '')+LABELS[item.type]+' №'+item.id+' · '+(item.text || 'Вложения').slice(0,140)+eventCaption(item),async()=>{
-          try{await request('/api/records/'+type+'/'+id+'/links',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:item.type,id:item.id})});R.open(type,id);}catch(e){notify(e.message);}
+          try{await request('/api/records/'+type+'/'+id+'/links',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:item.type,id:item.id})});afterLink();}catch(e){notify(e.message);}
         })));
         if(!matches.length)rows.textContent='Записей не найдено';else if(matches.length>100){const text=document.createElement('p');text.textContent='Уточнить запрос, чтобы найти остальные записи';rows.append(text);}
       }input.oninput=draw;draw();

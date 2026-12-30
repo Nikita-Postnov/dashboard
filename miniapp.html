@@ -691,7 +691,7 @@ html.npcore-android-compact #checks-list input { min-width:0; }
     --np-control-padding:0;min-width:44px;min-height:44px;width:44px
   }
   #today-list :is([data-workspace-block="todos"],[data-workspace-block="overdue"])>.today-card>.today-list-label{min-width:0;white-space:normal;overflow-wrap:anywhere}
-  #npcore-miniapp body #today-list .today-plan-row[data-today-linked-plan]{display:grid;grid-template-columns:44px 44px minmax(0,1fr);align-items:center;gap:6px}
+  #npcore-miniapp body #today-list .today-plan-row[data-today-linked-plan]{display:grid;grid-template-columns:44px 44px 44px minmax(0,1fr);align-items:center;gap:6px}
   #today-list .today-plan-row[data-today-linked-plan]>.today-plan-main{grid-column:1/-1}
   #npcore-miniapp body #today-list .today-plan-row[data-today-linked-plan]>.today-act{--np-control-padding:0;min-width:44px;min-height:44px;width:44px}
   #today-list .today-plan-row[data-today-linked-plan]>.today-plan-arrow{justify-self:end}
@@ -12858,7 +12858,7 @@ function _wxForecastHtml(w) {
         '<div class="today-plan-main">'+(task?'<div class="today-plan-open"'+openRole+'>':'')+
         '<span class="today-plan-date">'+escHtml(dateLabel+(clock?' · '+clock+' МСК':' · без времени'))+'</span>'+
         urgencyLabel(urgency,urgency==='late'?'Просрочено':'Срок сегодня')+
-        '<span class="text">'+escHtml(String(plan.text||'Без названия'))+'</span>'+(task?'</div>':'')+taskMeta+'</div>'+action+'<span class="today-plan-arrow" aria-hidden="true">›</span></div>';
+        '<span class="text">'+escHtml(String(plan.text||'Без названия'))+'</span>'+(task?'</div>':'')+taskMeta+'</div>'+action+'<button type="button" class="today-act" title="Подготовка к плану" aria-label="Подготовка к плану" onclick="event.stopPropagation();NPRecords.eventPreparation('+plan.id+',\'todo\')">🧳</button><span class="today-plan-arrow" aria-hidden="true">›</span></div>';
     }
     html+='</div>';
   }
@@ -18478,7 +18478,7 @@ function showDayEvents(day, events) {
         + '<button type="button" class="icon-btn del" title="Удалить напоминание" aria-label="Удалить напоминание" onclick="delCalRem(' + id + ',' + day + ')">' + _icon('trash') + '</button>';
     }
     if (e.type === 'todo' && id !== null) actions = '<button type="button" onclick="gotoSrCard(\'todos\',\'' + id + '\')">Открыть задачу</button>';
-    if (e.type === 'plan') actions = '<button type="button" data-cal-plan-date="'+date+'" onclick="openTodayPlanDay(\''+date+'\')">Открыть планы дня</button>';
+    if (e.type === 'plan') actions = '<button type="button" data-cal-plan-date="'+date+'" onclick="openTodayPlanDay(\''+date+'\')">Открыть планы дня</button>' + (id!==null?'<button type="button" aria-label="Подготовка к плану" onclick="NPRecords.eventPreparation('+id+',\'todo\')">🧳 Подготовка</button>':'');
     if (e.type === 'event' && id !== null) {
       actions = '<button type="button" class="icon-btn" title="Подготовка к событию" aria-label="Подготовка к событию" onclick="NPRecords.open(\'calendar_event\',' + id + ')">🧳</button>' +
         '<button type="button" class="icon-btn" title="Изменить событие" aria-label="Изменить событие" onclick="calOpenEventForm(' + day + ',' + id + ')">' + _icon('edit') + '</button>' +
