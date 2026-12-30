@@ -11182,12 +11182,14 @@ async def api_calendar(year: int, month: int, request: Request):
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
+        # Paused reminders keep a stale next_run; only the scheduler can
+        # reactivate a temporary pause and compute its actual next run.
         rows = conn.execute(
             "SELECT id, text, next_run_utc_ts, kind, source FROM reminders "
-            "WHERE user_id = ? AND enabled IN (?, ?) "
+            "WHERE user_id = ? AND enabled = ? "
             "AND next_run_utc_ts BETWEEN ? AND ? "
             "ORDER BY next_run_utc_ts ASC",
-            (_uid, ENABLED_ACTIVE, ENABLED_PAUSED, start_ts, end_ts),
+            (_uid, ENABLED_ACTIVE, start_ts, end_ts),
         ).fetchall()
         for r in rows:
             local = datetime.fromtimestamp(r["next_run_utc_ts"], tz=MSK)

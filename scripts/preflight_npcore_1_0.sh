@@ -21,7 +21,7 @@ fi
 "$python" -m py_compile android_app_api.py android_telegram_api.py android_telegram_access.py \
     npcore_telegram_bridge.py workspace_api.py user_telegram_gateway.py user_telegram_commands.py npcore_user_telegram_worker.py
 "$python" -m pytest -q \
-    test_android_telegram_startup.py test_android_telegram_access.py test_android_telegram_bridge.py \
+    test_android_telegram_startup.py test_android_telegram_access.py test_android_telegram_bridge.py test_android_forum_topics.py \
     test_android_telegram_performance_privacy.py test_android_telegram_native_privacy.py \
     test_android_telegram_native_integration.py test_android_telegram_chats3.py test_android_telegram_live.py \
     test_android_offline.py test_telegram_userbot_bridge_patch.py test_android_app_api.py \

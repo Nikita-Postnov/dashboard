@@ -79,6 +79,49 @@ def test_signed_accounts_cannot_see_each_others_reminders_tasks_or_birthdays(pri
     assert "Задача владельца" not in b and "ДР владельца" not in b
 
 
+def test_paused_reminders_are_not_calendar_events_until_scheduler_resumes(private_calendar):
+    client, db = private_calendar
+
+    def timestamp(day, hour=12):
+        return int(datetime(2026, 11, day, hour, tzinfo=D.MSK).timestamp())
+
+    def reminders_by_day():
+        response = client.get("/api/calendar/2026/11", headers=signed(OWNER))
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        return {
+            day: [(r["id"], r["kind"], r["time"]) for r in rows if r["type"] == "reminder"]
+            for day, rows in response.json()["days"].items()
+            if any(r["type"] == "reminder" for r in rows)
+        }
+
+    with sqlite3.connect(db) as conn:
+        conn.execute("ALTER TABLE reminders ADD COLUMN pause_until_utc_ts INTEGER")
+        conn.executemany("INSERT INTO reminders VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
+            (3, OWNER, "Активное повторяющееся", timestamp(21), D.ENABLED_ACTIVE, "weekly", "tg", None),
+            (4, OWNER, "Бессрочная пауза", timestamp(20), D.ENABLED_PAUSED, "weekdays", "tg", None),
+            (5, OWNER, "Временная пауза", timestamp(22), D.ENABLED_PAUSED, "weekdays", "tg", timestamp(24)),
+            (6, OWNER, "Пауза до запланированной даты", timestamp(26), D.ENABLED_PAUSED, "once", "tg", timestamp(24)),
+            (7, OWNER, "Удалённое", timestamp(20), D.ENABLED_DISABLED, "once", "tg", None),
+        ])
+        before = conn.execute("SELECT * FROM reminders ORDER BY id").fetchall()
+
+    # Even a stored time after expiry is not a confirmed active schedule.
+    # An indefinite pause must not produce a badge or day event.
+    assert reminders_by_day() == {"20": [(1, "once", "12:00")], "21": [(3, "weekly", "12:00")]}
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT * FROM reminders ORDER BY id").fetchall() == before
+        # The bot scheduler activates expired pauses and recomputes the actual
+        # next run. Calendar reads that persisted value, not the stale date.
+        conn.execute("UPDATE reminders SET enabled=?, next_run_utc_ts=?, pause_until_utc_ts=NULL WHERE id=5",
+                     (D.ENABLED_ACTIVE, timestamp(25, 9)))
+        conn.execute("UPDATE reminders SET enabled=?, pause_until_utc_ts=NULL WHERE id=6", (D.ENABLED_ACTIVE,))
+
+    assert reminders_by_day() == {
+        "20": [(1, "once", "12:00")], "21": [(3, "weekly", "12:00")],
+        "25": [(5, "weekdays", "09:00")], "26": [(6, "once", "12:00")],
+    }
+
+
 def test_calendar_events_are_private_and_owner_is_taken_from_signature(private_calendar):
     client, db = private_calendar
     response = client.post("/api/calendar/events", headers=signed(OTHER), json={

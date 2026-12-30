@@ -328,13 +328,41 @@ def forum_request(functions, name, entity, **args):
     return getattr(functions.channels, name)(channel=entity, **args)
 
 
-def forum_row(t):
+def forum_row(t, messages=(), peer=None):
     until = getattr(getattr(t, "notify_settings", None), "mute_until", None)
     muted = (until.timestamp() if hasattr(until, "timestamp") else until or 0) > time.time()
-    return {"id": t.id, "title": str(t.title or "")[:256],
-            "unread": t.unread_count, "last_id": t.top_message,
-            "closed": bool(t.closed), "hidden": bool(t.hidden),
-            "pinned": bool(t.pinned), "my": bool(t.my), "muted": muted}
+    unread = getattr(t, "unread_count", None)
+    unread = unread if type(unread) is int and unread >= 0 else None
+    row = {"id": t.id, "title": str(t.title or "")[:256],
+           "unread": unread, "last_id": t.top_message,
+           "closed": bool(t.closed), "hidden": bool(t.hidden),
+           "pinned": bool(t.pinned), "my": bool(t.my), "muted": muted}
+    # A short/inconsistent topic response must not invent a numeric unread count.
+    # An incoming top message above the topic's own read watermark proves that
+    # at least one message is unread even if Telegram returns a zero counter.
+    watermark = getattr(t, "read_inbox_max_id", None)
+    if unread in (0, None) and type(watermark) is int and 0 <= watermark < t.top_message:
+        row["unread_unknown"] = any(
+            getattr(m, "id", None) == t.top_message and str(getattr(m, "chat_id", "")) == peer
+            and not getattr(m, "out", True) and forum_message_topic(m) == t.id
+            for m in messages)
+    return row
+
+
+def forum_page_cursor(result, topics, offset):
+    if not topics:
+        return None
+    count = getattr(result, "count", None)
+    if len(result.topics) < 50 and (type(count) is not int or count <= len(topics)):
+        return None
+    last = topics[-1]
+    dates = {m.id: m.date for m in result.messages if getattr(m, "date", None)}
+    value = last.date if getattr(result, "order_by_create_date", False) else dates.get(last.top_message)
+    if value is None:
+        return None
+    stamp = int(value.timestamp()) if hasattr(value, "timestamp") else int(value)
+    cursor = {"date": stamp, "message": last.top_message, "topic": last.id}
+    return cursor if cursor != offset else None
 
 
 def user_presence(entity, peer):
@@ -571,12 +599,12 @@ class Bridge:
         asyncio.get_running_loop().call_later(180, expire)
         return {"text": text, "pending": pending}
 
-    async def forum_command(self, owner, peer, entity, profile, req):
+    async def forum_command(self, owner, peer, entity, profile, req, dialog=None):
         from telethon import functions, types
         action = req.get("action")
         fields = {
             "list": {"query", "cursor"}, "history": {"topic_id", "offset", "query"},
-            "resolve": {"topic_id", "message_id"},
+            "resolve": {"topic_id", "message_id"}, "read_all": {"confirm"},
             "send": {"topic_id", "text", "reply_to", "request_id"},
             "upload": {"topic_id", "name", "base64", "text", "request_id", "capture"},
             "download": {"topic_id", "message_id"}, "read": {"topic_id", "message_id", "confirm"},
@@ -592,6 +620,16 @@ class Bridge:
                 raise Denied()
         rights = getattr(profile, "admin_rights", None)
         manager = bool(getattr(profile, "creator", False) or getattr(rights, "manage_topics", False))
+        async def page(offset, query=""):
+            result = await self.client(forum_request(functions, "GetForumTopicsRequest", entity,
+                offset_date=offset["date"], offset_id=offset["message"], offset_topic=offset["topic"],
+                limit=50, q=query or None))
+            check()
+            topics = [t for t in result.topics if isinstance(t, types.ForumTopic)]
+            return result, topics, forum_page_cursor(result, topics, offset)
+
+        group_unread = getattr(dialog, "unread_count", None)
+        group_unread = group_unread if type(group_unread) is int and group_unread >= 0 else None
         if action == "list":
             offset = req.get("cursor")
             query = req.get("query", "")
@@ -603,22 +641,133 @@ class Bridge:
                 raise ValueError()
             for value in offset.values():
                 number(value, 0, 2147483647)
-            result = await self.client(forum_request(functions, "GetForumTopicsRequest", entity,
-                offset_date=offset["date"], offset_id=offset["message"], offset_topic=offset["topic"],
-                limit=50, q=query or None))
-            topics = [t for t in result.topics if isinstance(t, types.ForumTopic)]
-            dates = {m.id: m.date for m in result.messages if getattr(m, "date", None)}
-            check()
-            cursor = None
-            if topics and len(result.topics) >= 50:
-                last = topics[-1]
-                date = last.date if getattr(result, "order_by_create_date", False) else dates.get(last.top_message)
-                if date is not None:
-                    stamp = int(date.timestamp()) if hasattr(date, "timestamp") else int(date)
-                    cursor = {"date": stamp, "message": last.top_message, "topic": last.id}
-                    if cursor == offset:
-                        cursor = None
-            return {"topics": [forum_row(t) for t in topics], "cursor": cursor, "manage": manager}
+            result, topics, cursor = await page(offset, query)
+            messages = list(result.messages)
+            # If the aggregate and the initial topic counters disagree, ask
+            # Telegram for complete current states rather than trusting a
+            # potentially short/stale topic listing.
+            if topics and (any(getattr(t, "short", False) for t in topics) or
+                           (group_unread and not query and not cursor and
+                            sum(max(0, getattr(t, "unread_count", 0) or 0) for t in topics) < group_unread)):
+                try:
+                    fresh = await self.client(forum_request(functions, "GetForumTopicsByIDRequest", entity,
+                        topics=[t.id for t in topics]))
+                    check()
+                    by_id = {t.id: t for t in fresh.topics if isinstance(t, types.ForumTopic)}
+                    topics = [by_id.get(t.id, t) for t in topics]
+                    messages.extend(getattr(fresh, "messages", []) or [])
+                except Denied:
+                    raise
+                except Exception:
+                    # Keep the original result, explicitly reporting any discrepancy.
+                    check()
+            rows = [forum_row(t, messages if group_unread else (), peer) for t in topics]
+            state = getattr(dialog, "dialog", None)
+            watermark = getattr(state, "read_inbox_max_id", None)
+            # In Telegram's "view as messages" mode, the dialog's read watermark
+            # can be newer/different from topic counters. Reconcile only an
+            # exact, bounded set of known incoming message IDs with the dialog
+            # count. No message content is returned by this fallback.
+            if (getattr(state, "view_forum_as_messages", False) and
+                    type(watermark) is int and watermark >= 0 and
+                    group_unread and group_unread <= 100 and not query and not cursor and
+                    sum(r["unread"] or 0 for r in rows) < group_unread):
+                try:
+                    recent = await self.client.get_messages(entity, min_id=watermark, limit=201)
+                    check()
+                    grouped = {r["id"]: 0 for r in rows}
+                    incoming = {m.id: m for m in recent if m and type(getattr(m, "id", None)) is int
+                                and m.id > watermark and str(getattr(m, "chat_id", "")) == peer
+                                and not getattr(m, "out", True)}
+                    if len(recent) < 201 and len(incoming) == group_unread:
+                        for m in incoming.values():
+                            tid = forum_message_topic(m)
+                            if tid not in grouped:
+                                break
+                            grouped[tid] += 1
+                        else:
+                            if all((r["unread"] or 0) <= grouped[r["id"]] for r in rows):
+                                for r in rows:
+                                    r["unread"] = grouped[r["id"]]
+                                    r.pop("unread_unknown", None)
+                except Denied:
+                    raise
+                except Exception:
+                    check()
+            return {"topics": rows, "cursor": cursor, "manage": manager, "group_unread": group_unread}
+        if action == "read_all":
+            if req.get("confirm") is not True:
+                raise ValueError()
+            def can_read():
+                check()
+                if read_locked(self.directory, owner):
+                    raise Denied()
+            can_read()
+            # Collect a bounded snapshot before writing. Never mark another peer
+            # or claim that a partially enumerated forum has been fully read.
+            offset = {"date": 0, "message": 0, "topic": 0}
+            targets = {}
+            cursors = set()
+            complete = False
+            for _ in range(10):
+                result, topics, cursor = await page(offset)
+                for t in topics:
+                    if type(t.id) is int and 0 < t.id <= 2147483647 and type(t.top_message) is int and 0 < t.top_message <= 2147483647:
+                        targets[t.id] = t
+                if cursor is None:
+                    count = getattr(result, "count", None)
+                    complete = (len(targets) >= count if type(count) is int else len(result.topics) < 50)
+                    break
+                key = tuple(cursor.values())
+                if key in cursors:
+                    break
+                cursors.add(key)
+                offset = cursor
+            if not complete:
+                return {"ok": False, "partial": True, "read_topics": 0, "reason": "topic_list_incomplete"}
+            can_read()
+            read_topics, failed = 0, 0
+            # Use topic-specific read acknowledgements (including closed/hidden
+            # topics) and then reset the group's ordinary history watermark.
+            # Both operations are explicit and use the captured maximum IDs.
+            deadline = time.monotonic() + 55
+            for t in targets.values():
+                watermark = getattr(t, "read_inbox_max_id", None)
+                if getattr(t, "unread_count", 0) == 0 and type(watermark) is int and watermark >= t.top_message:
+                    continue
+                can_read()
+                try:
+                    timeout = min(8, deadline - time.monotonic())
+                    if timeout <= 0:
+                        failed += 1
+                        break
+                    done = await asyncio.wait_for(self.client(functions.messages.ReadDiscussionRequest(
+                        peer=entity, msg_id=t.id, read_max_id=t.top_message)), timeout)
+                    if done is True:
+                        read_topics += 1
+                    else:
+                        failed += 1
+                except Exception:
+                    failed += 1
+            top = max([getattr(getattr(dialog, "message", None), "id", 0) or 0] +
+                      [t.top_message for t in targets.values()])
+            history_ok = False
+            if top > 0 and deadline > time.monotonic():
+                can_read()
+                try:
+                    history_ok = await asyncio.wait_for(self.client(functions.channels.ReadHistoryRequest(
+                        channel=entity, max_id=number(top, 1, 2147483647))), min(8, deadline-time.monotonic())) is True
+                    if history_ok and getattr(getattr(dialog, "dialog", None), "unread_mark", False):
+                        can_read()
+                        history_ok = await self.client(functions.messages.MarkDialogUnreadRequest(
+                            peer=types.InputDialogPeer(peer=entity), unread=False)) is True
+                except Denied:
+                    raise
+                except Exception:
+                    history_ok = False
+            # Do not fake the badge as zero; the client refreshes server counts.
+            return {"ok": history_ok and failed == 0, "partial": not history_ok or failed > 0,
+                    "read_topics": read_topics, "failed_topics": failed}
         if action == "create":
             title = req.get("title")
             if req.get("confirm") is not True or type(title) is not str or not 1 <= len(title.strip()) <= 128:
@@ -834,6 +983,7 @@ class Bridge:
         entity = None
         profile_entity = None
         dialog_state = None
+        forum_dialog = None
         async for d in self.client.iter_dialogs(limit=500, ignore_migrated=True):
             ident = str(d.id)
             if op == "catalog":
@@ -878,6 +1028,7 @@ class Bridge:
                 entity = d.input_entity
                 profile_entity = getattr(d, "entity", None)
                 dialog_state = getattr(d, "dialog", None)
+                forum_dialog = d
                 break
         if op == "catalog":
             # Saved Messages is the verified account itself, even if it is
@@ -904,7 +1055,7 @@ class Bridge:
         if op == "forum":
             if not forum:
                 raise Denied()
-            return await self.forum_command(owner, peer, entity, profile_entity, req)
+            return await self.forum_command(owner, peer, entity, profile_entity, req, forum_dialog)
         if forum and op in ("history", "search", "send", "upload", "album", "edit", "delete", "read", "mark_unread", "react", "pin", "forward", "forward_many", "schedule", "first_unread", "pinned_messages", "transcribe"):
             raise Denied()
         if op == "mark_unread":

@@ -518,7 +518,7 @@
     if(scoped)scopedControllers.add(controller);
     const relay=()=>controller.abort();
     if(signal?.aborted)controller.abort();else signal?.addEventListener('abort',relay,{once:true});
-    const limit=op==='watch'?45000:op==='transcribe'||op==='upload'||op==='album'||op==='forum'&&args.action==='upload'?120000:35000;
+    const limit=op==='watch'?45000:op==='transcribe'||op==='upload'||op==='album'||op==='forum'&&args.action==='upload'?120000:op==='forum'&&args.action==='read_all'?90000:35000;
     let timedOut=false,timeout,abortListener;
     try{
       const interrupted=new Promise((_,reject)=>{
@@ -854,7 +854,7 @@
   const listReadPending=new Set();
   let listReadRefresh=null;
   function canMarkListRead(chat){
-    return Boolean(chat&&!chat.forum&&!chat.unavailable&&!chat.is_saved&&validPeer(chat.peer_id)&&Number.isSafeInteger(chat.last_id)&&chat.last_id>0&&chat.last_id<=2147483647&&((Number.isSafeInteger(chat.unread)&&chat.unread>0)||chat.unread_mark===true));
+    return Boolean(chat&&!chat.unavailable&&!chat.is_saved&&validPeer(chat.peer_id)&&(chat.forum?forumAvailable:Number.isSafeInteger(chat.last_id)&&chat.last_id>0&&chat.last_id<=2147483647)&&((Number.isSafeInteger(chat.unread)&&chat.unread>0)||chat.unread_mark===true));
   }
   async function markUnread(g,p){
     if(!chats8||!active(g)||document.hidden||offlineNow||!validPeer(p)||listReadPending.has(p))return;
@@ -879,16 +879,17 @@
     const chat=chatRows.get(p)?.chat;
     if(!canMarkListRead(chat))return;
     const id=chat.last_id;
+    if(chat.forum&&!confirm('Пометить прочитанными все темы этой группы в Telegram?'))return;
     listReadPending.add(p);status.textContent='Отмечаем чат как прочитанный…';
     try{
-      const r=await rpc('read',{peer:p,message_id:id});
-      if(r?.ok!==true)throw Error('Не удалось подтвердить отметку прочтения.');
+      const r=chat.forum?await forumCall(chat,'read_all',{confirm:true}):await rpc('read',{peer:p,message_id:id});
+      if(r?.ok!==true&&!(chat.forum&&r?.partial===true))throw Error('Не удалось подтвердить отметку прочтения.');
       if(window.NPCoreAndroidUid!==nativeOwner)return;
       dirty=true;
       if(active(g)&&mode==='list'){
         if(listRequest===g)listReadRefresh=g;
         else await refreshList(g);
-        if(active(g)&&mode==='list')status.textContent='Чат отмечен как прочитанный.';
+        if(active(g)&&mode==='list')status.textContent=chat.forum?(r.ok===true?'Темы отмечены прочитанными.':'Не все темы подтверждены. Проверь счётчики и повтори при необходимости.'):'Чат отмечен как прочитанный.';
       }else if(dialog.open&&mode==='list')refreshLive(true);
     }catch(e){if(active(g)&&mode==='list')report(e);}
     finally{listReadPending.delete(p);}
@@ -2418,7 +2419,7 @@
     const gen=change('forum');
     forumHeader(gen,group,null);
     const state=forumState,field=forumField('Поиск топиков'),tools=el('div',undefined,'nt-row nt-item'),list=el('div'),seen=new Set();
-    let cursor=null,loading=false,query='';
+    let cursor=null,loading=false,query='',marking=false,knownUnread=0,unknownUnread=0;
     const more=action('Ещё топики',()=>load(false));more.hidden=true;
     const create=action('Создать топик',async()=>{
       const name=prompt('Название топика','');
@@ -2428,7 +2429,23 @@
       try{const r=await forumCall(group,'create',{title:name.trim(),confirm:true});if(forumAlive(state)&&r.ok===true)await load(true);}
       catch(e){if(forumAlive(state))report(e);}finally{create.disabled=false;}
     });
-    tools.append(field,action('Найти',()=>load(true)),action('Обновить',()=>load(true)),create);
+    const readAll=action('Прочитать все темы',async()=>{
+      if(marking||!forumAlive(state))return;
+      if(privacy.read_lock){explainReadLock();return;}
+      if(offlineNow){showConnection();return;}
+      if(!confirm('Пометить прочитанными все темы этой группы в Telegram?'))return;
+      marking=true;readAll.disabled=true;listReadPending.add(group.peer_id);
+      try{
+        status.textContent='Отмечаем темы прочитанными…';
+        const r=await forumCall(group,'read_all',{confirm:true});
+        if(!forumAlive(state))return;
+        if(r?.ok!==true&&r?.partial!==true)throw Error('Telegram не подтвердил действие.');
+        dirty=true;await load(true);
+        if(forumAlive(state)&&r.partial===true)status.textContent='Не все темы подтверждены. Проверь счётчики и повтори при необходимости.';
+      }catch(e){if(forumAlive(state))report(e);}
+      finally{marking=false;readAll.disabled=false;listReadPending.delete(group.peer_id);}
+    });
+    tools.append(field,action('Найти',()=>load(true)),action('Обновить',()=>load(true)),readAll,create);
     body.append(tools,list,more);
     field.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();void load(true);}});
     async function load(reset){
@@ -2439,21 +2456,36 @@
         const r=await forumCall(group,'list',{query,...(cursor?{cursor}:{})});
         if(!forumAlive(state))return;
         if(!Array.isArray(r.topics))throw Error('Некорректный список топиков.');
-        if(reset){list.replaceChildren();seen.clear();}
+        if(reset){list.replaceChildren();seen.clear();knownUnread=0;unknownUnread=0;}
         for(const topic of r.topics){
           if(!Number.isSafeInteger(topic.id)||topic.id<=0||typeof topic.title!=='string'||seen.has(topic.id))continue;
           seen.add(topic.id);
           const node=el('button',undefined,'nt-chat-row nt-topic-row');node.type='button';
           const main=el('div',undefined,'nt-chat-main');
+          const count=Number.isSafeInteger(topic.unread)&&topic.unread>0?topic.unread:0;
+          const unknown=!count&&topic.unread_unknown===true;
+          knownUnread+=count;unknownUnread+=Number(unknown);
+          const description=topic.hidden?'Скрытая тема':topic.closed?'Закрытый топик':'Открыть топик';
           main.append(el('div',(topic.pinned?'📌 ':'')+topic.title,'nt-chat-name'),
-            el('div',topic.hidden?'Скрытая тема':topic.closed?'Закрытый топик':'Открыть топик','nt-chat-preview'));
+            el('div',description,'nt-chat-preview'));
           node.append(avatar(topic.title,String(topic.id)),main);
-          if(Number.isSafeInteger(topic.unread)&&topic.unread>0)node.append(el('span',String(topic.unread),'nt-unread'));
+          const side=el('div',undefined,'nt-chat-side');
+          if(count){
+            const badge=el('span',String(Math.min(count,999))+(count>999?'+':''),'nt-unread');
+            badge.setAttribute('aria-label',count+' непрочитанных сообщений');side.append(badge);
+          }else if(unknown){
+            const badge=el('span','•','nt-unread');badge.setAttribute('aria-label','Есть непрочитанные сообщения, точное число недоступно');side.append(badge);
+          }
+          if(count||unknown)node.append(side);
+          node.setAttribute('aria-label',topic.title+(count?' · '+count+' непрочитанных':unknown?' · есть непрочитанные':''));
           node.onclick=()=>showTopic(group,topic,r.manage===true);
           list.append(node);
         }
         cursor=r.cursor||null;more.hidden=!cursor;
-        status.textContent=seen.size?'':'Топики не найдены.';
+        const total=Number.isSafeInteger(r.group_unread)?r.group_unread:group.unread;
+        status.textContent=!seen.size?'Топики не найдены.':!query&&!cursor&&total>knownUnread&&
+          total>0?('Telegram сообщает '+total+' непрочитанных в группе; '+(knownUnread?knownUnread+' распределены по темам. ':'')+
+          (unknownUnread?'Точки показывают темы с неизвестным точным числом.':'Остальные пока не распределены по темам.')):'';
       }catch(e){if(forumAlive(state))report(e);}finally{loading=false;more.disabled=false;}
     }
     state.refresh=()=>{if(!field.value.trim())void load(true);};
