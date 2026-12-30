@@ -130,3 +130,35 @@ test('late account response does not trigger import or expose an export from pre
     assert.equal(w.document.querySelectorAll('.bday-row').length,0);
   }finally{dom.window.close();}
 });
+
+test('upcoming birthday age uses Moscow date, upcoming year and saved birthday identity',async()=>{
+  const {dom,w,rows}=setup();
+  try{
+    const RealDate=w.Date;
+    const instant=RealDate.parse('2026-12-30T15:00:00Z');
+    w.Date=class extends RealDate{constructor(...a){super(...(a.length?a:[instant]));}static now(){return instant;}};
+    rows.splice(0,rows.length,
+      {idx:1,birthday_id:'a'.repeat(32),name:'Мама',day:13,month:1,birth_year:1978,gifts:[]},
+      {idx:2,birthday_id:'b'.repeat(32),name:'Без года',day:1,month:1,birth_year:null,gifts:[]});
+    await w.loadBirthdays();
+    const card=[...w.document.querySelectorAll('.bday-row')].find(x=>x.querySelector('.bday-name').textContent==='Мама');
+    assert.match(card.textContent,/исполнится 49 лет/);
+    const button=card.querySelector('.bday-greet');
+    assert.equal(button.dataset.ba,'49');assert.equal(button.dataset.bid,'a'.repeat(32));
+    assert.equal(w.document.querySelector('.bday-row .bday-greet').dataset.ba,'');
+    assert.equal(w._bdayUpcoming(13,1,1978,new RealDate('2027-01-12T21:00:00Z')).age,49);
+    assert.equal(w._bdayUpcoming(13,1,1978,new RealDate('2027-01-12T21:00:00Z')).days,0);
+    assert.equal(w._bdayUpcoming(13,1,1978,new RealDate('2027-01-13T21:00:00Z')).age,50);
+    assert.equal(w._bdayUpcoming(29,2,2000,new RealDate('2027-02-28T12:00:00Z')).age,27);
+    assert.equal(w._bdayUpcoming(29,2,2000,new RealDate('2027-02-28T12:00:00Z')).days,1);
+    assert.equal(w._bdayUpcoming(31,2,1978,new RealDate(instant)).age,null);
+    const modal=w.document.createElement('div');modal.id='bgreet-overlay';modal.innerHTML='<span id="bgreet-name"></span><select id="bgreet-style"><option value="warm">warm</option></select><div id="bgreet-text"></div><button id="bgreet-gen"></button><button id="bgreet-copy"></button>';w.document.body.append(modal);
+    w.eval(slice("window._bdayGreetState =","window._bdayGreetCopy ="));
+    let payload;
+    w.fetch=async(path,options)=>{assert.equal(path,'/api/bday/greeting');payload=JSON.parse(options.body);return {json:async()=>({ok:true,text:'С 49-летием!'})};};
+    w._bdayGreetFromBtn(button);await w._bdayGreetGen();
+    assert.equal(payload.age,49);
+    assert.equal(payload.birthday_id,'a'.repeat(32));
+    assert.equal(w.document.getElementById('bgreet-text').textContent,'С 49-летием!');
+  }finally{dom.window.close();}
+});
