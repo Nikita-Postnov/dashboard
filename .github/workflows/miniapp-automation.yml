@@ -1,9 +1,19 @@
 name: MiniApp automation verification
 on:
   push:
-    branches: ['feature/miniapp-automation-20261213']
+    branches: [master]
   pull_request:
-    paths: ['miniapp_productivity.py','miniapp_productivity.js','test_miniapp_productivity.py','test_miniapp_productivity.cjs','test_miniapp_shared_assignments.cjs','qa_bot_snapshot/shared_core.py']
+    paths:
+      - '.github/workflows/miniapp-automation.yml'
+      - 'miniapp.html'
+      - 'miniapp_productivity.py'
+      - 'miniapp_productivity.js'
+      - 'test_miniapp_productivity.py'
+      - 'test_miniapp_productivity.cjs'
+      - 'test_miniapp_shared_assignments.cjs'
+      - 'qa_bot_snapshot/shared_core.py'
+      - 'package.json'
+      - 'package-lock.json'
 jobs:
   verify:
     runs-on: ubuntu-latest
