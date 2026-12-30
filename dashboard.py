@@ -8718,22 +8718,27 @@ async def api_note_update(note_id: int, payload: dict, request: Request = None):
 
 
 @app.patch("/api/notes/{note_id}/pin")
-async def api_note_toggle_pin(note_id: int, request: Request = None):
-    """Toggle pinned. Не трогает text/tags — атомарное закрепление."""
+async def api_note_toggle_pin(note_id: int, request: Request = None, body: dict = None):
+    """Legacy toggle or explicit desired state (safe on retry)."""
     _uid = getattr(request.state, "uid", _ADMIN_USER_ID) if request is not None else _ADMIN_USER_ID
+    if body and (set(body) != {"pinned"} or type(body.get("pinned")) is not bool):
+        return JSONResponse({"ok": False, "error": "Неверное закрепление"}, status_code=422)
     notes = _read_json(_NOTES_PATH)
     if not isinstance(notes, list):
         return {"ok": False, "error": "notes.json corrupted"}
-    note = next((n for n in notes if n.get("id") == note_id and _note_owned(n, _uid)), None)
+    note = next((n for n in notes if _note_owned(n, _uid) and n.get("id") == note_id), None)
     if not note:
         return {"ok": False, "error": "not found"}
-    note["pinned"] = not note.get("pinned", False)
-    if note["pinned"] and "pin_order" not in note:
-        # новому закреплённому — порядковый номер в конец группы
-        _mx = max([(n.get("pin_order") or 0) for n in notes if n.get("pinned")] + [0])
-        note["pin_order"] = _mx + 1
-    _write_json(_NOTES_PATH, notes)
-    return {"ok": True, "id": note_id, "pinned": note["pinned"]}
+    desired = body["pinned"] if body else not bool(note.get("pinned"))
+    if desired != bool(note.get("pinned")):
+        note["pinned"] = desired
+        if desired and type(note.get("pin_order")) is not int:
+            # Append a new pin only within this owner's existing order.
+            orders = [n["pin_order"] for n in notes if _note_owned(n, _uid)
+                      and n.get("pinned") and type(n.get("pin_order")) is int]
+            note["pin_order"] = max(orders + [0]) + 1
+        _write_json(_NOTES_PATH, notes)
+    return {"ok": True, "id": note_id, "pinned": desired, "pin_order": note.get("pin_order")}
 
 
 @app.patch("/api/notes/{note_id}/pin_move")
@@ -12495,6 +12500,31 @@ async def api_map_route(body: dict):
             "distance": r0["distance"], "duration": r0["duration"]}
 
 
+def _today_pinned_notes(uid):
+    """Compact, owner-scoped projection of existing note pins (not a second pin system)."""
+    notes = _read_json(_NOTES_PATH)
+    if not isinstance(notes, list):
+        return []
+    rows = []
+    seen = set()
+    for note in reversed(notes):
+        if not _note_owned(note, uid) or note.get("collection") == "memes" or not note.get("pinned"):
+            continue
+        rid = note.get("id")
+        if type(rid) is not int or not 0 < rid <= 2**53-1 or rid in seen:
+            continue
+        seen.add(rid)
+        order = note.get("pin_order")
+        if type(order) is not int or order <= 0:
+            order = None
+        text = note.get("text") if isinstance(note.get("text"), str) else ""
+        attachments = note.get("attachments")
+        rows.append({"id": rid, "text": text[:1600] + ("…" if len(text) > 1600 else ""),
+                     "pin_order": order, "attachment_count": len(attachments) if isinstance(attachments, list) else 0})
+    rows.sort(key=lambda row: (row["pin_order"] is None, row["pin_order"] or 0, -row["id"]))
+    return rows
+
+
 @app.get("/api/today")
 async def api_today(request: Request = None):
     """Сводка на сегодня."""
@@ -12506,7 +12536,11 @@ async def api_today(request: Request = None):
     ts_start = int(day_start.timestamp())
     ts_end = int(day_end.timestamp())
 
-    res = {"date": today.strftime("%Y-%m-%d"), "reminders": [], "todos": [], "birthdays": [], "upcoming_plans": []}
+    res = {"date": today.strftime("%Y-%m-%d"), "reminders": [], "todos": [], "birthdays": [], "upcoming_plans": [], "pinned_notes": []}
+    try:
+        res["pinned_notes"] = _today_pinned_notes(_uid)
+    except Exception:
+        pass
     try:
         res["weather"] = _fetch_weather()
     except Exception:

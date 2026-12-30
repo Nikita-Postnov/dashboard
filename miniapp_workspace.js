@@ -768,10 +768,10 @@
     window.NPWeekOverview?.apply(host,today,show);
     host.querySelectorAll('[data-workspace-block]').forEach(node => {
       const id = node.dataset.workspaceBlock,
-        hide = today.hidden.includes(id) ||
-          (id.startsWith('separator') && !today.order.includes(id)) || node.hasAttribute('data-today-rates-card') && !node.querySelector('[data-today-rates]')?.innerHTML;
+        hide = id !== 'pinned_notes' && (today.hidden.includes(id) ||
+          (id.startsWith('separator') && !today.order.includes(id)) || node.hasAttribute('data-today-rates-card') && !node.querySelector('[data-today-rates]')?.innerHTML);
       if (node.hidden !== hide) node.hidden = hide;
-      const index = String(order.indexOf(id)); if (node.style.order !== index) node.style.order = index;
+      const index = String(id === 'pinned_notes' ? -1 : order.indexOf(id)); if (node.style.order !== index) node.style.order = index;
     });
     const list=$('today-list');
     window.NPTodayTasks?.reconcile(list);
