@@ -4,6 +4,9 @@
 Чужой id никогда не используется без фильтра владельца.
 """
 import re
+import hashlib
+import json
+from urllib.parse import urlsplit
 import sqlite3
 import time
 import record_trash
@@ -46,10 +49,14 @@ def _connect(path):
             "datetime_local TEXT NOT NULL,"
             "created_at INTEGER NOT NULL)"
         )
-        if 'record_uid' not in {row['name'] for row in conn.execute('PRAGMA table_info(np_personal_calendar_events)')}:
+        additions = {"record_uid": "TEXT", "location": "TEXT NOT NULL DEFAULT ''",
+                     "route_url": "TEXT NOT NULL DEFAULT ''"}
+        if not additions.keys() <= {row['name'] for row in conn.execute('PRAGMA table_info(np_personal_calendar_events)')}:
             conn.execute('BEGIN IMMEDIATE')
-            if 'record_uid' not in {row['name'] for row in conn.execute('PRAGMA table_info(np_personal_calendar_events)')}:
-                conn.execute('ALTER TABLE np_personal_calendar_events ADD COLUMN record_uid TEXT')
+            columns = {row['name'] for row in conn.execute('PRAGMA table_info(np_personal_calendar_events)')}
+            for name, definition in additions.items():
+                if name not in columns:
+                    conn.execute(f'ALTER TABLE np_personal_calendar_events ADD COLUMN {name} {definition}')
             conn.commit()
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_np_calendar_owner_date "
@@ -138,5 +145,64 @@ def delete(path, user_id, event_id):
             conn.execute("BEGIN IMMEDIATE")
             changed = record_trash.delete_sql(conn, int(user_id), "calendar", int(event_id))
         return bool(changed)
+    finally:
+        conn.close()
+
+
+def preparation_row(row):
+    result = dict(_row(row), location=row["location"] or "", route_url=row["route_url"] or "")
+    payload = json.dumps(result, sort_keys=True, ensure_ascii=False)
+    result["version"] = hashlib.sha256(payload.encode()).hexdigest()
+    return result
+
+
+def event_preparation(path, user_id, event_id):
+    conn = _connect(path)
+    try:
+        row = conn.execute("SELECT id,text,datetime_local,location,route_url FROM np_personal_calendar_events "
+                           "WHERE user_id=? AND id=?", (int(user_id), int(event_id))).fetchone()
+        return preparation_row(row) if row is not None else None
+    finally:
+        conn.close()
+
+
+def validate_route(location, route_url):
+    if not isinstance(location, str) or len(location) > 500 or any(ord(c) < 32 for c in location):
+        raise ValueError("Адрес должен содержать не больше 500 символов")
+    if not isinstance(route_url, str) or len(route_url) > 2000 or any(ord(c) < 33 for c in route_url.strip()):
+        raise ValueError("Укажи корректную HTTPS-ссылку на маршрут")
+    route_url = route_url.strip()
+    if route_url:
+        try:
+            url = urlsplit(route_url)
+            if (url.scheme.lower() != "https" or not url.hostname or url.username is not None
+                    or url.password is not None or "\\" in route_url):
+                raise ValueError()
+            _ = url.port
+        except ValueError:
+            raise ValueError("Укажи HTTPS-ссылку на маршрут без логина и пароля") from None
+    return location.strip(), route_url
+
+
+def update_preparation(path, user_id, event_id, location, route_url, expected):
+    address, route = validate_route(location, route_url)
+    if not isinstance(expected, str) or not re.fullmatch(r"[a-f0-9]{64}", expected):
+        raise ValueError("Обнови карточку перед сохранением")
+    conn = _connect(path)
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT id,text,datetime_local,location,route_url FROM np_personal_calendar_events "
+                               "WHERE user_id=? AND id=?", (int(user_id), int(event_id))).fetchone()
+            if row is None:
+                return None, False
+            current = preparation_row(row)
+            if current["version"] != expected:
+                return current, False
+            conn.execute("UPDATE np_personal_calendar_events SET location=?,route_url=? WHERE user_id=? AND id=?",
+                         (address, route, int(user_id), int(event_id)))
+            row = conn.execute("SELECT id,text,datetime_local,location,route_url FROM np_personal_calendar_events "
+                               "WHERE user_id=? AND id=?", (int(user_id), int(event_id))).fetchone()
+            return preparation_row(row), True
     finally:
         conn.close()

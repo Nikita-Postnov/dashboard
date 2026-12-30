@@ -255,7 +255,7 @@ def register(app, env):
                 env['_todos_container'](data, env['_ADMIN_USER_ID'])
             return env['_todos_container'](data, owner)
         extra = {}
-        if kind == 'todo' and record.get('plan_day'):
+        if kind == 'todo' and (record.get('plan_day') or link_to):
             import record_trash
             extra['next_todo_id'] = lambda ids: record_trash.next_todo_id(env['DB_PATH'], uid, ids)
         result = await asyncio.to_thread(record_attachments.create_json,

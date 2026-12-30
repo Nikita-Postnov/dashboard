@@ -1,6 +1,9 @@
 /* Related records, task planning and reviewable attachment text. */
 (function () {
   'use strict';
+  const prepStyle=document.createElement('style');prepStyle.textContent=
+    '.event-preparation-sheet .event-prep-section{padding:10px 0;display:grid;grid-template-columns:minmax(0,1fr);gap:8px}.event-preparation-sheet .event-prep-section input,.event-preparation-sheet .event-prep-section textarea{width:100%;min-width:0;box-sizing:border-box}.event-preparation-sheet .event-prep-section h3,.event-preparation-sheet .event-prep-section p{margin:2px 0;overflow-wrap:anywhere}.event-preparation-sheet .event-prep-section button{margin:2px 0;min-height:44px;white-space:normal;overflow-wrap:anywhere}.event-preparation-sheet .event-prep-linked{border-top:1px solid var(--border);padding:8px 0}.event-preparation-sheet .event-prep-linked button{margin:2px 4px 2px 0}';
+  document.head.appendChild(prepStyle);
   const R = window.NPRecords = {};
   const $ = id => document.getElementById(id);
   const LABELS = {note:'Заметка',todo:'Задача',reminder:'Напоминание',shared_item:'Пункт общего списка',colleague:'Коллега',calendar_event:'Событие календаря'};
@@ -503,7 +506,177 @@
   R.clearReminderLink=()=>{['rem-link-kind','rem-link-id','rem-link-key','rem-link-caption'].forEach(id=>{const node=$(id);if(node){if(id==='rem-link-caption')node.textContent='';else node.value='';}});};
   R.reminderLink=(prefix='rem')=> $(prefix+'-link-kind')?.value && $(prefix+'-link-id')?.value ? {type:$(prefix+'-link-kind').value,id:Number($(prefix+'-link-id').value),key:$(prefix+'-link-key').value}:null;
   R.setReminderLink=(prefix,link)=>{$(prefix+'-link-kind').value=link?.type || '';$(prefix+'-link-id').value=link?.id || '';$(prefix+'-link-key').value=link?.key || '';$(prefix+'-link-caption').textContent=link?'Связано: '+LABELS[link.type]+' №'+link.id:'';window.NPWorkspace?.snapshot($(prefix==='rem'?'modal-overlay':'rec-overlay'),true);};
+  // Linked files, tasks and reminders remain ordinary NPCore records. The
+  // preparation sheet is just an owner-scoped view, not another storage system.
+  R.eventDepartureTime = (when, minutes) => {
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(String(when)) ||
+        !Number.isInteger(minutes)||minutes<1||minutes>1440) return '';
+    const start=Date.parse(when+'+03:00');
+    return Number.isFinite(start)?local((start-minutes*60000)/1000):'';
+  };
+  R.eventPreparation = async function(id) {
+    if(!Number.isSafeInteger(id)||id<1)return;
+    const owner=()=>String(window.Telegram?.WebApp?.initDataUnsafe?.user?.id||'')+':'+String(window.NPCoreAndroidUid||'');
+    const who=owner(),box=sheet('🧳 Подготовка к событию');box.classList.add('event-preparation-sheet');
+    const endpoint='/api/calendar/events/'+id+'/preparation',status=document.createElement('p');
+    status.setAttribute('role','status');status.textContent='Загрузка…';box.append(status);
+    const live=()=>box.isConnected&&owner()===who;
+    let data,busy=false,routeVersion='',routeDirty=false;
+    const head=document.createElement('div'),location=document.createElement('input'),route=document.createElement('input');
+    location.placeholder='Адрес или название места';location.maxLength=500;location.setAttribute('aria-label','Адрес события');
+    route.placeholder='HTTPS-ссылка на маршрут (необязательно)';route.type='url';route.maxLength=2000;route.setAttribute('aria-label','Ссылка на маршрут');
+    const title=document.createElement('h3'),date=document.createElement('p');head.append(title,date);
+    const section=(name)=>{
+      const node=document.createElement('section'),heading=document.createElement('h3');heading.textContent=name;node.className='workspace-card event-prep-section';node.append(heading);box.append(node);return node;
+    };
+    box.append(head);
+    const venue=section('📍 Место и маршрут');
+    [location,route].forEach(field=>field.addEventListener('input',()=>{routeDirty=true;}));
+    const safeRoute=value=>{try{const u=new URL(String(value));return u.protocol==='https:'&&u.hostname&&!u.username&&!u.password?u.href:'';}catch(_){return '';}};
+    const openRoute=button('Открыть маршрут',()=>{
+      if(!live()||!data)return;
+      const saved=safeRoute(data.event.route_url);
+      const url=saved||(data.event.location?'https://yandex.ru/maps/?rtext=~'+encodeURIComponent(data.event.location)+'&rtt=auto':'');
+      if(!url){status.textContent='Сначала сохрани адрес или ссылку на маршрут.';return;}
+      if(window.Telegram?.WebApp?.openLink)window.Telegram.WebApp.openLink(url);else window.open(url,'_blank','noopener,noreferrer');
+    });
+    const guarded=async(action)=>{
+      if(busy||!live())return;
+      busy=true;status.textContent='Сохранение…';
+      const controls=[...box.querySelectorAll('button,input,textarea')].filter(n=>n!==box.querySelector('button'));
+      const previous=controls.map(n=>n.disabled);controls.forEach(n=>n.disabled=true);
+      try{await action();}
+      catch(error){if(live())status.textContent=error.message||'Не удалось выполнить действие';}
+      finally{busy=false;controls.forEach((n,i)=>{if(n.isConnected)n.disabled=previous[i];});}
+    };
+    const saveRoute=button('Сохранить маршрут',()=>guarded(async()=>{
+      if(route.value.trim()&&!safeRoute(route.value.trim()))throw Error('Ссылка должна начинаться с https://');
+      const result=await request(endpoint,{method:'PATCH',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({location:location.value,route_url:route.value,expected:routeVersion})});
+      if(!live())return;
+      data.event=result.event;routeDirty=false;paintEvent();status.textContent='Маршрут сохранён';
+    }));
+    venue.append(location,route,saveRoute,openRoute);
+    const tickets=section('🎟️ Билеты и документы'),files=document.createElement('input');files.type='file';files.multiple=true;
+    files.setAttribute('aria-label','Прикрепить билеты и документы');
+    const fileHint=document.createElement('p');fileHint.textContent='До 10 файлов, до 20 МБ каждый и 50 МБ всего. Файлы сохраняются как связанная заметка.';
+    const ticketRows=document.createElement('div');
+    tickets.append(files,fileHint,ticketRows);
+    const tasks=section('✅ Что подготовить'),taskInput=document.createElement('input');taskInput.placeholder='Новая задача';taskInput.maxLength=300;taskInput.setAttribute('aria-label','Новая задача к событию');
+    const progress=document.createElement('p'),taskRows=document.createElement('div');progress.setAttribute('aria-live','polite');tasks.append(progress,taskInput,taskRows);
+    const reminders=section('🔔 Когда выходить'),minutes=document.createElement('input');minutes.type='number';minutes.min='1';minutes.max='1440';minutes.step='1';minutes.value='60';
+    minutes.setAttribute('aria-label','За сколько минут выйти');
+    const preview=document.createElement('p'),reminderRows=document.createElement('div');preview.setAttribute('aria-live','polite');
+    const lead=document.createElement('label');lead.textContent='За сколько минут до события';lead.append(minutes);
+    const refreshDeparture=()=>{const when=R.eventDepartureTime(data?.event.datetime,Number(minutes.value));preview.textContent=when?'Напомнить: '+when.replace('T',' ')+' МСК':'Укажи от 1 до 1440 минут';return when;};
+    minutes.oninput=refreshDeparture;
+    const reminderHint=document.createElement('p');reminderHint.textContent='Уведомление придёт как обычное напоминание. При переносе события проверь его время отдельно.';
+    reminders.append(lead,preview,reminderHint,reminderRows);
+    const others=section('🔗 Другие связанные записи'),otherRows=document.createElement('div');others.append(otherRows);
+    const pending=document.createElement('p');pending.setAttribute('role','status');box.append(pending);
+    const linkExisting=button('Связать существующую запись',()=>{if(!busy&&live()&&(!routeDirty||confirm('Перейти к связям без сохранения изменений маршрута?')))pick('calendar_event',id);});
+    const reload=button('Обновить карточку',()=>{if(routeDirty&&!confirm('Обновить событие и сбросить несохранённые изменения маршрута?'))return;return guarded(async()=>{routeDirty=false;await load();if(live())status.textContent='';});});
+    const editEvent=button('Перейти к событию в календаре',()=>R.goto('calendar_event',id).catch(e=>notify(e.message)));
+    box.append(linkExisting,reload,editEvent);
+    function paintEvent(){
+      title.textContent=data.event.text;date.textContent=String(data.event.datetime).replace('T',' ')+' МСК';
+      if(!routeDirty){location.value=data.event.location||'';route.value=data.event.route_url||'';routeVersion=data.event.version;}
+      refreshDeparture();
+    }
+    function rowFor(item, parent, attachments=false){
+      const row=document.createElement('div');row.className='event-prep-linked';
+      const text=document.createElement('p');text.textContent=(item.type==='shared_item'?(item.list_title||'Общий список')+' → ':'')+
+        (item.text||'Вложения')+(item.datetime_local?' · '+item.datetime_local.replace('T',' ')+' МСК':'')+
+        (item.status==='paused'?' · на паузе':'');
+      row.append(text);
+      if(attachments&&Array.isArray(item.attachments)&&['note','todo','reminder'].includes(item.type)){
+        const holder=document.createElement('div'),base={note:'/api/notes',todo:'/api/todos',reminder:'/api/reminders'}[item.type];
+        if(typeof window._noteAttachPreview==='function')holder.innerHTML=window._noteAttachPreview(item,base,true);
+        else item.attachments.forEach(file=>{if(typeof file?.id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(file.id))holder.append(button(String(file.name||'Вложение'),()=>window.downloadAttach?.(base,item.id,file.id,file.name)));});
+        row.append(holder);
+      }
+      if(item.type==='todo')row.append(button(item.done?'Вернуть в работу':'✓ Выполнить',()=>guarded(async()=>{
+        await request('/api/todo_done/'+item.id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({done:!item.done})});
+        await load();if(live())status.textContent=item.done?'Задача снова активна':'Задача выполнена';
+      })));
+      row.append(button('Открыть',()=>R.goto(item.type,item.id).catch(e=>notify(e.message))),
+        button('Убрать связь',()=>guarded(async()=>{
+          await request('/api/records/calendar_event/'+id+'/links',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:item.type,id:item.id})});
+          R.summaryDrop();await load();if(live())status.textContent='Связь убрана. Сама запись сохранена.';
+        })));
+      parent.append(row);
+    }
+    async function renderItems(){
+      const items=Array.isArray(data.items)?data.items:[],tasksList=items.filter(x=>['todo','shared_item'].includes(x.type));
+      for(const rows of [ticketRows,taskRows,reminderRows,otherRows])rows.replaceChildren();
+      progress.textContent='Готово: '+tasksList.filter(x=>x.done).length+' из '+tasksList.length;
+      tasksList.forEach(item=>rowFor(item,taskRows));
+      items.filter(x=>x.type==='reminder').forEach(item=>rowFor(item,reminderRows));
+      const docs=items.filter(x=>['note','todo','reminder'].includes(x.type)&&Array.isArray(x.attachments)&&x.attachments.length);
+      docs.forEach(item=>rowFor(item,ticketRows,true));
+      items.filter(x=>!tasksList.includes(x)&&x.type!=='reminder'&&!docs.includes(x)).forEach(item=>rowFor(item,otherRows));
+      if(!docs.length)ticketRows.textContent='Билетов и документов пока нет';
+      if(!items.some(x=>x.type==='reminder'))reminderRows.textContent='Напоминаний пока нет';
+      if(!otherRows.childElementCount)otherRows.textContent='Других связанных записей пока нет';
+      const queue=await window.NPWorkspace?.operations?.().catch(()=>[])||[];
+      if(live()){
+        const n=queue.filter(x=>x.body?.link_to?.type==='calendar_event'&&x.body.link_to.id===id).length;
+        pending.textContent=n?'Связанные записи в очереди: '+n+'. Проверь «Мои черновики и очередь», если связь прервалась.':'';
+      }
+    }
+    async function load(){
+      const fresh=await request(endpoint,{cache:'no-store'});
+      if(!live())return;
+      data=fresh;paintEvent();await renderItems();
+    }
+    async function sourceKey(){
+      const result=await request('/api/records/calendar_event/'+id+'/prepare-link',{method:'POST'});
+      if(!live())throw Error('Карточка закрыта');
+      if(typeof result.key!=='string')throw Error('Связь не подтверждена');
+      return {type:'calendar_event',id,key:result.key};
+    }
+    async function create(kind,body,uploads=[]){
+      if(!live()||!window.NPWorkspace?.createEventRecord)throw Error('Открой MiniApp заново');
+      const link_to=await sourceKey();
+      const result=await window.NPWorkspace.createEventRecord(kind,{...body,link_to},uploads);
+      if(!live())return result;
+      R.summaryDrop();
+      if(result.queued){await renderItems();status.textContent='Сохранено на устройстве · ждёт отправки';}
+      else {
+        try{await load();if(live())status.textContent='Запись сохранена и связана с событием.';}
+        catch(_){if(live())status.textContent='Запись сохранена. Обнови карточку, чтобы увидеть её.';}
+      }
+      return result;
+    }
+    tickets.insertBefore(button('Прикрепить файлы',()=>guarded(async()=>{
+      const uploads=Array.from(files.files||[]);if(!uploads.length)throw Error('Выбери билет или документ');
+      if(!data)throw Error('Сначала загрузи событие');
+      const saved=await create('note',{text:'Билеты и документы: '+data.event.text,tags:[]},uploads);
+      if(saved?.ok&&live())files.value='';
+    })),ticketRows);
+    tasks.insertBefore(button('Добавить задачу',()=>guarded(async()=>{
+      const text=taskInput.value.trim();if(!text)throw Error('Напиши, что нужно подготовить');
+      const saved=await create('todo',{text,list:'default'});
+      if(saved?.ok&&live())taskInput.value='';
+    })),taskRows);
+    reminders.insertBefore(button('Создать напоминание о выходе',()=>guarded(async()=>{
+      if(!data)throw Error('Сначала загрузи событие');
+      const when=refreshDeparture();if(!when||Date.parse(when+'+03:00')<=Date.now())throw Error('Время выхода должно быть в будущем');
+      const fresh=await request(endpoint,{cache:'no-store'});
+      if(!live())return;
+      if(fresh.event.datetime!==data.event.datetime||fresh.event.text!==data.event.text){
+        data=fresh;paintEvent();await renderItems();throw Error('Событие изменилось. Проверь новое время выхода.');
+      }
+      const text='Выходить: '+data.event.text;
+      if(fresh.items.some(x=>x.type==='reminder'&&x.text===text&&x.datetime_local===when))throw Error('Такое напоминание уже связано с событием');
+      const queue=await window.NPWorkspace?.operations?.().catch(()=>[])||[];
+      if(queue.some(x=>x.body?.link_to?.type==='calendar_event'&&x.body.link_to.id===id&&x.body?.text===text&&x.body?.datetime===when))throw Error('Такое напоминание уже есть в очереди');
+      await create('reminder',{text,datetime:when});
+    })),reminderRows);
+    try{await load();if(live())status.textContent='';}catch(error){if(live())status.textContent=error.message;}
+  };
   R.open=async function(type,id) {
+    if(type==='calendar_event')return R.eventPreparation(id);
     R.summaryDrop();
     const box=sheet('Связанные записи'),message=document.createElement('p');message.textContent='Загрузка…';box.append(message);
     try {
