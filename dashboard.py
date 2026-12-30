@@ -11200,6 +11200,36 @@ async def api_calendar_update_preparation(event_id: int, body: dict, request: Re
     return JSONResponse({"ok": True, "event": event}, headers={"Cache-Control": "no-store"})
 
 
+@app.get("/api/calendar/plans/{plan_id}/preparation")
+async def api_calendar_plan_preparation(plan_id: int, request: Request):
+    uid = _shared_uid(request)
+    def read():
+        event = _record_features.plan_preparation(uid, plan_id)
+        return {"ok": True, "event": event, "items": _record_features.linked(uid, "todo", plan_id)}
+    return JSONResponse(await asyncio.to_thread(read), headers={"Cache-Control": "no-store"})
+
+
+@app.patch("/api/calendar/plans/{plan_id}/preparation")
+async def api_calendar_update_plan_preparation(plan_id: int, body: dict, request: Request):
+    import quick_notes
+    uid = _shared_uid(request)
+    try:
+        if set(body) != {"location", "route_url", "expected"}:
+            raise ValueError("Неверные данные маршрута")
+        event, saved = await asyncio.to_thread(_record_features.update_plan_preparation, uid, plan_id,
+            body["location"], body["route_url"], body["expected"])
+    except quick_notes.NoteConflict as error:
+        return JSONResponse({"ok": False, "error": str(error)}, status_code=409,
+                            headers={"Cache-Control": "no-store"})
+    except ValueError as error:
+        return JSONResponse({"ok": False, "error": str(error)}, status_code=422,
+                            headers={"Cache-Control": "no-store"})
+    if not saved:
+        return JSONResponse({"ok": False, "error": "План изменился. Обнови карточку перед сохранением",
+                             "event": event}, status_code=409, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"ok": True, "event": event}, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/calendar/{year}/{month}")
 async def api_calendar(year: int, month: int, request: Request):
     """События за месяц только для авторизованного пользователя."""

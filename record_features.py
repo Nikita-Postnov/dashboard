@@ -291,6 +291,52 @@ class Records:
             'created_at', 'edited_at', 'priority', 'deadline_at', 'datetime_local', 'next_run_utc_ts', 'attachments',
             'list_id', 'list_title', 'list_kind', 'plan_day', 'plan_time') if key in item}
 
+    @staticmethod
+    def plan_preparation_row(item):
+        try:
+            plan = task_fields.normalize({"plan_day": item.get("plan_day"), "plan_time": item.get("plan_time")}, partial=True)
+        except ValueError:
+            raise HTTPException(404, "План на день не найден") from None
+        details = item.get("preparation") if isinstance(item.get("preparation"), dict) else {}
+        day, clock = plan["plan_day"], plan["plan_time"]
+        result = {"id": item["id"], "text": item.get("text", ""), "day": day,
+                  "datetime": day + "T" + clock if clock else None,
+                  "location": details.get("location", ""), "route_url": details.get("route_url", ""),
+                  "attachments": [{k: a[k] for k in ("id", "name", "mime") if k in a}
+                                  for a in (item.get("attachments") or []) if isinstance(a, dict)]}
+        result["version"] = quick_notes.version({**result, "record_uid": item.get("record_uid"),
+                                                  "created_at": item.get("created_at")})
+        return result
+
+    def plan_preparation(self, uid, rid):
+        return self.plan_preparation_row(self.get(uid, "todo", rid))
+
+    def update_plan_preparation(self, uid, rid, location, route_url, expected):
+        from personal_calendar import validate_route
+        address, route = validate_route(location, route_url)
+        if not isinstance(expected, str) or not re.fullmatch(r"[a-f0-9]{64}", expected):
+            raise ValueError("Обнови карточку перед сохранением")
+        path = self.env["_TODOS_PATH"]
+        with quick_notes._locked(path):
+            raw, data = record_attachments._read(path, dict)
+            container = self.env["_todos_container"](data, uid) if uid == self.env["_ADMIN_USER_ID"] else data.get(str(uid), {})
+            values = [v for group in container.values() if isinstance(group, list) for v in group] if isinstance(container, dict) else []
+            found = [v for v in values if isinstance(v, dict) and v.get("id") == rid]
+            if not found:
+                raise HTTPException(404, "План на день не найден")
+            if len(found) != 1:
+                raise HTTPException(409, "У записей совпадают номера. Обнови список")
+            item = found[0]
+            current = self.plan_preparation_row(item)
+            if current["version"] != expected:
+                return current, False
+            if (address, route) != (current["location"], current["route_url"]):
+                item["preparation"] = {"location": address, "route_url": route}
+                if not item.get("record_uid"):
+                    item["record_uid"] = uuid.uuid4().hex
+                record_attachments._write(path, raw, data)
+            return self.plan_preparation_row(item), True
+
     def candidates(self, uid):
         return [self.public(item) for kind in LINK_KINDS for item in self.collection(uid, kind)]
 

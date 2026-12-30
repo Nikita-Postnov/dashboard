@@ -649,7 +649,7 @@
   // a note, task or reminder draft mounted behind the sheet.
   W.createEventRecord = async function(kind, body, uploads=[]) {
     if (!owned() || !['note','todo','reminder'].includes(kind) ||
-        body?.link_to?.type !== 'calendar_event' || !Number.isSafeInteger(body.link_to.id) ||
+        !['calendar_event','todo'].includes(body?.link_to?.type) || !Number.isSafeInteger(body.link_to.id) ||
         typeof body.link_to.key !== 'string') throw Error('Событие недоступно');
     if (!Array.isArray(uploads) || uploads.length>10 ||
         uploads.some(file=>!(file instanceof File)||!file.size||file.size>20*1024*1024) ||
