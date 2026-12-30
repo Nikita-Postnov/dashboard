@@ -2534,7 +2534,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 })();
 </script>
 <script src="/miniapp/workspace.js" defer></script>
-<script src="/miniapp/records.js?v=f31139c459382490" defer></script>
+<script src="/miniapp/records.js?v=4a99bb6b9c2678b7" defer></script>
 <script src="/miniapp/shared-images.js" defer></script>
 <script src="/miniapp/today-shared-widget.js" defer></script>
 <script src="/miniapp/calculator.js" defer></script>
@@ -2600,7 +2600,12 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 .sh-image-cell{display:flex;align-items:center;gap:4px}
 #npcore-miniapp body button.sh-image-preview{width:80px;height:60px;padding:0!important;overflow:hidden}
 .sh-image-preview img{display:block;width:100%;height:100%;object-fit:cover}
-#shared-image-sheet input[type=file]{max-width:100%;width:100%;box-sizing:border-box}
+#shared-image-sheet input[type=file],#shared-file-sheet input[type=file]{max-width:100%;width:100%;box-sizing:border-box}
+.sh-files{display:contents}
+#npcore-miniapp body .sh-file-add{display:inline-flex;align-items:center;min-height:36px;padding:6px 10px!important;font-size:12px!important}
+.sh-file-cell{display:flex;flex:1 1 100%;min-width:0;gap:6px;align-items:center}
+#npcore-miniapp body .sh-file-download{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;text-align:left;min-height:44px}
+.sh-file-size{font-size:11px;color:var(--hint);flex-shrink:0}
 /* Phone records: text first, actions below; preserve native compact density. */
 @media(max-width:600px){
  #npcore-miniapp :is(#shared-list,#shop-list) .shop-item,
@@ -2793,7 +2798,7 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #memes-feed-retry{font:inherit;cursor:pointer;border:1px solid var(--border);border-radius:9px;background:var(--secondary);color:var(--text);padding:10px 16px;min-height:40px}
 #memes-feed-retry[hidden]{display:none!important}
 </style>
-<!-- WORKSPACE-ASSETS:f31139c459382490351c4a007f0ca48bcf97f8db8f98ea98239360b6683d5724 -->
+<!-- WORKSPACE-ASSETS:4a99bb6b9c2678b7598d5c66e7b89e1efe2f05b43b5332d7d66fa5e43b3eb59c -->
 <style id="npcore-contrast-and-spell-20261028">
 /* Inputs use the active theme foreground so placeholders stay legible on light and dark backgrounds. */
 html#npcore-miniapp body input::placeholder,
@@ -3963,11 +3968,11 @@ html#npcore-miniapp body::-webkit-scrollbar-thumb {
   var config = {
     spell: {url:'/miniapp/spell.js?v=20261211-partial1',tab:'spell',label:'Правописание'},
     finance: {url:'/miniapp/finance.js?v=20261123-lazy1',tab:'expenses',label:'Финансы'},
-    reference: {url:'/miniapp/reference.js?v=f31139c459382490',tab:'help',label:'Команды и тестирование',exports:['help','qa']},
-    watch: {url:'/miniapp/watch.js?v=f31139c459382490',tab:'watch',label:'Слежение',exports:['watch']},
-    words: {url:'/miniapp/words.js?v=f31139c459382490',tab:'words',label:'Словарь',exports:['words']},
-    storage: {url:'/miniapp/storage-tools.js?v=f31139c459382490',tab:'storage',label:'Хранилище',exports:['storage']},
-    vault: {url:'/miniapp/vault-tools.js?v=f31139c459382490',tab:'vault',label:'Пароли',
+    reference: {url:'/miniapp/reference.js?v=4a99bb6b9c2678b7',tab:'help',label:'Команды и тестирование',exports:['help','qa']},
+    watch: {url:'/miniapp/watch.js?v=4a99bb6b9c2678b7',tab:'watch',label:'Слежение',exports:['watch']},
+    words: {url:'/miniapp/words.js?v=4a99bb6b9c2678b7',tab:'words',label:'Словарь',exports:['words']},
+    storage: {url:'/miniapp/storage-tools.js?v=4a99bb6b9c2678b7',tab:'storage',label:'Хранилище',exports:['storage']},
+    vault: {url:'/miniapp/vault-tools.js?v=4a99bb6b9c2678b7',tab:'vault',label:'Пароли',
       ready:function(){return typeof window._totp?.parse === 'function' && typeof window.vaultCodes === 'function';}}
   };
   function errorView(which, retry, target) {
@@ -7503,8 +7508,8 @@ function _shRenderList(box, d, people) {
       : '<div class="row"><span style="font-size:13px;color:var(--hint)">Нет доступных участников для приглашения</span>' +
         '<button onclick="shPickerClose()">Ок</button></div>') + '</div>';
   }
-  html += '<label for="sh-add-in">'+(d.kind==='todo'?'Что сделать':'Что купить')+' · несколько через запятую</label><div class="sh-add"><input id="sh-add-in" maxlength="600" placeholder="Пункт" onkeydown="if(event.key===\'Enter\')shAdd()"><button type="button" id="sh-add-photo" onclick="NPSharedImages.chooseNewPhoto()" aria-label="Прикрепить фото к новому пункту" title="Прикрепить фото">📎</button><button class="sh-add-submit" onclick="shAdd()" aria-label="Добавить">+</button></div>' +
-      '<div id="sh-new-photo-meta" aria-live="polite"><span id="sh-new-photo-status"></span><button type="button" id="sh-add-photo-clear" onclick="NPSharedImages.clearNewPhoto()" hidden>Убрать фото</button></div>';
+  html += '<label for="sh-add-in">'+(d.kind==='todo'?'Что сделать':'Что купить')+' · несколько через запятую</label><div class="sh-add"><input id="sh-add-in" maxlength="600" placeholder="Пункт" onkeydown="if(event.key===\'Enter\')shAdd()"><button type="button" id="sh-add-photo" onclick="NPSharedImages.chooseNewPhoto()" aria-label="Прикрепить фото или файл к новому пункту" title="Прикрепить вложение">📎</button><button class="sh-add-submit" onclick="shAdd()" aria-label="Добавить">+</button></div>' +
+      '<div id="sh-new-photo-meta" aria-live="polite"><span id="sh-new-photo-status"></span><button type="button" id="sh-add-photo-clear" onclick="NPSharedImages.clearNewPhoto()" hidden>Убрать вложение</button></div>';
   if(d.kind==='shop')html+='<div class="sh-add-quantity"><label for="sh-add-quantity">Количество каждого пункта</label><input id="sh-add-quantity" inputmode="decimal" value="1" maxlength="13" aria-label="Количество каждого пункта"><select id="sh-add-unit" aria-label="Единица измерения" onchange="shAddUnit()">'+shUnitOptions('шт')+'</select><input id="sh-add-unit-custom" maxlength="20" placeholder="Своя единица" aria-label="Своя единица измерения" hidden></div>';
   if(d.kind==='shop')html+='<button type="button" onclick="NPWorkspace.repeatPurchases('+d.id+')">↻ Повторить покупки</button>';
   html += '<div class="sh-filter" data-list-id="'+Number(d.id)+'"><input type="search" placeholder="Найти пункт" aria-label="Поиск по списку" oninput="shApplyFilters()"><select aria-label="Фильтр пунктов" onchange="shApplyFilters()"><option value="all">Все</option><option value="open">Невыполненные</option><option value="mine">Мои</option><option value="unassigned">Без ответственного</option></select><div class="sh-filter-result" role="status" hidden></div></div>';
@@ -7921,7 +7926,7 @@ var _shAddBusy=new Set();
 window.shAdd = async function () {
   var inp = document.getElementById('sh-add-in'),listId=_shOpen;
   var v = inp ? inp.value.trim() : '';
-  if (!v || !listId) { if (!v && window.NPSharedImages?.hasNewPhoto(listId)) toast('Для фотографии сначала введи название пункта'); return; }
+  if (!v || !listId) { if (!v && window.NPSharedImages?.hasNewPhoto(listId)) toast('Для вложения сначала введи название пункта'); return; }
   if(_shAddBusy.has(listId))return;
   if (window.NPSharedImages && !window.NPSharedImages.beforeCreate(listId,v)) return;
   var body={text:v},quantity=document.getElementById('sh-add-quantity'),unit=document.getElementById('sh-add-unit'),custom=document.getElementById('sh-add-unit-custom');
@@ -17865,6 +17870,7 @@ function _appBusy() {
   return !!document.getElementById('qr-sheet');
 }
 function _appHasDrafts() {
+  if (window.NPSharedImages?.hasPrepared?.()) return true;
   if (window.NPDayPlans?.hasDraft()) return true;
   var input = document.getElementById('qadd-in');
   if (input && String(input.value || '').trim()) return true;
@@ -17880,6 +17886,7 @@ function _appHasDrafts() {
   });
 }
 function _appUpdateInFlight() {
+  if (window.NPSharedImages?.isBusy?.()) return true;
   if (window.NPReceipts?.inFlight()) return true;
   if (window.NPWorkspace?.isWriting()) return true;
   if (window._qcSaving || window._qcAttachBusy || window._remAttachBusy || window._voiceBusy || window._vcBusy) return true;
@@ -22679,7 +22686,7 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
 })();
 </script>
-<script src="/miniapp/performance.js?v=f31139c459382490" defer></script>
+<script src="/miniapp/performance.js?v=4a99bb6b9c2678b7" defer></script>
 <script src="/miniapp/record-edit.js" defer></script>
 <script src="/miniapp/resilience.js" defer></script>
 <script src="/miniapp/overview.js?v=20261225-inbox" defer></script>

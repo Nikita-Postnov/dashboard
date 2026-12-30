@@ -603,7 +603,7 @@
   };
   function busy() {
     const a = document.activeElement;
-    return W.isWriting() || window.NPReceipts?.isBusy() || window._selMode || window.NPRecords?.isMutating() || !!(a && (['INPUT','TEXTAREA','SELECT'].includes(a.tagName) || a.isContentEditable)) || !!document.querySelector('#workspace-sheet,#records-sheet,#shared-template-sheet,#shared-templates-sheet,#colleague-import-sheet,#colleagues-sheet,#shared-group-sheet,#shared-quantity-sheet,#attach-lightbox') || ROOTS.some(id => id.endsWith('-overlay') || id === 'qadd-ov' || id === 'wd-ed-ov' ? visible($(id)) : false) || window._qcSaving || window._voiceBusy || window._qcAttachBusy || window._mediaRec?.state === 'recording' || window._qaRec?.state === 'recording';
+    return W.isWriting() || window.NPReceipts?.isBusy() || window._selMode || window.NPRecords?.isMutating() || !!(a && (['INPUT','TEXTAREA','SELECT'].includes(a.tagName) || a.isContentEditable)) || !!document.querySelector('#workspace-sheet,#records-sheet,#shared-template-sheet,#shared-templates-sheet,#colleague-import-sheet,#colleagues-sheet,#shared-group-sheet,#shared-quantity-sheet,#shared-file-sheet,#shared-image-sheet,#shared-image-replace-sheet,#attach-lightbox') || ROOTS.some(id => id.endsWith('-overlay') || id === 'qadd-ov' || id === 'wd-ed-ov' ? visible($(id)) : false) || window._qcSaving || window._voiceBusy || window._qcAttachBusy || window._mediaRec?.state === 'recording' || window._qaRec?.state === 'recording';
   }
   W.isRefreshing = () => refreshing;
   W.refreshFailed = () => { if (refreshing) { deferred = true; refreshSkipped = true; } };
