@@ -105,7 +105,7 @@ async function fixture({uid=507121583,db=new IDBFactory(),storage={},server=stat
         return json({ok:true});
       }
       if (!w.navigator.onLine && !server.reachable) throw Error('offline');
-      if(server.formTransport && opt.method && opt.method!=='GET' && /\/api\/(birthdays|subs|expenses|meters|words|countdowns)(?:\/|$)/.test(path))return server.formTransport(path,opt,json);
+      if(server.formTransport && opt.method && opt.method!=='GET' && /\/api\/(birthdays|subs|expenses|meters|words|countdowns|reminders)(?:\/|$)/.test(path))return server.formTransport(path,opt,json);
       if (path==='/api/workspace/update') {
         const envelope=JSON.parse(opt.body), item=server.notes.find(n=>envelope.path==='/api/notes/'+n.id);
         if(!item)return json({ok:false,error:'Record missing'},404);
@@ -3466,5 +3466,27 @@ test('birthday default title and date alone are not a record draft',async()=>{
    f.w.openBdayModal();f.type('bday-day','7');f.W.captureAll();
    assert.equal(f.W.drafts()['bday-overlay:new'],undefined);
    f.type('bday-name','ДР человека');assert.ok(f.W.drafts()['bday-overlay:new']);
+ }finally{await f.close();}
+});
+test('direct geo reminder creation and edit clear confirmed drafts only',async()=>{
+ const server=state(),f=await fixture({server});
+ let writes=[];
+ try{
+   f.w.openCreateModal();f.type('rem-text','Встреча в парке');
+   f.$('rem-datetime').value=new Date(Date.now()+3600000).toISOString().slice(0,16);
+   f.$('rem-geo-enabled').checked=true;f.$('rem-geo-enabled').dispatchEvent(new f.w.Event('change',{bubbles:true}));
+   f.type('rem-geo-coords','55.7, 37.6');f.type('rem-geo-name','Парк');
+   assert.ok(f.W.drafts()['modal-overlay:new']);
+   server.formTransport=(path,opt,json)=>{writes.push([path,opt.method,JSON.parse(opt.body)]);return json({ok:false,error:'Отказ'},422)};
+   await f.w.saveReminder();assert.ok(f.W.drafts()['modal-overlay:new']);
+   server.formTransport=(path,opt,json)=>{writes.push([path,opt.method,JSON.parse(opt.body)]);return json({ok:true,id:31})};
+   await f.w.saveReminder();assert.equal(f.W.drafts()['modal-overlay:new'],undefined);
+   assert.equal(writes.at(-1)[0],'/api/reminders');assert.equal(writes.at(-1)[2].geo_lat,55.7);
+   assert.equal((await f.W.operations()).length,0);
+   f.w.openEditModal({id:31,text:'Встреча в парке',datetime_local:new Date(Date.now()+3600000).toISOString().slice(0,16),geo_lat:55.7,geo_lon:37.6,geo_place_name:'Парк'});
+   f.type('rem-text','Новая встреча');assert.ok(f.W.drafts()['modal-overlay:31']);
+   await f.w.saveReminder();assert.equal(f.W.drafts()['modal-overlay:31'],undefined);
+   assert.equal(writes.at(-1)[0],'/api/reminders/31');assert.equal(writes.at(-1)[2].geo_lat,55.7);
+   assert.equal((await f.W.operations()).length,0);
  }finally{await f.close();}
 });

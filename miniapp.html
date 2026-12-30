@@ -15673,6 +15673,7 @@ async function saveReminder() {
   const controls=Array.from(document.querySelectorAll('#modal-overlay input,#modal-overlay textarea,#modal-overlay select,#modal-overlay button'));
   const previousDisabled=controls.map(control=>control.disabled);
   controls.forEach(control=>control.disabled=true);
+  const savedForm = window.NPWorkspace?.saveCheckpoint?.('modal-overlay');
   try {
     let res;
     if (editingRemId) {
@@ -15762,6 +15763,7 @@ async function saveReminder() {
       const receipt = {queued:!!j.queued || _queued2,queue_state:[j.queue_state,_queueState2].includes('review')?'review':[j.queue_state,_queueState2].includes('auth')?'auth':'waiting'};
       if (window.NPWorkspace?.noticeSaved) window.NPWorkspace.noticeSaved(receipt,message);
       else toast(receipt.queued?'Сохранено на устройстве · ждёт отправки':message);
+      await window.NPWorkspace?.acknowledgeSaved?.(savedForm);
       closeModal(true);
       loadReminders();
     } else {

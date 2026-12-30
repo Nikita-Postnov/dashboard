@@ -16,9 +16,14 @@ test('геонапоминание направляется прямо в API',(
 
   assert.match(branch,/nativeFetch\(input,options\)/);
   assert.doesNotMatch(branch,/enqueue\(/);
-  assert.match(branch,/clearDraft\(sourceContext\)/);
-  assert.match(branch,/root\._workspaceContext===sourceContext/);
-  assert.match(branch,/JSON\.stringify\(fields\(root\)\)===sourceFields/);
+  assert.match(branch,/response\.ok/);
+  assert.match(branch,/W\.acknowledgeSaved\(editCheckpoint\)/);
+  assert.match(source,/editCheckpoint=W\.saveCheckpoint\(root\.id\)/);
+  const ack=source.slice(source.indexOf('W.acknowledgeSaved ='),source.indexOf('W.fieldCheckpoint ='));
+  assert.match(ack,/root\._workspaceContext === id/);
+  assert.match(ack,/root\._workspaceGeneration === generation/);
+  assert.match(ack,/JSON\.stringify\(fields\(root\)\) === checkpoint\.fields/);
+  assert.match(ack,/clearDraft\(id\)/);
 });
 
 test('обычная очередь изменения записей сохранена',()=>{
