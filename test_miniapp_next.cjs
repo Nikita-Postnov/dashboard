@@ -375,9 +375,15 @@ function recentSearchPage(userId, sharedStorage) {
   });
   const w = dom.window, doc = w.document, links = [];
   if (sharedStorage) Object.defineProperty(w, 'localStorage', {value:sharedStorage});
+  const launches = [];
   w.Telegram = {WebApp:{initDataUnsafe:{user:{id:userId}}, openLink:url=>links.push(url)}};
+  w.fetch = async (url, options) => { launches.push({url,options}); return {ok:true}; };
+  // jsdom cannot navigate; keep real launch code and intercept only its final navigation.
+  w.__runnerNavigate = url => links.push(new URL(url,w.location.href).href);
+  w.alert = () => {};
   w.eval(html.slice(html.indexOf('const _CACHE_UID ='), html.indexOf('function _cacheSet(')));
-  w.eval(html.slice(html.indexOf('function openGame()'), html.indexOf('// Common copy and note formatting helpers must remain eager.')));
+  w.eval(html.slice(html.indexOf('let runnerLaunchInFlight ='), html.indexOf('// Common copy and note formatting helpers must remain eager.'))
+    .replace("window.location.assign('/')","window.__runnerNavigate('/')"));
   w.showTab = id => {
     doc.body.dataset.npView = id;
     w.NPMiniappNext.onTab(id);
@@ -388,7 +394,7 @@ function recentSearchPage(userId, sharedStorage) {
   api.openSearch(); // Exercise search only after an explicit opening.
   const find = selector => doc.querySelector(selector);
   return {
-    w, api, links, find,
+    w, api, links, launches, find,
     tab: id => find('.tabs > [data-tab="' + id + '"]'),
     suggestion: id => find('#np-next-tabs [data-np-nav-tab="' + id + '"]'),
     suggestions: () => Array.from(doc.querySelectorAll('#np-next-tabs [data-np-nav-tab]'), b=>b.dataset.npNavTab),
@@ -448,16 +454,19 @@ test('recent sections persist per account, omit unavailable tabs and keep the la
   } finally { other?.w.close(); reopened?.w.close(); f.w.close(); }
 });
 
-test('recent game uses its native link, including when persistent storage is unavailable', () => {
+test('recent game uses signed same-origin launch, including when persistent storage is unavailable', async () => {
   const denied = {getItem(){throw Error('Storage disabled');}, setItem(){throw Error('Storage disabled');}};
   const f = recentSearchPage(101, denied);
   try {
     f.tab('calendar').click();
     f.tab('game').click();
+    await new Promise(resolve=>setImmediate(resolve));
     f.w.showTab('calendar'); // Refresh the underlying view after returning from the game.
     f.api.openSearch();
     assert.deepEqual(f.suggestions(), ['game','calendar']);
     f.suggestion('game').querySelector('span:last-child').click();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(f.launches.map(x=>[x.url,x.options.method]), [['/api/nprunner/v2/session','POST'],['/api/nprunner/v2/session','POST']]);
     assert.deepEqual(f.links, ['https://miniapp.test/','https://miniapp.test/']);
     assert.equal(f.find('#np-next-panel').hidden, true);
     f.w.Telegram.WebApp.initDataUnsafe.user.id = 102;

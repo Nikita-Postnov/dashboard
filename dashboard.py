@@ -111,7 +111,7 @@ async def _admin_gate(request, call_next):
                       "/api/nprunner/", "/api/demo/shop")      # WATCHDEMO v1: тестовый товар
     needs_auth = (
         path.startswith("/api/") or path.startswith("/restart/")
-    ) and not path.startswith(_OPEN_PREFIXES) and path != "/api/memes/intro-image"
+    ) and (path == "/api/nprunner/v2/session" or not path.startswith(_OPEN_PREFIXES)) and path != "/api/memes/intro-image"
     if needs_auth:
         init_data = request.headers.get("X-Telegram-Init-Data", "")
         uid = _verify_init_data(init_data)
@@ -8908,108 +8908,32 @@ async def sync_delete_note(note_uuid: str):
 
 
 
-# ── NP Runner Achievements API ────────────────────────────
-import time as _time2
-
-_ACHIEVEMENTS_PATH = "/root/telegram_bot/Data/nprunner_achievements.json"
-
-_NPR_STATE_PATH = "/root/telegram_bot/Data/nprunner_state.json"
+# ── NP Runner signed launch and private progress ─────────────────
+import nprunner_api
 
 
-def _npr_merge(old: dict, new: dict) -> dict:
-    """Числа — максимум, наборы — объединение. Так прогресс не теряется
-    ни при игре оффлайн, ни при игре с двух устройств."""
-    out = dict(old or {})
-    for k in ("best", "wallet"):
-        out[k] = max(int(out.get(k) or 0), int(new.get(k) or 0))
-    # owned: {id: true}
-    owned = dict(out.get("owned") or {})
-    owned.update({k: v for k, v in (new.get("owned") or {}).items() if v})
-    out["owned"] = owned
-    # upgrades/consumables: {id: level} — берём больший уровень
-    for key in ("upgrades", "consumables"):
-        cur = dict(out.get(key) or {})
-        for k, v in (new.get(key) or {}).items():
-            try:
-                cur[k] = max(int(cur.get(k) or 0), int(v or 0))
-            except Exception:
-                cur[k] = v
-        out[key] = cur
-    # modeRecords: {mode: score}
-    mr = dict(out.get("modeRecords") or {})
-    for k, v in (new.get("modeRecords") or {}).items():
-        try:
-            mr[k] = max(int(mr.get(k) or 0), int(v or 0))
-        except Exception:
-            pass
-    out["modeRecords"] = mr
-    ach = dict(out.get("achievements") or {})
-    for k, v in (new.get("achievements") or {}).items():
-        if v:
-            ach[k] = True
-    out["achievements"] = ach
-    for k in ("selected", "selectedMode"):
-        if new.get(k):
-            out[k] = new[k]
-    out["updated"] = int(time.time())
-    return out
+def _runner_verified_launch(request):
+    """No client-provided player IDs, URL credentials, or implicit owner."""
+    uid = getattr(request.state, "uid", None)
+    if type(uid) is not int or not _gate_uid_ok(uid):
+        return None
+    if getattr(request.state, "android_full", False) is True:
+        return uid
+    tg = request.headers.get("X-Telegram-Init-Data", "")
+    if tg and _verify_init_data(tg) == uid:
+        return uid
+    vk = request.headers.get("X-VK-Params", "")
+    if vk and uid == _ADMIN_USER_ID and _verify_vk_sign(vk) == _VK_ADMIN_ID:
+        return uid
+    return None
 
 
-@app.get("/api/nprunner/state/{player_id}")
-async def npr_state_get(player_id: str):
-    data = _read_json(_NPR_STATE_PATH)
-    if not isinstance(data, dict):
-        data = {}
-    return data.get(player_id, {})
-
-
-@app.post("/api/nprunner/state/{player_id}")
-async def npr_state_post(player_id: str, request: Request):
-    incoming = await request.json()
-    data = _read_json(_NPR_STATE_PATH)
-    if not isinstance(data, dict):
-        data = {}
-    data[player_id] = _npr_merge(data.get(player_id) or {}, incoming or {})
-    _write_json(_NPR_STATE_PATH, data)
-    return {"ok": True, "state": data[player_id]}
-
-
-@app.get("/api/achievements/{player_id}")
-async def get_achievements(player_id: str):
-    data = _read_json(_ACHIEVEMENTS_PATH)
-    if not isinstance(data, dict):
-        data = {}
-    return data.get(player_id, {"score": 0, "coins": 0, "achievements": [], "games": 0})
-
-@app.post("/api/achievements/{player_id}")
-async def save_achievements(player_id: str, request: Request):
-    incoming = await request.json()
-    data = _read_json(_ACHIEVEMENTS_PATH)
-    if not isinstance(data, dict):
-        data = {}
-    existing = data.get(player_id, {"score": 0, "coins": 0, "achievements": [], "games": 0})
-    # Update best score
-    existing["score"] = max(existing.get("score", 0), incoming.get("score", 0))
-    existing["coins"] = max(existing.get("coins", 0), incoming.get("coins", 0))
-    existing["games"] = existing.get("games", 0) + 1
-    existing["last_played"] = int(_time2.time())
-    # Merge achievements
-    old_achs = set(existing.get("achievements", []))
-    new_achs = set(incoming.get("achievements", []))
-    existing["achievements"] = sorted(old_achs | new_achs)
-    data[player_id] = existing
-    _write_json(_ACHIEVEMENTS_PATH, data)
-    return {"ok": True, "total_achievements": len(existing["achievements"])}
-
-@app.get("/api/leaderboard")
-async def get_leaderboard():
-    data = _read_json(_ACHIEVEMENTS_PATH)
-    if not isinstance(data, dict):
-        return []
-    board = [{"id": k, "score": v.get("score",0), "coins": v.get("coins",0), "games": v.get("games",0)}
-             for k, v in data.items()]
-    board.sort(key=lambda x: x["score"], reverse=True)
-    return board[:20]
+app.include_router(nprunner_api.router(
+    nprunner_api.Store("/root/telegram_bot/Data/nprunner_v2.sqlite3",
+                       "/root/telegram_bot/Data/nprunner_state.json",
+                       "/root/telegram_bot/Data/nprunner_achievements.json"),
+    _runner_verified_launch,
+))
 
 
 @app.get("/api/prometheus")
