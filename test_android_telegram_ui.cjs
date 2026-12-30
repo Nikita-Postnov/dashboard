@@ -15,6 +15,8 @@ function setup(owner=true,attachments=[],options={}){
   let revision='a'.repeat(32),watchPending=null,failOnce=!!options.failOnce,failUploadOnce=!!options.failUploadOnce;const receipts=new Set();
   function updateRevision(){revision=revision==='a'.repeat(32)?'b'.repeat(32):'a'.repeat(32);if(watchPending){const resolve=watchPending;watchPending=null;resolve({revision});}}
   let listUnread=options.initialUnread??(options.listRead?3:1),listLastId=options.listRead?250:10,manualUnread=false;
+  let forumUnread=options.forumUnread??2;
+  const forumTopics=options.forumRows||[{id:1,title:'Общее',unread:0,last_id:31},{id:10,title:'Задачи',unread:2,last_id:12},{id:20,title:'Документы',unread:1,last_id:21}];
   const savedDrafts={},archived=new Set();let selected=[], messages=[{id:10,text:'<img src=x onerror=alert(1)>',out:false,date:'2026-12-11T12:00:00Z',sender_id:'11',media:false},...attachments];
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
@@ -45,11 +47,11 @@ function setup(owner=true,attachments=[],options={}){
     if(req.op==='drafts')data={drafts:savedDrafts};
     if(req.op==='save_draft'){if(req.text)savedDrafts[req.peer]=req.text;else delete savedDrafts[req.peer];}
     if(req.op==='catalog')data={...(Object.hasOwn(options,'selfPresence')?{owner:options.selfOwner??42,self_presence:options.selfPresence}:{}),dialogs:[{peer_id:'42',title:'Избранное',unread:0,is_saved:true},{peer_id:'11',title:'Test chat',unread:listUnread,...(manualUnread?{unread_mark:true}:{}),last_id:options.listRead?listLastId:Math.max(...messages.map(m=>m.id)),...(selected.some(x=>x.peer_id==='11')?{avatar_key:'123',...(options.presence?{presence:options.presence}: {})}:{})},{peer_id:'12',title:'Other chat',unread:0}]};
-    if(req.op==='catalog'&&options.forum)data.dialogs.push({peer_id:'-1000000000100',title:'Рабочая группа',unread:2,last_id:12,...(selected.some(x=>x.peer_id==='-1000000000100')?{forum:true,last_topic_id:10,kind:'group'}:{})});
+    if(req.op==='catalog'&&options.forum)data.dialogs.push({peer_id:'-1000000000100',title:'Рабочая группа',unread:forumUnread,last_id:12,...(selected.some(x=>x.peer_id==='-1000000000100')?{forum:true,last_topic_id:10,kind:'group'}:{})});
     if(req.op==='forum'){
       assert.equal(req.peer,'-1000000000100');
-      const topics=[{id:1,title:'Общее',unread:0,last_id:31},{id:10,title:'Задачи',unread:2,last_id:12},{id:20,title:'Документы',unread:1,last_id:21}];
-      if(req.action==='list')data={topics,cursor:null,manage:true};
+      const topics=forumTopics;
+      if(req.action==='list')data={topics,cursor:null,manage:true,group_unread:forumUnread};
       else if(req.action==='resolve'){
         if(req.topic_id!==10||req.message_id!==12)return {ok:false,status:403};
         data={topic:topics[1],manage:true};
@@ -58,6 +60,7 @@ function setup(owner=true,attachments=[],options={}){
         data={topic,messages:[{id:topic.last_id,text:'Текст '+topic.title,out:false,date:null}],next_offset:0};
       }else if(req.action==='send'){assert.ok(/^[0-9a-f]{32}$/.test(req.request_id));data={ok:true};}
       else if(req.action==='read'){assert.equal(req.confirm,true);data={ok:true};}
+      else if(req.action==='read_all'){assert.equal(req.confirm,true);if(privacy.read_lock)return {ok:false,status:403};if(options.forumPartial)data={ok:false,partial:true,read_topics:0,failed_topics:1};else{forumUnread=0;topics.forEach(t=>{t.unread=0;t.unread_unknown=false;});data={ok:true,partial:false,read_topics:2,failed_topics:0};}}
       else data={ok:true};
     }
     if(req.op==='add')selected.push({peer_id:req.peer,notifications:true});
@@ -1665,6 +1668,47 @@ test('forum notification resolves exact topic and message; read requires explici
       assert.ok(!calls.some(x=>x.op==='read'));
       w.NPCoreAndroidUid=99;
       assert.equal(w.NPCoreTelegramOpenTopic({peer:'-1000000000100',topic:10,message:12},'open'),false);
+    }finally{dom.window.close();}
+  }
+});
+test('forum topic unread badges reflect exact server counts and group read uses explicit forum operation in both editions',async()=>{
+  for(const userChats of [false,true]){
+    const ctx=setup(true,[],{userChats,linkState:'connected',forum:true,forumUnread:3});
+    const {dom,w,press,calls,find}=ctx;
+    try{
+      await addForum(ctx);await press('Рабочая группа · 3 непрочитанных');
+      assert.equal(find('Задачи · 2 непрочитанных').querySelector('.nt-unread').textContent,'2');
+      assert.equal(find('Документы · 1 непрочитанных').querySelector('.nt-unread').textContent,'1');
+      assert.equal(find('Общее').querySelector('.nt-unread'),null);
+      assert.ok(!calls.some(x=>x.action==='read_all'||x.action==='read'));
+      await press('Назад');
+      const group=find('Рабочая группа · 3 непрочитанных');
+      group.dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+      w.confirm=()=>false;await press('Пометить как прочитанное');assert.ok(!calls.some(x=>x.action==='read_all'));
+      group.dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+      w.confirm=()=>true;await press('Пометить как прочитанное');
+      assert.deepEqual(calls.filter(x=>x.action==='read_all'),[{op:'forum',peer:'-1000000000100',action:'read_all',confirm:true}]);
+      assert.equal(find('Рабочая группа · 0 непрочитанных').querySelector('.nt-unread'),null);
+      assert.ok(!calls.some(x=>x.op==='read'));
+      await press('Рабочая группа · 0 непрочитанных');assert.equal(w.document.querySelectorAll('.nt-topic-row .nt-unread').length,0);
+    }finally{dom.window.close();}
+  }
+});
+test('forum read all respects read lock, reports partial failure and shows unknown unread without a fabricated count',async()=>{
+  for(const locked of [false,true]){
+    const ctx=setup(true,[],{forum:true,forumUnread:3,forumPartial:true,privacy:{read_lock:locked},forumRows:[
+      {id:1,title:'Общее',unread:0,last_id:31},
+      {id:10,title:'Задачи',unread:0,unread_unknown:true,last_id:12},
+      {id:20,title:'Документы',unread:1,last_id:21}]});
+    const {dom,w,press,calls,find}=ctx;
+    try{
+      await addForum(ctx);await press('Рабочая группа · 3 непрочитанных');
+      assert.equal(find('Задачи · есть непрочитанные').querySelector('.nt-unread').textContent,'•');
+      assert.match(w.document.querySelector('.nt-status').textContent,/3 непрочитанных/);
+      await press('Прочитать все темы');
+      if(locked){assert.ok(!calls.some(x=>x.action==='read_all'));}
+      else{assert.equal(calls.filter(x=>x.action==='read_all').length,1);assert.match(w.document.querySelector('.nt-status').textContent,/Не все темы подтверждены/);}
+      assert.equal(find('Документы · 1 непрочитанных').querySelector('.nt-unread').textContent,'1');
     }finally{dom.window.close();}
   }
 });

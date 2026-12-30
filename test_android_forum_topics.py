@@ -21,6 +21,7 @@ def topic(mid, closed=False):
     row.id = mid
     row.title = "Общее" if mid == 1 else "Тема " + str(mid)
     row.unread_count = 2
+    row.read_inbox_max_id = 0
     row.top_message = {1: 31, 10: 12, 20: 21}[mid]
     row.closed = closed
     row.hidden = False
@@ -66,7 +67,11 @@ class Client:
         if name == "SearchRequest":
             assert request.top_msg_id in self.topics
             return NS(messages=list(self.rows.values()))
-        if name in ("ReadDiscussionRequest","UpdateNotifySettingsRequest"):
+        if name == "ReadDiscussionRequest":
+            self.topics[request.msg_id].unread_count = 0
+            self.topics[request.msg_id].read_inbox_max_id = request.read_max_id
+            return True
+        if name in ("UpdateNotifySettingsRequest","ReadHistoryRequest","MarkDialogUnreadRequest"):
             return True
         return NS()
 
@@ -181,4 +186,116 @@ def test_forum_user_gateway_and_topic_validation(tmp_path):
         with pytest.raises(HTTPException) as exc:
             await execute(43,{"op":"forum","peer":PEER,"action":"list"},b,path)
         assert exc.value.status_code==403
+    asyncio.run(run())
+
+
+def test_forum_unread_refresh_exact_counts_and_unknown_indicator(tmp_path):
+    async def run():
+        path = tmp_path / "scope"
+        access.Selection(42,42,path).add(PEER,{PEER})
+        c = Client()
+        b = bridge.Bridge(c,path)
+        for t in c.topics.values():
+            t.unread_count = 0
+            t.read_inbox_max_id = t.top_message
+        c.topics[10].read_inbox_max_id = 11
+        original = c.__class__.__call__
+        class FreshClient(Client):
+            async def __call__(self, request):
+                result = await original(self, request)
+                if type(request).__name__ == "GetForumTopicsByIDRequest":
+                    self.topics[20].unread_count = 2
+                return result
+        c.__class__ = FreshClient
+        result = await b.dispatch({"owner":42,"op":"forum","peer":PEER,"action":"list"})
+        rows = {r["id"]:r for r in result["topics"]}
+        assert result["group_unread"] == 3
+        assert rows[20]["unread"] == 2
+        assert rows[10]["unread"] == 0 and rows[10]["unread_unknown"] is True
+        assert rows[1]["unread"] == 0 and not rows[1].get("unread_unknown")
+        assert any(n=="GetForumTopicsByIDRequest" for n,_ in c.calls)
+        assert not any(n in ("ReadHistoryRequest","ReadDiscussionRequest") for n,_ in c.calls)
+    asyncio.run(run())
+
+
+def test_read_all_requires_confirmation_and_read_lock_and_reads_only_selected_forum(tmp_path):
+    async def run():
+        path = tmp_path / "scope"
+        store = access.Selection(42,42,path)
+        store.add(PEER,{PEER,OTHER})
+        c = Client()
+        b = bridge.Bridge(c,path)
+        request = {"owner":42,"op":"forum","peer":PEER,"action":"read_all"}
+        with pytest.raises(ValueError):
+            await b.dispatch(request)
+        store.set_privacy(True,False,"hidden")
+        with pytest.raises(bridge.Denied):
+            await b.dispatch({**request,"confirm":True})
+        store.set_privacy(False,False,"hidden")
+        with pytest.raises(bridge.Denied):
+            await b.dispatch({**request,"peer":OTHER,"confirm":True})
+        c.topics[1].hidden=True
+        c.topics[20].closed=True
+        result = await execute(42,{"op":"forum","peer":PEER,"action":"read_all","confirm":True},b,path)
+        assert result == {"ok":True,"partial":False,"read_topics":3,"failed_topics":0}
+        reads = [r for n,r in c.calls if n=="ReadDiscussionRequest"]
+        assert [(r.msg_id,r.read_max_id) for r in reads] == [(1,31),(10,12),(20,21)]
+        assert all(r.peer==c.entity for r in reads)
+        group = [r for n,r in c.calls if n=="ReadHistoryRequest"]
+        assert len(group)==1 and group[0].max_id==31
+        assert all(t.unread_count==0 for t in c.topics.values())
+    asyncio.run(run())
+
+
+def test_read_all_incomplete_page_and_partial_telegram_failure(tmp_path):
+    async def run():
+        path = tmp_path / "scope"
+        access.Selection(42,42,path).add(PEER,{PEER})
+        class PartialClient(Client):
+            incomplete = True
+            async def __call__(self, request):
+                if type(request).__name__=="GetForumTopicsRequest" and self.incomplete:
+                    return NS(topics=list(self.topics.values()),messages=[],count=100,order_by_create_date=False)
+                if type(request).__name__=="ReadDiscussionRequest" and request.msg_id==20:
+                    self.calls.append(("ReadDiscussionRequest",request))
+                    return False
+                return await super().__call__(request)
+        c=PartialClient()
+        b=bridge.Bridge(c,path)
+        req={"owner":42,"op":"forum","peer":PEER,"action":"read_all","confirm":True}
+        r=await b.dispatch(req)
+        assert not r["ok"] and r["partial"] and r["read_topics"]==0
+        assert not any(n in ("ReadDiscussionRequest","ReadHistoryRequest") for n,_ in c.calls)
+        c.incomplete=False
+        r=await b.dispatch(req)
+        assert not r["ok"] and r["partial"] and r["failed_topics"]==1
+    asyncio.run(run())
+
+
+def test_view_as_messages_reconciles_exact_group_unread_without_guessing(tmp_path):
+    async def run():
+        path=tmp_path/"scope"
+        access.Selection(42,42,path).add(PEER,{PEER})
+        class ViewClient(Client):
+            async def iter_dialogs(self, **kwargs):
+                yield NS(id=int(PEER),name="Forum",unread_count=3,input_entity=self.entity,
+                         entity=self.profile,message=self.rows[31],
+                         dialog=NS(view_forum_as_messages=True,read_inbox_max_id=10))
+            async def get_messages(self, entity, **kwargs):
+                if "min_id" in kwargs:
+                    assert kwargs=={"min_id":10,"limit":201}
+                    return [self.rows[n] for n in (11,12,21,99)]
+                return await super().get_messages(entity, **kwargs)
+        c=ViewClient()
+        for t in c.topics.values():
+            t.unread_count=0
+            t.read_inbox_max_id=t.top_message
+        b=bridge.Bridge(c,path)
+        r=await b.dispatch({"owner":42,"op":"forum","peer":PEER,"action":"list"})
+        assert {t["id"]:t["unread"] for t in r["topics"]}=={1:0,10:2,20:1}
+        # If Telegram's aggregate cannot be reconciled exactly, retain zero;
+        # never attach the missing message to a guessed topic.
+        c.rows[21].out=True
+        r=await b.dispatch({"owner":42,"op":"forum","peer":PEER,"action":"list"})
+        assert {t["id"]:t["unread"] for t in r["topics"]}=={1:0,10:0,20:0}
     asyncio.run(run())
