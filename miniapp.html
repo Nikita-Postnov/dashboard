@@ -708,7 +708,12 @@ html.npcore-android-compact #checks-list input { min-width:0; }
 .today-card .text { flex: 1; min-width: 0; font-size: 14px; line-height: 1.4; word-break: break-word; overflow-wrap: anywhere; white-space: pre-line; }
 .today-card.bday { cursor: default; }
 .today-pinned-note { border-left:3px solid var(--link); min-width:0;cursor:default; }
-.today-pinned-open { flex:1;min-width:0;cursor:pointer; }
+.today-pinned-content { flex:1;min-width:0; }
+.today-pinned-open { min-width:0;cursor:pointer; }
+.today-pinned-content .note-att-item{margin:0;min-width:0;max-width:100%}
+.today-pinned-content .note-att-row{margin:6px 0 0;gap:6px;min-width:0}
+.today-pinned-content .note-att-item a{max-width:100%;overflow-wrap:anywhere;white-space:normal;box-sizing:border-box}
+.today-pinned-content .note-att-thumb{width:60px;height:60px;max-width:100%;object-fit:cover}
 .today-pinned-note .today-pin-action { min-width:44px;min-height:44px;width:44px;flex-shrink:0;display:grid;place-items:center; }
 .today-pinned-note .today-pin-action:disabled { opacity:.5;cursor:wait; }
 .today-pinned-note .today-pin-meta { font-size:12px;color:var(--hint);line-height:1.4;overflow-wrap:anywhere; }
@@ -12674,10 +12679,10 @@ window.todayEditTodo = async function(id, deadlineOnly=false) {
   } catch(e) { if (owner === _todayIdentity()) toast('Не удалось открыть задачу'); }
 };
 
-function _todayCardBody(txt, extra, metadata, attachments, status) {
+function _todayCardBody(txt, extra, metadata, attachments, status, formatted) {
   var long = txt.length > 100 || txt.split('\n').length > 2;
   return '<div style="flex:1;min-width:0;">' + (status || '') +
-    '<div class="text' + (long ? ' clamp' : '') + '">' + (extra || '') + _todayText(txt) + '</div>' +
+    '<div class="text' + (long ? ' clamp' : '') + '">' + (extra || '') + (typeof formatted === 'string' ? formatted : _todayText(txt)) + '</div>' +
     (long ? '<button class="today-more" onclick="event.stopPropagation();todayMore(this)">ещё</button>' : '') +
     (metadata || '') + (attachments || '') + '</div>';
 }
@@ -12722,8 +12727,10 @@ function _renderToday(d) {
     for(const n of pins){
       const text=String(n.text||'').trim()||'Заметка с вложениями';
       const count=Number.isSafeInteger(n.attachment_count)&&n.attachment_count>0?n.attachment_count:0;
-      html+='<div class="today-card today-pinned-note" data-today-note-id="'+n.id+'"><div class="today-pinned-open" role="button" tabindex="0" onclick="todayOpenPinnedNote('+n.id+')" onkeydown="if(event.target===this&&(event.key===\'Enter\'||event.key===\' \')){event.preventDefault();this.click()}">'+
-        _todayCardBody(text,'',count?'<div class="today-pin-meta">📎 Вложения: '+count+'</div>':'','')+'</div>'+
+      const formatted=_mdHtml(escHtml(text));
+      const previews=_noteAttachPreview(n,'/api/notes',true);
+      html+='<div class="today-card today-pinned-note" data-today-note-id="'+n.id+'"><div class="today-pinned-content"><div class="today-pinned-open" role="button" tabindex="0" onclick="todayOpenPinnedNote('+n.id+')" onkeydown="if(event.target===this&&(event.key===\'Enter\'||event.key===\' \')){event.preventDefault();this.click()}">'+
+        _todayCardBody(text,'',count?'<div class="today-pin-meta">📎 Вложения: '+count+'</div>':'','','',formatted)+'</div>'+previews+'</div>'+
         '<button type="button" class="today-pin-action today-act" title="Открепить от Сегодня" aria-label="Открепить от Сегодня" onclick="event.stopPropagation();togglePin('+n.id+',false,this)">📌</button></div>';
     }
     html+='</div>';
@@ -17180,23 +17187,29 @@ const _ICONS = {
 };
 function _icon(name) { return '<svg viewBox="0 0 24 24">' + (_ICONS[name] || '') + '</svg>'; }
 
-function _noteAttachPreview(n, apiBase) {
+function _noteAttachPreview(n, apiBase, compact) {
   var base = apiBase || '/api/notes';
-  var atts = (n && n.attachments) || [];
+  var atts = (n && Array.isArray(n.attachments) ? n.attachments : []).filter(function(a){
+    return a && typeof a.id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(a.id);
+  });
   if(n)window._registerAttachGallery?.(base,n.id,atts);
   if (!atts.length) return '';
   var chips = atts.map(function(a) {
-    var isImg = (a.mime || '').indexOf('image') === 0;
-    var _u = (typeof window._attachUrl === 'function') ? window._attachUrl(base, n.id, a.id) : (base + '/' + n.id + '/attach/' + a.id);
-    var _nm2 = (a.name || 'file').replace(/'/g, "\\'");
-    var _dl = 'event.stopPropagation();event.preventDefault();downloadAttach(\'' + base + '\',' + n.id + ',\'' + a.id + '\',\'' + escHtml(_nm2) + '\')';
+    var name=String(a.name || 'file'), mime=String(a.mime || '');
+    var isImg = mime.toLowerCase().indexOf('image/') === 0 || (compact && /\.(?:avif|bmp|gif|jpe?g|png|webp|heic|heif|svg)$/i.test(name));
+    var url = (typeof window._attachUrl === 'function') ? window._attachUrl(base, n.id, a.id) : (base + '/' + n.id + '/attach/' + a.id);
+    // Encode JS string arguments first, then the entire HTML attribute.
+    var dl = 'event.stopPropagation();event.preventDefault();downloadAttach('+
+      [base,n.id,a.id,name].map(x=>JSON.stringify(x)).join(',')+')';
+    var action=escHtml(dl), ocr=compact?'':(window.NPRecords?.ocrButton(base,n.id,a) || '');
     if (isImg) {
-      return '<span class="note-att-item"><a href="#" onclick="' + _dl + '">' +
-        '<img src="' + _u + '" class="note-att-thumb" alt=""></a>' + (window.NPRecords?.ocrButton(base,n.id,a) || '') + '</span>';
+      return '<span class="note-att-item"><a href="#" onclick="' + action + '" aria-label="' + escHtml(name) + '">' +
+        '<img src="' + escHtml(url) + '" class="note-att-thumb" alt="' + escHtml(name) + '"' +
+        (compact?' loading="lazy" decoding="async"':'') + '></a>' + ocr + '</span>';
     }
-    var ic = (typeof window._attachIcon === 'function') ? window._attachIcon(a.mime, a.name) : '📎';
-    return '<span class="note-att-item"><a href="#" class="note-att-chip" onclick="' + _dl + '">' +
-      ic + ' ' + escHtml((a.name || 'file').slice(0, 24)) + '</a>' + (window.NPRecords?.ocrButton(base,n.id,a) || '') + '</span>';
+    var ic = (typeof window._attachIcon === 'function') ? window._attachIcon(mime, name) : '📎';
+    return '<span class="note-att-item"><a href="#" class="note-att-chip" onclick="' + action + '">' +
+      ic + ' ' + escHtml(name.slice(0, 24)) + '</a>' + ocr + '</span>';
   }).join('');
   return '<div class="note-att-row">' + chips + '</div>';
 }
