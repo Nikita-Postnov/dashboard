@@ -22,7 +22,10 @@ UID = D.ADMIN_USER_ID_FOR_REMINDERS
 
 
 @pytest.fixture(autouse=True)
-def isolate_external_sources(monkeypatch):
+def isolate_external_sources(monkeypatch, tmp_path):
+    notes = tmp_path / "empty-notes.json"
+    notes.write_text("[]")
+    monkeypatch.setattr(D, "_NOTES_PATH", str(notes))
     monkeypatch.setattr(D, "_fetch_weather", lambda: None)
     monkeypatch.setattr(D, "_fx_fetch", lambda: {"ok": False, "error": "Synthetic offline response"})
 
@@ -217,4 +220,91 @@ def test_upcoming_plans_projection_is_read_only_scoped_and_crosses_new_year(monk
         assert [x["id"] for x in second["upcoming_plans"]]==[11]
         assert Path(e.todos).read_bytes()==before
     finally:
+        e.teardown()
+
+
+def test_today_pinned_notes_owner_order_and_old_notes(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    owner = 111
+    notes = tmp_path / "notes.json"
+    data = [
+        {"id": 1, "user_id": owner, "text": "old pin", "pinned": True, "pin_order": 2},
+        {"id": 2, "user_id": owner, "text": "first pin", "pinned": True, "pin_order": 1, "attachments": [{"name": "x"}]},
+        {"id": 3, "user_id": 333, "text": "foreign secret", "pinned": True, "pin_order": 1},
+        {"id": 4, "text": "legacy admin only", "pinned": True},
+        {"id": 5, "user_id": owner, "text": "memes", "pinned": True, "collection": "memes"},
+        {"id": 6, "user_id": owner, "text": "x" * 1700, "pinned": True},
+        {"id": True, "user_id": owner, "pinned": True},
+    ] + [{"id": n, "user_id": owner, "text": "not pinned"} for n in range(10, 70)]
+    notes.write_text(json.dumps(data))
+    monkeypatch.setattr(D, "_NOTES_PATH", str(notes))
+    req = SimpleNamespace(state=SimpleNamespace(uid=owner))
+    e = Env()
+    try:
+        payload = asyncio.run(D.api_today(req))
+        pins = payload["pinned_notes"]
+        assert [p["id"] for p in pins] == [2, 1, 6]
+        assert pins[0]["attachment_count"] == 1
+        assert pins[-1]["text"] == "x" * 1600 + "…"
+        assert "attachments" not in pins[0]
+        assert [p["id"] for p in asyncio.run(D.api_today(SimpleNamespace(state=SimpleNamespace(uid=333))))["pinned_notes"]] == [3]
+        assert notes.read_text() == json.dumps(data)
+    finally:
+        e.teardown()
+
+
+def test_explicit_pin_retry_and_unpin_today(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    notes = tmp_path / "notes.json"
+    notes.write_text(json.dumps([
+        {"id": 1, "user_id": 111, "text": "note", "tags": ["work"]},
+        {"id": 2, "user_id": 111, "text": "first", "pinned": True, "pin_order": 4},
+        {"id": 3, "user_id": 333, "text": "foreign", "pinned": True, "pin_order": 100}
+    ]))
+    monkeypatch.setattr(D, "_NOTES_PATH", str(notes))
+    req = SimpleNamespace(state=SimpleNamespace(uid=111))
+    def pin(rid, wanted):
+        return asyncio.run(D.api_note_toggle_pin(rid, request=req, body={"pinned": wanted}))
+    assert pin(1, True)["pin_order"] == 5
+    first = notes.read_bytes()
+    assert pin(1, True)["pinned"] is True
+    assert notes.read_bytes() == first
+    assert [r["id"] for r in D._today_pinned_notes(111)] == [2, 1]
+    assert pin(3, False)["ok"] is False
+    assert notes.read_bytes() == first
+    assert pin(1, False)["pinned"] is False
+    second = notes.read_bytes()
+    assert pin(1, False)["pinned"] is False
+    assert notes.read_bytes() == second
+    assert [r["id"] for r in D._today_pinned_notes(111)] == [2]
+    assert json.loads(notes.read_text())[0]["tags"] == ["work"]
+    assert pin(1, "false").status_code == 422
+    assert notes.read_bytes() == second
+
+
+def test_today_pin_http_two_accounts(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    notes = tmp_path / "http-notes.json"
+    notes.write_text(json.dumps([
+        {"id": 11, "user_id": 111, "text": "first"},
+        {"id": 22, "user_id": 333, "text": "other", "pinned": True, "pin_order": 1}
+    ]))
+    monkeypatch.setattr(D, "_NOTES_PATH", str(notes))
+    monkeypatch.setattr(D, "_verify_init_data", lambda value: int(value[4:]) if value.startswith("uid:") else None)
+    monkeypatch.setattr(D, "_gate_uid_ok", lambda uid: uid in (111, 333))
+    e = Env()
+    client = TestClient(D.app)
+    try:
+        client.headers["X-Telegram-Init-Data"] = "uid:111"
+        assert client.get("/api/today").json()["pinned_notes"] == []
+        assert client.patch("/api/notes/11/pin", json={"pinned": True}).json()["pinned"] is True
+        assert [x["id"] for x in client.get("/api/today").json()["pinned_notes"]] == [11]
+        assert client.patch("/api/notes/22/pin", json={"pinned": False}).json()["ok"] is False
+        client.headers["X-Telegram-Init-Data"] = "uid:333"
+        assert [x["id"] for x in client.get("/api/today").json()["pinned_notes"]] == [22]
+        client.headers["X-Telegram-Init-Data"] = "uid:111"
+        assert client.patch("/api/notes/11/pin", json={"pinned": False}).json()["pinned"] is False
+        assert client.get("/api/today").json()["pinned_notes"] == []
+    finally:
+        client.close()
         e.teardown()

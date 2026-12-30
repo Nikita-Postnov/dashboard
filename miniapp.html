@@ -707,6 +707,11 @@ html.npcore-android-compact #checks-list input { min-width:0; }
   cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .today-card .text { flex: 1; min-width: 0; font-size: 14px; line-height: 1.4; word-break: break-word; overflow-wrap: anywhere; white-space: pre-line; }
 .today-card.bday { cursor: default; }
+.today-pinned-note { border-left:3px solid var(--link); min-width:0;cursor:default; }
+.today-pinned-open { flex:1;min-width:0;cursor:pointer; }
+.today-pinned-note .today-pin-action { min-width:44px;min-height:44px;width:44px;flex-shrink:0;display:grid;place-items:center; }
+.today-pinned-note .today-pin-action:disabled { opacity:.5;cursor:wait; }
+.today-pinned-note .today-pin-meta { font-size:12px;color:var(--hint);line-height:1.4;overflow-wrap:anywhere; }
 .map-chip { display:inline-block; background: var(--card); border-radius: 14px; padding: 5px 10px; margin: 0 4px 4px 0; font-size: 13px; cursor: pointer; }
 .map-hit { background: var(--card); border-radius: 8px; padding: 8px 10px; margin-bottom: 4px; font-size: 13px; cursor: pointer; }
 .tm-box { background: var(--card); border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; }
@@ -12344,7 +12349,7 @@ function _todayFxApply(data, sequence) {
 // Сохраняем неизменившиеся карточки по идентификатору записи.
 function _patchTodayCardChildren(oldSection, newSection) {
   const old=Array.from(oldSection.children),used=new Set();
-  const cardKey=node=>node.matches('.today-card')&&(node.hasAttribute('data-today-plan-id')?'plan:'+node.dataset.todayPlanId:node.getAttribute('onclick'));
+  const cardKey=node=>node.matches('.today-card')&&(node.hasAttribute('data-today-note-id')?'note:'+node.dataset.todayNoteId:node.hasAttribute('data-today-plan-id')?'plan:'+node.dataset.todayPlanId:node.getAttribute('onclick'));
   const result=Array.from(newSection.children).map(wanted=>{
     const key=cardKey(wanted);
     const filterPart=wanted.matches('.today-task-filter,.today-task-filter-status,[data-today-count-heading]');
@@ -12387,7 +12392,7 @@ function _patchTodayDOM(container, html) {
     ) ? old : desired;
     // Keep the existing section mounted while its cards are patched.
     if (node === desired && old &&
-        (key === 'todos' || key === 'reminders' || key === 'overdue' || key === 'calendar_events' || key === 'upcoming_subscriptions' || key === 'upcoming_plans') &&
+        (key === 'todos' || key === 'reminders' || key === 'overdue' || key === 'calendar_events' || key === 'upcoming_subscriptions' || key === 'upcoming_plans' || key === 'pinned_notes') &&
         (old.querySelector('.today-card') || desired.querySelector('.today-card'))) {
       node = _patchTodayCardChildren(old, desired);
     }
@@ -12395,7 +12400,7 @@ function _patchTodayDOM(container, html) {
 
     // Постнов Никита
     // Запоминаем серверную разметку новых карточек.
-    if (key === 'todos' || key === 'reminders' || key === 'overdue' || key === 'calendar_events' || key === 'upcoming_subscriptions' || key === 'upcoming_plans') {
+    if (key === 'todos' || key === 'reminders' || key === 'overdue' || key === 'calendar_events' || key === 'upcoming_subscriptions' || key === 'upcoming_plans' || key === 'pinned_notes') {
       for (const card of node.querySelectorAll(':scope > .today-card')) {
         if (!card._npcoreCardSource) {
           card._npcoreCardSource = card.outerHTML;
@@ -12706,6 +12711,23 @@ function _renderToday(d) {
       (bdays.length?' · Дни рождения: '+bdays.length:'')+'</div>';
   }
 
+  // Pins use the existing server note flag and its stable order.
+  const seenPins=new Set();
+  const pins=(Array.isArray(d.pinned_notes)?d.pinned_notes:[]).filter(n=>{
+    if(!n||!Number.isSafeInteger(n.id)||n.id<1||seenPins.has(n.id))return false;
+    seenPins.add(n.id);return true;
+  });
+  if(pins.length){
+    html+='<div class="today-sec" data-workspace-block="pinned_notes"><div class="today-sec-hd">📌 Закреплённые заметки ('+pins.length+')</div>';
+    for(const n of pins){
+      const text=String(n.text||'').trim()||'Заметка с вложениями';
+      const count=Number.isSafeInteger(n.attachment_count)&&n.attachment_count>0?n.attachment_count:0;
+      html+='<div class="today-card today-pinned-note" data-today-note-id="'+n.id+'"><div class="today-pinned-open" role="button" tabindex="0" onclick="todayOpenPinnedNote('+n.id+')" onkeydown="if(event.target===this&&(event.key===\'Enter\'||event.key===\' \')){event.preventDefault();this.click()}">'+
+        _todayCardBody(text,'',count?'<div class="today-pin-meta">📎 Вложения: '+count+'</div>':'','')+'</div>'+
+        '<button type="button" class="today-pin-action today-act" title="Открепить от Сегодня" aria-label="Открепить от Сегодня" onclick="event.stopPropagation();togglePin('+n.id+',false,this)">📌</button></div>';
+    }
+    html+='</div>';
+  }
   function _wxIcon(code) {
   code = Number(code);
   var S = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle">';
@@ -17266,7 +17288,7 @@ function _noteCard(n) {
   const src = n.source || 'tg';
   const ed = n.edited_at ? ' \u00b7 \u270f\ufe0f ' + n.edited_at.replace('T', ' ').slice(0, 16) : '';
   const actions = '<div class="actions">' +
-    '<button class="icon-btn' + (n.pinned ? ' pinned' : '') + '" data-record-action="📌 ' + (n.pinned ? 'Открепить' : 'Закрепить') + '" onclick="togglePin(' + n.id + ')" title="\u0417\u0430\u043a\u0440\u0435\u043f\u0438\u0442\u044c">' + _icon('pin') + '</button>' +
+    '<button class="icon-btn' + (n.pinned ? ' pinned' : '') + '" data-record-action="📌 ' + (n.pinned ? 'Открепить от Сегодня' : 'Закрепить на Сегодня') + '" onclick="togglePin(' + n.id + ')" title="\u0417\u0430\u043a\u0440\u0435\u043f\u0438\u0442\u044c">' + _icon('pin') + '</button>' +
     _pinMoveBtns(n) +
     '<button class="icon-btn" data-record-action="🕘 История" onclick="NPRecords.history(\'note\',' + n.id + ')" title="История изменений">🕘</button>' +
     '<button class="icon-btn" onclick="editNote(' + n.id + ')" title="\u0418\u0437\u043c\u0435\u043d\u0438\u0442\u044c">' + _icon('edit') + '</button>' +
@@ -17466,17 +17488,37 @@ async function pinMove(id, dir) {
     if (d.ok) { await loadNotes(); }
   } catch (e) { if (typeof toast === 'function') toast('\u041e\u0448\u0438\u0431\u043a\u0430'); }
 }
-async function togglePin(id) {
-  try {
-    const r = await fetch('/api/notes/' + id + '/pin', { method: 'PATCH' });
-    const d = await r.json();
-    if (d.ok) {
-      const n = (window._notesCache || []).find(x => x.id === id);
-      if (n) n.pinned = d.pinned;
-      renderNotes();
-    }
-  } catch (e) { if (typeof toast === 'function') toast('\u041e\u0448\u0438\u0431\u043a\u0430'); }
+const _notePinPending = new Set();
+function todayOpenPinnedNote(id) {
+  if(!Number.isSafeInteger(id)||id<1)return;
+  if(window.NPRecords?.goto)void window.NPRecords.goto('note',id).catch(e=>toast(e.message||'Заметка недоступна'));
+  else toast('Подождите загрузки разделов');
 }
+async function togglePin(id, desired, button) {
+  if(!Number.isSafeInteger(id)||id<1)return;
+  const owner=_todayIdentity(),key=owner+':'+id;
+  if(_notePinPending.has(key))return;
+  const note=(window._notesCache||[]).find(x=>x.id===id);
+  if(typeof desired!=='boolean'){
+    if(!note){toast('Заметка недоступна, обновите список');return;}
+    desired=!Boolean(note.pinned);
+  }
+  _notePinPending.add(key);if(button)button.disabled=true;
+  try {
+    const r=await fetch('/api/notes/'+id+'/pin',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({pinned:desired})});
+    const d=await r.json();
+    if(owner!==_todayIdentity())return;
+    if(!r.ok||!d.ok)throw Error(d.error||'Не удалось изменить закрепление');
+    const n=(window._notesCache||[]).find(x=>x.id===id);
+    if(n){n.pinned=d.pinned;n.pin_order=d.pin_order;}
+    if(currentTab==='notes')renderNotes();
+    window.NPWorkspace?.refreshReadCache?.('/api/notes/'+id+'/pin','note');
+    if(currentTab==='today')await loadToday();
+    if(owner===_todayIdentity())toast(d.pinned?'Закреплено на Сегодня':'Откреплено от Сегодня');
+  }catch(e){if(owner===_todayIdentity())toast(e.message||'Не удалось изменить закрепление');}
+  finally{_notePinPending.delete(key);if(button)button.disabled=false;}
+}
+
 
 async function delNote(id) {
   if (!confirm('Удалить заметку #' + id + '?')) return;
