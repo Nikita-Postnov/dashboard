@@ -1266,6 +1266,28 @@ def _qa_groq(topic: str, detail: bool, mode: str = "qa") -> str:
         return f"\x00ERR:\u041e\u0448\u0438\u0431\u043a\u0430 \u0433\u0435\u043d\u0435\u0440\u0430\u0446\u0438\u0438: {e}"
 
 
+def _bday_upcoming_age(day, month, birth_year, today=None):
+    """Age reached at the next birthday, including today, in Moscow time."""
+    today = today if today is not None else datetime.now(MSK).date()
+    try:
+        if isinstance(day, bool) or isinstance(month, bool) or isinstance(birth_year, bool):
+            return None
+        day, month, birth_year = int(day), int(month), int(birth_year)
+        if not (1900 <= birth_year <= today.year and 1 <= month <= 12
+                and 1 <= day <= calendar.monthrange(2000, month)[1]):
+            return None
+        # The existing calendar rolls February 29 over to March 1 in non-leap years.
+        def anniversary(year):
+            return datetime(year, month, 1).date() + timedelta(days=day - 1)
+        if anniversary(birth_year) > today:
+            return None
+        year = today.year + int(anniversary(today.year) < today)
+        age = year - birth_year
+        return age if 0 <= age < 150 else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def _bday_greeting_groq(name: str, age=None, style: str = "warm") -> str:
     """Поздравление с ДР через Groq. Маркер ошибки \x00ERR: (как _qa_groq)."""
     import httpx
@@ -1281,11 +1303,15 @@ def _bday_greeting_groq(name: str, age=None, style: str = "warm") -> str:
         "poem": "\u0432 \u0441\u0442\u0438\u0445\u0430\u0445 (4-8 \u0441\u0442\u0440\u043e\u043a)",
     }
     _st = _styles.get(style, _styles["warm"])
-    _age_part = ""
+    _age_part = " Возраст неизвестен. Не выдумывай и не упоминай возраст."
     try:
-        if age is not None and int(age) > 0:
-            _age_part = f" \u0418\u043c\u0435\u043d\u0438\u043d\u043d\u0438\u043a\u0443 \u0438\u0441\u043f\u043e\u043b\u043d\u044f\u0435\u0442\u0441\u044f {int(age)}."
-    except Exception:
+        if age is not None and 0 < int(age) < 150:
+            years = int(age)
+            _age_part = (f" В ближайший день рождения исполнится ровно {years}. "
+                         f"Если называешь возраст, используй только {years}, "
+                         f"например «С {years}-летием!», а не «с {years}-м годом»."
+                         " Не путай возраст с порядковым годом жизни.")
+    except (TypeError, ValueError, OverflowError):
         pass
     sys_p = (
         "\u0422\u044b \u043f\u0438\u0448\u0435\u0448\u044c \u043f\u043e\u0437\u0434\u0440\u0430\u0432\u043b\u0435\u043d\u0438\u0435 \u0441 \u0434\u043d\u0451\u043c \u0440\u043e\u0436\u0434\u0435\u043d\u0438\u044f \u043d\u0430 \u0440\u0443\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435. "
@@ -1308,17 +1334,47 @@ def _bday_greeting_groq(name: str, age=None, style: str = "warm") -> str:
         return f"\x00ERR:\u041e\u0448\u0438\u0431\u043a\u0430 \u0433\u0435\u043d\u0435\u0440\u0430\u0446\u0438\u0438: {e}"
 
 
+def _bday_fix_greeting_age(text, age):
+    """Correct explicit age formulations; never change unrelated numbers or dates."""
+    import re
+    try:
+        if isinstance(age, bool) or age is None or not 0 < int(age) < 150:
+            return text
+        years = int(age)
+    except (TypeError, ValueError, OverflowError):
+        return text
+    # In particular, prevent the model's misleading «с 48-м годом».
+    text = re.sub(r"\b(с)\s+\d{1,3}\s*[-‐‑–—]\s*(?:летием|м\s+годом|ым\s+годом|им\s+годом)\b",
+                  lambda m: f"{m[1]} {years}-летием", text, flags=re.IGNORECASE)
+    word = "лет" if 11 <= years % 100 <= 14 else ("год" if years % 10 == 1 else "года" if years % 10 in (2, 3, 4) else "лет")
+    return re.sub(r"\b(исполняется|исполнится|исполнилось)\s+\d{1,3}\s+(?:лет|год(?:а)?)\b",
+                  lambda m: f"{m[1]} {years} {word}", text, flags=re.IGNORECASE)
+
+
 @app.post("/api/bday/greeting")
 async def api_bday_greeting(body: dict, request: Request = None):
     name = str(body.get("name", "")).strip()
-    if not name:
-        return {"ok": False, "error": "\u043f\u0443\u0441\u0442\u043e\u0435 \u0438\u043c\u044f"}
     style = str(body.get("style", "warm")).strip()
     age = body.get("age")
+    birthday_id = body.get("birthday_id")
+    if birthday_id is not None:
+        uid = _strict_uid(request)
+        if not gift_ideas.valid_birthday_id(birthday_id):
+            return {"ok": False, "error": "День рождения недоступен"}
+        data = _read_birthdays()
+        entry = next((b for b in data if isinstance(b, dict) and b.get("user_id") == uid
+                      and b.get("birthday_id") == birthday_id), None) if isinstance(data, list) else None
+        if entry is None:
+            return {"ok": False, "error": "День рождения недоступен"}
+        name = str(entry.get("name") or "").strip()
+        # Do not trust a stale cached age from the client (or the device clock).
+        age = _bday_upcoming_age(entry.get("day"), entry.get("month"), entry.get("birth_year"))
+    if not name:
+        return {"ok": False, "error": "пустое имя"}
     text = await asyncio.to_thread(_bday_greeting_groq, name, age, style)
     if text.startswith("\x00ERR:"):
         return {"ok": False, "error": text[len("\x00ERR:"):]}
-    return {"ok": True, "text": text}
+    return {"ok": True, "text": _bday_fix_greeting_age(text, age)}
 
 
 @app.post("/api/gpt")
@@ -7162,9 +7218,8 @@ async def api_birthday_gift_ideas(idx: int, body: dict = None, request: Request 
         return {"ok": False, "error": "not found"}
     b = data[owner[idx]]
     hint = " ".join(str((body or {}).get("hint") or "").split())[:300]
-    age = ""
-    if b.get("birth_year"):
-        age = ", исполнится " + str(datetime.now().year - int(b["birth_year"]))
+    next_age = _bday_upcoming_age(b.get("day"), b.get("month"), b.get("birth_year"))
+    age = ", исполнится " + str(next_age) if next_age is not None else ""
     have = _bday_gifts_clean(b.get("gifts"))
     prompt = ("Предложи 5 идей подарка на день рождения. Кому: «" + str(b.get("name", "")) + "»" + age + "."
               + (" Что известно: " + hint + "." if hint else "")

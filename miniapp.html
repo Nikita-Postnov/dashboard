@@ -16045,12 +16045,18 @@ let _bdayCacheIdentity = '', _bdaySearchQuery = '', _bdayLoadSeq = 0, _bdayTrans
 let _editingBdayIdx = null;
 
 function _daysUntil(day, month) {
-  const now = new Date();
-  const y = now.getFullYear();
-  let next = new Date(y, month - 1, day);
-  const today = new Date(y, now.getMonth(), now.getDate());
-  if (next < today) next = new Date(y + 1, month - 1, day);
-  return Math.round((next - today) / 86400000);
+  return _bdayUpcoming(day,month,null).days;
+}
+function _bdayUpcoming(day,month,year,now=new Date()) {
+  // Moscow calendar date, independent of the handset timezone and DST.
+  const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow',year:'numeric',month:'numeric',day:'numeric'}).formatToParts(now).map(p=>[p.type,Number(p.value)]));
+  const y=parts.year,m=parts.month,d=parts.day,dd=Number(day),mm=Number(month),by=Number(year);
+  if(!Number.isInteger(dd)||!Number.isInteger(mm)||mm<1||mm>12||dd<1||dd>new Date(Date.UTC(2000,mm,0)).getUTCDate())return {days:Infinity,age:null};
+  const today=Date.UTC(y,m-1,d);
+  let next=Date.UTC(y,mm-1,dd);if(next<today)next=Date.UTC(y+1,mm-1,dd);
+  const age=new Date(next).getUTCFullYear()-by;
+  const valid=Number.isInteger(by)&&by>=1900&&by<=y&&Date.UTC(by,mm-1,dd)<=today&&age>=0&&age<150;
+  return {days:Math.round((next-today)/86400000),age:valid?age:null};
 }
 
 
@@ -16358,16 +16364,16 @@ async function _saveNotifyTime() {
     if (st) st.textContent = "⚠ Ошибка сети";
   }
 }
-window._bdayGreetState = { name: '', age: null };
+window._bdayGreetState = { name: '', age: null, birthday_id:null };
 window._bdayGreetFromBtn = function (btn) {
   if (!btn) return;
   var name = btn.getAttribute('data-bn') || '';
   var aRaw = btn.getAttribute('data-ba') || '';
   var age = aRaw === '' ? null : parseInt(aRaw, 10);
-  window._bdayGreetOpen(name, isNaN(age) ? null : age);
+  window._bdayGreetOpen(name, isNaN(age) ? null : age, btn.getAttribute('data-bid') || null);
 };
-window._bdayGreetOpen = function (name, age) {
-  window._bdayGreetState = { name: name || '', age: (age == null ? null : age) };
+window._bdayGreetOpen = function (name, age, birthdayId) {
+  window._bdayGreetState = { name: name || '', age: (age == null ? null : age), birthday_id: birthdayId || null };
   var nm = document.getElementById('bgreet-name');
   if (nm) nm.textContent = name ? ('— ' + name) : '';
   var tx = document.getElementById('bgreet-text');
@@ -16375,7 +16381,7 @@ window._bdayGreetOpen = function (name, age) {
   var cp = document.getElementById('bgreet-copy');
   if (cp) cp.style.display = 'none';
   var gen = document.getElementById('bgreet-gen');
-  if (gen) gen.textContent = '🎲 Сгенерировать';
+  if (gen) { gen.textContent = '🎲 Сгенерировать'; gen.disabled = false; }
   try {
     var _bs = localStorage.getItem('bgreet_style');
     var _bsel = document.getElementById('bgreet-style');
@@ -16390,18 +16396,23 @@ window._bdayGreetGen = async function () {
   var cp = document.getElementById('bgreet-copy');
   if (!tx) return;
   try { if (st) localStorage.setItem('bgreet_style', st.value); } catch (e) {}
+  const state=window._bdayGreetState, owner=_todayIdentity();
+  const active=()=>state===window._bdayGreetState&&owner===_todayIdentity();
   tx.textContent = '…';
+  if (cp) cp.style.display = 'none';
   if (gen) gen.disabled = true;
   try {
     var r = await fetch('/api/bday/greeting', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        name: window._bdayGreetState.name,
-        age: window._bdayGreetState.age,
+        name: state.name,
+        age: state.age,
+        birthday_id: state.birthday_id,
         style: st ? st.value : 'warm'
       })
     });
     var j = await r.json();
+    if (!active()) return;
     if (j && j.ok && j.text) {
       tx.textContent = j.text;
       if (cp) cp.style.display = '';
@@ -16410,9 +16421,10 @@ window._bdayGreetGen = async function () {
       tx.textContent = '⚠️ ' + ((j && j.error) || 'Ошибка');
     }
   } catch (e) {
-    tx.textContent = '⚠️ Ошибка сети';
+    if(active())tx.textContent = '⚠️ Ошибка сети';
+  } finally {
+    if (active()&&gen) gen.disabled = false;
   }
-  if (gen) gen.disabled = false;
 };
 window._bdayGreetCopy = function () {
   var tx = document.getElementById('bgreet-text');
@@ -16543,15 +16555,9 @@ async function loadBirthdays() {
   }
 }
 function _bdayAge(day, month, year) {
-  // сколько человеку СЕЙЧАС полных лет; null если год не задан
-  if (!year || year < 1900) return null;
-  var now = new Date();
-  var age = now.getFullYear() - year;
-  // если ДР в этом году ещё не наступил — минус год
-  var m = now.getMonth() + 1, d = now.getDate();
-  if (month > m || (month === m && day > d)) age -= 1;
-  return age >= 0 && age < 150 ? age : null;
+  return _bdayUpcoming(day,month,year).age;
 }
+
 function _bdayYearWord(n) {
   // склонение: 1 год, 2-4 года, 5+ лет (с учётом 11-14)
   var a = Math.abs(n) % 100, b = a % 10;
@@ -16615,17 +16621,18 @@ function renderBirthdays() {
       prevMonth = b.month;
       out += '<div class="bday-hdr">' + (MON_HDR[b.month] || '') + '</div>';
     }
-    const du = _daysUntil(b.day, b.month);
+    const upcoming = _bdayUpcoming(b.day,b.month,b.birth_year);
+    const du = upcoming.days;
     const when = du === 0 ? 'сегодня \u{1F389}' : du === 1 ? 'завтра' : ('через ' + du + ' дн.');
     const dateShort = b.day + ' ' + (MON_SH[b.month] || '');
-    const _age = _bdayAge(b.day, b.month, b.birth_year);
-    const _ageStr = _age !== null ? ' \u00b7 ' + _age + ' ' + _bdayYearWord(_age) : '';
+    const _age = upcoming.age;
+    const _ageStr = _age !== null ? ' \u00b7 ' + (du===0?'':'исполнится ') + _age + ' ' + _bdayYearWord(_age) : '';
     out += '<div class="bday-row' + (i === 0 ? ' soon' : '') +
       '" data-np-key="birthday:' + b.idx + '" onclick="editBirthday(' + b.idx + ')">' +
       '<div class="bday-name">' + escHtml(b.name) + '</div>' +
       '<div class="bday-when">' + dateShort + ' \u00b7 ' + when + _ageStr + '</div>' +
       ((b.gifts && b.gifts.length) ? '<span class="bday-gift" title="Идеи подарков">🎁 ' + b.gifts.length + '</span>' : '') +
-      '<button class="icon-btn bday-greet" title="🎉" data-bn="' + escHtml(b.name || '') + '" data-ba="' + (b.birth_year ? _bdayAge(b.day, b.month, b.birth_year) : '') + '" onclick="event.stopPropagation();_bdayGreetFromBtn(this)">🎉</button>' +
+      '<button class="icon-btn bday-greet" title="🎉" data-bn="' + escHtml(b.name || '') + '" data-ba="' + (_age === null ? '' : _age) + '" data-bid="' + escHtml(b.birthday_id || '') + '" onclick="event.stopPropagation();_bdayGreetFromBtn(this)">🎉</button>' +
       '<button class="icon-btn del" title="Удалить" ' +
         'onclick="event.stopPropagation();delBirthday(' + b.idx + ')">' + _icon('trash') + '</button>' +
       '</div>';
