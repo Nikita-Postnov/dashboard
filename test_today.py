@@ -229,7 +229,7 @@ def test_today_pinned_notes_owner_order_and_old_notes(monkeypatch, tmp_path):
     notes = tmp_path / "notes.json"
     data = [
         {"id": 1, "user_id": owner, "text": "old pin", "pinned": True, "pin_order": 2},
-        {"id": 2, "user_id": owner, "text": "first pin", "pinned": True, "pin_order": 1, "attachments": [{"name": "x"}]},
+        {"id": 2, "user_id": owner, "text": "first pin", "pinned": True, "pin_order": 1, "attachments": [{"id": "a1", "name": "photo.png", "mime": "image/png", "path": "/private/file", "size": 20}, {"id": "../bad", "name": "invalid"}, {"id": "a1", "name": "duplicate"}, {"name": "x"}]},
         {"id": 3, "user_id": 333, "text": "foreign secret", "pinned": True, "pin_order": 1},
         {"id": 4, "text": "legacy admin only", "pinned": True},
         {"id": 5, "user_id": owner, "text": "memes", "pinned": True, "collection": "memes"},
@@ -244,9 +244,9 @@ def test_today_pinned_notes_owner_order_and_old_notes(monkeypatch, tmp_path):
         payload = asyncio.run(D.api_today(req))
         pins = payload["pinned_notes"]
         assert [p["id"] for p in pins] == [2, 1, 6]
-        assert pins[0]["attachment_count"] == 1
+        assert pins[0]["attachment_count"] == 4
         assert pins[-1]["text"] == "x" * 1600 + "…"
-        assert "attachments" not in pins[0]
+        assert pins[0]["attachments"] == [{"id": "a1", "name": "photo.png", "mime": "image/png"}]
         assert [p["id"] for p in asyncio.run(D.api_today(SimpleNamespace(state=SimpleNamespace(uid=333))))["pinned_notes"]] == [3]
         assert notes.read_text() == json.dumps(data)
     finally:
@@ -286,10 +286,14 @@ def test_today_pin_http_two_accounts(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
     notes = tmp_path / "http-notes.json"
     notes.write_text(json.dumps([
-        {"id": 11, "user_id": 111, "text": "first"},
+        {"id": 11, "user_id": 111, "text": "first", "attachments": [{"id": "photo", "name": "img.png", "mime": "image/png"}]},
         {"id": 22, "user_id": 333, "text": "other", "pinned": True, "pin_order": 1}
     ]))
     monkeypatch.setattr(D, "_NOTES_PATH", str(notes))
+    attach_dir = tmp_path / "attach"
+    (attach_dir / "11").mkdir(parents=True)
+    (attach_dir / "11" / "photo_img.png").write_bytes(b"synthetic-image")
+    monkeypatch.setattr(D, "_ATTACH_DIR", str(attach_dir))
     monkeypatch.setattr(D, "_verify_init_data", lambda value: int(value[4:]) if value.startswith("uid:") else None)
     monkeypatch.setattr(D, "_gate_uid_ok", lambda uid: uid in (111, 333))
     e = Env()
@@ -298,10 +302,14 @@ def test_today_pin_http_two_accounts(monkeypatch, tmp_path):
         client.headers["X-Telegram-Init-Data"] = "uid:111"
         assert client.get("/api/today").json()["pinned_notes"] == []
         assert client.patch("/api/notes/11/pin", json={"pinned": True}).json()["pinned"] is True
-        assert [x["id"] for x in client.get("/api/today").json()["pinned_notes"]] == [11]
+        pinned = client.get("/api/today").json()["pinned_notes"]
+        assert [x["id"] for x in pinned] == [11]
+        assert pinned[0]["attachments"] == [{"id": "photo", "name": "img.png", "mime": "image/png"}]
+        assert client.get("/api/notes/11/attach/photo").content == b"synthetic-image"
         assert client.patch("/api/notes/22/pin", json={"pinned": False}).json()["ok"] is False
         client.headers["X-Telegram-Init-Data"] = "uid:333"
         assert [x["id"] for x in client.get("/api/today").json()["pinned_notes"]] == [22]
+        assert client.get("/api/notes/11/attach/photo").status_code == 404
         client.headers["X-Telegram-Init-Data"] = "uid:111"
         assert client.patch("/api/notes/11/pin", json={"pinned": False}).json()["pinned"] is False
         assert client.get("/api/today").json()["pinned_notes"] == []

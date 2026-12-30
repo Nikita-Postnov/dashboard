@@ -12502,6 +12502,7 @@ async def api_map_route(body: dict):
 
 def _today_pinned_notes(uid):
     """Compact, owner-scoped projection of existing note pins (not a second pin system)."""
+    import re
     notes = _read_json(_NOTES_PATH)
     if not isinstance(notes, list):
         return []
@@ -12519,8 +12520,25 @@ def _today_pinned_notes(uid):
             order = None
         text = note.get("text") if isinstance(note.get("text"), str) else ""
         attachments = note.get("attachments")
+        attachments = attachments if isinstance(attachments, list) else []
+        # Return only the owner-visible metadata required by the existing attachment
+        # viewer. File bytes and paths stay behind the authenticated note endpoint.
+        previews = []
+        seen_attachments = set()
+        for attachment in attachments:
+            if not isinstance(attachment, dict):
+                continue
+            aid = attachment.get("id")
+            if (not isinstance(aid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", aid)
+                    or aid in seen_attachments):
+                continue
+            seen_attachments.add(aid)
+            name, mime = attachment.get("name"), attachment.get("mime")
+            previews.append({"id": aid,
+                             "name": name[:120] if isinstance(name, str) and name else "file",
+                             "mime": mime[:120] if isinstance(mime, str) and mime else "application/octet-stream"})
         rows.append({"id": rid, "text": text[:1600] + ("…" if len(text) > 1600 else ""),
-                     "pin_order": order, "attachment_count": len(attachments) if isinstance(attachments, list) else 0})
+                     "pin_order": order, "attachment_count": len(attachments), "attachments": previews})
     rows.sort(key=lambda row: (row["pin_order"] is None, row["pin_order"] or 0, -row["id"]))
     return rows
 
