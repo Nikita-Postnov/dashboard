@@ -3339,3 +3339,44 @@ test('first shopping load failure offers a working retry and preserves existing 
   await f.w.loadShop();assert.equal(f.$('shop-in').value,'Не потерять текст');
  }finally{f.w.fetch=old;await f.close();}
 });
+
+test('changing rest settings in focused workout never creates a checklist draft',async()=>{
+ const server=state();server.checks=[{name:'Зал',kind:'sport',total:1,done:0,items:[{t:'Приседания',d:false}]}];
+ const f=await fixture({server});try{
+  f.w.HTMLElement.prototype.scrollIntoView=function(){};
+  f.w.eval(fs.readFileSync(__dirname+'/miniapp_modules/workout.js','utf8'));
+  f.w.showTab('checks');await f.w.loadChecks('sport','checks-list');f.w.NPWorkout.sync();
+  f.$('check-card-0').querySelector('.npw-mode').click();
+  assert.ok(f.$('checks-list').contains(f.$('rest-timer')));
+  f.type('rest-minutes','2');f.$('rest-minutes').dispatchEvent(new f.w.Event('change',{bubbles:true}));
+  f.W.captureAll();assert.equal(f.W.drafts()['checks-list'],undefined);
+  assert.equal(f.$('rest-minutes').value,'2');
+  f.$('check-card-0').querySelector('.npw-mode').click();
+  f.type('add-check-0','Новое упражнение');
+  assert.equal(f.W.drafts()['checks-list'].fields['add-check-0'],'Новое упражнение');
+  assert.equal(f.W.drafts()['checks-list'].fields['rest-minutes'],undefined);
+ }finally{await f.close();}
+});
+test('birthday search is not an unfinished record',async()=>{
+ const f=await fixture();try{
+  f.w.showTab('birthdays');await f.w.loadBirthdays();
+  f.type('bday-search','Человек');f.W.captureAll();
+  assert.equal(f.W.drafts()['birthdays-list'],undefined);assert.equal(f.$('bday-search').value,'Человек');
+  f.w.editBirthday(0);f.type('bday-name','Моя правка');
+  assert.equal(f.W.drafts()['bday-overlay:0'].fields['bday-name'],'Моя правка');
+ }finally{await f.close();}
+});
+test('old search and rest snapshots are cleaned without discarding real typed exercises',async()=>{
+ const key='npcore_workspace_v1:507121583:drafts',storage={[key]:JSON.stringify({
+  'checks-list':{root:'checks-list',fields:{'rest-minutes':'2','rest-seconds':'10','rest-auto':true,'add-check-0':'Моё новое упражнение'},baseline:{'rest-minutes':'1','rest-seconds':'30','rest-auto':true,'add-check-0':''},updated:1},
+  'birthdays-list':{root:'birthdays-list',fields:{'bday-search':'Человек'},updated:1},
+  'checks2-list':{root:'checks2-list',fields:{'rest-minutes':'2','rest-seconds':'10','rest-auto':true},updated:1},
+  'qc-overlay:note:new':{root:'qc-overlay',fields:{'qc-text':'Настоящий черновик'},updated:1}
+ })};
+ const f=await fixture({storage});try{
+  const all=f.W.drafts();assert.deepEqual(Object.keys(all).sort(),['checks-list','qc-overlay:note:new']);
+  assert.deepEqual(JSON.parse(JSON.stringify(all['checks-list'].fields)),{'add-check-0':'Моё новое упражнение'});
+  assert.deepEqual(JSON.parse(JSON.stringify(all['checks-list'].baseline)),{'add-check-0':''});
+  assert.equal(all['qc-overlay:note:new'].fields['qc-text'],'Настоящий черновик');
+ }finally{await f.close();}
+});

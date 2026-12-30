@@ -29,6 +29,8 @@
     'translator-list': /^translator-input$/
   };
   // Static identifiers also classify old drafts before their controls are in the DOM.
+  // These controls own their state outside record drafts (the timer moves into the workout list).
+  const NON_DRAFT_FIELDS = /^(rest-(minutes|seconds|auto)|bday-search)$/;
   const SETTINGS = /^(ym-playlist|sh-add-(quantity|unit|unit-custom)|sh-quantity-unit|ec-type|td-cat|dr-f|.*-(sort|filter)|todos-autoclean-(on|days)|subs-f-(id|cur|period|day|month|n|next|rb)|wt-(int|kind)|gpt-model|sh-new-kind|remind-(dt|daily)-[0-9]+)$/;
   const DRAFT_TABS = new Set(['today','dayplans','reminders','inbox','notes','todos','shop','shared','colleagues','subs','expenses','birthdays','meters','watch','words','checks','checks2','translator','qa']);
   const CREATE = new Set(['/api/notes','/api/todos','/api/reminders','/api/shop','/api/expenses','/api/subs','/api/birthdays','/api/countdowns','/api/meters','/api/shared','/api/watch','/api/words','/api/reminders/recurring','/api/checks/create','/api/checks/add','/api/checks/sub_add','/api/checks/set_kind']);
@@ -123,6 +125,10 @@
     for (const [id,draft] of Object.entries(all)) {
       const rootID = draft.root || id.split(':')[0];
       if (!ROOTS.includes(rootID)) continue;
+      // Remove only independently managed controls from old snapshots, preserving real input.
+      for (const values of [draft.fields,draft.baseline]) {
+        for (const field of Object.keys(values || {})) if (NON_DRAFT_FIELDS.test(field)) { delete values[field]; cleaned = true; }
+      }
       if (rootID === 'colleague-import-sheet' && draft.importData?.recognitionJob) continue;
       if (rootID === 'shared-group-sheet' && draft.groupIntent?.uncertain || rootID === 'shared-quantity-sheet' && draft.quantityIntent?.uncertain || rootID === 'colleagues-sheet' && draft.manualCreateIntent?.uncertain) continue;
       if (editContext(id)) {
@@ -213,6 +219,7 @@
   function fields(root) {
     const result = {};
     root.querySelectorAll('input[id],textarea[id],select[id]').forEach(el => {
+      if (NON_DRAFT_FIELDS.test(el.id)) return;
       if (root.id === 'translator-list' && el.id !== 'translator-input') return;
       if (root.id === 'qc-overlay' && ['qc-priority','qc-deadline','qc-subtasks'].includes(el.id) && window._qcMode !== 'todo') return;
       if (['password','file','hidden'].includes(el.type) && !/^(rem|rec)-link-(kind|id|key)$/.test(el.id) || el.readOnly || /^vault|^totp|^vlt|^pg-/i.test(el.id)) return;
@@ -228,6 +235,7 @@
   }
   function apply(root, data) {
     Object.entries(data.fields || {}).forEach(([id,value]) => {
+      if (NON_DRAFT_FIELDS.test(id)) return;
       if (root.id === 'translator-list' && id !== 'translator-input') return;
       const el = $(id); if (!el || !root.contains(el)) return;
       if (typeof value === 'boolean') el.checked = value; else el.value = value;
