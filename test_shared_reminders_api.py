@@ -4,6 +4,7 @@ import asyncio
 import contextvars
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,8 +17,11 @@ from fastapi.testclient import TestClient
 
 @pytest.fixture
 def api(tmp_path, monkeypatch):
-    candidates = [Path('/root/telegram_bot/shared_core.py'),
-                  Path(__file__).parent.parent / 'telegram-bot/shared_core.py']
+    bot_dir = os.environ.get('NPCORE_BOT_DIR')
+    candidates = ([Path(bot_dir) / 'shared_core.py'] if bot_dir else [
+        Path(__file__).parent.parent / 'telegram-bot/shared_core.py',
+        Path(__file__).with_name('qa_bot_snapshot') / 'shared_core.py',
+    ])
     path = next((p for p in candidates if p.is_file()), None)
     assert path, 'shared_core.py is required alongside dashboard'
     spec = importlib.util.spec_from_file_location('personal_reminder_api_core', path)

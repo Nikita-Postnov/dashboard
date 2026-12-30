@@ -10,7 +10,9 @@ test('shared purchase and task creation expose a photo picker before saving',()=
  assert.match(html,/id="sh-add-photo" onclick="NPSharedImages\.chooseNewPhoto\(\)"/);
  assert.match(html,/window\.NPSharedImages\.beforeCreate\(listId,v\)/);
  assert.match(html,/window\.NPSharedImages\.afterCreate\(listId,d\)/);
- assert.match(html,/d\.kind === 'todo' \? 'Записать, что сделать/);
+ assert.match(html,/<label for="sh-add-in">/);
+ assert.match(html,/d\.kind==='todo'\?'Что сделать':'Что купить'/);
+ assert.match(html,/id="sh-add-in"[^>]*placeholder="Пункт"/);
  assert.match(html,/data-sh-image-item/);
 });
 for(const kind of ['shop','todo']){

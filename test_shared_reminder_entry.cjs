@@ -68,6 +68,13 @@ test('existing schedule confirmation and help remain available',()=>{
   assert.match(script,/Подтвердить отправку по расписанию/);
   assert.match(script,/repeat_kind:repeat\.value,only_open:onlyOpen\.checked/);
   assert.match(script,/await request\('POST','',body\)/);
-  assert.match(html,/«Напоминания» → «Личное напоминание»/);
-  assert.match(html,/«Отправить всем сейчас»/);
+  assert.match(html,/id="shared-help" type="button"/);
+  assert.match(html,/window\._npHelpTarget='shared';showTab\('help'\)/);
+  assert.match(html,/button\('Личное напоминание'/);
+  const reference=fs.readFileSync(__dirname+'/miniapp_reference.js','utf8');
+  const guide=JSON.parse(reference.match(/const GUIDE = (\[[\s\S]*?\n\]);/)[1]);
+  const article=guide.find(row=>row.id==='shared');
+  const topic=article?.topics.find(topic=>topic.title==='Напоминания и уведомления');
+  assert.match(topic?.steps||'',/«Напоминания».*личное.*«Отправить всем сейчас»/);
+  assert.match(topic?.example||'',/Напомнить себе/);
 });

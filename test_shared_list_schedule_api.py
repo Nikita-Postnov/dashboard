@@ -14,7 +14,15 @@ from fastapi.testclient import TestClient
 
 @pytest.fixture
 def api(tmp_path):
-    path=Path(os.environ.get("NPCORE_TEST_SHARED_CORE", Path(__file__).resolve().parent.parent / "telegram-bot" / "shared_core.py"))
+    override = os.environ.get("NPCORE_TEST_SHARED_CORE")
+    bot_dir = os.environ.get("NPCORE_BOT_DIR")
+    if override:
+        path = Path(override)
+    elif bot_dir:
+        path = Path(bot_dir) / "shared_core.py"
+    else:
+        sibling = Path(__file__).resolve().parent.parent / "telegram-bot" / "shared_core.py"
+        path = sibling if sibling.is_file() else Path(__file__).with_name("qa_bot_snapshot") / "shared_core.py"
     spec=importlib.util.spec_from_file_location("schedule_api_core",path)
     core=importlib.util.module_from_spec(spec);spec.loader.exec_module(core)
     core.DB_PATH=tmp_path/"shared.sqlite";core.USERS_PATH=tmp_path/"users.json"
