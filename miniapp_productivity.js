@@ -677,6 +677,7 @@
         sharedError = '';
         scheduleShared();
       }));
+    window.shApplyFilters?.();
   }
 
   function addEditor(bar, item, members, key) {
@@ -801,6 +802,7 @@
       if (toggle && toggle.textContent !== label) toggle.textContent = label;
       addEditor(bar,item,members,key);
     }
+    window.shApplyFilters?.();
   }
 
   async function syncShared() {
@@ -854,6 +856,7 @@
       scheduleShared();
     }
   };
+  api.onSharedRendered = scheduleShared;
   api.refreshSharedAssignments = function () {
     sharedData = null;
     sharedPending = '';

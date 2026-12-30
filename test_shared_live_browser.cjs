@@ -71,6 +71,9 @@ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
     await first.locator('#sh-add-in').evaluate(input=>{input.setSelectionRange(3,8);window.originalInput=input;});
     for(let i=0;i<100&&waits.length<2;i++)await pause(25);
     assert.ok(waits.some(x=>x.identity===1)&&waits.some(x=>x.identity===2));
+    const search=second.getByRole('searchbox',{name:'Поиск по списку'});
+    await search.fill('молоко');assert.equal(await second.locator('#sh-item-7').isVisible(),false);
+    assert.match(await second.locator('.sh-filter-result').textContent(),/Ничего не найдено/);
     // Both clients have an outstanding wait before the independent writer.
     const start=Date.now();state.items.push({id:8,text:'Молоко',quantity:'2',unit:'л',version:1,done:false,added_by:'Соня'});state.rev++;
     await Promise.all([first,second].map(p=>p.waitForFunction(()=>document.querySelector('#sh-item-8')&&window._shRev===2,{},{timeout:5000})));
@@ -78,9 +81,18 @@ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
     assert.ok(elapsed<5000,'No 15-second polling delay');
     assert.equal(await first.locator('#sh-add-in').inputValue(),'Незаконченный текст');
     assert.deepEqual(await first.evaluate(()=>[document.activeElement===originalInput,originalInput.selectionStart,originalInput.selectionEnd]),[true,3,8]);
+    assert.equal(await search.inputValue(),'молоко');
+    assert.equal(await search.evaluate(el=>document.activeElement===el),true);
+    assert.equal(await second.locator('#sh-item-8').isVisible(),true);
+    assert.equal(await second.locator('#sh-item-7').isVisible(),false);
+    await search.fill('');
+    await second.locator('#sh-item-8 summary').click();
+    assert.equal(await second.locator('#sh-item-8 .sh-row-menu').getAttribute('open'),'');
     // Marking an item is also delivered and existing controls remain usable.
     state.items[0].done=true;state.items[0].done_by='Соня';state.items[0].version++;state.rev++;
     await first.waitForFunction(()=>document.querySelector('#sh-item-7 [role=checkbox]').getAttribute('aria-checked')==='true');
+    await second.waitForFunction(()=>window._shRev===3);
+    assert.equal(await second.locator('#sh-item-8 .sh-row-menu').getAttribute('open'),'');
     // No requests/re-render after navigating away; returning does a regular
     // refresh before starting another watch.
     await first.evaluate(()=>{document.body.dataset.npView='notes';NPWorkspace.sharedLive();});

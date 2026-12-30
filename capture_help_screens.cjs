@@ -88,7 +88,7 @@ window.fetch=async (input,opt={})=>{
    if(tab==='attachments'){await page.evaluate(()=>{showTab('notes');qcOpen('note');});await page.locator('#qc-text').fill('Учебная заметка с вложением');await shot(tab);await page.evaluate(()=>qcClose(false));continue;}
    if(tab==='notifications'){await page.evaluate(()=>{showTab('reminders');document.getElementById('notify-time-box').open=true;});await page.locator('#notify-time-box').scrollIntoViewIfNeeded();await shot(tab);await page.evaluate(()=>document.getElementById('notify-time-box').open=false);continue;}
    if(tab==='week'){await page.evaluate(()=>showTab('today'));await page.locator('.np-week-grid').waitFor();await page.waitForTimeout(1000);await page.locator('.np-week').scrollIntoViewIfNeeded();await shot(tab);continue;}
-   if(tab==='shared-store'){await page.evaluate(()=>{window.__guideStoreVisit=true;showTab('shared');shOpen(1);});await page.locator('.np-store-panel').waitFor();await shot(tab);await page.evaluate(()=>{window.__guideStoreVisit=false;shBack();});continue;}
+   if(tab==='shared-store'){await page.evaluate(()=>{window.__guideStoreVisit=true;showTab('shared');shOpen(1);});await page.locator('.np-store-panel').waitFor();await page.locator('.np-store-panel').evaluate(el=>{el.scrollIntoView({block:'start'});window.scrollBy(0,-100);});await shot(tab);await page.evaluate(()=>{window.__guideStoreVisit=false;shBack();});continue;}
    if(tab==='superset'){await page.evaluate(()=>showTab('checks'));await page.locator('.npw-groups summary').first().click();await page.getByRole('button',{name:'Новый суперсет'}).first().click();await page.locator('dialog.npw-group-dialog').waitFor();await shot(tab);await page.getByRole('button',{name:'Отмена',exact:true}).last().click();continue;}
    if(tab==='trash'){await page.evaluate(()=>{showTab('today');NPMiniappNext.openTrash();});await page.locator('#np-trash-sheet').waitFor();await shot(tab);await page.evaluate(()=>document.getElementById('np-trash-sheet')?.close());continue;}
    if(tab==='settings'){await page.evaluate(()=>{showTab('today');NPMiniappNext.configurePins();});await page.locator('#np-ux-sheet').waitFor();await shot(tab);await page.evaluate(()=>document.getElementById('np-ux-sheet')?.close());continue;}
@@ -96,7 +96,9 @@ window.fetch=async (input,opt={})=>{
    await page.waitForFunction(tab=>{const el=document.getElementById(tab+'-list');return document.body.dataset.npView===tab&&el&&getComputedStyle(el).display!=='none'&&!el.querySelector(':scope > .loading')},tab,{timeout:10000});
    if(tab==='shared'){await page.locator('#shared-list .sh-card').first().click();await page.locator('#shared-list .sh-item-name').first().waitFor();}
    if(tab==='dayplans'){await page.evaluate(()=>NPDayPlans.openDate('2027-01-02'));await page.waitForTimeout(200);}
-   await page.evaluate(()=>window.scrollTo(0,0));await shot(tab);
+   await page.evaluate(()=>window.scrollTo(0,0));
+   if(tab==='shared')await page.locator('.sh-filter').evaluate(el=>el.scrollIntoView({block:'center'}));
+   await shot(tab);
    console.log('CONTENT',tab,(await page.locator('#'+tab+'-list').innerText()).slice(0,140).replace(/\n/g,' | '));
   }catch(error){console.log('FAILED',tab,error.message);}
  }
