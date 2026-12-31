@@ -24,7 +24,7 @@ const extract=(a,b)=>{const start=source.indexOf(a),end=source.indexOf(b,start);
   }),'Shared item title must stand out without enlarging metadata');
   await checkTitleStyle(7);await checkTitleStyle(8);
   const titleBackground=id=>page.locator('#sh-item-'+id+' .sh-item-name').evaluate(el=>getComputedStyle(el).backgroundColor);
-  assert.equal(await titleBackground(7),'rgba(155, 105, 225, 0.14)');
+  assert.equal(await titleBackground(7),'rgba(155, 105, 225, 0.3)');
   assert.equal(await titleBackground(8),'rgba(0, 0, 0, 0)');
   assert.equal(await page.locator('#sh-item-7 .sh-by').evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
   assert.match(await page.locator('.sh-progress').textContent(),/Выполнено 1 из 2 · Осталось 1/);
