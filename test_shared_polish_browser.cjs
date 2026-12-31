@@ -18,6 +18,11 @@ const extract=(a,b)=>{const start=source.indexOf(a),end=source.indexOf(b,start);
    window._shPost=async(url,method,body)=>{window.sent={url,method,body};Object.assign(detail.items[0],{done:body.done,version:4,done_by:'Владелец'});return{ok:true,queued:true};};
    window._shLoadList=async()=>window._shRenderList(box,detail,null);window.eval(render);window.eval(done);window._shRenderList(box,detail,null);
   },{render:extract('function shQuantityValue(','async function _shPost('),done:extract('// SHARED-LINK-ACTIONS:START','// SHARED-LINK-ACTIONS:END')});
+  const checkTitleStyle=async id=>assert.ok(await page.locator('#sh-item-'+id).evaluate(row=>{
+   const name=getComputedStyle(row.querySelector('.sh-item-name')),body=getComputedStyle(row.querySelector('.shop-text')),by=getComputedStyle(row.querySelector('.sh-by'));
+   return Number(name.fontWeight)>=700&&parseFloat(name.fontSize)>parseFloat(body.fontSize)&&parseFloat(name.fontSize)>parseFloat(by.fontSize)&&Number(by.fontWeight)<700;
+  }),'Shared item title must stand out without enlarging metadata');
+  await checkTitleStyle(7);await checkTitleStyle(8);
   assert.match(await page.locator('.sh-progress').textContent(),/Выполнено 1 из 2 · Осталось 1/);
   assert.match(await page.locator('.sh-people-heading').textContent(),/Участники: 1 · ожидают ответа: 1/);
   // The actual shared-list renderer must give titles the first line in both
@@ -107,6 +112,7 @@ const extract=(a,b)=>{const start=source.indexOf(a),end=source.indexOf(b,start);
     _shRenderList(document.getElementById('shared-list'),detail,null);
   },{module:workspace.slice(start,end),cssLines});
   assert.equal(await page.locator('#sh-item-8').count(),0);
+  await checkTitleStyle(7);
   assert.equal(await page.locator('#sh-item-9 .np-store-new-tag').count(),1);
   assert.equal(await page.locator('#sh-item-7 .np-store-new-tag').count(),0);
   assert.match(await page.locator('.np-store-panel').textContent(),/<b>Мария<\/b>/);
