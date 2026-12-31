@@ -23,6 +23,10 @@ const extract=(a,b)=>{const start=source.indexOf(a),end=source.indexOf(b,start);
    return Number(name.fontWeight)>=700&&parseFloat(name.fontSize)>parseFloat(body.fontSize)&&parseFloat(name.fontSize)>parseFloat(by.fontSize)&&Number(by.fontWeight)<700;
   }),'Shared item title must stand out without enlarging metadata');
   await checkTitleStyle(7);await checkTitleStyle(8);
+  const titleBackground=id=>page.locator('#sh-item-'+id+' .sh-item-name').evaluate(el=>getComputedStyle(el).backgroundColor);
+  assert.equal(await titleBackground(7),'rgba(155, 105, 225, 0.14)');
+  assert.equal(await titleBackground(8),'rgba(0, 0, 0, 0)');
+  assert.equal(await page.locator('#sh-item-7 .sh-by').evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
   assert.match(await page.locator('.sh-progress').textContent(),/Выполнено 1 из 2 · Осталось 1/);
   assert.match(await page.locator('.sh-people-heading').textContent(),/Участники: 1 · ожидают ответа: 1/);
   // The actual shared-list renderer must give titles the first line in both
@@ -95,6 +99,7 @@ const extract=(a,b)=>{const start=source.indexOf(a),end=source.indexOf(b,start);
   assert.equal(await page.locator('#sh-item-7').evaluate(el=>getComputedStyle(el).opacity),'1');
   assert.equal(await page.locator('#sh-item-7 .shop-text').evaluate(el=>getComputedStyle(el).textDecorationLine),'none');
   assert.equal(await page.locator('#sh-item-7 .sh-item-name').evaluate(el=>getComputedStyle(el).textDecorationLine),'line-through');
+  assert.equal(await titleBackground(7),'rgba(0, 0, 0, 0)');
   // A store visit is a separate, explicit mode, without reducing title width or hiding new products.
   const start=workspace.indexOf('  const storeBusy = new Set()'),end=workspace.indexOf('  // Warn without merging quantities',start);
   const cssLines=workspace.split('\n').filter(line=>line.includes("style.textContent += '.np-store-panel")||line.includes("style.textContent += '#npcore-miniapp body #shared-list.np-store-mode"));
