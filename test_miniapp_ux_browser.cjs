@@ -622,16 +622,23 @@ const fs = require('node:fs');
     assert.equal(await dayView.inputValue(),'2027-01-02');
     await layout.getByText('Запланировать прогулку',{exact:true}).waitFor();
     const planCard=layout.locator('.np-dayplans-card').filter({hasText:'Запланировать прогулку'});
-    await layout.evaluate(()=>document.body.dataset.npUx='compact');
-    for(const width of [320,360,400]){
-      await layout.setViewportSize({width,height:800});
-      assert.ok(await planCard.locator('.record-more-button').isVisible());
-      assert.equal(await planCard.locator('button[data-record-action]').isVisible(),false);
-      assert.ok(await planCard.evaluate(n=>n.scrollWidth<=n.clientWidth+1&&[...n.querySelectorAll('button:not([data-record-action])')].every(b=>b.getBoundingClientRect().height>=44)));
-      await planCard.locator('.record-more-button').click();
-      assert.ok(await layout.getByRole('button',{name:'🗑 Удалить план'}).isVisible());
-      await layout.keyboard.press('Escape');
+    const deletePlan=planCard.getByRole('button',{name:'Удалить план',exact:true});
+    for(const mode of ['normal','compact']){
+      await layout.evaluate(mode=>document.body.dataset.npUx=mode,mode);
+      for(const width of [320,360,400,768]){
+        await layout.setViewportSize({width,height:800});
+        assert.equal(await planCard.locator('.record-more-button').count(),0);
+        assert.ok(await deletePlan.isVisible());
+        assert.ok(await planCard.getByRole('button',{name:'Подготовка к плану'}).isVisible());
+        assert.ok(await planCard.evaluate(n=>n.scrollWidth<=n.clientWidth+1&&[...n.querySelectorAll('button')].every(b=>b.getBoundingClientRect().height>=44&&b.getBoundingClientRect().width>=44)));
+      }
     }
+    const beforeDelete=await layout.evaluate(()=>window.planRequests.filter(x=>x[1]==='DELETE').length);
+    await layout.evaluate(()=>{window.planConfirms=[];window.confirm=text=>{window.planConfirms.push(text);return false;};});
+    await deletePlan.click();
+    assert.deepEqual(await layout.evaluate(()=>window.planConfirms),['Удалить этот план и связанное напоминание?']);
+    assert.equal(await layout.evaluate(()=>window.planRequests.filter(x=>x[1]==='DELETE').length),beforeDelete);
+    assert.ok(await planCard.isVisible());
     await layout.locator('#np-dayplans-form').waitFor({state:'hidden'});
 
     await layout.locator('#np-dayplans-open').click();
@@ -768,6 +775,28 @@ const fs = require('node:fs');
     await layout.waitForFunction(()=>!!window.planConversion);
     assert.deepEqual(await layout.evaluate(()=>window.planConversion),{from_type:'note',id:91,to_type:'todo',plan_day:'2027-01-05',plan_time:null,plan_text:'Посетить выставку',expected_text:'05.01.2027 - Посетить выставку'});
     await layout.waitForFunction(()=>!document.getElementById('conv-modal'));
+    // Exercise the real destructive handler only against our isolated fixture.
+    await layout.evaluate(()=>{
+      const previousFetch=window.fetch;
+      let removed=false;
+      window.fetch=async(url,opt={})=>{
+        if(opt.method==='DELETE'){
+          window.planRequests.push([url,opt.method]);
+          if(url!=='/api/todo/24')throw Error('wrong plan');
+          removed=true;return {ok:true,json:async()=>({ok:true})};
+        }
+        const res=await previousFetch(url,opt);
+        if(removed&&url==='/api/todos')return {ok:true,json:async()=>(await res.json()).filter(x=>x.id!==24)};
+        return res;
+      };
+      window.showTab('dayplans');
+    });
+    await dayView.fill('2027-01-02');
+    await deletePlan.waitFor();
+    await layout.evaluate(()=>{window.confirm=text=>{window.planConfirms.push(text);return true;};});
+    await deletePlan.click();
+    await planCard.waitFor({state:'detached'});
+    assert.deepEqual(await layout.evaluate(()=>window.planRequests.filter(x=>x[1]==='DELETE')),[['/api/todo/24','DELETE']]);
     await layout.evaluate(code=>{
       document.getElementById('dayplans-list').style.display='none';
       document.getElementById('today-list').style.display='none';
