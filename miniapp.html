@@ -2663,6 +2663,8 @@ html.fb-fake b, html.fb-fake strong { -webkit-text-stroke: .04em currentColor; p
 #shared-list .sh-row-menu .sh-menu-actions{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
 #shared-list .sh-row-menu .sh-item-order{flex-direction:row;gap:5px}
 #npcore-miniapp body #shared-list .sh-row-menu .icon-btn{width:auto;max-width:100%;min-width:44px;min-height:44px;flex:0 1 auto;padding:6px 9px!important;white-space:normal;overflow-wrap:anywhere}
+#npcore-miniapp body #shared-list .sh-menu-action{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:0 0 auto;width:auto;max-width:100%;height:auto;min-height:44px;box-sizing:border-box;padding:8px 10px!important;overflow-wrap:normal;word-break:normal}
+#shared-list .sh-menu-action svg{width:18px;height:18px;flex:none;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}
 #npcore-miniapp body #shared-list.np-store-mode .sh-row-menu{display:none!important}
 #npcore-miniapp body #shared-list .sh-compact-card{margin-bottom:7px}
 #npcore-miniapp body #shared-list .sh-compact-card .sh-quantity-controls{padding:0 8px 7px;gap:5px}
@@ -7557,9 +7559,9 @@ function _shRenderList(box, d, people) {
       '<details class="sh-row-menu"><summary aria-label="Действия с пунктом">⋯</summary><div class="sh-menu-actions"><div class="sh-item-order"><button class="icon-btn sh-item-move" onclick="shMoveItem(' + it.id + ',-1)" aria-label="Переместить пункт вверх"' + (index === 0 ? ' disabled' : '') + '>↑</button>' +
       '<button class="icon-btn sh-item-move" onclick="shMoveItem(' + it.id + ',1)" aria-label="Переместить пункт вниз"' + (index === group.length - 1 ? ' disabled' : '') + '>↓</button></div>' +
       //НП: Связи пункта открываются в общем интерфейсе связанных записей.
-      '<button class="icon-btn" onclick="NPRecords.open(\'shared_item\',' + it.id + ')" aria-label="Связанные записи" title="Связанные записи">🔗 Связи</button>' +
-      '<button class="icon-btn" onclick="shEdit(' + it.id + ')" aria-label="Изменить пункт">✎ Изменить</button>' +
-      '<button class="icon-btn del" onclick="shDel(' + it.id + ')" aria-label="Удалить пункт">' + _icon('trash') + ' Удалить</button></div></details></div>';
+      '<button class="sh-menu-action" onclick="NPRecords.open(\'shared_item\',' + it.id + ')" aria-label="Связанные записи" title="Связанные записи">🔗 Связи</button>' +
+      '<button class="sh-menu-action" onclick="shEdit(' + it.id + ')" aria-label="Изменить пункт">✎ Изменить</button>' +
+      '<button class="sh-menu-action del" onclick="shDel(' + it.id + ')" aria-label="Удалить пункт">' + _icon('trash') + ' Удалить</button></div></details></div>';
     if(d.kind!=='shop')return '<div class="sh-task-entry sh-compact-card">'+row+'</div>';
     var locked=_shQuantityBusy.has(it.id)?' disabled':'';
     return '<div class="sh-shop-entry sh-compact-card">'+row+'<div class="sh-quantity-controls"><button data-quantity-item="'+it.id+'" data-direction="-1" onclick="shQuantityAdjust('+it.id+',-1)" aria-label="Уменьшить количество"'+(locked||shQuantityStep(it,-1)<=0?' disabled':'')+'>−</button><button data-quantity-item="'+it.id+'" onclick="shQuantityEdit('+it.id+')" aria-label="Изменить количество и единицу"'+locked+'>'+escHtml(shQuantityCaption(it))+'</button><button data-quantity-item="'+it.id+'" data-direction="1" onclick="shQuantityAdjust('+it.id+',1)" aria-label="Увеличить количество"'+locked+'>+</button></div></div>';
