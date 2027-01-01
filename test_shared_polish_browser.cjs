@@ -68,6 +68,37 @@ const extract=(a,b)=>{const start=source.indexOf(a),end=source.indexOf(b,start);
     }
    }
   }
+  // Expanded action buttons must fit their labels, not just be visible.
+  for(const compact of [false,true])for(const kind of ['shop','todo'])for(const font of [14,24,30]) {
+   await page.evaluate(({compact,kind,font})=>{
+    document.documentElement.classList.toggle('npcore-android-compact',compact);
+    detail.kind=kind;detail.groups=[];detail.items.forEach(item=>item.group_id=null);
+    window._icon=()=>'<svg width="18" height="18" viewBox="0 0 18 18"><path d="M3 3h12v12H3z"/></svg>';
+    _shRenderList(document.getElementById('shared-list'),detail,null);
+    document.querySelectorAll('.sh-row-menu button').forEach(button=>{button.style.setProperty('font-size',font+'px','important');button.style.setProperty('font-family','Georgia,serif','important');});
+   },{compact,kind,font});
+   const menu=page.locator('#sh-item-7 .sh-row-menu');
+   await menu.locator('summary').click();
+   for(const width of [320,360,400,768]) {
+    await page.setViewportSize({width,height:800});
+    const result=await menu.evaluate(menu=>{
+     const buttons=[...menu.querySelectorAll('.sh-menu-actions > button')];
+     return buttons.map(button=>{
+      const rect=button.getBoundingClientRect(), parent=menu.getBoundingClientRect();
+      const worker=document.createTreeWalker(button,NodeFilter.SHOW_TEXT);let node,wordRects=[];
+      while((node=worker.nextNode()))for(const match of node.textContent.matchAll(/[А-Яа-яЁё]+/g)){
+       const range=document.createRange();range.setStart(node,match.index);range.setEnd(node,match.index+match[0].length);
+       wordRects.push([...range.getClientRects()]);
+      }
+      const style=getComputedStyle(button);
+      return {label:button.textContent.trim(),width:rect.width,height:rect.height,basis:style.flexBasis,wrapped:wordRects.some(parts=>parts.length!==1),outside:wordRects.flat().some(r=>r.left<rect.left-.5||r.right>rect.right+.5||r.top<rect.top-.5||r.bottom>rect.bottom+.5),rowOutside:rect.left<parent.left-.5||rect.right>parent.right+.5};
+     });
+    });
+    assert.equal(result.length,3);
+    assert.ok(result.every(b=>!b.wrapped&&!b.outside&&!b.rowOutside&&b.height>=43),JSON.stringify({compact,kind,font,width,result}));
+   }
+   await menu.locator('summary').click();
+  }
   await page.evaluate(()=>{document.documentElement.classList.remove('npcore-android-compact');detail.kind='shop';detail.groups=[];detail.items.forEach(item=>item.group_id=null);_shRenderList(document.getElementById('shared-list'),detail,null);});
   await page.setViewportSize({width:360,height:800});
   const search=page.getByRole('searchbox',{name:'Поиск по списку'}),filter=page.getByLabel('Фильтр пунктов');
