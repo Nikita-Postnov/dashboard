@@ -477,7 +477,7 @@ test('day plans: separate tab, optional reminders, edits and explicit completion
     click('Вернуть');await settle();
     assert.equal(items[0].done,false);
     assert.deepEqual(requests.filter(x=>x.url==='/api/todo_done/1').map(x=>x.body),[{done:true},{done:false}]);
-    click('Удалить');await settle();
+    d.querySelector('.np-dayplans-card button[aria-label="Удалить план"]').click();await settle();
     assert.equal(items.length,0);
     assert.match(d.getElementById('dayplans-list').textContent,/планов пока нет/);
     w.Telegram.WebApp.initDataUnsafe.user.id=20;
@@ -623,8 +623,8 @@ test('day plans: compact editor and carryover preserve draft, reminder and expli
     w.NPDayPlans.openDate('2026-12-24');await settle();
     const card=[...d.querySelectorAll('.np-dayplans-card')].find(x=>x.textContent.includes('Незавершённый план'));
     assert.ok(card);
-    for(const action of ['Выполнено','Удалить']){
-      [...card.querySelectorAll('button')].find(x=>x.textContent===action).click();
+    for(const action of ['Выполнено','Удалить план']){
+      [...card.querySelectorAll('button')].find(x=>(x.getAttribute('aria-label')||x.textContent)===action).click();
       assert.equal(form().hidden,false);
       assert.equal(get('title').value,'Незавершённый план');
       assert.match(d.querySelector('.np-dayplans-status').textContent,/Сначала сохрани/);
